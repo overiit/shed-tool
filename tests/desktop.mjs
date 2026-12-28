@@ -76,11 +76,34 @@ await desktop("desktop", async ({ p, btn, title, label, snap, git }) => {
   await snap("search");
   await p.keyboard.press("Escape");
   await btn("Chat");
+  await p.locator(".composer textarea").evaluate((el) => {
+    const data = new DataTransfer();
+    data.items.add(
+      new File(["sample data"], "record.txt", { type: "text/plain" }),
+    );
+    el.dispatchEvent(
+      new ClipboardEvent("paste", { bubbles: true, clipboardData: data }),
+    );
+  });
+  await p.locator(".composer .draftFile").getByText("record.txt").waitFor();
+  await delay(500);
+  await p.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    window.draftWrites = [];
+    IDBObjectStore.prototype.put = function (value, key) {
+      window.draftWrites.push(key);
+      return put.call(this, value, key);
+    };
+  });
   await label("Message").fill("Unsent draft");
   await delay(500);
+  const writes = await p.evaluate(() => window.draftWrites);
+  assert(writes.some((key) => String(key).startsWith("project:")));
+  assert(!writes.some((key) => /^\["(file|message)"/.test(key)));
   await p.reload();
   await p.locator(".treeNav").waitFor();
   assert.equal(await label("Message").inputValue(), "Unsent draft");
+  await p.locator(".composer .draftFile").getByText("record.txt").waitFor();
   await title("Terminal");
   await delay(1500);
   await p.keyboard.type("echo SHEDOK");

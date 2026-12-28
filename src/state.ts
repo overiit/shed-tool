@@ -1,4 +1,4 @@
-import { get, set } from "idb-keyval";
+import { get, getMany, createStore, promisifyRequest } from "idb-keyval";
 import type { Attachment } from "./media";
 import type { Choice } from "./choices";
 import type { Config } from "../sync/client";
@@ -140,22 +140,156 @@ export function upsert<T extends { id: string }>(rows: T[], row: T) {
   if (old) Object.assign(old, row);
   else rows.push(row);
 }
-export async function load(key: string): Promise<Project> {
-  const p: Project = (await get("project:" + key)) ?? blank();
-  for (const m of p.messages)
-    if (m.state === "working") m.state = "interrupted";
-  for (const row of [
-    ...(p.pending ? [p.pending.chat] : []),
-    ...p.chats,
-    ...p.messages,
-    ...p.entries,
-  ])
-    for (const a of row.attachments)
-      if (a.file) a.url = URL.createObjectURL(a.file);
-  for (const items of Object.values(p.imports))
-    for (const a of items) if (a.file) a.url = URL.createObjectURL(a.file);
-  return p;
-}
-export const store = (key: string, p: Project) => set("project:" + key, p);
 export const lanes = ["To do", "In progress", "Review", "Done"];
 export const keyFor = (p: string) => "workspace:" + p;
+
+type StoredAttachment = Attachment & { blobId?: string };
+type Index = Omit<Project, "messages"> & {
+  messageIds: string[];
+  blobIds: string[];
+};
+type Snapshot = { fields: unknown[]; files: string[] };
+const db = createStore("keyval-store", "keyval");
+const blobKeys = new WeakMap<File, string>();
+const cache = new WeakMap<
+  Project,
+  { messages: Map<string, Snapshot>; blobs: Set<string> }
+>();
+const projectKey = (key: string) => "project:" + key;
+const messageKey = (key: string, id: string) =>
+  JSON.stringify(["message", key, id]);
+const blobKey = (key: string, id: string) => JSON.stringify(["file", key, id]);
+export async function load(key: string): Promise<Project> {
+  const data = await get<Index | Project>(projectKey(key), db);
+  if (!data) return blank();
+  let project: Project;
+  const blobs = new Map<string, File>();
+  if ("messageIds" in data) {
+    const { messageIds, blobIds, ...rest } = data;
+    const [rows, files] = await Promise.all([
+      getMany<Message>(
+        messageIds.map((id) => messageKey(key, id)),
+        db,
+      ),
+      getMany<File>(
+        blobIds.map((id) => blobKey(key, id)),
+        db,
+      ),
+    ]);
+    if (rows.some((row) => !row) || files.some((file) => !file))
+      throw Error(
+        "Workspace data is incomplete. Keep the current profile for recovery.",
+      );
+    project = { ...rest, messages: rows as Message[] };
+    blobIds.forEach((id, i) => {
+      const file = files[i]!;
+      blobs.set(id, file);
+      blobKeys.set(file, id);
+    });
+    cache.set(project, { messages: new Map(), blobs: new Set(blobIds) });
+  } else project = data;
+  for (const m of project.messages)
+    if (m.state === "working") m.state = "interrupted";
+  const groups = [
+    ...project.chats,
+    ...project.messages,
+    ...project.entries,
+    ...Object.values(project.deferredEntries || {}),
+    ...(project.pending ? [project.pending.chat] : []),
+  ].map((row) => row.attachments);
+  const urls = new Map<File, string>();
+  for (const attachments of [...groups, ...Object.values(project.imports)]) {
+    for (const a of attachments as StoredAttachment[]) {
+      if (a.blobId) {
+        a.file = blobs.get(a.blobId);
+        delete a.blobId;
+      }
+      if (a.file) {
+        if (!urls.has(a.file)) urls.set(a.file, URL.createObjectURL(a.file));
+        a.url = urls.get(a.file)!;
+      }
+    }
+  }
+  return project;
+}
+const writes = new WeakMap<Project, Promise<void>>();
+export function store(key: string, p: Project) {
+  const previous = writes.get(p) ?? Promise.resolve();
+  const write = previous.catch(() => {}).then(() => persist(key, p));
+  writes.set(p, write);
+  return write;
+}
+function persist(key: string, p: Project) {
+  return db("readwrite", (store) => {
+    const previous = cache.get(p);
+    const messages = new Map<string, Snapshot>(),
+      blobs = new Set<string>();
+    function encode(a: Attachment): StoredAttachment {
+      if (!a.file) return a;
+      let id = blobKeys.get(a.file);
+      if (!id) {
+        id = uuid();
+        blobKeys.set(a.file, id);
+      }
+      if (!blobs.has(id) && !previous?.blobs.has(id))
+        store.put(a.file, blobKey(key, id));
+      blobs.add(id);
+      return { ...a, file: undefined, url: "", blobId: id };
+    }
+    const row = <T extends { attachments: Attachment[] }>(r: T) => ({
+      ...r,
+      attachments: r.attachments.map(encode),
+    });
+    const map = <T, U>(source: Record<string, T>, fn: (value: T) => U) =>
+      Object.fromEntries(Object.entries(source).map(([k, v]) => [k, fn(v)]));
+    try {
+      for (const m of p.messages) {
+        const old = previous?.messages.get(m.id);
+        const fields = [
+          ...Object.values(m),
+          m.events.length,
+          m.attachments.length,
+        ];
+        if (
+          old &&
+          old.fields.length === fields.length &&
+          fields.every((v, i) => v === old.fields[i])
+        ) {
+          messages.set(m.id, old);
+          for (const id of old.files) blobs.add(id);
+          continue;
+        }
+        const record = row(m);
+        messages.set(m.id, {
+          fields,
+          files: record.attachments.flatMap((a: StoredAttachment) =>
+            a.blobId ? [a.blobId] : [],
+          ),
+        });
+        store.put(record, messageKey(key, m.id));
+      }
+      const { messages: history, ...rest } = p;
+      const index: Index = {
+        ...rest,
+        messageIds: history.map((m) => m.id),
+        chats: p.chats.map(row),
+        entries: p.entries.map(row),
+        pending: p.pending && { ...p.pending, chat: row(p.pending.chat) },
+        deferredEntries: p.deferredEntries && map(p.deferredEntries, row),
+        imports: map(p.imports, (items) => items.map(encode)),
+        blobIds: [...blobs],
+      };
+      store.put(index, projectKey(key));
+      for (const id of previous?.blobs || [])
+        if (!blobs.has(id)) store.delete(blobKey(key, id));
+      for (const id of previous?.messages.keys() || [])
+        if (!messages.has(id)) store.delete(messageKey(key, id));
+    } catch (e) {
+      store.transaction.abort();
+      throw e;
+    }
+    return promisifyRequest(store.transaction).then(() => {
+      cache.set(p, { messages, blobs });
+    });
+  });
+}
