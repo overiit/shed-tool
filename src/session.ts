@@ -303,7 +303,12 @@ export class Workspace {
             prior.senderKey = e.keyId;
           }
         }
-        if (mine && (prior.state !== "interrupted" || v.state === "working"))
+        if (
+          mine &&
+          (prior.state !== "interrupted" ||
+            v.state === "working" ||
+            v.state === "interrupted")
+        )
           return;
         if (v.append) {
           prior.text += v.text;

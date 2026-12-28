@@ -1,3 +1,4 @@
+import { runGitProcess } from "./runner";
 import { afterEach, expect, test } from "bun:test";
 import {
   mkdtempSync,
@@ -572,3 +573,13 @@ test.skipIf(!existsSync(worker))(
   },
   live ? 180000 : 90000,
 );
+
+test("a background process cannot hold a completed checkout open", async () => {
+  setup();
+  const code = `const child=require("node:child_process").spawn(process.execPath,["-e","setTimeout(()=>{},6000)"],{stdio:["ignore","inherit","inherit"]});child.unref();console.log("ready")`;
+  const start = Date.now();
+  expect(
+    await runGitProcess(process.execPath, ["-e", code], process.cwd()),
+  ).toBe("ready");
+  expect(Date.now() - start).toBeLessThan(5000);
+}, 10000);

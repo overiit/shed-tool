@@ -50,7 +50,7 @@ const bounded = (line: string) =>
     .slice(0, 8000);
 const max = 48 * 1024 * 1024;
 const gitTimeout = Number(process.env.SHED_GIT_TIMEOUT_SECONDS || 600) * 1000;
-const exec = (
+export const runGitProcess = (
   file: string,
   args: string[],
   cwd: string,
@@ -93,14 +93,18 @@ const exec = (
     proc.once("error", (err) => {
       issue = err.message;
     });
+    let drain: ReturnType<typeof setTimeout> | undefined;
     proc.once("exit", () => {
-      if (issue) {
+      const close = () => {
         proc.stdout.destroy();
         proc.stderr.destroy();
         proc.stdin.destroy();
-      }
+      };
+      if (issue) close();
+      else drain = setTimeout(close, 1000);
     });
     proc.once("close", (code) => {
+      clearTimeout(drain);
       clearTimeout(timer);
       signal?.removeEventListener("abort", abort);
       const stdout = Buffer.concat(chunks).toString().trim();
@@ -111,7 +115,7 @@ const exec = (
     proc.stdin.on("error", () => {});
     proc.stdin.end(input);
   });
-const git = (cwd: string, ...args: string[]) => exec("git", args, cwd);
+const git = (cwd: string, ...args: string[]) => runGitProcess("git", args, cwd);
 const workerGit = async (
   worker: string,
   root: string,
@@ -121,7 +125,7 @@ const workerGit = async (
 ) => {
   try {
     return JSON.parse(
-      await exec(
+      await runGitProcess(
         worker,
         ["--repo", root, "--git", op],
         root,
@@ -371,7 +375,7 @@ async function runJob(
   const timer = setInterval(progress, 500);
   const root = join(folder, "checkout");
   const prepareGit = (...args: string[]) =>
-    exec("git", args, repo, undefined, signal);
+    runGitProcess("git", args, repo, undefined, signal);
   let added = false,
     retain = false;
   try {

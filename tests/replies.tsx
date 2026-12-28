@@ -136,7 +136,10 @@ Object.assign(window, {
   async recover(delivered = false) {
     const message = {
       id: "runner-test",
-      senderKey: "mine",
+      role: "assistant",
+      branch: "main",
+      thread: "t",
+      text: "full local context",
       runnerOrigin: {
         url: "http://127.0.0.1",
         project: "project",
@@ -144,13 +147,14 @@ Object.assign(window, {
       },
       state: "interrupted",
       attachments: [],
-      events: [],
+      events: [{ type: "tool", text: "tool", detail: "preserved" }],
     } as unknown as Message;
     let published = 0;
     const ws = {
       client: {
         config: { url: "http://127.0.0.1", key: "test", projectId: "project" },
       },
+      queuedMessages: new Map(),
       session: { keyId: "mine" },
       canRecover: Workspace.prototype.canRecover,
       p: { messages: [message] },
@@ -159,6 +163,31 @@ Object.assign(window, {
         published++;
       },
     };
+    Reflect.get(Workspace.prototype, "applyEvent").call(
+      ws,
+      { ...ws.client, profile: { deviceId: "device" } },
+      {
+        kind: "message",
+        thread: "t",
+        branch: "main",
+        keyId: "mine",
+        deviceId: "device",
+        payload: {
+          id: message.id,
+          state: "interrupted",
+          role: "assistant",
+          text: "truncated",
+          events: [],
+          files: [],
+        },
+      },
+    );
+    if (
+      !("senderKey" in message) ||
+      message.text !== "full local context" ||
+      message.events[0]?.detail !== "preserved"
+    )
+      throw Error("Echo overwrote local history");
     if (delivered) {
       const res = await runRemote(
         {
