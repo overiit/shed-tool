@@ -38,6 +38,8 @@ In this demo an expired order kept firing a signal on every frame. We asked Code
 
 Use Command in place of Ctrl on macOS for search and save. Right-click a workspace, an asset or a message for actions in context.
 
+Right-click a secondary workspace to **Pin** it below the primary checkout, **Hide** it under Hidden workspaces, or **Archive** it for later. Middle-click also hides it. Click a hidden workspace to reopen it, or use **Archived workspaces > Restore**. These choices only affect your local sidebar. Files, branches, uncommitted changes and chats stay intact.
+
 ## Install
 
 Pick a package on [GitHub Releases](https://github.com/overiit/shed-tool/releases/latest). Git is required for local projects. You can start with one computer and add a sync server later.

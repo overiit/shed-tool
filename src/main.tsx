@@ -45,6 +45,8 @@ import {
   MessageSquare,
   Minimize2,
   PanelLeft,
+  Pin,
+  Archive as ArchiveIcon,
   Play,
   Plus,
   RefreshCw,
@@ -63,12 +65,15 @@ import {
   leaf,
   slug,
   type Repo,
+  type Tree,
 } from "./native";
+import { WorkspaceCache } from "./workspace-cache";
 import { Workspace } from "./session";
 import {
   type Entry,
   type Message,
   type Place,
+  type WorkspaceMode,
   type Chat,
   load,
   chatFor,
@@ -432,30 +437,76 @@ function Workbench({
     });
   }
   const editor = useEditorNavigation(root, visitFile);
-  const indexStamp = useRef("");
+  const [snapshots] = useState(() => new WorkspaceCache());
+  const [checking, setChecking] = useState<"pending" | "failed" | null>(null);
+  const titleOf = (tree: Tree) =>
+    p.titles[tree.branch] || tree.branch || tree.head.slice(0, 8);
+  const [hiddenOpen, showHidden] = useState(false);
+  const modes = (p.workspaceModes ??= {});
+  const trees = repo.worktrees.filter((t) => !t.bare && !t.prunable);
+  const home = trees[0];
+  const mode = (path: string) =>
+    path === home?.path ? undefined : modes[path];
+  const hidden = trees.filter((t) => mode(t.path) === "hidden");
+  const archived = trees.filter((t) => mode(t.path) === "archived");
+  const visible = trees
+    .filter((t) => !mode(t.path) || mode(t.path) === "pinned")
+    .sort(
+      (a, b) =>
+        Number(b === home) - Number(a === home) ||
+        Number(mode(b.path) === "pinned") - Number(mode(a.path) === "pinned"),
+    );
+  function organize(path: string, next?: WorkspaceMode) {
+    const hiding = next === "hidden" || next === "archived";
+    if (
+      hiding &&
+      (ws.jobs.has(path) ||
+        liveTerms.current.some((t) => t.root === path && t.exit == null))
+    ) {
+      notify(
+        "Finish the agent and close running terminals in this workspace first.",
+      );
+      return;
+    }
+    if (next) modes[path] = next;
+    else delete modes[path];
+    if (hiding && path === root && home) void openWorkspace(home.path);
+    save();
+  }
   async function refresh(force = true) {
+    if (current.current !== root) return;
     const counter = ++version.current;
+    let received = false;
     try {
       const next = await git<Repo>(root, "status");
       if (current.current !== root || counter !== version.current) return;
+      snapshots.remember(next);
+      received = true;
+      setChecking(null);
       setRepo(next);
       const stamp = JSON.stringify([root, next.head, next.changes]);
-      if (!force && indexStamp.current === stamp) return;
+      if (!force && snapshots.index(root)?.stamp === stamp) return;
       const files = await call<string[]>("assets", root, "index");
       if (current.current === root && counter === version.current) {
         setPaths(files);
-        indexStamp.current = stamp;
+        snapshots.indexed(root, files, stamp);
       }
     } catch (e) {
-      fail(e);
+      if (current.current === root && counter === version.current) {
+        if (!received) setChecking("failed");
+        fail(e);
+      }
     }
   }
   async function jump(place: Place, remember = true) {
     const ticket = ++navigation.current;
     let dest = repo;
-    openTarget(place.root === root ? "" : place.root);
+    const tree =
+      place.root !== root && trees.find((t) => t.path === place.root);
+    openTarget(place.root === root || tree ? "" : place.root);
     try {
-      if (place.root !== root) dest = await git<Repo>(place.root, "open");
+      if (tree) dest = snapshots.preview(repo, tree);
+      else if (place.root !== root) dest = await git<Repo>(place.root, "open");
     } finally {
       if (ticket === navigation.current) openTarget("");
     }
@@ -497,7 +548,11 @@ function Workbench({
     setPreview(undefined);
     if (compact) setNav(false);
     if (root !== dest.root) {
-      setPaths([]);
+      ++version.current;
+      if (!checking) snapshots.remember(repo);
+      if (mode(dest.root) !== "pinned") delete modes[dest.root];
+      setChecking(tree ? "pending" : null);
+      setPaths(snapshots.index(dest.root)?.files ?? []);
       setTermOpen(false);
     }
     setPage(place.page === "Assets" ? "Chat" : place.page);
@@ -844,12 +899,16 @@ function Workbench({
   }
   useEffect(() => {
     current.current = root;
-    refresh();
+    const timer = window.setTimeout(() => refresh(false), checking ? 90 : 0);
     const focus = () => {
+      clearTimeout(timer);
       if (!document.hidden) refresh(false);
     };
     window.addEventListener("focus", focus);
-    return () => window.removeEventListener("focus", focus);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("focus", focus);
+    };
   }, [root, previous]);
   useEffect(() => {
     if (page === "New workspace")
@@ -1466,6 +1525,27 @@ function Workbench({
         owner={!!ws.session?.owner}
         select={setModal}
       />
+    ) : modal === "Archived workspaces" ? (
+      <div className="missingTrees">
+        <p>
+          Archived workspaces stay on disk with their branches, changes and
+          chats. Restore one to show it in the sidebar.
+        </p>
+        {archived.map((t) => (
+          <section key={t.path}>
+            <b>{titleOf(t)}</b>
+            <code>{t.path}</code>
+            <button
+              onClick={() => {
+                organize(t.path);
+                if (archived.length === 1) setModal("");
+              }}
+            >
+              Restore
+            </button>
+          </section>
+        ))}
+      </div>
     ) : modal === "Missing workspaces" ? (
       <div className="missingTrees">
         <p>
@@ -2075,79 +2155,142 @@ function Workbench({
                         Team work<small>{ws.peers.length}</small>
                       </button>
                       <div className="group">Workspaces</div>
-                      {repo.worktrees
-                        .filter((t) => !t.bare && !t.prunable)
-                        .map((t) => (
+                      {visible.map((t) => (
+                        <button
+                          key={t.path}
+                          onContextMenu={(e) =>
+                            menu(e, [
+                              {
+                                name: "Open workspace",
+                                run: () => openWorkspace(t.path),
+                              },
+                              {
+                                name: "Explore files",
+                                run: () =>
+                                  jump({
+                                    root: t.path,
+                                    page: "Files",
+                                    thread: "",
+                                  }),
+                              },
+                              {
+                                name: "Review changes",
+                                run: () =>
+                                  jump({
+                                    root: t.path,
+                                    page: "Changes",
+                                    thread: "",
+                                  }),
+                              },
+                              {
+                                name: "Open folder",
+                                run: () => call("assets", t.path, "folder"),
+                              },
+                              ...(t === home
+                                ? []
+                                : [
+                                    {
+                                      name:
+                                        mode(t.path) === "pinned"
+                                          ? "Unpin workspace"
+                                          : "Pin workspace",
+                                      run: () =>
+                                        organize(
+                                          t.path,
+                                          mode(t.path) === "pinned"
+                                            ? undefined
+                                            : "pinned",
+                                        ),
+                                    },
+                                    {
+                                      name: "Hide workspace",
+                                      run: () => organize(t.path, "hidden"),
+                                    },
+                                    {
+                                      name: "Archive workspace",
+                                      run: () => organize(t.path, "archived"),
+                                    },
+                                  ]),
+                              {
+                                name: "Copy branch",
+                                run: () =>
+                                  navigator.clipboard.writeText(
+                                    t.branch || t.head,
+                                  ),
+                              },
+                              {
+                                name: "Copy folder path",
+                                run: () =>
+                                  navigator.clipboard.writeText(t.path),
+                              },
+                            ])
+                          }
+                          className={
+                            "branchrow " +
+                            (t.path === (opening || root) &&
+                            !isNew &&
+                            !pages.includes(page)
+                              ? "here"
+                              : "")
+                          }
+                          onAuxClick={(e) => {
+                            if (e.button === 1 && t !== home)
+                              organize(t.path, "hidden");
+                          }}
+                          title={t.branch + " / " + t.path}
+                          onClick={() => openWorkspace(t.path)}
+                        >
+                          {mode(t.path) === "pinned" ? <Pin /> : <GitBranch />}
+                          <strong>{titleOf(t)}</strong>
+                          <small>
+                            {ws.jobs.has(t.path)
+                              ? "Working"
+                              : t === primary
+                                ? "Primary"
+                                : ""}
+                          </small>
+                        </button>
+                      ))}
+                      {!!hidden.length && (
+                        <>
                           <button
-                            key={t.path}
-                            onContextMenu={(e) =>
-                              menu(e, [
-                                {
-                                  name: "Open workspace",
-                                  run: () => openWorkspace(t.path),
-                                },
-                                {
-                                  name: "Explore files",
-                                  run: () =>
-                                    jump({
-                                      root: t.path,
-                                      page: "Files",
-                                      thread: "",
-                                    }),
-                                },
-                                {
-                                  name: "Review changes",
-                                  run: () =>
-                                    jump({
-                                      root: t.path,
-                                      page: "Changes",
-                                      thread: "",
-                                    }),
-                                },
-                                {
-                                  name: "Open folder",
-                                  run: () => call("assets", t.path, "folder"),
-                                },
-                                {
-                                  name: "Copy branch",
-                                  run: () =>
-                                    navigator.clipboard.writeText(
-                                      t.branch || t.head,
-                                    ),
-                                },
-                                {
-                                  name: "Copy folder path",
-                                  run: () =>
-                                    navigator.clipboard.writeText(t.path),
-                                },
-                              ])
-                            }
-                            className={
-                              "branchrow " +
-                              (t.path === (opening || root) &&
-                              !isNew &&
-                              !pages.includes(page)
-                                ? "here"
-                                : "")
-                            }
-                            title={t.branch + " / " + t.path}
-                            onClick={() => openWorkspace(t.path)}
+                            className="sidebtn missingLink"
+                            aria-expanded={hiddenOpen}
+                            onClick={() => showHidden(!hiddenOpen)}
                           >
-                            <GitBranch />
-                            <strong>
-                              {p.titles[t.branch] ||
-                                t.branch ||
-                                t.head.slice(0, 8)}
-                            </strong>
-                            <small>
-                              {ws.jobs.has(t.path)
-                                ? "Working"
-                                : t === primary
-                                  ? "Primary"
-                                  : ""}
-                            </small>
+                            <ChevronRight
+                              style={{
+                                transform: hiddenOpen
+                                  ? "rotate(90deg)"
+                                  : undefined,
+                              }}
+                            />
+                            Hidden workspaces<small>{hidden.length}</small>
                           </button>
-                        ))}
+                          {hiddenOpen &&
+                            hidden.map((t) => (
+                              <button
+                                key={t.path}
+                                className="branchrow"
+                                title={"Reopen " + t.path}
+                                onClick={() => openWorkspace(t.path)}
+                              >
+                                <GitBranch />
+                                <strong>{titleOf(t)}</strong>
+                                <small>Reopen</small>
+                              </button>
+                            ))}
+                        </>
+                      )}
+                      {!!archived.length && (
+                        <button
+                          className="sidebtn missingLink"
+                          onClick={() => setModal("Archived workspaces")}
+                        >
+                          <ArchiveIcon />
+                          Archived workspaces<small>{archived.length}</small>
+                        </button>
+                      )}
                       {repo.worktrees.some((t) => t.prunable) && (
                         <button
                           className="sidebtn missingLink"
@@ -2247,7 +2390,20 @@ function Workbench({
                       <button title="Refresh" onClick={() => refresh()}>
                         <RefreshCw />
                       </button>
-                      <GitActions {...gitProps} />
+                      {checking === "failed" ? (
+                        <button
+                          onClick={() => {
+                            setChecking("pending");
+                            void refresh();
+                          }}
+                        >
+                          Retry Git
+                        </button>
+                      ) : checking ? (
+                        <small role="status">Checking Git...</small>
+                      ) : (
+                        <GitActions {...gitProps} />
+                      )}
                       <div className="launch row">
                         {playButton}
                         <LaunchMenu

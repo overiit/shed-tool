@@ -95,7 +95,9 @@ export type Place = {
   item?: string;
   shelf?: "page" | "panel" | null;
 };
+export type WorkspaceMode = "pinned" | "hidden" | "archived";
 export type Project = {
+  workspaceModes?: Record<string, WorkspaceMode>;
   taskView?: "board" | "list";
   replies: Record<string, { text: string; attachments: Attachment[] }>;
   cursorProject?: string;
