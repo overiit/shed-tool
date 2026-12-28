@@ -204,6 +204,70 @@ fn empty_workspace_creation() {
 }
 
 #[test]
+fn restore_preserves_ignored_parents_and_children() {
+    let (_temp, root) = repo();
+    save(&root, "map", "base");
+    fs::create_dir(root.join("cache")).unwrap();
+    fs::write(root.join("cache/x"), "checkpoint").unwrap();
+    fs::write(root.join("art"), "checkpoint").unwrap();
+    let cp = run(&root, "checkpoint", json!({})).unwrap();
+    fs::remove_file(root.join("cache/x")).unwrap();
+    fs::remove_dir(root.join("cache")).unwrap();
+    fs::remove_file(root.join("art")).unwrap();
+    fs::write(root.join(".gitignore"), "cache\nart/\n").unwrap();
+    fs::write(root.join("cache"), "private").unwrap();
+    fs::create_dir(root.join("art")).unwrap();
+    fs::write(root.join("art/mesh"), "private").unwrap();
+    fs::write(root.join("map"), "later").unwrap();
+    for (paths, blocked) in [
+        (vec!["cache/x"], "cache"),
+        (vec!["cache"], "cache"),
+        (vec!["art"], "art/mesh"),
+    ] {
+        let err = run(&root, "restore", json!({"id":cp["id"],"paths":paths})).unwrap_err();
+        assert!(err.contains(blocked), "{err}");
+    }
+    let err = run(&root, "restore", cp.clone()).unwrap_err();
+    assert!(err.contains("cache") && err.contains("art/mesh"), "{err}");
+    assert_eq!(load(&root, "map"), "later");
+    run(&root, "restore", json!({"id":cp["id"],"paths":["map"]})).unwrap();
+    assert_eq!(load(&root, "map"), "base");
+    assert_eq!(load(&root, "cache"), "private");
+    assert_eq!(load(&root, "art/mesh"), "private");
+}
+
+#[test]
+fn stash_checks_tracked_and_untracked_files() {
+    let (_temp, root) = repo();
+    save(&root, "map", "base");
+    fs::write(root.join("asset"), "tracked addition").unwrap();
+    query(&root, &["add", "asset"]).unwrap();
+    fs::create_dir(root.join("cache")).unwrap();
+    fs::write(root.join("cache/item"), "untracked addition").unwrap();
+    fs::write(root.join("model"), "untracked addition").unwrap();
+    run(&root, "stash", json!({})).unwrap();
+    fs::write(root.join(".gitignore"), "asset\ncache\nmodel/\n").unwrap();
+    fs::create_dir(root.join("model")).unwrap();
+    let files = ["asset", "cache", "model/mesh"];
+    for path in files {
+        fs::write(root.join(path), "private").unwrap();
+    }
+    let err = run(&root, "stashApply", json!({"id":"stash@{0}"})).unwrap_err();
+    for path in files {
+        assert!(err.contains(path), "{err}");
+        assert_eq!(load(&root, path), "private");
+    }
+    assert_eq!(
+        query(&root, &["show", "stash@{0}:asset"]).unwrap(),
+        "tracked addition"
+    );
+    assert_eq!(
+        query(&root, &["show", "stash@{0}^3:cache/item"]).unwrap(),
+        "untracked addition"
+    );
+}
+
+#[test]
 fn preserves_ignored_replacement() {
     let (_temp, root) = repo();
     fs::write(root.join("private"), "temporary").unwrap();

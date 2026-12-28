@@ -44,9 +44,21 @@ pub(super) fn protect_files(root: &Path, op: &str, rev: &str) -> Result<()> {
     if local.is_empty() {
         return Ok(());
     }
-    let fold = cfg!(windows)
-        || query(root, &["config", "--bool", "core.ignorecase"]).as_deref() == Ok("true");
-    let key = |s: &str| if fold { s.to_lowercase() } else { s.to_owned() };
+    let diff = |from: &str, to: &str| {
+        query(
+            root,
+            &[
+                "diff",
+                "--name-only",
+                "--no-renames",
+                "--diff-filter=AMT",
+                "-z",
+                from,
+                to,
+                "--",
+            ],
+        )
+    };
     let mut changes = match op {
         "cherryPick" => query(
             root,
@@ -63,19 +75,22 @@ pub(super) fn protect_files(root: &Path, op: &str, rev: &str) -> Result<()> {
                 "--",
             ],
         )?,
-        _ => query(
-            root,
-            &[
-                "diff",
-                "--name-only",
-                "--no-renames",
-                "--diff-filter=AMT",
-                "-z",
-                "HEAD",
-                rev,
-                "--",
-            ],
-        )?,
+        "stashApply" => {
+            let parents = query(root, &["rev-list", "--parents", "-1", rev])?;
+            let mut parents = parents.split_whitespace().skip(1);
+            let base = parents.next().ok_or("Missing stash base")?;
+            let index = parents.next().ok_or("Missing stash index")?;
+            let mut files = diff(base, rev)?;
+            files.push_str(&diff(base, index)?);
+            if let Some(untracked) = parents.next() {
+                files.push_str(&query(
+                    root,
+                    &["ls-tree", "-r", "--name-only", "-z", untracked, "--"],
+                )?);
+            }
+            files
+        }
+        _ => diff("HEAD", rev)?,
     };
     if op == "rebase" {
         changes.push_str(&query(
@@ -92,8 +107,18 @@ pub(super) fn protect_files(root: &Path, op: &str, rev: &str) -> Result<()> {
             ],
         )?);
     }
-    let incoming = changes
-        .split_terminator('\0')
+    check_collisions(root, &local, changes.split_terminator('\0'))
+}
+
+pub(super) fn check_collisions<'a>(
+    root: &Path,
+    local: &str,
+    paths: impl Iterator<Item = &'a str>,
+) -> Result<()> {
+    let fold = cfg!(windows)
+        || query(root, &["config", "--bool", "core.ignorecase"]).as_deref() == Ok("true");
+    let key = |s: &str| if fold { s.to_lowercase() } else { s.to_owned() };
+    let incoming = paths
         .filter(|s| !s.is_empty())
         .map(key)
         .collect::<std::collections::BTreeSet<_>>();

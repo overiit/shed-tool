@@ -239,17 +239,20 @@ pub(super) fn restore(root: &Path, args: &Value) -> Result<Value> {
             "--",
         ],
     )?;
-    for path in introduced.split_terminator('\0') {
-        if (selected == ["."] || selected.contains(&path))
-            && root.join(rel(path)?).try_exists().map_err(err)?
-        {
+    let paths = introduced.split_terminator('\0').filter(|path| {
+        selected == ["."] || selected.iter().any(|p| Path::new(path).starts_with(p))
+    });
+    let dir = tempfile::tempdir().map_err(err)?;
+    bytes(temp_git(root, &dir).args(["read-tree", current]))?;
+    let unprotected = text(temp_git(root, &dir).args(["ls-files", "--others", "-z"]))?;
+    maintenance::check_collisions(root, &unprotected, paths.clone())?;
+    for path in paths {
+        if root.join(rel(path)?).try_exists().map_err(err)? {
             return Err(format!(
                 "Cannot overwrite {path}. It is ignored or changed during restore."
             ));
         }
     }
-    let dir = tempfile::tempdir().map_err(err)?;
-    bytes(temp_git(root, &dir).args(["read-tree", current]))?;
     if selected == ["."] {
         bytes(temp_git(root, &dir).args([
             "restore",

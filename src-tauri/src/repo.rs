@@ -656,10 +656,11 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
                 args["message"].as_str().unwrap_or("Shed"),
             ],
         )?,
-        "stashApply" => query(
-            root,
-            &["stash", "apply", &revision(root, field(&args, "id")?)?],
-        )?,
+        "stashApply" => {
+            let rev = revision(root, field(&args, "id")?)?;
+            maintenance::protect_files(root, op, &rev)?;
+            query(root, &["stash", "apply", &rev])?
+        }
         "lfsPull" => query(root, &["lfs", "pull"])?,
         "lfsTrack" => {
             let pattern = rel(field(&args, "pattern")?)?;
