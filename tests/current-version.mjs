@@ -1,0 +1,134 @@
+import { desktop } from "./harness.mjs";
+import { readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import assert from "node:assert/strict";
+
+async function reply({ p, title, label }, text) {
+  await label("Message").fill(text);
+  await title("Send");
+  await p.locator(".feed article:last-of-type .playCurrent").waitFor();
+  assert.equal(await p.locator(".playCurrent").count(), 1);
+}
+
+await desktop("current-version", async (app) => {
+  const { p, repo, title, btn, label, snap } = app;
+  rmSync(join(repo, "project.godot"));
+  await title("Refresh");
+  await delay(1100);
+  await reply(app, "Suggest kitchen commands");
+  await btn("Review action: Test kitchen");
+  await p.locator(".shortcutField select").selectOption("run");
+  await snap("current-review");
+  await btn("Save shortcut");
+  assert.equal(await p.locator(".terminalPanel").count(), 0);
+  await btn("Run current version");
+  await p
+    .locator(".xterm-rows:visible")
+    .getByText(/127.0.0.1/)
+    .first()
+    .waitFor();
+  await btn("Hide");
+  await p
+    .locator(".playCurrent")
+    .getByRole("button", { name: "Stop", exact: true })
+    .click();
+  await p.locator(".playCurrent").getByText("Stopped").waitFor();
+  await reply(app, "Suggest kitchen commands again");
+  await snap("current-software");
+  await title("Run and build options");
+  await p
+    .locator(".launchList:visible")
+    .getByText("Build app", { exact: false })
+    .first()
+    .click();
+  await btn("Enter a command");
+  await label("Action name").fill("Release");
+  await label("Shell command").fill("echo shipped > ready.txt");
+  await btn("Save shortcut");
+  assert(!existsSync(join(repo, "ready.txt")));
+  await title("Run and build options");
+  await p
+    .locator(".launchList:visible")
+    .getByText("Build app", { exact: false })
+    .first()
+    .click();
+  await p.locator(".playCurrent").getByText("Built").waitFor();
+  assert.equal(readFileSync(join(repo, "ready.txt"), "utf8").trim(), "shipped");
+  await btn("Hide");
+  await title("Run and build options");
+  await btn("Open in terminal");
+  await p.locator(".terminalTabs:visible").getByText(/Shell/).waitFor();
+  console.log(
+    "Newest reply only, explicit command approval, run, stop, build, workspace terminal passed",
+  );
+});
+
+await desktop("playtest", async (app) => {
+  const { p, repo, title, btn, label, snap } = app;
+  writeFileSync(
+    join(repo, "project.godot"),
+    `config_version=5
+[application]
+config/name="Shed launch check"
+config/features=PackedStringArray("4.0")
+run/main_scene="res://launch.tscn"
+[display]
+window/size/viewport_width=320
+window/size/viewport_height=240
+[rendering]
+renderer/rendering_method="gl_compatibility"
+`,
+  );
+  writeFileSync(
+    join(repo, "launch.tscn"),
+    `[gd_scene load_steps=2 format=3]
+[ext_resource type="Script" path="res://launch.gd" id="1"]
+[node name="Launch" type="Node"]
+script = ExtResource("1")
+`,
+  );
+  writeFileSync(
+    join(repo, "launch.gd"),
+    `extends Node
+func _ready():
+    var check = FileAccess.open("res://played.txt", FileAccess.WRITE)
+    check.store_string(str(OS.get_process_id()) if FileAccess.file_exists("res://built.txt") else "0")
+    check.close()
+`,
+  );
+  await reply(app, "Check the shared image");
+  await title("Run and build options");
+  await p
+    .locator(".launchList:visible")
+    .getByText("Build before playing", { exact: false })
+    .click();
+  await btn("Enter a command");
+  await label("Action name").fill("Prepare game");
+  await label("Shell command").fill("exit 9");
+  await btn("Save shortcut");
+  await p.locator(".playCurrent").getByText("Build and play").click();
+  await p.locator(".playCurrent").getByText("View error").waitFor();
+  assert(!existsSync(join(repo, "played.txt")));
+  await btn("Hide");
+  await title("Run and build options");
+  await btn("Review run command");
+  await label("Shell command").fill("echo ready > built.txt");
+  await btn("Save shortcut");
+  await p.locator(".playCurrent").getByText("Build and play").click();
+  const mark = join(repo, "played.txt");
+  for (let i = 0; i < 100 && !existsSync(mark); i++) await delay(150);
+  const pid = Number(readFileSync(mark, "utf8"));
+  assert.ok(pid > 1);
+  await btn("Hide");
+  await snap("current-game");
+  await p
+    .locator(".playCurrent")
+    .getByRole("button", { name: "Stop playtest" })
+    .click();
+  await p.locator(".playCurrent").getByText("Stopped").waitFor();
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  console.log(
+    "Failed build blocks play, successful build before Godot, inline stop passed",
+  );
+});
