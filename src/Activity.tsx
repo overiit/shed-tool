@@ -1,0 +1,178 @@
+import { useState } from "react";
+import {
+  Terminal,
+  CircleCheck,
+  CircleAlert,
+  LoaderCircle,
+  Wrench,
+  Network,
+  Image,
+  Files,
+} from "lucide-react";
+import { Usage } from "./usage";
+import type { EventLine, Message } from "./state";
+import { JsonTree } from "./JsonTree";
+
+export function mergeActivity(events: EventLine[]) {
+  const rows: EventLine[] = [];
+  const positions = new Map<string, number>();
+  for (const e of events) {
+    const key =
+      e.callId && e.type !== "subagent"
+        ? e.callId + "-" + (e.type === "media" ? e.text : e.type)
+        : "";
+    const index = key ? positions.get(key) : undefined;
+    if (index === undefined) {
+      if (key) positions.set(key, rows.length);
+      rows.push({ ...e });
+    } else {
+      const prev = rows[index];
+      rows[index] = {
+        ...prev,
+        ...e,
+        text: prev.text.length > e.text.length ? prev.text : e.text,
+        detail: e.detail || prev.detail,
+      };
+    }
+  }
+  return rows;
+}
+export function activityLabel(e: EventLine) {
+  const cmd = e.text
+    .replace(
+      /^.*?(?:pwsh|powershell|cmd)(?:\.exe)?["']?\s+(?:-\w+\s+)*?(?:-Command|-c|\/c)\s+/i,
+      "",
+    )
+    .replace(/^(['"])([\s\S]*)\1$/, "$2");
+  const label = cmd.replace(/'\s*"'\s*"/g, "").trim();
+  const type =
+    e.type === "subagent"
+      ? "Delegate"
+      : e.type === "media"
+        ? "Preview"
+        : e.type === "error"
+          ? "Error"
+          : e.type === "warning"
+            ? "Notice"
+            : /image_generation|Generate image/i.test(label)
+              ? "Image"
+              : e.exitCode != null ||
+                  cmd !== e.text ||
+                  /^(Bash|cargo |bun |node |git |pwsh |godot )/i.test(label)
+                ? "Shell"
+                : /^(read|write|edit|add|update|delete)\s/i.test(label)
+                  ? "File"
+                  : "Tool";
+  return { label, type };
+}
+function Body({ value }: { value: string }) {
+  const parsed = (() => {
+    try {
+      return JSON.parse(value);
+    } catch {
+      return null;
+    }
+  })();
+  return parsed && typeof parsed === "object" ? (
+    <JsonTree value={parsed} />
+  ) : (
+    <pre>{value}</pre>
+  );
+}
+function Call({ e, working }: { e: EventLine; working: boolean }) {
+  const { label, type } = activityLabel(e);
+  const Icon =
+    type === "Shell"
+      ? Terminal
+      : type === "Image" || type === "Preview"
+        ? Image
+        : type === "Delegate"
+          ? Network
+          : type === "File"
+            ? Files
+            : Wrench;
+  const interrupted =
+    !working && ["running", "in_progress", "started"].includes(e.status || "");
+  const failed =
+    interrupted ||
+    e.type === "error" ||
+    ["failed", "error", "interrupted", "cancelled", "canceled"].includes(
+      e.status || "",
+    ) ||
+    !!e.exitCode;
+  const live =
+    working && ["running", "in_progress", "started"].includes(e.status || "");
+  const State = failed ? CircleAlert : live ? LoaderCircle : CircleCheck;
+  return (
+    <details className="toolRow" data-kind={type}>
+      <summary title={label}>
+        <Icon />
+        <b>{type}</b>
+        <span>{label}</span>
+        <State
+          className={failed ? "toolError" : live ? "toolSpin" : "toolOk"}
+        />
+      </summary>
+      <div className="toolDetail">
+        <small>
+          {interrupted
+            ? "Completion unconfirmed"
+            : live
+              ? "In progress"
+              : e.status || type}
+          {e.exitCode != null ? " / Exit " + e.exitCode : ""}
+        </small>
+        <pre>{label}</pre>
+        {e.detail ? (
+          <Body value={e.detail} />
+        ) : live ? (
+          <small>Waiting for provider output</small>
+        ) : null}
+        {e.text !== label && (
+          <details>
+            <summary>Original command</summary>
+            <pre>{e.text}</pre>
+          </details>
+        )}
+      </div>
+    </details>
+  );
+}
+export function Activity({ message }: { message: Message }) {
+  const [expanded, toggle] = useState(false);
+  const rows = mergeActivity(message.events);
+  const active = message.state === "working";
+  const actions = rows.filter((e) => !e.usage);
+  const latest = actions.at(-1);
+  if (!rows.length && !active) return null;
+  return (
+    <details
+      className="activity"
+      onToggle={(e) => {
+        if (e.target === e.currentTarget) toggle(e.currentTarget.open);
+      }}
+    >
+      <summary>
+        {active && <LoaderCircle className="toolSpin" />}
+        <span>
+          {active
+            ? latest
+              ? activityLabel(latest).label
+              : "Starting " + message.author
+            : actions.length
+              ? actions.length + (actions.length === 1 ? " action" : " actions")
+              : "Usage"}
+        </span>
+        {active && <small>Live</small>}
+      </summary>
+      {expanded &&
+        rows.map((e, i) =>
+          e.usage ? (
+            <Usage key={i} report={e.usage} />
+          ) : (
+            <Call key={i} e={e} working={active} />
+          ),
+        )}
+    </details>
+  );
+}

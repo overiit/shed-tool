@@ -75,6 +75,7 @@ await desktop("uploads", async ({ p, label, title, tmp }) => {
   await success(3);
   await p.locator("article").last().locator("summary").first().click();
   await p
+    .locator("summary")
     .getByText("Unavailable earlier attachments:", { exact: false })
     .last()
     .waitFor();

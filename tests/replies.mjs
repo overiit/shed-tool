@@ -1,0 +1,87 @@
+import { chromium } from "playwright";
+import { execFileSync } from "node:child_process";
+import assert from "node:assert/strict";
+const content = execFileSync(
+  "bun",
+  ["build", "tests/replies.tsx", "--target=browser", "--minify"],
+  { maxBuffer: 8000000, encoding: "utf8" },
+);
+const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM,
+  args: ["--enable-unsafe-swiftshader"],
+});
+try {
+  const p = await browser.newPage({ viewport: { width: 870, height: 740 } });
+  p.setDefaultTimeout(5000);
+  const issues = [];
+  p.on("pageerror", (err) => issues.push(String(err)));
+  await p.route("http://127.0.0.1/", (r) =>
+    r.fulfill({
+      contentType: "text/html",
+      body: '<!DOCTYPE html><div id="root"></div>',
+    }),
+  );
+  await p.goto("http://127.0.0.1/");
+  await p.route("https://test.invalid/**", (route) => {
+    issues.push(route.request().url());
+    return route.abort();
+  });
+  for (const name of ["style", "system", "desktop", "response"])
+    await p.addStyleTag({ path: "src/" + name + ".css" });
+  await p.addScriptTag({ content });
+  const text = p.getByLabel("Message", { exact: true });
+  await p.locator(".replyGraph").waitFor();
+  await p.locator(".replyChart").nth(1).waitFor();
+  assert.equal(await p.locator(".replyGraph line").count(), 2);
+  await p.locator(".modelview canvas").nth(1).waitFor();
+  assert(
+    await p
+      .locator('canvas[aria-label="Drawing"]')
+      .evaluate(
+        (el) => el.getContext("2d").getImageData(80, 80, 1, 1).data[3] > 0,
+      ),
+  );
+  const frame = p.frameLocator('iframe[title="HTML preview"]');
+  await frame.getByText("Preview").waitFor();
+  assert.equal(await frame.locator("script,img,iframe,[onclick]").count(), 0);
+  assert.equal(
+    await p.locator('iframe[title="HTML preview"]').getAttribute("sandbox"),
+    "",
+  );
+  await text.press("Tab");
+  assert.equal(await text.inputValue(), "can we check nighttime too?");
+  await p.getByLabel("Mood").selectOption("Night");
+  await p.getByText("Add choices to chat").click();
+  assert.match(await text.inputValue(), /Mood = Night/);
+  await p.locator(".replyOptions input").first().check();
+  await p.locator(".replyOptions input").last().check();
+  await p.getByText("Plan in new workspace").click();
+  assert.match(
+    await p.locator("section > output").textContent(),
+    /dining room[\s\S]*patio/,
+  );
+  assert.equal(
+    await p.locator("pre code").textContent(),
+    "SHED_ACTION: hidden | should stay code",
+  );
+  await p.getByText("Review Build on Mac").click();
+  assert.equal(
+    await p.locator("section > output").textContent(),
+    "Mac / Build",
+  );
+  await p.route("**/v1/runners/status", (r) =>
+    r.fulfill({
+      json: {
+        state: "failed",
+        result: { error: "Build stopped", patch: "YWJj" },
+      },
+    }),
+  );
+  assert.deepEqual(await p.evaluate(() => window.recover()), ["failed", 1, 1]);
+  assert.deepEqual(issues, []);
+  console.log(
+    "Visuals, HTML isolation, actions, workspace options and suggestion acceptance passed",
+  );
+} finally {
+  await browser.close();
+}

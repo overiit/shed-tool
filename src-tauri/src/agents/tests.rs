@@ -190,7 +190,7 @@ fn pinned_knowledge_survives_long_history() {
     assert!(fs::read_to_string(ctx.files.path().join("knowledge.jsonl"))
         .unwrap()
         .contains("Last doc"));
-    assert!(ctx.input.len() < 26000);
+    assert!(ctx.input.len() < 26000 + super::context::REPLY_FORMAT.len());
 }
 
 #[test]
@@ -392,7 +392,7 @@ fn bad_history_attachments_do_not_block_new_work() {
     let ctx = req.prepare(root.path()).unwrap();
     assert_eq!(ctx.input.matches("unavailable").count(), 3);
     assert!(ctx.input.contains("Repair lighting."));
-    assert!(ctx.input.len() < 2000);
+    assert!(ctx.input.len() < 2000 + super::context::REPLY_FORMAT.len());
     assert!(req
         .prepare_with_stop(root.path(), &AtomicBool::new(true))
         .is_err());

@@ -17,6 +17,8 @@ export type Chat = {
   closed?: boolean;
 };
 export type EventLine = {
+  callId?: string;
+  exitCode?: number;
   detail?: string;
   id: string;
   type: string;

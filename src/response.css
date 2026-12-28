@@ -1,0 +1,90 @@
+.replyOptions,
+.replyVisual,
+.answer .agentControls {
+  margin: 14px 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.replyVisual figcaption {
+  color: var(--text);
+  font-weight: 600;
+  margin-bottom: 12px;
+}
+.replyVisual > iframe,
+.replyVisual > canvas,
+.replyVisual > svg,
+.replyChart > svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+}
+.replyVisual > canvas,
+.replyVisual > iframe {
+  background: var(--side);
+}
+.replyVisual > iframe {
+  height: 280px;
+  border: 0;
+}
+.replyVisual svg text {
+  font:
+    13px system-ui,
+    sans-serif;
+  fill: var(--text);
+}
+.replyVisual .viewport {
+  height: clamp(200px, 30vh, 360px);
+}
+.replyChart details > div {
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.replyChart i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+.replyOptions > label {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 0;
+  cursor: pointer;
+  border-bottom: 1px solid var(--line);
+}
+.replyOptions > label:has(:checked) strong {
+  color: var(--accent);
+}
+.replyOptions input,
+.answer .agentControls input {
+  accent-color: var(--accent);
+}
+.replyOptions small {
+  display: block;
+  color: var(--hint);
+  line-height: 1.5;
+}
+.replyOptions .row {
+  margin-top: 12px;
+}
+.answer .agentControls label {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.answer .agentControls input[type="color"] {
+  padding: 2px;
+  width: 52px;
+}
+.composer .acceptNext {
+  display: flex;
+  font-size: 12px;
+  color: var(--hint);
+  padding: 0 6px;
+  min-height: 24px;
+  margin: 0 0 4px;
+}

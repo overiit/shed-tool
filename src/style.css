@@ -373,6 +373,8 @@ input:indeterminate:before {
 }
 textarea,
 input:not([type]),
+.dialogbody input[type="url"],
+.dialogbody input[type="password"],
 select {
   background: var(--side);
   border: 1px solid #363940;
@@ -602,6 +604,7 @@ dialog::backdrop {
   margin: 14px 0;
 }
 .dialogbody label input,
+.dialogbody input[type="password"],
 .dialogbody select {
   margin-top: 8px;
 }

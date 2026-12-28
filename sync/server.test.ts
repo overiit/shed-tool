@@ -1,10 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { startSync } from "./server";
 import { MessageStream } from "./stream";
+import { localS3, digest } from "./local-s3";
+import { bucketSecrets } from "./storage-secrets";
+import { AwsClient } from "aws4fetch";
 
 const owner = crypto.randomUUID();
 const dirs: string[] = [];
@@ -31,7 +35,7 @@ function serve(extra: Record<string, string> = {}) {
 afterEach(async () => {
   for (const instance of servers.splice(0)) await instance.close();
   for (const dir of dirs.splice(0))
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 8 });
 });
 function call(
   resource: string,
@@ -391,3 +395,236 @@ test("private S3 storage with a local protocol fixture", async () => {
     await storage.stop(true);
   }
 });
+
+test("the private local S3 API authenticates requests and rejects stale or altered objects", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "shed-s3-local-"));
+  dirs.push(folder);
+  const s = localS3(folder, "test");
+  try {
+    const c = new Bun.S3Client(s.config);
+    const bytes = new TextEncoder().encode("private object");
+    const id = digest(bytes);
+    const key = "shed/test/" + id;
+    const url = s.config.endpoint + "/shed/" + key;
+    expect((await fetch(url)).status).toBe(403);
+    const signer = new AwsClient({ ...s.config, service: "s3" });
+    const old = await signer.sign(url, {
+      aws: { datetime: "20000101T010000Z" },
+    });
+    expect((await fetch(old)).status).toBe(403);
+    const signed = await signer.sign(url);
+    expect(
+      (await fetch(url.slice(0, -2) + "xy", { headers: signed.headers }))
+        .status,
+    ).toBe(403);
+    await c.write(key, bytes);
+    expect(await c.file(key).text()).toBe("private object");
+    expect(await c.file(key).exists()).toBe(true);
+    expect(
+      (await fetch(await signer.sign(url, { method: "PUT", body: "forged" })))
+        .status,
+    ).toBe(400);
+    expect(await c.file(key).text()).toBe("private object");
+    const large = new Uint8Array(7 * 1024 * 1024);
+    const largeKey = "shed/test/" + digest(large);
+    await c.write(largeKey, large, { partSize: 65 * 1024 * 1024 });
+    expect((await c.file(largeKey).arrayBuffer()).byteLength).toBe(
+      large.length,
+    );
+  } finally {
+    await s.stop();
+  }
+});
+
+test("write-only storage credentials are bound to project and bucket", () => {
+  const folder = mkdtempSync(join(tmpdir(), "shed-sealed-"));
+  dirs.push(folder);
+  const seal = bucketSecrets(folder, "studio");
+  const remote = {
+    bucket: "test-bucket",
+    endpoint: "https://example.test",
+    region: "auto",
+    accessKeyId: "studio",
+  };
+  const secret = crypto.randomUUID();
+  const value = seal.seal(remote, secret);
+  expect(value).not.toContain(secret);
+  expect(seal.open(remote, value)).toBe(secret);
+  expect(() => seal.open({ ...remote, bucket: "new-bucket" }, value)).toThrow();
+  expect(() => bucketSecrets(folder, "another").open(remote, value)).toThrow();
+  expect(() =>
+    seal.open(remote, value.slice(0, 8) + "QWERTY" + value.slice(14)),
+  ).toThrow();
+});
+
+test("storage verifies remote objects before switching and recovers in both directions", async () => {
+  const objects = new Map<string, Uint8Array>();
+  const gateway = { bad: false, slow: false, offline: false, hold: false };
+  const writing = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const host = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      const path = new URL(req.url).pathname;
+      if (gateway.offline || !req.headers.get("authorization"))
+        return new Response(null, { status: 403 });
+      if (gateway.slow) await Bun.sleep(100);
+      if (req.method === "DELETE") {
+        objects.delete(path);
+        return new Response(null, { status: 204 });
+      }
+      if (req.method === "PUT") {
+        const value = new Uint8Array(await req.arrayBuffer());
+        if (gateway.hold) {
+          writing.resolve();
+          await release.promise;
+        }
+        if (gateway.bad) value[0] ^= 1;
+        objects.set(path, value);
+        return new Response(null, { status: 200 });
+      }
+      const data = objects.get(path);
+      return data
+        ? new Response(new Uint8Array(data))
+        : new Response(null, { status: 404 });
+    },
+  });
+  try {
+    const env = { SHED_ALLOW_LOCAL_S3: "1" };
+    init(env);
+    const remote = {
+      endpoint: host.url.origin,
+      bucket: "workshop",
+      region: "auto",
+      accessKeyId: "member",
+      secretAccessKey: crypto.randomUUID(),
+    };
+    const status = () => request("storage");
+    const awaitDone = async () => {
+      for (let i = 0; i < 200; i++) {
+        const x = await status();
+        if (x.migration.state !== "copying") return x;
+        await Bun.sleep(10);
+      }
+      throw Error("Migration did not complete.");
+    };
+    const put = async (name: string) => {
+      const data = new TextEncoder().encode(name);
+      const path = scope + "files/" + digest(data);
+      await request(path, "PUT", data);
+      return path;
+    };
+    const text = async (path: string) => await (await call(path)).text();
+    const member = (await request("keys", "POST", { label: "Studio" })).key;
+    expect(await status()).toMatchObject({ active: "local", connected: false });
+    const original = await put("first object");
+    expect((await call("storage/remote", "PUT", remote, member)).status).toBe(
+      403,
+    );
+    expect(
+      (await call("storage/migrate", "POST", { target: "remote" }, member))
+        .status,
+    ).toBe(403);
+    expect(
+      (
+        await call("storage/remote", "PUT", {
+          ...remote,
+          endpoint: "http://example.invalid",
+        })
+      ).status,
+    ).toBe(422);
+    const connected = await request("storage/remote", "PUT", remote);
+    expect(connected).toMatchObject({
+      active: "local",
+      connected: true,
+      remote: { accessKeyId: "member" },
+    });
+    expect(JSON.stringify(connected)).not.toContain(remote.secretAccessKey);
+    expect(
+      await (await call("storage", "GET", undefined, member)).text(),
+    ).not.toContain(remote.secretAccessKey);
+    expect(await text(original)).toBe("first object");
+    gateway.slow = true;
+    await request("storage/migrate", "POST", { target: "remote" });
+    expect(
+      (await call("storage/migrate", "POST", { target: "remote" })).status,
+    ).toBe(409);
+    const pending = new TextEncoder().encode("upload while migrating");
+    expect(
+      (await call(scope + "files/" + digest(pending), "PUT", pending)).status,
+    ).toBe(429);
+    await request("storage/cancel", "POST");
+    expect(await awaitDone()).toMatchObject({
+      active: "local",
+      migration: { state: "cancelled" },
+    });
+    gateway.slow = false;
+    gateway.bad = true;
+    await request("storage/migrate", "POST", { target: "remote" });
+    expect(await awaitDone()).toMatchObject({
+      active: "local",
+      migration: { state: "failed" },
+    });
+    expect(await text(original)).toBe("first object");
+    gateway.bad = false;
+    await request("storage/migrate", "POST", { target: "remote" });
+    expect(await awaitDone()).toMatchObject({
+      active: "remote",
+      migration: { state: "complete", copied: 1 },
+    });
+    expect((await call("storage/remote", "DELETE")).status).toBe(409);
+    expect(
+      (await call("storage/remote", "PUT", { ...remote, bucket: "other" }))
+        .status,
+    ).toBe(422);
+    gateway.hold = true;
+    const upload = put("second object");
+    try {
+      await Promise.race([writing.promise, upload]);
+      expect(
+        (await call("storage/migrate", "POST", { target: "local" })).status,
+      ).toBe(409);
+      expect(await status()).toMatchObject({ active: "remote", count: 1 });
+    } finally {
+      release.resolve();
+    }
+    const next = await upload;
+    expect(await status()).toMatchObject({ active: "remote", count: 2 });
+    await servers.pop()!.close();
+    expect(
+      readFileSync(join(root, "shed.sqlite")).includes(
+        Buffer.from(remote.secretAccessKey),
+      ),
+    ).toBe(false);
+    const interrupted = new Database(join(root, "shed.sqlite"));
+    try {
+      interrupted.exec(
+        "UPDATE storage SET settings=json_set(settings,'$.migration.state','copying','$.migration.target','local')",
+      );
+    } finally {
+      interrupted.close();
+    }
+    serve(env);
+    expect(await status()).toMatchObject({
+      active: "remote",
+      connected: true,
+      migration: { state: "failed", target: "local" },
+    });
+    expect(await text(original)).toBe("first object");
+    expect(await text(next)).toBe("second object");
+    await request("storage/migrate", "POST", { target: "local" });
+    expect(await awaitDone()).toMatchObject({
+      active: "local",
+      migration: { state: "complete", copied: 2 },
+    });
+    expect(objects.size).toBe(2);
+    gateway.offline = true;
+    await request("storage/remote", "DELETE");
+    expect(await text(original)).toBe("first object");
+    expect(await text(next)).toBe("second object");
+    expect(await status()).toMatchObject({ active: "local", connected: false });
+  } finally {
+    await host.stop(true);
+  }
+}, 30000);

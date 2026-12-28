@@ -8,7 +8,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-fn executable(name: &str) -> Option<PathBuf> {
+fn search_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<_> =
         std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
     if let Some(home) = std::env::home_dir() {
@@ -20,7 +20,12 @@ fn executable(name: &str) -> Option<PathBuf> {
         PathBuf::from("/opt/homebrew/bin"),
         PathBuf::from("/usr/local/bin"),
     ]);
-    for dir in dirs.into_iter().filter(|p| p.is_absolute()) {
+    dirs.retain(|p| p.is_absolute());
+    dirs
+}
+
+fn executable(name: &str) -> Option<PathBuf> {
+    for dir in search_dirs() {
         let path = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
         if path.is_file() {
             return Some(path);
@@ -65,8 +70,16 @@ fn configure(cmd: &mut Command) {
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(cmd, 0x08000000);
     #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(cmd, 0);
-    cmd.env_remove("CODEX_THREAD_ID").env_remove("CLAUDECODE");
+    {
+        std::os::unix::process::CommandExt::process_group(cmd, 0);
+        if let Ok(path) = std::env::join_paths(search_dirs()) {
+            cmd.env("PATH", path);
+        }
+    }
+    cmd.env_remove("CODEX_WINDOWS_REGISTERED_CORE")
+        .env_remove("CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY")
+        .env_remove("CODEX_THREAD_ID")
+        .env_remove("CLAUDECODE");
 }
 
 fn probe(provider: Provider, args: &[&str], stop: &AtomicBool) -> Option<(bool, String)> {

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { confirmAction } from "./confirm";
+import { Storage } from "./Storage";
 import type { Workspace } from "./session";
 import type { FailedItem } from "../sync/outbox";
 import { Clipboard, KeyRound, Link2, RefreshCw, Users } from "lucide-react";
@@ -27,13 +28,6 @@ type Grant = {
   kind: "Invitation" | "API key";
   value: string;
   expires?: number;
-};
-const field = {
-  width: "100%",
-  minWidth: 0,
-  padding: 10,
-  marginTop: 8,
-  display: "block",
 };
 const muted = { color: "var(--muted)", fontSize: 12, lineHeight: 1.55 };
 const errorText = (error: unknown) =>
@@ -186,7 +180,6 @@ function OwnerTools({
             <label>
               Custom key (optional)
               <input
-                style={field}
                 type="password"
                 autoComplete="new-password"
                 placeholder="Leave blank to generate a random key"
@@ -425,10 +418,16 @@ export function Team({
               {config.url} {session?.owner ? "(owner)" : ""}
             </p>
             <p style={muted}>
-              {session?.storage || "Storage unknown"} / {pending} pending
-              uploads or messages
+              {pending} pending uploads or messages
               {receiving > 0 ? " / " + receiving + " downloading" : ""}
             </p>
+            {client && (
+              <Storage
+                client={client}
+                owner={!!session?.owner}
+                notify={notify}
+              />
+            )}
             {failed.length > 0 && (
               <section>
                 <strong>Rejected uploads</strong>
@@ -574,7 +573,6 @@ export function Team({
           <label>
             Server address
             <input
-              style={field}
               required
               type="url"
               autoComplete="off"
@@ -609,7 +607,6 @@ export function Team({
             </button>
           </div>
           <input
-            style={field}
             aria-label={auth === "code" ? "Invitation code" : "API key"}
             type="password"
             autoComplete="off"

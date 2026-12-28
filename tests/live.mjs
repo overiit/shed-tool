@@ -12,6 +12,16 @@ assert(
 await desktop(
   "live-" + mode,
   async ({ p, label, title, btn, git, repo, snap }) => {
+    if (mode === "codex-test") {
+      await btn("Codex / Usage");
+      await p
+        .getByText(/codex-cli/)
+        .first()
+        .waitFor({ timeout: 30000 });
+      assert.doesNotMatch(await p.locator("body").innerText(), /Shed test CLI/);
+      await snap("accounts-live");
+      await p.keyboard.press("Escape");
+    }
     if (mode === "switch") {
       const token = randomUUID();
       await title("Read-only review");
@@ -22,7 +32,7 @@ await desktop(
       );
       await title("Send");
       const first = p.locator(".feed article").nth(1);
-      await first.getByText("Working...", { exact: true }).waitFor();
+      await first.getByText("Live", { exact: true }).waitFor();
       await p.waitForTimeout(2800);
       await title("Agent and model");
       await btn("Claude Code default");
@@ -89,7 +99,10 @@ await desktop(
       const report = readFileSync(join(repo, "report.txt"), "utf8").trim();
       assert.equal(report, expected);
       assert((await row.locator(".prose").innerText()).includes(report));
-      assert.match(await row.locator("details").first().innerText(), /Bash/i);
+      assert.match(
+        await row.locator("details").first().innerText(),
+        /Bash|Shell/i,
+      );
       console.log("Claude Bash and Write passed");
       return;
     }
@@ -131,7 +144,7 @@ await desktop(
       assert((await row.locator(".prose").innerText()).includes(secret));
       assert.match(
         await row.locator("details").first().innerText(),
-        /subagent/i,
+        /subagent|delegate/i,
       );
       console.log(mode, "delegation and proof passed");
     }

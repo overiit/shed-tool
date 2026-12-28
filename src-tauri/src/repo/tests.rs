@@ -33,6 +33,64 @@ fn load(root: &Path, path: &str) -> String {
 }
 
 #[test]
+fn remote_runner_patch_roundtrip() {
+    let (_temp, root) = repo();
+    save(&root, "map", "base");
+    let tree = run(&root, "worktree", json!({"name":"remote"})).unwrap();
+    let remote = Path::new(tree["path"].as_str().unwrap());
+    let clean = run(remote, "runnerSnapshot", json!({})).unwrap();
+    assert_eq!(clean["patch"], "");
+    run(remote, "runnerApply", clean.clone()).unwrap();
+    fs::write(root.join("map"), "staged").unwrap();
+    query(&root, &["add", "map"]).unwrap();
+    fs::write(root.join("map"), "working").unwrap();
+    fs::write(root.join("asset.bin"), [0, 255, 1]).unwrap();
+    let cp = run(&root, "checkpoint", json!({})).unwrap();
+    let source = run(&root, "runnerSnapshot", json!({"checkpoint":cp["id"]})).unwrap();
+    run(
+        remote,
+        "runnerApply",
+        json!({"head":clean["head"],"tree":clean["tree"],"patch":source["patch"]}),
+    )
+    .unwrap();
+    assert_eq!(load(remote, "map"), "working");
+    assert_eq!(
+        run(remote, "runnerSnapshot", json!({})).unwrap()["tree"],
+        source["tree"]
+    );
+    fs::write(remote.join("asset.bin"), [0, 200, 2]).unwrap();
+    fs::write(remote.join("map"), "new").unwrap();
+    let result = run(remote, "runnerSnapshot", json!({"baseTree":source["tree"]})).unwrap();
+    let apply = json!({"head":source["head"],"tree":source["tree"],"patch":result["patch"]});
+    fs::write(root.join("map"), "new edits").unwrap();
+    assert!(run(&root, "runnerApply", apply.clone()).is_err());
+    assert_eq!(load(&root, "map"), "new edits");
+    fs::write(root.join("map"), "working").unwrap();
+    run(&root, "runnerApply", apply).unwrap();
+    assert_eq!(load(&root, "map"), "new");
+    assert_eq!(fs::read(root.join("asset.bin")).unwrap(), [0, 200, 2]);
+    assert_eq!(query(&root, &["show", ":map"]).unwrap(), "staged");
+}
+
+#[test]
+fn remote_runner_protects_ignored() {
+    let (_temp, root) = repo();
+    save(&root, "map", "base");
+    let tree = run(&root, "worktree", json!({"name":"remote"})).unwrap();
+    let remote = Path::new(tree["path"].as_str().unwrap());
+    fs::write(remote.join("private"), "replacement").unwrap();
+    let patch = run(remote, "runnerSnapshot", json!({})).unwrap();
+    fs::write(root.join(".gitignore"), "private").unwrap();
+    fs::write(root.join("private"), "secret").unwrap();
+    let mut before = run(&root, "runnerSnapshot", json!({})).unwrap();
+    before["patch"] = patch["patch"].clone();
+    assert!(run(&root, "runnerApply", before)
+        .unwrap_err()
+        .contains("private"));
+    assert_eq!(load(&root, "private"), "secret");
+}
+
+#[test]
 fn restore_across_commit() {
     let (_temp, root) = repo();
     save(&root, "map", "base");

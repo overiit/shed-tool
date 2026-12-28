@@ -1,3 +1,4 @@
+export { slug } from "./slug";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type { Attachment } from "./media";
 export type Tree = {
@@ -60,26 +61,6 @@ export function asset(root: string, path: string): Attachment {
     url: convertFileSrc(root + "/" + path),
   };
 }
-export function slug(title: string, branches: string[]) {
-  const stem =
-    title
-      .normalize("NFKD")
-      .toLowerCase()
-      .replace(/[\u0300-\u036f]/gu, "")
-      .replace(/[^\p{L}\d]+/gu, "-")
-      .slice(0, 64)
-      .replace(/^-+|-+$/g, "") || "workspace";
-  let name = stem;
-  for (
-    let n = 2;
-    branches.some(
-      (s) => s.toLowerCase() === name || s.toLowerCase().startsWith(name + "/"),
-    );
-    n++
-  )
-    name = stem + "-" + n;
-  return name;
-}
 export async function readAttachment(a: Attachment, signal?: AbortSignal) {
   if (a.file) return a.file;
   const res = await fetch(a.url, { signal });
@@ -96,6 +77,7 @@ const staged = new WeakMap<
 >();
 type ContextFile = Pick<Attachment, "name" | "mark" | "folder"> & {
   path?: string;
+  data?: string;
   staged?: string;
   unavailable?: boolean;
 };
@@ -126,7 +108,11 @@ export class AgentFiles {
   private count = 0;
   skipped = 0;
 
-  constructor(root: string, signal: AbortSignal) {
+  constructor(
+    root: string,
+    signal: AbortSignal,
+    private readonly remote = false,
+  ) {
     this.root = root;
     this.signal = signal;
   }
@@ -190,9 +176,17 @@ export class AgentFiles {
         folder: a.folder,
       };
       try {
-        if (a.file || (!a.folder && a.url.startsWith("data:")))
-          file.staged = await this.upload(a);
-        else file.path = a.source;
+        if (a.file || (!a.folder && a.url.startsWith("data:"))) {
+          if (this.remote) {
+            const blob = await readAttachment(a, this.signal);
+            if (this.bytes + blob.size > 12 * MiB)
+              throw Error(
+                "Runner attachments are limited to 12 MiB. Add large assets to Git first.",
+              );
+            this.reserve(blob.size);
+            file.data = await chunkData(blob, this.signal);
+          } else file.staged = await this.upload(a);
+        } else file.path = a.source;
       } catch (error) {
         if (this.signal.aborted) break;
         if (required)

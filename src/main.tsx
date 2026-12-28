@@ -1,3 +1,7 @@
+import { open as pickFile } from "@tauri-apps/plugin-dialog";
+import { nextSuggestion } from "./suggestions";
+import { Runner, RunnerTarget } from "./Runner";
+import { Frame } from "./Frame";
 import { UsageSummary } from "./usage";
 import { ProfileLock } from "./profile-lock";
 import { confirmAction } from "./confirm";
@@ -68,7 +72,7 @@ import { Composer, Feed, Discussion } from "./chat";
 import { Archive, Catalog, Universal, Inspector } from "./catalog";
 import { Team } from "./Team";
 import { Compare } from "./Compare";
-import { Shell } from "./terminal";
+import { Shell, type TerminalTab, type Program } from "./terminal";
 import { GitActions, GitPage } from "./Git";
 import { useExplorerSize } from "./explorer-size";
 
@@ -242,8 +246,11 @@ function Workbench({
     [paths, setPaths] = useState<string[]>([]),
     [compact, setCompact] = useState(innerWidth < 980),
     [nav, setNav] = useState(innerWidth >= 980),
-    [terms, setTerms] = useState<{ id: string; root: string; cmd?: string }[]>(
-      [],
+    [terms, setTerms] = useState<TerminalTab[]>([]),
+    [selectedTerms, selectTerm] = useState<Record<string, string>>({}),
+    [port, setPort] = useState("4320"),
+    [engine, setEngine] = useState(
+      localStorage.getItem("godot." + ws.key) || "",
     ),
     [termOpen, setTermOpen] = useState(false),
     [prefs, setPrefs] = useState(preferences),
@@ -370,7 +377,11 @@ function Workbench({
   function openWorkspace(path: string) {
     return jump({ root: path, page: "Chat", thread: "" });
   }
-  function newWorkspace(source?: Entry, attachments: Attachment[] = []) {
+  function newWorkspace(
+    source?: Entry,
+    attachments: Attachment[] = [],
+    prompt = "",
+  ) {
     const c = newChat(branch);
     c.readonly = chat.readonly;
     c.delegate = chat.delegate;
@@ -379,7 +390,7 @@ function Workbench({
     c.attachments = source?.attachments.slice() || attachments;
     c.draft = source
       ? [source.title, source.body].filter(Boolean).join("\n\n")
-      : "";
+      : prompt;
     setTask(source);
     setWork(c);
     setBase(repo.branch || repo.head);
@@ -737,11 +748,25 @@ function Workbench({
     if (modal === "AI accounts")
       call("agent", root, "status").then(setAccounts).catch(fail);
   }, [modal]);
-  const term = terms.filter((t) => t.root === root).at(-1);
-  function terminal(cmd?: string) {
-    if (cmd || !term)
-      setTerms((existing) => [...existing, { id: uuid(), root, cmd }]);
-    setTermOpen(cmd ? true : !termOpen);
+  const localTerms = terms.filter((t) => t.root === root);
+  const term =
+    localTerms.find((t) => t.id === selectedTerms[root]) ?? localTerms.at(-1);
+  function activate(id: string) {
+    selectTerm((prev) => ({ ...prev, [root]: id }));
+    setTermOpen(true);
+  }
+  function terminal(cmd?: string, create = false) {
+    if (cmd || !term || create) {
+      const id = uuid();
+      setTerms((prev) => [...prev, { id, root, cmd }]);
+      activate(id);
+    } else setTermOpen(!termOpen);
+    setModal("");
+  }
+  function program(name: string, program: Program) {
+    const id = uuid();
+    setTerms((prev) => [...prev, { id, root, name, program }]);
+    activate(id);
     setModal("");
   }
   function actions(name: string, cmd: string) {
@@ -778,7 +803,13 @@ function Workbench({
     .slice(0, -1)
     .join("/");
   const launch = (mode: string, path = "") =>
-    call("assets", root, mode, { path }).catch(fail);
+    mode === "play" || mode === "godot"
+      ? program(mode === "play" ? "Playtest" : "Godot", {
+          name: mode === "play" ? "play" : "editor",
+          args: [path || "."],
+          engine,
+        })
+      : call("assets", root, mode, { path }).catch(fail);
   const peers = ws.peers.filter((x) => x.thread === chat.id);
   const collisions = ws.peers.flatMap((peer) =>
     repo.changes
@@ -789,7 +820,16 @@ function Workbench({
     repo,
     page,
     running: !!busy,
-    activeRoots: [...ws.jobs.keys(), ...terms.map((t) => t.root)],
+    activeRoots: [
+      ...ws.jobs.keys(),
+      ...terms
+        .filter(
+          (t) =>
+            t.exit == null &&
+            !["runner", "sync"].includes(t.program?.name ?? ""),
+        )
+        .map((t) => t.root),
+    ],
     focusCommit: item,
     refresh,
     navigate: go,
@@ -826,6 +866,7 @@ function Workbench({
   const isNew = page === "New workspace";
   const composer = (c: Chat, start = false) => (
     <Composer
+      next={start ? undefined : nextSuggestion(p.messages, c.id)}
       chat={c}
       refresh={save}
       send={() => (start ? create() : send())}
@@ -964,6 +1005,8 @@ function Workbench({
         {[
           "AI accounts",
           "Team sync",
+          "Host sync",
+          "Runners",
           "Files and assets",
           "Archived items",
           "Extensions",
@@ -999,9 +1042,11 @@ function Workbench({
                   {accounts[id].missingFlags.join(", ")}
                 </p>
               )}
-              <code>
-                {id === "codex" ? "codex login" : "claude auth login"}
-              </code>
+              {!accounts[id]?.loggedIn && (
+                <code>
+                  {id === "codex" ? "codex login" : "claude auth login"}
+                </code>
+              )}
             </div>
           ))
         ) : (
@@ -1038,6 +1083,46 @@ function Workbench({
             id: "file-preferences",
           });
           close();
+        }}
+      />
+    ) : modal === "Host sync" ? (
+      <>
+        <p>
+          Start a private server on this computer. Your data stays in
+          ~/.shed/servers under this port. Keep the terminal open while using
+          it.
+        </p>
+        <label>
+          Port
+          <input
+            type="number"
+            value={port}
+            onChange={(e) => setPort(e.target.value)}
+          />
+        </label>
+        <p>
+          Connect through Team sync at http://127.0.0.1:{port}. Save the owner
+          key printed on first launch. Use an HTTPS reverse proxy for remote
+          access.
+        </p>
+        <button
+          className="primary"
+          onClick={() =>
+            program("Sync " + port, { name: "sync", args: [port] })
+          }
+        >
+          Start sync server
+        </button>
+      </>
+    ) : modal === "Runners" ? (
+      <Runner
+        launch={(args) => program("Runner", { name: "runner", args })}
+        ws={ws}
+        root={root}
+        chat={chat}
+        showChat={() => {
+          setModal("");
+          go("Chat");
         }}
       />
     ) : modal === "Team sync" ? (
@@ -1184,30 +1269,67 @@ function Workbench({
         </div>
       </>
     ) : modal === "Project actions" ? (
-      <>
+      <div className="actionLibrary">
+        <small>
+          {branch} / {leaf(root)}
+        </small>
+        <h4>Open and run</h4>
+        <div className="actionGrid">
+          {godot !== undefined && (
+            <>
+              <button className="primary" onClick={() => launch("play", godot)}>
+                <Play />
+                Playtest
+              </button>
+              <button className="choice" onClick={() => launch("godot", godot)}>
+                Open in Godot
+              </button>
+            </>
+          )}
+          <button className="choice" onClick={() => launch("folder")}>
+            Open workspace folder
+          </button>
+          <button
+            className="choice"
+            onClick={() => call("assets", ws.key, "folder").catch(fail)}
+          >
+            Open project folder
+          </button>
+          <button className="choice" onClick={() => launch("editor")}>
+            Open in editor
+          </button>
+        </div>
         {godot !== undefined && (
-          <>
-            <button className="choice" onClick={() => launch("play", godot)}>
-              <Play />
-              Playtest
+          <div className="row">
+            <button
+              onClick={async () => {
+                const file = await pickFile({
+                  title: "Select Godot executable",
+                });
+                if (file) {
+                  localStorage.setItem("godot." + ws.key, file);
+                  setEngine(file);
+                }
+              }}
+            >
+              Select Godot
             </button>
-            <button className="choice" onClick={() => launch("godot", godot)}>
-              Open in Godot
-            </button>
-          </>
+            <small title={engine}>
+              {engine ? leaf(engine) : "System default"}
+            </small>
+            {engine && (
+              <button
+                onClick={() => {
+                  setEngine("");
+                  localStorage.removeItem("godot." + ws.key);
+                }}
+              >
+                Reset
+              </button>
+            )}
+          </div>
         )}
-        <button className="choice" onClick={() => launch("folder")}>
-          Open workspace folder
-        </button>
-        <button
-          className="choice"
-          onClick={() => call("assets", ws.key, "folder").catch(fail)}
-        >
-          Open project folder
-        </button>
-        <button className="choice" onClick={() => launch("editor")}>
-          Open in editor
-        </button>
+        <h4>Saved commands</h4>
         {entries
           .filter((e) => e.type === "action")
           .map((e) => (
@@ -1231,47 +1353,50 @@ function Workbench({
           <Plus />
           Add action
         </button>
-        <button
-          className="choice"
-          onClick={() =>
-            draft(
-              "Inspect this project and suggest relevant launch, test and build actions. Return each as a single line in the format SHED_ACTION: Title | command. Do not execute anything.",
-            )
-          }
-        >
-          Ask agent for actions
-        </button>
-        <button
-          className="choice"
-          onClick={() =>
-            draft(
-              "Suggest controls relevant to the current work. Return one line beginning SHED_CONTROLS: followed by a JSON array with up to 8 objects. Each has a label and either numeric min, max and value, or string options and a matching value. Wait for my choices.",
-            )
-          }
-        >
-          Ask for interactive controls
-        </button>
-        <button
-          className="choice"
-          onClick={() =>
-            draft(
-              "Plan a playtest for the current changes. Identify what to test, how to launch it and what to capture. Suggest a project-specific command in the format SHED_ACTION: Title | command. Wait for review.",
-            )
-          }
-        >
-          Plan a playtest
-        </button>
-        <button
-          className="choice"
-          onClick={() =>
-            draft(
-              "Check for regressions in the changes against the primary branch. Reproduce relevant behavior, run relevant tests and report evidence and remaining risks.",
-            )
-          }
-        >
-          Check for regressions
-        </button>
-      </>
+        <h4>Ask {providers[chat.agent]}</h4>
+        <div className="actionGrid">
+          <button
+            className="choice"
+            onClick={() =>
+              draft(
+                "Inspect this project and suggest relevant launch, test and build actions. Return each as a single line in the format SHED_ACTION: Title | command. Do not execute anything.",
+              )
+            }
+          >
+            Ask agent for actions
+          </button>
+          <button
+            className="choice"
+            onClick={() =>
+              draft(
+                "Suggest controls relevant to the current work. Return one line beginning SHED_CONTROLS: followed by a JSON array with up to 8 objects. Each has a label and either numeric min, max and value, or string options and a matching value. Wait for my choices.",
+              )
+            }
+          >
+            Ask for interactive controls
+          </button>
+          <button
+            className="choice"
+            onClick={() =>
+              draft(
+                "Plan a playtest for the current changes. Identify what to test, how to launch it and what to capture. Suggest a project-specific command in the format SHED_ACTION: Title | command. Wait for review.",
+              )
+            }
+          >
+            Plan a playtest
+          </button>
+          <button
+            className="choice"
+            onClick={() =>
+              draft(
+                "Check for regressions in the changes against the primary branch. Reproduce relevant behavior, run relevant tests and report evidence and remaining risks.",
+              )
+            }
+          >
+            Check for regressions
+          </button>
+        </div>
+      </div>
     ) : null;
   const pending =
     busy && jobHere && busy.message.author !== providers[chat.agent];
@@ -1652,6 +1777,9 @@ function Workbench({
                     {page === "Chat" && shelf !== "page" && (
                       <section className="conversation channel flexcol grow">
                         <Feed
+                          suggestWorkspace={(prompt) =>
+                            newWorkspace(undefined, [], prompt)
+                          }
                           actions={actions}
                           key={chat.id}
                           ws={ws}
@@ -1702,21 +1830,22 @@ function Workbench({
                             {x.nickname} is typing: {x.typing}
                           </small>
                         ))}
-                      {busy && (
-                        <div className="row">
-                          {busy.message.author} is working
-                          {pending && (
-                            <button className="outline" onClick={handOver}>
-                              Stop and continue with {providers[chat.agent]}
-                            </button>
-                          )}
-                        </div>
+                      {pending && (
+                        <button className="outline" onClick={handOver}>
+                          Stop and continue with {providers[chat.agent]}
+                        </button>
                       )}
                       {page !== "Chat" && (
                         <small>
                           {chat.title} / {branch}
                         </small>
                       )}
+                      <RunnerTarget
+                        ws={ws}
+                        root={root}
+                        chat={chat}
+                        open={() => setModal("Runners")}
+                      />
                       {composer(chat)}
                     </div>
                   </section>
@@ -1741,7 +1870,32 @@ function Workbench({
                     set={(n) => resize("terminal", n)}
                   />
                   <header className="row">
-                    Terminal / {branch}
+                    <div
+                      className="terminalTabs"
+                      role="tablist"
+                      aria-label="Terminals"
+                    >
+                      {localTerms.map((t, i) => (
+                        <button
+                          key={t.id}
+                          role="tab"
+                          aria-selected={t === term}
+                          title={t.name || t.cmd || branch}
+                          onClick={() => activate(t.id)}
+                        >
+                          {t.name || t.cmd || "Shell " + (i + 1)}
+                          {t.exit != null
+                            ? " / " + (t.exit ? "Exit " + t.exit : "Done")
+                            : ""}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      title="New terminal"
+                      onClick={() => terminal(undefined, true)}
+                    >
+                      <Plus />
+                    </button>
                     <div className="grow" />
                     <button onClick={() => setTermOpen(false)}>Hide</button>
                     <button
@@ -1756,7 +1910,18 @@ function Workbench({
                       <X />
                     </button>
                   </header>
-                  <Shell root={session.root} command={session.cmd} />
+                  <Shell
+                    root={session.root}
+                    command={session.cmd}
+                    program={session.program}
+                    ended={(exit) =>
+                      setTerms((prev) =>
+                        prev.map((t) =>
+                          t.id === session.id ? { ...t, exit } : t,
+                        ),
+                      )
+                    }
+                  />
                 </section>
               ))}
               <footer className="row statusBar">
@@ -1770,7 +1935,8 @@ function Workbench({
                 </button>
                 <button title="Terminal" onClick={() => terminal()}>
                   <Terminal />
-                  Terminal
+                  Terminal{" "}
+                  {localTerms.length > 0 && <small>{localTerms.length}</small>}
                 </button>
                 <div className="grow" />
                 <button onClick={() => setModal("AI accounts")}>
@@ -1854,6 +2020,7 @@ function Start() {
 }
 createRoot(document.getElementById("root")!).render(
   <ProfileLock>
+    <Frame />
     <Start />
   </ProfileLock>,
 );

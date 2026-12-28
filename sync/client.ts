@@ -17,6 +17,7 @@ import {
   type WriteEvent,
 } from "./protocol";
 import { Outbox } from "./outbox";
+import type { StorageStatus, StorageConfig, Backend } from "./storage-api";
 
 export type {
   AccessKey,
@@ -54,7 +55,7 @@ function device() {
   return id;
 }
 
-function endpoint(base: string) {
+export function endpoint(base: string) {
   const u = new URL(base.trim());
   if (u.username || u.password || u.search || u.hash)
     throw Error(
@@ -85,7 +86,7 @@ export class HttpError extends Error {
     this.code = code;
   }
 }
-async function request(
+export async function request(
   url: string,
   init: RequestInit,
   key?: string,
@@ -595,6 +596,21 @@ export class SyncClient {
       this.sending = false;
       if (this.dirty) this.flush();
     }
+  }
+  storage() {
+    return this.json<StorageStatus>("storage");
+  }
+  configureStorage(input: StorageConfig) {
+    return this.json<StorageStatus>("storage/remote", "PUT", input, 45000);
+  }
+  forgetStorage() {
+    return this.json<StorageStatus>("storage/remote", "DELETE");
+  }
+  migrateStorage(target: Backend) {
+    return this.json<StorageStatus>("storage/migrate", "POST", { target });
+  }
+  cancelMigration() {
+    return this.json<StorageStatus>("storage/cancel", "POST");
   }
   keys() {
     return this.json<AccessKey[]>("keys");

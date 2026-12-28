@@ -131,11 +131,38 @@ fn snapshot_commit(root: &Path, tree: &str, parent: Option<&str>, message: &str)
     pipe(cmd.args(["-F", "-"]), message)
 }
 
-fn temp_git(root: &Path, dir: &tempfile::TempDir) -> Command {
+pub(super) fn temp_git(root: &Path, dir: &tempfile::TempDir) -> Command {
     let mut cmd = git(root);
     cmd.arg("--literal-pathspecs");
     cmd.env("GIT_INDEX_FILE", dir.path().join("index"));
     cmd
+}
+
+pub(super) fn working_tree(
+    root: &Path,
+    dir: &tempfile::TempDir,
+    index_tree: &str,
+    regular: bool,
+) -> Result<String> {
+    let index = PathBuf::from(query(
+        root,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    )?);
+    if regular && index.is_file() {
+        let mut source = std::fs::File::open(index).map_err(err)?;
+        let modified = source.metadata().and_then(|m| m.modified()).map_err(err)?;
+        let mut copy = std::fs::File::create_new(dir.path().join("index")).map_err(err)?;
+        io::copy(&mut source, &mut copy).map_err(err)?;
+        copy.set_modified(modified).map_err(err)?;
+        drop(copy);
+        if text(temp_git(root, dir).arg("write-tree"))? != index_tree {
+            return Err("The index changed while saving. Try again.".into());
+        }
+    } else {
+        bytes(temp_git(root, dir).args(["read-tree", index_tree]))?;
+    }
+    bytes(temp_git(root, dir).args(["add", "-A", "--", "."]))?;
+    text(temp_git(root, dir).arg("write-tree"))
 }
 
 pub(super) fn create(root: &Path, message: &str) -> Result<Value> {
@@ -143,25 +170,7 @@ pub(super) fn create(root: &Path, message: &str) -> Result<Value> {
     let (index_tree, metadata) = index_info(root)?;
     let staged = snapshot_commit(root, &index_tree, head.as_deref(), &metadata)?;
     let dir = tempfile::tempdir().map_err(err)?;
-    let index = PathBuf::from(query(
-        root,
-        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
-    )?);
-    if metadata == "Staged files" && index.is_file() {
-        let mut source = std::fs::File::open(index).map_err(err)?;
-        let modified = source.metadata().and_then(|m| m.modified()).map_err(err)?;
-        let mut copy = std::fs::File::create_new(dir.path().join("index")).map_err(err)?;
-        io::copy(&mut source, &mut copy).map_err(err)?;
-        copy.set_modified(modified).map_err(err)?;
-        drop(copy);
-        if text(temp_git(root, &dir).arg("write-tree"))? != index_tree {
-            return Err("The index changed while saving. Try again.".into());
-        }
-    } else {
-        bytes(temp_git(root, &dir).args(["read-tree", &index_tree]))?;
-    }
-    bytes(temp_git(root, &dir).args(["add", "-A", "--", "."]))?;
-    let tree = text(temp_git(root, &dir).arg("write-tree"))?;
+    let tree = working_tree(root, &dir, &index_tree, metadata == "Staged files")?;
     let message = message.split_whitespace().collect::<Vec<_>>().join(" ");
     let note = message.chars().take(160).collect::<String>();
     let hash = snapshot_commit(root, &tree, Some(&staged), &note)?;

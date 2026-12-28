@@ -4,11 +4,17 @@ use std::io::{self, Read, Seek, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
+#[path = "repo/checkpoint.rs"]
 mod checkpoint;
+#[path = "repo/maintenance.rs"]
 mod maintenance;
+#[path = "repo/runner.rs"]
+mod runner;
+#[path = "repo/status.rs"]
 mod status;
 pub use maintenance::with_agent;
 #[cfg(test)]
+#[path = "repo/tests.rs"]
 mod tests;
 
 type Result<T> = std::result::Result<T, String>;
@@ -424,8 +430,12 @@ fn changed_paths(root: &Path, args: &Value) -> Result<Value> {
 }
 
 fn pipe(cmd: &mut Command, content: &str) -> Result<String> {
+    pipe_bytes(cmd, content.as_bytes())
+}
+
+fn pipe_bytes(cmd: &mut Command, content: &[u8]) -> Result<String> {
     let mut file = tempfile::tempfile().map_err(err)?;
-    file.write_all(content.as_bytes()).map_err(err)?;
+    file.write_all(content).map_err(err)?;
     file.rewind().map_err(err)?;
     text(cmd.stdin(file))
 }
@@ -598,6 +608,7 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
         "changedPaths" => return changed_paths(root, &args),
         "diff" => return diff(root, &args),
         "worktree" => return workspace(root, &args),
+        "runnerSnapshot" | "runnerApply" => return runner::run(root, op, &args),
         "removeWorkspace" | "pruneWorkspace" | "switchBranch" | "deleteBranch" => {
             maintenance::run(root, op, &args)?
         }

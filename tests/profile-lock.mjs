@@ -44,7 +44,9 @@ try {
     return page;
   }
   const owner = await open(shared);
-  await owner.getByRole("heading", { name: "Welcome to Shed" }).waitFor();
+  await owner
+    .getByRole("heading", { name: "How will you use Shed?" })
+    .waitFor();
   const abandoned = await open(shared);
   const queued = await open(shared);
   for (const page of [abandoned, queued]) {
@@ -53,9 +55,10 @@ try {
   }
   await abandoned.close();
   const isolated = await open(other);
-  await isolated.getByRole("heading", { name: "Welcome to Shed" }).waitFor();
-  await owner.getByRole("checkbox").check();
-  await owner.getByRole("button", { name: "Continue", exact: true }).click();
+  await isolated
+    .getByRole("heading", { name: "How will you use Shed?" })
+    .waitFor();
+  await owner.getByRole("button", { name: "Use personally" }).click();
   await owner.getByLabel("Project folder").waitFor();
   assert.equal(await queued.getByLabel("Project folder").count(), 0);
   await owner.close();

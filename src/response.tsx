@@ -2,28 +2,46 @@ import { confirmAction } from "./confirm";
 import { memo, Fragment, type ReactNode } from "react";
 import { marked, type Token } from "marked";
 import { asset, call } from "./native";
-import type { Attachment } from "./media";
-import { readFields } from "./suggestions";
+import { splitResponse } from "./suggestions";
+import { fileVisual, ReplyBlock, type Tools } from "./reply-blocks";
 export function responseText(text: string) {
-  return text
-    .split("\n")
-    .filter(
-      (line) =>
-        !(
-          line.startsWith("SHED_CONTROLS:") && readFields(line.slice(14)).length
-        ) && !(line.startsWith("SHED_ACTION:") && line.includes("|")),
-    )
-    .join("\n");
+  return splitResponse(text).body;
 }
 export const ResponseText = memo(function ResponseText({
   text,
-  root,
-  preview,
+  ...tools
 }: {
   text: string;
-  root: string;
-  preview: (a: Attachment) => void;
-}) {
+} & Tools) {
+  const { root, preview } = tools;
+  const opened = new Set<string>();
+  let count = 0;
+  function linked(token: Token) {
+    if (token.type !== "link" && token.type !== "image") return;
+    let path: string;
+    try {
+      path = decodeURIComponent(token.href.split("#")[0]).replace(/^\.\//, "");
+    } catch {
+      return;
+    }
+    const kind = fileVisual(path);
+    if (!kind || opened.has(path) || count >= 12) return;
+    if (
+      kind === "model" &&
+      tools.attachments?.some((a) => a.source?.replaceAll("\\", "/") === path)
+    )
+      return;
+    opened.add(path);
+    count++;
+    return (
+      <ReplyBlock
+        key={path}
+        kind={kind}
+        tools={tools}
+        text={JSON.stringify({ file: path })}
+      />
+    );
+  }
   async function follow(href: string) {
     if (/^https:\/\//i.test(href)) {
       if (await confirmAction("Open this link in your browser?\n" + href))
@@ -54,7 +72,12 @@ export const ResponseText = memo(function ResponseText({
       case "heading":
         return <h3>{children(t.tokens)}</h3>;
       case "paragraph":
-        return <p>{children(t.tokens)}</p>;
+        return (
+          <>
+            <p>{children(t.tokens)}</p>
+            {(t.tokens as Token[]).map(linked)}
+          </>
+        );
       case "strong":
         return <strong>{children(t.tokens)}</strong>;
       case "em":
@@ -64,6 +87,14 @@ export const ResponseText = memo(function ResponseText({
       case "codespan":
         return <code>{t.text}</code>;
       case "code":
+        if (
+          /^shed-(?:graph|chart|html|canvas|scene|model|form)$/.test(t.lang) &&
+          count++ < 12
+        ) {
+          return (
+            <ReplyBlock kind={t.lang.slice(5)} text={t.text} tools={tools} />
+          );
+        }
         return (
           <pre>
             <code>{t.text}</code>

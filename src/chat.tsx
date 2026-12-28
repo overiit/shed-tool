@@ -1,7 +1,8 @@
-import { Usage } from "./usage";
+import { confirmAction as confirmRun } from "./confirm";
+import { Activity } from "./Activity";
 import { ResponseText } from "./response";
 import { Suggestions } from "./suggestions";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowUp,
   Square,
@@ -30,6 +31,7 @@ export function Composer({
   busy,
   stop,
   placeholder,
+  next,
   branch,
   start = false,
 }: {
@@ -40,10 +42,21 @@ export function Composer({
   busy?: boolean;
   stop?: () => void;
   placeholder?: string;
+  next?: string;
   branch: string;
   start?: boolean;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
+  const suggestion =
+    !busy && !start && !chat.draft && !chat.attachments.length
+      ? next
+      : undefined;
+  const accept = () => {
+    if (!suggestion) return;
+    chat.draft = suggestion;
+    refresh();
+    ref.current?.focus();
+  };
   const add = (...items: Attachment[]) => {
     chat.attachments.push(...items);
     refresh();
@@ -70,6 +83,7 @@ export function Composer({
         aria-label={start ? "Workspace prompt" : "Message"}
         value={chat.draft}
         placeholder={
+          suggestion ||
           placeholder ||
           "Message " + providers[chat.agent] + " or reference files with @"
         }
@@ -88,12 +102,30 @@ export function Composer({
           }
         }}
         onKeyDown={(e) => {
+          if (
+            suggestion &&
+            e.key === "Tab" &&
+            !e.shiftKey &&
+            !e.ctrlKey &&
+            !e.metaKey &&
+            !e.altKey &&
+            !e.nativeEvent.isComposing
+          ) {
+            e.preventDefault();
+            accept();
+            return;
+          }
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
             if (!busy) send();
           }
         }}
       />
+      {suggestion && (
+        <button type="button" className="acceptNext" onClick={accept}>
+          <kbd>Tab</kbd> Use suggestion
+        </button>
+      )}
       <div className="row">
         <FileMenu branch={branch} add={(a) => add(...a)} />
         <AgentControl c={chat} refresh={refresh} />
@@ -149,6 +181,7 @@ export function Composer({
   );
 }
 type FeedProps = {
+  suggestWorkspace?: (prompt: string) => void;
   actions: (name: string, cmd: string) => void;
   ws: Workspace;
   chat: Chat;
@@ -161,6 +194,7 @@ type FeedProps = {
   repeat: () => void;
 };
 export function Feed({
+  suggestWorkspace,
   actions,
   ws,
   chat,
@@ -178,6 +212,19 @@ export function Feed({
   const all = ws.p.messages.filter((x) => x.thread === chat.id);
   const rows = all.filter((x) => !x.parent);
   const end = rows.at(-1);
+  const addPrompt = useCallback(
+    (text: string) => {
+      chat.draft = [chat.draft, text].filter(Boolean).join("\n");
+      ws.save();
+    },
+    [chat, ws],
+  );
+  const attachRef = useRef(attach);
+  attachRef.current = attach;
+  const addMedia = useCallback(
+    (item: Attachment) => attachRef.current(item),
+    [],
+  );
   useEffect(() => {
     const el = feed.current;
     if (el && pinned.current) el.scrollTop = el.scrollHeight;
@@ -234,38 +281,71 @@ export function Feed({
                   {replies.length || "Reply"}
                 </button>
               </div>
-              {m.events.length > 0 && (
-                <details>
-                  <summary>
-                    {m.events.length} activity{" "}
-                    {m.events.length === 1 ? "update" : "updates"}
-                  </summary>
-                  {m.events.map((e, i) =>
-                    e.usage ? (
-                      <Usage key={i} report={e.usage} />
-                    ) : (
-                      <pre key={i}>{e.type + " " + e.text}</pre>
-                    ),
-                  )}
-                </details>
-              )}
+              <Activity message={m} />
               <div className="prose">
                 {m.role === "assistant" && m.state === "done" ? (
-                  <ResponseText text={m.text} root={root} preview={preview} />
+                  <ResponseText
+                    text={m.text}
+                    root={root}
+                    preview={preview}
+                    attachments={m.attachments}
+                    apply={addPrompt}
+                    attach={addMedia}
+                  />
                 ) : (
                   m.text
                 )}
               </div>
               {m.role === "assistant" && m.state === "done" && (
                 <Suggestions
+                  runDevice={
+                    ws.client
+                      ? async (name, action) => {
+                          try {
+                            const client = ws.client;
+                            const matches = (await ws.devices()).filter(
+                              (d) =>
+                                d.name === name && d.actions.includes(action),
+                            );
+                            if (matches.length !== 1)
+                              throw Error(
+                                "Select an available device and action in Runners.",
+                              );
+                            const device = matches[0];
+                            if (
+                              await confirmRun(
+                                "Run " +
+                                  action +
+                                  " on " +
+                                  name +
+                                  " (" +
+                                  device.platform +
+                                  ", " +
+                                  device.id +
+                                  ") with your current workspace files?",
+                              )
+                            ) {
+                              if (ws.client !== client)
+                                throw Error(
+                                  "Server changed. Review the action again.",
+                                );
+                              await ws.send(root, chat, false, action, device);
+                            }
+                          } catch (e) {
+                            ws.notify(String(e));
+                          }
+                        }
+                      : undefined
+                  }
+                  suggestWorkspace={suggestWorkspace}
                   text={m.text}
                   chat={chat}
                   save={ws.save}
                   review={actions}
                 />
               )}
-              {m.state && m.state !== "done" && (
-                <small>{m.state === "working" ? "Working..." : m.state}</small>
+              {m.state && m.state !== "done" && m.state !== "working" && (
+                <small>{m.state}</small>
               )}
               {m.attachments.length > 0 &&
                 (m.role === "assistant" ? (
@@ -289,6 +369,36 @@ export function Feed({
                   </button>
                 </div>
               )}
+              {ws.client &&
+                ["failed", "interrupted"].includes(m.state || "") &&
+                m.events.some((e) => e.type === "runner") &&
+                !m.events.some((e) => e.type === "recovered") &&
+                !("senderKey" in m && m.senderKey) && (
+                  <div className="row">
+                    <button
+                      className="outline"
+                      onClick={() =>
+                        ws.recoverJob(m).catch((e) => ws.notify(String(e)))
+                      }
+                    >
+                      Retrieve runner result
+                    </button>
+                    <button
+                      onClick={async () => {
+                        if (
+                          await confirmRun(
+                            "Cancel this job if it is still running on the device?",
+                          )
+                        )
+                          await ws
+                            .recoverJob(m, true)
+                            .catch((e) => ws.notify(String(e)));
+                      }}
+                    >
+                      Cancel runner job
+                    </button>
+                  </div>
+                )}
               {m === end &&
                 ["failed", "interrupted"].includes(m.state || "") && (
                   <button className="outline" onClick={repeat}>

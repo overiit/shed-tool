@@ -13,7 +13,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createServer } from "node:net";
 import { once } from "node:events";
 
-async function freePort() {
+export async function freePort() {
   const listener = createServer().listen(0, "127.0.0.1");
   await once(listener, "listening");
   const { port } = listener.address();
@@ -56,7 +56,7 @@ function fixture(tmp) {
   };
 }
 
-export async function desktop(name, run, liveReview = false) {
+export async function desktop(name, run, liveReview = false, checkout) {
   if (process.platform !== "win32") throw Error("Windows WebView2 required");
   const tmp = mkdtempSync(join(tmpdir(), "shed-desktop-")),
     repo = join(tmp, "Demo kitchen");
@@ -77,6 +77,10 @@ export async function desktop(name, run, liveReview = false) {
           GIT_TERMINAL_PROMPT: "0",
         }
       : fixture(tmp);
+    if (checkout) {
+      delete env.GIT_CONFIG_GLOBAL;
+      delete env.GIT_CONFIG_NOSYSTEM;
+    }
     if (name === "playtest") {
       const app = execFileSync("where.exe", ["godot.exe"], {
         encoding: "utf8",
@@ -103,6 +107,12 @@ export async function desktop(name, run, liveReview = false) {
       resolve(process.env.SHED_EXE || "src-tauri/target/debug/shed.exe"),
       exe,
     );
+    if (name === "services") {
+      env.SHED_SERVERS = join(tmp, "servers");
+      env.HOME = tmp;
+      for (const file of ["shed-sync.exe", "shed-runner.exe", "shed-agent.exe"])
+        copyFileSync(resolve("out/package", file), join(tmp, file));
+    }
     async function launch() {
       const port = await freePort();
       child = spawn(exe, [], {
@@ -165,17 +175,19 @@ export async function desktop(name, run, liveReview = false) {
       return p;
     }
     await launch();
-    await p.getByRole("checkbox").first().waitFor();
+    await p.getByRole("button", { name: "Use personally" }).waitFor();
     const btn = (name) =>
       p.getByRole("button", { name, exact: true }).first().click();
     const title = (name) => p.getByTitle(name, { exact: true }).first().click();
     const label = (name) => p.getByLabel(name, { exact: true }).first();
     console.log("Window", p.url());
     if (name === "desktop") await snap("welcome");
-    if (name === "review") await label("Commercial license").fill("test-key");
-    else await p.getByRole("checkbox").first().check();
-    await btn("Continue");
-    await label("Project folder").fill(repo);
+    if (name === "review") {
+      await btn("Use commercially");
+      await label("Commercial license").fill("test-key");
+      await btn("Continue");
+    } else await btn("Use personally");
+    await label("Project folder").fill(checkout ?? repo);
     await btn("Open project");
     await p.locator(".treeNav").waitFor();
     await run({ p, btn, title, label, snap, git, repo, tmp, restart });

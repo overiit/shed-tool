@@ -26,7 +26,11 @@ await desktop(
           .first()
           .click();
       for (const line of activity)
-        await row.locator("pre").filter({ hasText: line }).first().waitFor();
+        await row
+          .locator(".activity")
+          .getByText(line.replace(/^(tool|subagent) /, ""), { exact: false })
+          .first()
+          .waitFor();
       return row;
     };
     function interrupted(n) {
@@ -60,6 +64,7 @@ await desktop(
     if (process.argv.includes("--reload")) {
       await btn("Settings");
       await btn("Change license");
+      await btn("Use commercially");
       await label("Commercial license").fill("test");
       await btn("Continue");
       await p.keyboard.press("Escape");

@@ -94,6 +94,8 @@ pub(super) struct Stream<'a> {
     usage: Value,
     message: String,
     delta: HashMap<String, BTreeMap<u64, String>>,
+    current: String,
+    exit: Option<i64>,
     remaining: usize,
     tools: HashMap<String, (String, Option<String>)>,
     final_error: Option<String>,
@@ -120,6 +122,8 @@ impl<'a> Stream<'a> {
             usage: Value::Null,
             message: String::new(),
             delta: HashMap::new(),
+            current: String::new(),
+            exit: None,
             remaining: 512 * 1024,
             tools: HashMap::new(),
             final_error: None,
@@ -138,6 +142,12 @@ impl<'a> Stream<'a> {
     fn report(&mut self, kind: &str, text: &str, status: &str, detail: &str) {
         let summary = hide_home(small(text));
         let mut event = json!({"type":kind,"id":self.id,"text":summary,"status":small(status)});
+        if !self.current.is_empty() {
+            event["callId"] = json!(self.current);
+        }
+        if let Some(exit) = self.exit {
+            event["exitCode"] = json!(exit);
+        }
         if self.remaining >= 64 && !detail.is_empty() {
             let result = super::redact::clean(detail, self.remaining.min(16 * 1024));
             self.remaining -= result.len();
@@ -196,6 +206,12 @@ impl<'a> Stream<'a> {
         match kind {
             "agent_message" if !done => {}
             "reasoning" => {}
+            "tool_call" => {
+                let name = field(item, "tool");
+                if !matches!(name, "" | "exec" | "exec_command" | "write_stdin") {
+                    self.activity("tool", name, status)
+                }
+            }
             "agent_message" => self.append(field(item, "text"), true),
             "collab_tool_call" => {
                 let agents = item["receiver_thread_ids"]
@@ -249,11 +265,7 @@ impl<'a> Stream<'a> {
                 "tool",
                 field(item, "command"),
                 status,
-                if done {
-                    field(item, "aggregated_output")
-                } else {
-                    ""
-                },
+                field(item, "aggregated_output"),
             ),
             "image_generation" | "image_generation_call" => {
                 self.activity("tool", "Generate image", status);
@@ -306,6 +318,7 @@ impl<'a> Stream<'a> {
                         };
                         self.tools.insert(id.to_string(), (tool.to_string(), file));
                     }
+                    self.current = field(item, "id").to_owned();
                     let label = item["input"]["file_path"]
                         .as_str()
                         .map(|p| activity_path(self.root, p));
@@ -329,6 +342,7 @@ impl<'a> Stream<'a> {
                 }
                 "tool_result" => {
                     let id = field(item, "tool_use_id");
+                    self.current = id.to_owned();
                     let (name, path) = self
                         .tools
                         .remove(id)
@@ -350,6 +364,7 @@ impl<'a> Stream<'a> {
                 }
                 _ => {}
             }
+            self.current.clear();
         }
     }
     pub fn event(&mut self, v: Value) {
@@ -357,7 +372,11 @@ impl<'a> Stream<'a> {
         match phase {
             "thread.started" => self.thread = field(&v, "thread_id").to_string(),
             "item.started" | "item.updated" | "item.completed" => {
-                self.codex_item(&v["item"], phase)
+                self.current = field(&v["item"], "id").to_owned();
+                self.exit = v["item"]["exit_code"].as_i64();
+                self.codex_item(&v["item"], phase);
+                self.current.clear();
+                self.exit = None;
             }
             "turn.completed" => self.complete(&v["usage"]),
             "turn.failed" => self.final_error = Some(small(field(&v["error"], "message"))),

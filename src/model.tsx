@@ -63,13 +63,39 @@ async function loadGltf(data: ArrayBuffer, manager: LoadingManager) {
   }
   return gltf;
 }
+async function loadModel(item: Attachment) {
+  if ((item.file?.size ?? 0) > 100 * 1024 * 1024)
+    throw Error("Models over 100 MB need an external viewer.");
+  const data = await (item.file ?? (await fetch(item.url))).arrayBuffer();
+  const ext = item.name.split(".").pop()?.toLowerCase();
+  const manager = embeddedManager();
+  const decoder = new TextDecoder();
+  if (decoder.decode(data.slice(0, 40)).startsWith("version https://git-lfs"))
+    throw Error(
+      "This is an LFS pointer. Download the model from Git LFS first.",
+    );
+  const gltf =
+    ext === "glb" || ext === "gltf" ? await loadGltf(data, manager) : null;
+  const model =
+    gltf?.scene ??
+    (ext === "obj"
+      ? new OBJLoader(manager).parse(decoder.decode(data))
+      : new Mesh(
+          new STLLoader(manager).parse(data),
+          new MeshStandardMaterial({ color: 0xc2cec9 }),
+        ));
+
+  return { model, animations: gltf?.animations };
+}
 export function Model({
   item,
   pick,
+  build,
 }: {
-  item: Attachment;
   pick?: (part: string) => void;
-}) {
+} & (
+  { item: Attachment; build?: never } | { item?: never; build: () => Object3D }
+)) {
   const picked = useRef(pick);
   picked.current = pick;
   const host = useRef<HTMLDivElement>(null);
@@ -88,29 +114,9 @@ export function Model({
       resize: ResizeObserver | undefined;
     const scene = new Scene();
     async function start() {
-      if ((item.file?.size ?? 0) > 100 * 1024 * 1024)
-        throw Error("Models over 100 MB need an external viewer.");
-      const data = await (item.file ?? (await fetch(item.url))).arrayBuffer();
-      const ext = item.name.split(".").pop()?.toLowerCase();
-      if (disposed) return;
-      const manager = embeddedManager();
-      const decoder = new TextDecoder();
-      if (
-        decoder.decode(data.slice(0, 40)).startsWith("version https://git-lfs")
-      )
-        throw Error(
-          "This is an LFS pointer. Download the model from Git LFS first.",
-        );
-      const gltf =
-        ext === "glb" || ext === "gltf" ? await loadGltf(data, manager) : null;
-      const model =
-        gltf?.scene ??
-        (ext === "obj"
-          ? new OBJLoader(manager).parse(decoder.decode(data))
-          : new Mesh(
-              new STLLoader(manager).parse(data),
-              new MeshStandardMaterial({ color: 0xc2cec9 }),
-            ));
+      const { model, animations } = build
+        ? { model: build(), animations: undefined }
+        : await loadModel(item);
       if (disposed) {
         dispose(model);
         return;
@@ -172,7 +178,7 @@ export function Model({
         scene.add(helper);
         draw();
       }
-      const prior = meshes.find((o) => label(o) === item.mark?.part);
+      const prior = meshes.find((o) => label(o) === item?.mark?.part);
       if (prior) highlight(prior);
       let start = [0, 0];
       canvas.onpointerdown = (e) => {
@@ -210,8 +216,8 @@ export function Model({
       });
       resize.observe(div);
       const mixer = new AnimationMixer(model);
-      if (gltf?.animations.length) {
-        mixer.clipAction(gltf.animations[0]).play();
+      if (animations?.length) {
+        mixer.clipAction(animations[0]).play();
         animate(true);
       }
       let previous = 0,
@@ -269,7 +275,7 @@ export function Model({
       renderer?.dispose();
       renderer?.domElement.remove();
     };
-  }, [item]);
+  }, [item, build]);
   return error ? (
     <p role="status">{error}</p>
   ) : (

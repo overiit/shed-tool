@@ -24,6 +24,7 @@
     "@tiptap/starter-kit": "^3.35.3",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
+    "aws4fetch": "1.0.20",
     "idb-keyval": "^6.3.0",
     "lucide-react": "^1.96.0",
     "marked": "17.0.6",
@@ -38,6 +39,7 @@
     "check": "tsc && cargo check --manifest-path src-tauri/Cargo.toml",
     "verify": "bun tools/verify.ts",
     "sync": "bun sync/server.ts",
+    "package:build":"bun tools/package.ts",
     "sync:compile": "bun build --compile sync/server.ts --outfile out/shed-sync"
   }
 }

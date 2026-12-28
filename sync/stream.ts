@@ -1,6 +1,8 @@
 import { MAX_EVENT, MAX_FILE } from "./protocol";
 
 type Activity = {
+  callId?: string;
+  exitCode?: number;
   id: string;
   type: string;
   text: string;
@@ -31,7 +33,9 @@ export class MessageStream {
     const text = item.text.slice(offset?.text);
     const events = item.events
       .slice(offset?.count)
-      .map(({ id, type, text, usage, status }) => ({
+      .map(({ id, type, text, usage, status, callId, exitCode }) => ({
+        callId,
+        exitCode,
         id,
         type,
         text: publicActivity(text),

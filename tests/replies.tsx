@@ -1,0 +1,153 @@
+import { Workspace } from "../src/session";
+import { createRoot } from "react-dom/client";
+import { useState } from "react";
+import { Composer } from "../src/chat";
+import { ResponseText } from "../src/response";
+import { Suggestions, nextSuggestion } from "../src/suggestions";
+import { newChat, type Message } from "../src/state";
+
+const fence = (kind: string, data: unknown) =>
+  [
+    "```" + kind,
+    typeof data === "string" ? data : JSON.stringify(data),
+    "```",
+  ].join("\n");
+const text = [
+  "## Lighting pass",
+  "Reduced **frame time**.",
+  fence("shed-chart", {
+    title: "Frame time in ms",
+    type: "line",
+    labels: ["Day", "Dusk", "Night"],
+    values: [17, 15, 12],
+  }),
+  fence("shed-graph", {
+    nodes: ["Kitchen", "Light", "Material"],
+    edges: [
+      ["Kitchen", "Light"],
+      ["Light", "Material"],
+    ],
+  }),
+  fence("shed-canvas", {
+    objects: [{ type: "rect", x: 20, y: 20, w: 80, h: 80 }],
+  }),
+  fence("shed-scene", {
+    objects: [
+      { type: "box", size: [3, 1, 1] },
+      { type: "sphere", position: [0, 1, 0] },
+    ],
+  }),
+  "[Prop](counter.obj) and [Numbers](stats.chart.json)",
+  fence(
+    "shed-html",
+    '<div style="background:#54882a;color:white;padding:8px" onclick="alert(1)">Preview</div><script>fetch("https://test.invalid/injected")</script><img src="https://test.invalid/img"><iframe src="https://test.invalid/frame"></iframe>',
+  ),
+  fence("shed-form", [
+    { label: "Mood", options: ["Day", "Night"], value: "Day" },
+    { label: "Shadows", type: "toggle", value: true },
+  ]),
+  fence("text", "SHED_ACTION: hidden | should stay code"),
+  "SHED_RUN: Mac | Build",
+  "SHED_WORKSPACE: Dining room | Adjust the dining room.\nSHED_WORKSPACE: Patio | Update the patio.\nSHED_NEXT: can we check nighttime too?",
+].join("\n\n");
+const urls: Record<string, string> = {
+  "root/stats.chart.json": URL.createObjectURL(
+    new Blob([
+      JSON.stringify({
+        type: "bar",
+        title: "Runs",
+        labels: ["East", "West"],
+        values: [1, 3],
+      }),
+    ]),
+  ),
+  "root/counter.obj": URL.createObjectURL(
+    new Blob(["v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"]),
+  ),
+};
+Object.assign(window, {
+  __TAURI_INTERNALS__: {
+    invoke: async (_: string, x: { args: { path: string } }) => x.args.path,
+    convertFileSrc: (path: string) => urls[path],
+  },
+});
+const chat = newChat("main");
+const messages: Message[] = [
+  {
+    text,
+    state: "done",
+    role: "assistant",
+    thread: chat.id,
+    author: "Codex",
+    id: "a",
+    events: [],
+    attachments: [],
+    at: 1,
+    branch: "main",
+  },
+];
+function Fixture() {
+  const [, draw] = useState(0),
+    [chosen, set] = useState("");
+  const save = () => draw((n) => n + 1);
+  const apply = (s: string) => {
+    chat.draft = s;
+    save();
+  };
+  return (
+    <section
+      style={{
+        height: "100vh",
+        overflow: "auto",
+        padding: "20px",
+        maxWidth: 820,
+      }}
+    >
+      <ResponseText text={text} root="root" preview={() => {}} apply={apply} />
+      <Suggestions
+        text={text}
+        chat={chat}
+        save={save}
+        review={() => {}}
+        runDevice={(device, action) => set(device + " / " + action)}
+        suggestWorkspace={set}
+      />
+      <output>{chosen}</output>
+      <Composer
+        chat={chat}
+        refresh={save}
+        next={nextSuggestion(messages, chat.id)}
+        preview={() => {}}
+        send={() => {
+          throw Error("Unexpected send");
+        }}
+        branch="main"
+      />
+    </section>
+  );
+}
+createRoot(document.getElementById("root")!).render(<Fixture />);
+
+Object.assign(window, {
+  async recover() {
+    const message = {
+      id: "runner-test",
+      state: "interrupted",
+      attachments: [],
+      events: [],
+    } as unknown as Message;
+    let published = 0;
+    const ws = {
+      client: { config: { url: "http://127.0.0.1", key: "test" } },
+      p: { messages: [message] },
+      save() {},
+      publish() {
+        published++;
+      },
+    };
+    const recover = () =>
+      Workspace.prototype.recoverJob.call(ws as unknown as Workspace, message);
+    await Promise.all([recover(), recover()]);
+    return [message.state, message.attachments.length, published];
+  },
+});

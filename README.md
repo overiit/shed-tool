@@ -2,9 +2,44 @@
 
 Shed is a source-available desktop workbench for one Git project at a time. A workspace is a Git worktree with its own branch, chat tabs and terminal. A task can start as a title. Starting work from it links the task to a workspace and conversation.
 
-## Run locally
+## Install
 
-The tested target is Windows with WebView2, Git for Windows, Bun, Node.js for the desktop tests, stable Rust MSVC and the Visual Studio C++ build tools. See the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). The [sync server](sync/README.md) also targets Linux and macOS.
+Extract the complete archive for your platform. From that folder run `.\shed.exe install` on Windows or `./shed install` on macOS and Linux. Close old instances before upgrading. The command installs all five executables for the current user, updates the user PATH or login profile and accepts `--no-path` to skip that update. Open a new login shell and run `shed desktop`. To use a portable copy, run the launcher from the extracted directory instead. Keep its siblings together. These builds are unsigned.
+
+For headless use, install Git and the agent CLIs on the machine that runs them. Run `shed accounts` to check sign-in. From the project directory try these commands.
+
+```sh
+shed status
+shed ask --read-only "Explain the latest change"
+shed new "Kitchen lighting"
+shed repo status
+shed checkpoint "Before playtest"
+shed sync --data /path/to/private-data --port 4320
+```
+
+Git commands pass through to Git. A new workspace lives beside the checkout. Change directories to work in it. The CLI writes structured agent progress and makes a checkpoint before write requests. See `shed --help` for model, effort and subagent options.
+
+## Team setup
+
+Local work needs no services. To host a project, choose **Settings > Host sync**, start the service and save the first-boot key privately. The server stays up while its terminal tab is hidden. For a permanent service use the CLI with the same data directory (`~/.shed/servers/PORT` by default in the app). Configure an HTTPS proxy for remote connections. Connect using **Team sync**. The private local object store works immediately. A server owner can configure a hosted bucket and migrate existing media in either direction. See [storage and setup](sync/README.md).
+
+Use **Settings > Runners** to pair another checkout or start a runner here. See [pairing and access](sync/RUNNERS.md). Run `shed runner` with the same options as `shed-runner`. In a local chat, ask for a build on an available device. Review a proposed action before sending the workspace. This uses the device once without moving the conversation. To delegate future messages, change the execution device. Playtest locally after reviewing the returned patch.
+
+For automatic startup, first pair interactively. Use absolute paths and run under the same unprivileged user. Repeat the command without the pairing code. Keep secrets out of command arguments.
+
+- Windows Task Scheduler can run the service at sign-in or startup. Set the program, arguments and working directory separately and enable restart on failure.
+- Linux systemd user services can set `ExecStart`, `WorkingDirectory`, `Restart=on-failure` and `WantedBy=default.target`. Enable each with `systemctl --user enable --now NAME.service`. A user service needs a login or lingering.
+- macOS LaunchAgents in `~/Library/LaunchAgents` use a separate `Label` and `ProgramArguments` array per service, with `RunAtLoad` and `KeepAlive`. Set PATH explicitly for tools installed by a package manager.
+
+## Chat and playtesting
+
+Use the plus button in Terminal for independent shells. Hide preserves colors and scrollback until you close the session or leave the project. Open an activity row to see reported output, status and expandable data. Provider CLIs sometimes buffer output until a command finishes. Run a project action in the terminal for live output.
+
+Agents can mix Markdown with graphs, measured charts, static HTML, drawings, model previews and forms. A form fills a draft. Workspace proposals can be combined. Press Tab in an empty composer to accept a suggested follow-up. Review it before sending.
+
+## Build locally
+
+Use `bun run package:build` for a complete package in `out/package`. The tested target is Windows with WebView2, Git for Windows, Bun, Node.js for the desktop tests, stable Rust MSVC and the Visual Studio C++ build tools. See the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). The [sync server](sync/README.md) also targets Linux and macOS.
 
 ```powershell
 bun install --frozen-lockfile
@@ -49,7 +84,7 @@ Run the build before a native check on a clean checkout to generate icons and fr
 bun run build
 bun run check
 cargo test --manifest-path src-tauri/Cargo.toml
-bun test tests/workspace.test.ts sync/server.test.ts
+bun test tests/workspace.test.ts sync/server.test.ts sync/runners.test.ts
 bun run desktop:build
 bun run sync:compile
 $env:SHED_EXE = (Resolve-Path src-tauri/target/release/shed.exe).Path
@@ -80,6 +115,6 @@ The other desktop tests create disposable repositories, WebView2 profiles and fi
 
 Push to `main` in a GitHub repository with Actions enabled to run [Release Shed](.github/workflows/release.yml). Each push builds its tip commit. You can also run the workflow manually on main. The publish job needs permission to write repository contents. It uses the repository's built-in token. No personal token, storage credentials or model accounts are needed.
 
-All five platform jobs must pass before publishing. The workflow uploads an unsigned Windows desktop executable, five standalone server downloads and SHA256SUMS. Tags include the run number and the first 12 characters of the commit. If uploading fails, rerun the failed job to complete the draft. Repeating an already published run leaves it alone. A build that finishes after main advances will not claim Latest.
+All five platform jobs must pass before publishing. The workflow uploads five full packages, a standalone Windows desktop executable, five standalone server downloads and SHA256SUMS. Tags include the run number and the first 12 characters of the commit. If uploading fails, rerun the failed job to complete the draft. Repeating an already published run leaves it alone. A build that finishes after main advances will not claim Latest.
 
 `node tests/release.mjs` exercises the publishing script with fake files and a local CLI stub. It makes no GitHub requests.

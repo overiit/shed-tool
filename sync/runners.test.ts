@@ -1,0 +1,497 @@
+import { afterEach, expect, test } from "bun:test";
+import {
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  readFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  statSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve, dirname, delimiter } from "node:path";
+import { execFileSync } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
+import { startSync } from "./server";
+import { runnerCall, submitRunner, type Device } from "./runner-api";
+
+let dir: string, host: ReturnType<typeof startSync>;
+function setup() {
+  dir = mkdtempSync(join(tmpdir(), "shed-runner-test-"));
+  const key = crypto.randomUUID();
+  host = startSync({
+    SHED_DATA: join(dir, "server"),
+    SHED_OWNER_KEY: key,
+    SHED_PROJECT: "Runner test",
+    SHED_PORT: "0",
+  });
+  return { key, url: host.server.url.origin };
+}
+afterEach(async () => {
+  await host.close();
+  rmSync(dir, { recursive: true, force: true, maxRetries: 8 });
+});
+
+test("one-use pairing, per-runner access and cancellation", async () => {
+  const owner = setup();
+  const anonymous = { ...owner, key: "" };
+  const res = await fetch(owner.url + "/v1/keys", {
+    method: "POST",
+    headers: { authorization: "Bearer " + owner.key },
+    body: JSON.stringify({ label: "Reviewer" }),
+  });
+  const member = (await res.json()) as { id: string; key: string };
+  expect(member.key).toBeTruthy();
+  const guest = { url: owner.url, key: member.key };
+  await expect(runnerCall(anonymous, "pair", {})).rejects.toThrow();
+  await expect(runnerCall(guest, "pair", {})).rejects.toThrow();
+  const { code } = await runnerCall(owner, "pair", {});
+  const redeem = {
+    code,
+    name: "Windows",
+    platform: "win32",
+    actions: ["Test"],
+  };
+  const { id, key } = await runnerCall(anonymous, "redeem", redeem);
+  const runner = { url: owner.url, key };
+  await expect(runnerCall(anonymous, "redeem", redeem)).rejects.toThrow();
+  expect(await runnerCall(runner, "next", {})).toMatchObject({
+    approved: false,
+  });
+  await expect(runnerCall(runner, "")).rejects.toThrow();
+  await expect(runnerCall(guest, "approve", { id })).rejects.toThrow();
+  const job = {
+    device: id,
+    id: crypto.randomUUID(),
+    head: "0".repeat(40),
+    tree: "0".repeat(40),
+    patch: "",
+    kind: "action",
+    action: "Test",
+  };
+  await expect(runnerCall(owner, "submit", job)).rejects.toThrow();
+  await runnerCall(owner, "approve", { id });
+  expect(await runnerCall(guest, "")).toEqual([]);
+  await expect(runnerCall(guest, "submit", job)).rejects.toThrow();
+  await expect(
+    runnerCall(owner, "submit", { ...job, action: "not available" }),
+  ).rejects.toThrow();
+  const lost = { ...job, kind: "action" as const, id: crypto.randomUUID() };
+  const proxy = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      const path = new URL(req.url).pathname;
+      const response = await fetch(owner.url + path, {
+        method: "POST",
+        headers: { authorization: "Bearer " + owner.key },
+        body: await req.arrayBuffer(),
+      });
+      if (path.endsWith("/submit") && response.ok) {
+        await response.arrayBuffer();
+        return new Response(null, { status: 502 });
+      }
+      return response;
+    },
+  });
+  try {
+    await expect(
+      submitRunner({ ...owner, url: proxy.url.origin }, lost),
+    ).rejects.toThrow();
+    expect((await runnerCall(owner, "status", { id: lost.id })).state).toBe(
+      "cancelled",
+    );
+  } finally {
+    await proxy.stop(true);
+  }
+  await runnerCall(owner, "submit", job);
+  await expect(
+    runnerCall(owner, "submit", { ...job, id: crypto.randomUUID() }),
+  ).rejects.toThrow();
+  expect((await runnerCall(runner, "next", {})).task).toEqual(job);
+  expect((await runnerCall(runner, "next", {})).task).toEqual(job);
+  const ack = { id: job.id, claim: "first" };
+  expect((await runnerCall(runner, "ack", ack)).accepted).toBe(true);
+  expect((await runnerCall(runner, "ack", ack)).accepted).toBe(true);
+  expect(
+    (await runnerCall(runner, "ack", { ...ack, claim: "duplicate" })).accepted,
+  ).toBe(false);
+  expect((await runnerCall(runner, "next", {})).task).toBeNull();
+  const progress = {
+    id: job.id,
+    batch: "one",
+    events: [{ text: "ok", type: "tool" }],
+  };
+  await runnerCall(runner, "progress", progress);
+  await runnerCall(runner, "progress", progress);
+  const status = { id: job.id };
+  expect((await runnerCall(owner, "status", status)).events).toEqual(
+    progress.events,
+  );
+  await expect(runnerCall(guest, "status", status)).rejects.toThrow();
+  await runnerCall(owner, "cancel", status);
+  expect((await runnerCall(runner, "progress", progress)).cancel).toBe(true);
+  await runnerCall(owner, "approve", { id, access: member.id });
+  const second = { ...job, id: crypto.randomUUID() };
+  await runnerCall(guest, "submit", second);
+  await runnerCall(owner, "approve", { id });
+  expect((await runnerCall(runner, "next", {})).task).toBeNull();
+  expect((await runnerCall(owner, "status", { id: second.id })).state).toBe(
+    "cancelled",
+  );
+  await runnerCall(owner, "revoke", { id });
+  await expect(runnerCall(runner, "next", {})).rejects.toThrow();
+});
+
+const win = process.platform === "win32";
+test("parallel devices keep jobs separate and page logs before the final patch", async () => {
+  const owner = setup();
+  const pair = async (name: string) => {
+    const { code } = await runnerCall(owner, "pair", {});
+    const { id, key } = await runnerCall(
+      { url: owner.url, key: "" },
+      "redeem",
+      { code, name, platform: name, actions: ["Build"] },
+    );
+    await runnerCall(owner, "approve", { id });
+    const job = {
+      id: crypto.randomUUID(),
+      head: "0".repeat(40),
+      tree: "1".repeat(40),
+      patch: "",
+      device: id,
+      kind: "action",
+      action: "Build",
+    };
+    await runnerCall(owner, "submit", job);
+    const client = { url: owner.url, key };
+    expect((await runnerCall(client, "next", {})).task).toEqual(job);
+    await runnerCall(client, "ack", { id: job.id, claim: crypto.randomUUID() });
+    return { client, id: job.id, device: id };
+  };
+  const [a, b] = await Promise.all([pair("linux"), pair("macOS")]);
+  expect(
+    (
+      await runnerCall(b.client, "finish", {
+        id: a.id,
+        result: { text: "wrong runner" },
+      })
+    ).cancel,
+  ).toBe(true);
+  for (let i = 1; i <= 9; i++) {
+    await runnerCall(a.client, "progress", {
+      id: a.id,
+      batch: String(i),
+      events: [{ type: "tool", text: String(i) }],
+    });
+  }
+  await runnerCall(a.client, "finish", { id: a.id, result: { patch: "ABC" } });
+  const first = await runnerCall(owner, "status", { id: a.id });
+  expect(first.events).toHaveLength(8);
+  expect(first.more).toBe(true);
+  expect(first.result).toEqual({});
+  const next = await runnerCall(owner, "status", {
+    id: a.id,
+    after: first.after,
+  });
+  expect(next.events).toEqual([{ type: "tool", text: "9" }]);
+  expect(next.result.patch).toBe("ABC");
+  expect(next.more).toBe(false);
+  await runnerCall(owner, "revoke", { id: a.device });
+  expect(
+    (await runnerCall(owner, "status", { id: a.id, after: first.after })).result
+      .patch,
+  ).toBe("ABC");
+  expect((await runnerCall(owner, "status", { id: b.id })).state).toBe(
+    "running",
+  );
+  for (let i = 0; i < 20; i++)
+    await runnerCall(b.client, "progress", {
+      id: b.id,
+      batch: String(i),
+      events: [{ type: "tool", text: "x".repeat(240000) }],
+    });
+  let after = 0,
+    warnings = 0;
+  for (;;) {
+    const page = await runnerCall(owner, "status", { id: b.id, after });
+    warnings += page.events.filter(
+      (line: { type: string }) => line.type === "warning",
+    ).length;
+    if (!page.more) break;
+    after = page.after;
+  }
+  expect(warnings).toBe(1);
+});
+const live = process.env.SHED_RUNNER_LIVE === "codex";
+const worker = resolve(
+  process.env.SHED_WORKER ||
+    "src-tauri/target/debug/shed-agent" + (win ? ".exe" : ""),
+);
+if ((process.env.SHED_WORKER || live) && !existsSync(worker))
+  throw Error("Build shed-agent first or set SHED_WORKER to its path.");
+test.skipIf(!existsSync(worker))(
+  "CLI runs an approved action against uncommitted changes and returns a checked patch",
+  async () => {
+    const owner = setup();
+    const local = join(dir, "local"),
+      remote = join(dir, "runner"),
+      bin = join(dir, "bin");
+    mkdirSync(local);
+    mkdirSync(bin);
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync("git", args, {
+        cwd,
+        encoding: "utf8",
+        stdio: "pipe",
+      }).trim();
+    git(local, "init");
+    writeFileSync(join(local, "seed.txt"), "start\n");
+    git(local, "add", ".");
+    git(
+      local,
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "-m",
+      "Start",
+    );
+    git(dir, "clone", local, remote);
+    writeFileSync(join(local, "seed.txt"), "local edits\n");
+    const operation = (op: string, input: object = {}) =>
+      JSON.parse(
+        execFileSync(worker, ["--repo", local, "--git", op], {
+          input: JSON.stringify(input) + "\n",
+          encoding: "utf8",
+        }),
+      );
+    const snapshot = operation("runnerSnapshot");
+    const { code } = await runnerCall(owner, "pair", {});
+    let progress = 0,
+      finish = 0;
+    const proxy = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        const path = new URL(request.url).pathname;
+        const body = await request.arrayBuffer();
+        if (path.endsWith("/progress") && ++progress <= 3) {
+          if (progress === 1) {
+            await host.close();
+            host = startSync({
+              SHED_DATA: join(dir, "server"),
+              SHED_OWNER_KEY: owner.key,
+              SHED_PROJECT: "Runner test",
+              SHED_PORT: "0",
+            });
+            owner.url = host.server.url.origin;
+          }
+          return new Response(null, { status: 503 });
+        }
+        const deliver = path.endsWith("/finish");
+        if (deliver && ++finish === 1)
+          return new Response(null, { status: 503 });
+        const response = await fetch(owner.url + path, {
+          method: "POST",
+          headers: {
+            authorization: request.headers.get("authorization") || "",
+            "content-type": "application/json",
+          },
+          body,
+        });
+        if (deliver && finish === 2) {
+          await response.arrayBuffer();
+          return new Response(null, { status: 503 });
+        }
+        return response;
+      },
+    });
+    const action = win
+      ? 'type "seed.txt" && copy "seed.txt" "proof copy.txt" && move "proof copy.txt" proof.txt'
+      : "cat seed.txt && cp seed.txt proof.txt";
+    const run = (env?: NodeJS.ProcessEnv) =>
+      Bun.spawn(
+        [
+          process.execPath,
+          "sync/runner.ts",
+          "--server",
+          proxy.url.origin,
+          "--repo",
+          remote,
+          ...(env ? [] : ["--pair", code]),
+          "--state-dir",
+          join(dir, "keys"),
+          "--worker",
+          worker,
+          ...(env ? [] : ["--action", "Verify=" + action]),
+          "--once",
+        ],
+        { stdout: "pipe", stderr: "pipe", env },
+      );
+    let proc = run();
+    try {
+      let device: Device | undefined;
+      for (let i = 0; i < 60 && !device; i++) {
+        await delay(100);
+        if (proc.exitCode !== null)
+          throw Error(await new Response(proc.stderr).text());
+        device = (await runnerCall<Device[]>(owner, ""))[0];
+      }
+      if (!device) throw Error("CLI not registered");
+      await runnerCall(owner, "approve", { id: device.id });
+      const id = crypto.randomUUID();
+      await runnerCall(owner, "submit", {
+        ...snapshot,
+        id,
+        device: device.id,
+        kind: "action",
+        action: "Verify",
+      });
+      const status = await proc.exited;
+      const log = await new Response(proc.stderr).text();
+      expect(status, log).toBe(0);
+      expect(progress).toBeGreaterThan(3);
+      expect(finish).toBe(3);
+      const done = await runnerCall(owner, "status", { id });
+      expect(done.state, log + JSON.stringify(done)).toBe("done");
+      expect(JSON.stringify(done.events)).toContain("local edits");
+      operation("runnerApply", { ...snapshot, patch: done.result.patch });
+      expect(readFileSync(join(local, "proof.txt"), "utf8").trim()).toBe(
+        "local edits",
+      );
+      expect(git(remote, "status", "--short")).toBe("");
+      expect(
+        git(remote, "worktree", "list", "--porcelain").match(/^worktree /gm),
+      ).toHaveLength(1);
+      const state = join(dir, "keys", readdirSync(join(dir, "keys"))[0]);
+      if (!win) expect(statSync(state).mode & 0o777).toBe(0o600);
+      const credential = JSON.parse(readFileSync(state, "utf8"));
+      expect(credential.actions).toEqual(["Verify=" + action]);
+      const paired = { url: owner.url, key: credential.key };
+      await runnerCall(paired, "next", { actions: ["Server override"] });
+      expect((await runnerCall(owner, ""))[0].actions).toEqual([
+        "Server override",
+      ]);
+      proc = run(process.env);
+      for (let i = 0; i < 60; i++) {
+        await delay(100);
+        if ((await runnerCall(owner, ""))[0].actions[0] === "Verify") break;
+      }
+      expect((await runnerCall(owner, ""))[0].actions).toEqual(["Verify"]);
+      const resumed = crypto.randomUUID();
+      await runnerCall(owner, "submit", {
+        ...snapshot,
+        id: resumed,
+        device: device.id,
+        kind: "action",
+        action: "Verify",
+      });
+      expect(await proc.exited).toBe(0);
+      expect((await runnerCall(owner, "status", { id: resumed })).state).toBe(
+        "done",
+      );
+      if (live) {
+        const next = crypto.randomUUID();
+        const original = operation("runnerSnapshot");
+        proc = run(process.env);
+        await runnerCall(owner, "submit", {
+          ...original,
+          id: next,
+          device: device.id,
+          kind: "agent",
+          request: {
+            provider: "codex",
+            effort: "low",
+            prompt:
+              "In this disposable test directory, use apply_patch to add a new file runner-check.txt containing only the exact text local-playtest. Do not edit any other files, access external data or commit. Reply with done.",
+          },
+        });
+        const exit = await proc.exited;
+        const log = await new Response(proc.stderr).text();
+        expect(exit, log).toBe(0);
+        const done = await runnerCall(owner, "status", { id: next });
+        expect(done.state, log + String(done.result?.error || "")).toBe("done");
+        expect(done.result.patch).toBeTruthy();
+        operation("runnerApply", { ...original, patch: done.result.patch });
+        expect(
+          readFileSync(join(local, "runner-check.txt"), "utf8").trim(),
+        ).toBe("local-playtest");
+        expect(git(remote, "status", "--short")).toBe("");
+        console.log("Live Codex runner patch applied to caller checkout");
+      } else if (win) {
+        const codex = join(bin, "codex.exe");
+        execFileSync(
+          "rustc",
+          ["--edition", "2021", "tests/provider.rs", "-o", codex],
+          { stdio: "pipe" },
+        );
+        const gitPath = Bun.which("git")!;
+        const env = {
+          ...Object.fromEntries(
+            Object.entries(process.env).filter(
+              ([k]) => k.toUpperCase() !== "PATH",
+            ),
+          ),
+          HOME: dir,
+          USERPROFILE: dir,
+          CODEX_HOME: dir,
+          SHED_FIXTURE: dir,
+          PATH: [
+            bin,
+            dirname(gitPath),
+            join(process.env.SystemRoot!, "System32"),
+          ].join(delimiter),
+        };
+        expect(Bun.which("codex", { PATH: env.PATH })?.toLowerCase()).toBe(
+          codex.toLowerCase(),
+        );
+        proc = run(env);
+        const next = crypto.randomUUID();
+        const original = operation("runnerSnapshot");
+        await runnerCall(owner, "submit", {
+          ...original,
+          id: next,
+          device: device.id,
+          kind: "agent",
+          request: {
+            provider: "codex",
+            prompt: "Inspect kitchen",
+            attachments: [{ name: "notes.txt", data: btoa("read me") }],
+          },
+        });
+        for (let i = 0; i < 150; i++) {
+          const current = await runnerCall(owner, "status", { id: next });
+          if (
+            current.state === "failed" ||
+            JSON.stringify(current.events).includes("inspect kitchen")
+          )
+            break;
+          await delay(200);
+        }
+        await runnerCall(owner, "cancel", { id: next });
+        const code = await proc.exited;
+        const output = await new Response(proc.stderr).text();
+        expect(code, output).toBe(0);
+        const completed = await runnerCall(owner, "status", { id: next });
+        expect(completed.state, output + JSON.stringify(completed)).toBe(
+          "cancelled",
+        );
+        expect(JSON.stringify(completed.events)).toContain("inspect kitchen");
+        expect(JSON.stringify(completed.events)).not.toContain(
+          "private-kitchen-value",
+        );
+        expect(readFileSync(join(dir, "input-1"), "utf8")).toContain(
+          "notes.txt",
+        );
+      }
+    } finally {
+      proc.kill();
+      await proc.exited;
+      await proxy.stop(true);
+    }
+  },
+  live ? 180000 : 90000,
+);

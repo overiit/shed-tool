@@ -1,9 +1,10 @@
+import { UserRound, BriefcaseBusiness, ChevronRight } from "lucide-react";
 import { Composer } from "./chat";
 import { newChat, lanes } from "./state";
 import { Blocks } from "./blocks";
 import { localFile } from "./files";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { X, Paperclip, FolderOpen, Check } from "lucide-react";
+import { X, Paperclip, FolderOpen } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   type Attachment,
@@ -171,47 +172,74 @@ export function Chips({
   );
 }
 export function License({ done }: { done: () => void }) {
-  const [key, K] = useState(""),
-    [free, F] = useState(false);
+  const [key, setKey] = useState(""),
+    [commercial, setCommercial] = useState(false);
+  const finish = (mode: string) => {
+    localStorage.setItem("shed.mode", mode);
+    done();
+  };
   return (
-    <section className="welcome">
-      <img src="/shed.svg" alt="" width="58" />
-      <h1>Welcome to Shed</h1>
-      <p>
-        Use Shed free for noncommercial projects, or enter a commercial license.
-      </p>
-      <input
-        aria-label="Commercial license"
-        placeholder="Commercial license key"
-        value={key}
-        onChange={(e) => K(e.target.value)}
-      />
-      <label className="row">
-        <input
-          type="checkbox"
-          checked={free}
-          onChange={(e) => F(e.target.checked)}
-        />
-        I agree to use Shed for noncommercial work only.
-      </label>
-      <small>
-        Early access accepts any nonempty key. Keys are not sent, stored or
-        redeemed.
-      </small>
-      <button
-        className="primary"
-        disabled={!free && !key.trim()}
-        onClick={() => {
-          localStorage.setItem(
-            "shed.mode",
-            key.trim() ? "commercial" : "noncommercial",
-          );
-          done();
-        }}
-      >
-        <Check />
-        Continue
-      </button>
+    <section className="welcome licenseChoice">
+      <img src="/shed.svg" width="64" alt="" />
+      <h1>
+        {commercial ? "Enter your commercial code" : "How will you use Shed?"}
+      </h1>
+      {commercial ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (key.trim()) finish("commercial");
+          }}
+        >
+          <input
+            autoFocus
+            aria-label="Commercial license"
+            placeholder="Commercial license code"
+            value={key}
+            onChange={(e) => setKey(e.target.value)}
+          />
+          <small>
+            Early access accepts any nonempty code. Codes are not stored or
+            redeemed.
+          </small>
+          <div className="row">
+            <button type="button" onClick={() => setCommercial(false)}>
+              Back
+            </button>
+            <button className="primary" disabled={!key.trim()}>
+              Continue
+            </button>
+          </div>
+        </form>
+      ) : (
+        <>
+          <button
+            className="modeOption"
+            aria-label="Use personally"
+            onClick={() => finish("noncommercial")}
+          >
+            <UserRound />
+            <span>
+              <strong>Personally</strong>
+              <small>Continue free for noncommercial work</small>
+            </span>
+            <ChevronRight />
+          </button>
+          <button
+            className="modeOption"
+            aria-label="Use commercially"
+            onClick={() => setCommercial(true)}
+          >
+            <BriefcaseBusiness />
+            <span>
+              <strong>Commercially</strong>
+              <small>Enter a license code for business use</small>
+            </span>
+            <ChevronRight />
+          </button>
+          <small>You can change this later in Settings.</small>
+        </>
+      )}
     </section>
   );
 }

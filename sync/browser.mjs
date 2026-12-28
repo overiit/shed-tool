@@ -10,15 +10,35 @@ import { randomUUID } from "node:crypto";
 
 const temp = mkdtempSync(join(tmpdir(), "shed-browser-"));
 const key = randomUUID();
+const bucketSecret = randomUUID();
+const objects = new Map();
 const errors = [];
 const app = createServer((req, res) => {
-  if (req.url === "/app.js") {
+  if (req.url.startsWith("/test-store/")) {
+    if (!req.headers.authorization) {
+      res.writeHead(403).end();
+      return;
+    }
+    if (req.method === "PUT") {
+      const chunks = [];
+      req.on("data", (chunk) => chunks.push(chunk));
+      req.on("end", () => {
+        objects.set(req.url, Buffer.concat(chunks));
+        res.writeHead(200).end();
+      });
+    } else if (req.method === "DELETE") {
+      objects.delete(req.url);
+      res.writeHead(204).end();
+    } else if (objects.has(req.url))
+      res.writeHead(200).end(objects.get(req.url));
+    else res.writeHead(404).end();
+  } else if (req.url === "/app.js") {
     res.setHeader("Content-Type", "text/javascript");
     res.end(readFileSync(join(temp, "app.js")));
   } else if (req.url === "/style.css") {
     res.setHeader("Content-Type", "text/css");
     res.end(
-      ["style", "system"]
+      ["style", "system", "git", "compare", "desktop", "surface", "response"]
         .map((file) => readFileSync("src/" + file + ".css", "utf8"))
         .join("\n"),
     );
@@ -75,11 +95,20 @@ try {
         SHED_ORIGINS: base,
         SHED_DATA: temp,
         SHED_PORT: "0",
+        SHED_ALLOW_LOCAL_S3: "1",
       },
       windowsHide: true,
     },
   );
-  server.stderr.on("data", (s) => console.log(s.toString()));
+  for (const stream of [server.stdout, server.stderr]) {
+    let tail = "";
+    stream.on("data", (s) => {
+      tail += s.toString();
+      if (tail.includes(bucketSecret))
+        errors.push("Storage secret exposed in server diagnostics");
+      tail = tail.slice(1 - bucketSecret.length);
+    });
+  }
   const url = await new Promise((resolve, reject) => {
     const timer = setTimeout(
       () => reject(Error("Timed out waiting for server.")),
@@ -121,6 +150,7 @@ try {
       path: join(process.env.SHED_SCREENSHOTS, "team-connect.png"),
     });
   await connect(alice, key, "Alice");
+  await alice.getByText(/No hosted bucket connected/).waitFor();
   if (process.env.SHED_SCREENSHOTS)
     await alice.screenshot({
       path: join(process.env.SHED_SCREENSHOTS, "team-owner.png"),
@@ -130,6 +160,7 @@ try {
   const code = await alice.locator("code:visible").innerText();
   await connect(bob, code, "Bob", true);
   assert.equal(await button(bob, "Create invitation").count(), 0);
+  assert.equal(await button(bob, "Connect S3 or R2").count(), 0);
   const bobConfig = await bob.evaluate(() => window.probe.client.config);
   const aliceConfig = await alice.evaluate(() => window.probe.client.config);
   assert.notEqual(aliceConfig.deviceId, bobConfig.deviceId);
@@ -210,6 +241,49 @@ try {
     media,
   );
   assert.equal(text, "playtest media");
+  await alice.getByText("Attachment storage", { exact: true }).click();
+  await button(alice, "Connect S3 or R2").click();
+  if (process.env.SHED_SCREENSHOTS)
+    await alice.screenshot({
+      path: join(process.env.SHED_SCREENSHOTS, "team-storage.png"),
+    });
+  await alice.getByLabel("S3 endpoint").fill(base);
+  await alice.getByLabel("Bucket name").fill("test-store");
+  await alice.getByLabel("Access key ID").fill("member");
+  await alice.getByLabel("Secret access key").fill(bucketSecret);
+  await button(alice, "Verify and connect").click();
+  await alice.getByText(/Connected to test-store/).waitFor();
+  const memberStorage = await bob.evaluate(() => window.probe.client.storage());
+  assert.equal(memberStorage.active, "local");
+  assert.equal(memberStorage.remote.accessKeyId, "member");
+  assert.ok(!JSON.stringify(memberStorage).includes(bucketSecret));
+  assert.ok(
+    !(await alice.evaluate(
+      (k) =>
+        document.body.innerHTML.includes(k) ||
+        JSON.stringify(localStorage).includes(k),
+      bucketSecret,
+    )),
+  );
+  await button(alice, "Migrate to hosted bucket").click();
+  await button(alice, "Continue").click();
+  await alice.getByText("test-store", { exact: true }).waitFor();
+  assert.equal(objects.size, 1);
+  assert.equal(
+    await bob.evaluate(
+      async (id) => (await window.probe.client.download(id)).text(),
+      media,
+    ),
+    "playtest media",
+  );
+  await button(alice, "Migrate to local server").click();
+  await button(alice, "Continue").click();
+  await alice.getByText("Local S3", { exact: true }).waitFor();
+  await button(alice, "Disconnect bucket").click();
+  await button(alice, "Continue").click();
+  await alice.getByText(/No hosted bucket connected/).waitFor();
+  assert.equal(objects.size, 1);
+  await alice.getByText("Attachment storage", { exact: true }).click();
   await drained(bob);
   let attempts = 0;
   await bob.route("**/events", async (route) => {
@@ -1144,7 +1218,7 @@ try {
   await bob.getByText("Invalid or revoked key.", { exact: true }).waitFor();
   assert.deepEqual(errors, []);
   console.log(
-    "Passed browser sync: invitation, consent, presence privacy, offline media, replay, deduplication, handoff, attachment recovery, workspace resume, comments, selective sharing, conflict copies, quarantine, malformed updates and revocation.",
+    "Passed browser sync: invitation, consent, presence privacy, offline media, storage migration and secret handling, replay, deduplication, handoff, attachment recovery, workspace resume, comments, selective sharing, conflict copies, quarantine, malformed updates and revocation.",
   );
 } finally {
   await browser?.close();

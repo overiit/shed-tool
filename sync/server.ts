@@ -1,7 +1,8 @@
 import { Database } from "bun:sqlite";
-import { S3Client } from "bun";
+import { RunnerRoutes } from "./runners";
+import { createStorage } from "./storage";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdirSync, renameSync, unlinkSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   MAX_EVENT,
@@ -63,46 +64,6 @@ async function body(req: Request, limit = MAX_EVENT) {
   throw new Failure(400, "Expected a JSON object.");
 }
 
-function storage(env: Env, root: string) {
-  const bucket = env.SHED_BUCKET;
-  if (bucket && (!env.SHED_ACCESS_KEY_ID || !env.SHED_SECRET_ACCESS_KEY))
-    throw Error("Missing storage credentials.");
-  const s3 = bucket
-    ? new S3Client({
-        bucket,
-        endpoint: env.SHED_ENDPOINT,
-        region: env.SHED_REGION || "auto",
-        accessKeyId: env.SHED_ACCESS_KEY_ID,
-        secretAccessKey: env.SHED_SECRET_ACCESS_KEY,
-      })
-    : null;
-  const files = join(root, "files");
-  if (!s3) mkdirSync(files, { recursive: true });
-  const key = (project: string, id: string) => "shed/" + project + "/" + id;
-  return {
-    name: s3 ? "S3 compatible" : "Server disk",
-    async write(project: string, id: string, data: Uint8Array) {
-      if (s3) {
-        await s3.write(key(project, id), data);
-        return;
-      }
-      const path = join(files, id);
-      const temp = path + "." + randomUUID() + ".tmp";
-      try {
-        await Bun.write(temp, data);
-        renameSync(temp, path);
-      } finally {
-        try {
-          unlinkSync(temp);
-        } catch {}
-      }
-    },
-    read(project: string, id: string) {
-      return s3 ? s3.file(key(project, id)) : Bun.file(join(files, id));
-    },
-  };
-}
-
 export function startSync(env: Env) {
   const root = resolve(env.SHED_DATA || ".shed-sync");
   if (env.SHED_OWNER_KEY && !/^[\x21-\x7e]{24,256}$/.test(env.SHED_OWNER_KEY))
@@ -110,8 +71,8 @@ export function startSync(env: Env) {
       "SHED_OWNER_KEY must have 24 to 256 printable ASCII characters without spaces.",
     );
   mkdirSync(root, { recursive: true });
-  const files = storage(env, root);
   const origins = env.SHED_ORIGINS?.split(",").map((s) => s.trim()) || defaults;
+  Database.MAX_QUERY_CACHE_SIZE = Math.max(Database.MAX_QUERY_CACHE_SIZE, 128);
   const db = new Database(join(root, "shed.sqlite"), {
     create: true,
     strict: true,
@@ -167,6 +128,8 @@ export function startSync(env: Env) {
       env.SHED_REPO || "",
     );
   const project = readProject.get()!;
+  const files = createStorage(db, root, project.id, env);
+  const runners = new RunnerRoutes(db);
   const addEvent = db.query("INSERT INTO events(id,created,raw) VALUES(?,?,?)");
   const findEvent = db.query<{ seq: number; raw: string }, [string]>(
     "SELECT seq,raw FROM events WHERE id=?",
@@ -251,7 +214,55 @@ export function startSync(env: Env) {
           if (!key) throw new Failure(401, "Invalid or revoked key.");
           return key;
         };
+        if (path === "runners" || path.startsWith("runners/"))
+          return await runners.handle({
+            path,
+            req,
+            authorized,
+            body,
+            out,
+            error,
+            project,
+          });
         const key = authorized();
+        if (path === "storage" || path.startsWith("storage/")) {
+          if (method === "GET" && path === "storage")
+            return out(files.status());
+          if (!key.owner) return error("Owner access required.", 403);
+          if (method === "POST" && path === "storage/cancel") {
+            files.cancel();
+            return out(files.status());
+          }
+          const input = method === "DELETE" ? {} : await body(req, 4096);
+          authorized();
+          if (uploading || files.busy)
+            return error(
+              "Wait for active uploads or storage operations to finish.",
+              409,
+            );
+          if (method === "PUT" && path === "storage/remote") {
+            if (!(await files.configure(input, authorized)))
+              return error(
+                "Cannot verify this bucket. Check the endpoint, region and read/write permissions. Migrate to local storage before changing buckets.",
+                422,
+              );
+            return out(files.status());
+          }
+          if (method === "DELETE" && path === "storage/remote") {
+            if (!files.forget())
+              return error(
+                "Migrate to local storage and remove any server-side bucket settings first.",
+                409,
+              );
+            return out(files.status());
+          }
+          if (method === "POST" && path === "storage/migrate") {
+            if (!files.move(input.target))
+              return error("Choose a different configured destination.", 409);
+            return out(files.status(), 202);
+          }
+          return error("Unknown endpoint.", 404);
+        }
         const sender = { keyId: key.id, label: key.label };
         if (method === "GET" && path === "session")
           return out({
@@ -407,7 +418,7 @@ export function startSync(env: Env) {
           const found = findFile.get(id);
           if (method === "GET") {
             if (!found) return error("Unknown file.", 404);
-            const file = files.read(project.id, id);
+            const file = files.read(id);
             return new Response(file.stream(), {
               headers: {
                 ...headers,
@@ -419,7 +430,7 @@ export function startSync(env: Env) {
           }
           if (method === "PUT") {
             if (found) return out({ id, size: found.size });
-            if (uploading >= 4)
+            if (uploading >= 4 || files.busy)
               return error("Storage is busy. Retry shortly.", 429);
             uploading++;
             try {
@@ -429,7 +440,7 @@ export function startSync(env: Env) {
                 return error("File too large.", 413);
               if (hash(bytes) !== id)
                 return error("File checksum mismatch.", 422);
-              await files.write(project.id, id, bytes);
+              await files.write(id, bytes);
               authorized();
               addFile.run(id, bytes.byteLength);
               return out({ id, size: bytes.byteLength }, 201);
@@ -452,6 +463,8 @@ export function startSync(env: Env) {
       clearInterval(cleanup);
       notify();
       await server.stop(true);
+      await files.close();
+      db.clearQueryCache();
       db.close();
     },
   };

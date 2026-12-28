@@ -1,0 +1,373 @@
+import { type Database } from "bun:sqlite";
+import { randomBytes, randomUUID, createHash } from "node:crypto";
+import { isText, isId, type Project } from "./protocol";
+
+type Member = { id: string; owner: number };
+type Route = {
+  path: string;
+  req: Request;
+  authorized: () => Member;
+  project: Project;
+  body: (request: Request, limit?: number) => Promise<any>;
+  out: (data: unknown, status?: number) => Response;
+  error: (message: string, status?: number) => Response;
+};
+type Device = {
+  id: string;
+  name: string;
+  platform: string;
+  actions: string;
+  approved: number;
+  seen: number;
+  access: string;
+};
+type Job = {
+  id: string;
+  device: string;
+  sender: string;
+  state: string;
+  payload: string;
+  result: string;
+  updated: number;
+};
+const digest = (token: string) =>
+  createHash("sha256").update(token).digest("hex");
+const issue = () => randomBytes(32).toString("base64url");
+const sha = (s: unknown) =>
+  typeof s === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(s);
+const maxBody = 48 * 1024 * 1024;
+const canUse = (d: Device, m: Member) => !!m.owner || d.access === m.id;
+
+export class RunnerRoutes {
+  private db: Database;
+  constructor(db: Database) {
+    this.db = db;
+    db.exec(`
+ CREATE TABLE IF NOT EXISTS runner_codes(digest TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS runners(id TEXT PRIMARY KEY, digest TEXT UNIQUE NOT NULL, name TEXT NOT NULL, platform TEXT NOT NULL, actions TEXT NOT NULL, seen INTEGER NOT NULL, approved INTEGER NOT NULL DEFAULT 0, access TEXT NOT NULL DEFAULT '');
+ CREATE TABLE IF NOT EXISTS runner_jobs(id TEXT PRIMARY KEY, device TEXT NOT NULL, sender TEXT NOT NULL, state TEXT NOT NULL, payload TEXT NOT NULL, result TEXT NOT NULL DEFAULT '{}', updated INTEGER NOT NULL);
+ CREATE INDEX IF NOT EXISTS runner_state ON runner_jobs(device,state);
+ CREATE TABLE IF NOT EXISTS runner_log(seq INTEGER PRIMARY KEY AUTOINCREMENT, job TEXT NOT NULL, batch TEXT NOT NULL, events TEXT NOT NULL, UNIQUE(job,batch));
+ `);
+  }
+  async handle({ path, req, authorized, out, error, body, project }: Route) {
+    const db = this.db;
+    const action = path.slice("runners/".length);
+    const post = req.method === "POST";
+    const runner = () => {
+      const token = req.headers.get("authorization") || "";
+      return token.startsWith("Bearer device_")
+        ? db
+            .query<Device, [string]>("SELECT * FROM runners WHERE digest=?")
+            .get(digest(token.slice(7)))
+        : null;
+    };
+    const job = (id: string) =>
+      db
+        .query<Job, [string]>(
+          "SELECT id,device,sender,state,updated,result FROM runner_jobs WHERE id=?",
+        )
+        .get(id);
+    const device = (id: string) =>
+      db.query<Device, [string]>("SELECT * FROM runners WHERE id=?").get(id);
+    const now = Date.now();
+    if (post && action === "redeem") {
+      const { code, name, platform, actions } = await body(req, 8192);
+      if (
+        !isText(code, 128) ||
+        !isText(name, 64) ||
+        !isText(platform, 80) ||
+        !Array.isArray(actions) ||
+        actions.length > 32 ||
+        !actions.every((s) => isText(s, 64))
+      )
+        return error("Invalid runner registration.");
+      const id = randomUUID(),
+        key = "device_" + issue();
+      const accepted = db
+        .transaction(() => {
+          if (
+            !db
+              .query("DELETE FROM runner_codes WHERE digest=? AND expires>?")
+              .run(digest(code), Date.now()).changes
+          )
+            return false;
+          db.query(
+            "INSERT INTO runners(id,digest,name,platform,actions,seen) VALUES(?,?,?,?,?,?)",
+          ).run(id, digest(key), name, platform, JSON.stringify(actions), now);
+          return true;
+        })
+        .immediate();
+      return accepted
+        ? out({ id, key, project })
+        : error("Pairing code expired or already used.", 403);
+    }
+    const expire = () => {
+      db.query(
+        "UPDATE runner_jobs SET state='failed',payload='',result=?,updated=? WHERE state IN ('queued','running') AND updated<?",
+      ).run(
+        JSON.stringify({
+          error: "Runner lease expired. Review the workspace before retrying.",
+        }),
+        now,
+        now - 60000,
+      );
+      db.query("DELETE FROM runner_jobs WHERE updated<?").run(now - 86400000);
+      db.exec(
+        "DELETE FROM runner_log WHERE job NOT IN (SELECT id FROM runner_jobs)",
+      );
+      db.query("DELETE FROM runner_codes WHERE expires<?").run(now);
+    };
+    if (post && ["next", "ack", "progress", "finish"].includes(action)) {
+      if (!runner()) return error("Runner key revoked.", 401);
+      const data = await body(req, action === "finish" ? maxBody : 262144);
+      const d = runner();
+      if (!d) return error("Runner key revoked.", 401);
+      db.query(
+        "UPDATE runner_jobs SET state='cancelled',payload='',updated=? WHERE device=? AND state IN ('queued','running') AND sender NOT IN (SELECT id FROM keys WHERE owner=1 OR id=?)",
+      ).run(Date.now(), d.id, d.access);
+      db.query("UPDATE runners SET seen=? WHERE id=?").run(Date.now(), d.id);
+      if (!d.approved) return out({ approved: false, cancel: true });
+      if (action === "next") {
+        if (data.actions !== undefined) {
+          if (
+            !Array.isArray(data.actions) ||
+            data.actions.length > 32 ||
+            !data.actions.every((s: unknown) => isText(s, 64))
+          )
+            return error("Invalid action list.");
+          db.query("UPDATE runners SET actions=? WHERE id=?").run(
+            JSON.stringify(data.actions),
+            d.id,
+          );
+        }
+        const task = db
+          .transaction(() => {
+            if (
+              db
+                .query(
+                  "SELECT id FROM runner_jobs WHERE device=? AND state='running' AND updated>=?",
+                )
+                .get(d.id, now - 60000)
+            )
+              return null;
+            const work = db
+              .query<Job, [string, number]>(
+                "SELECT * FROM runner_jobs WHERE device=? AND state='queued' AND updated>=? ORDER BY updated LIMIT 1",
+              )
+              .get(d.id, now - 60000);
+            if (!work) return null;
+            db.query("UPDATE runner_jobs SET updated=? WHERE id=?").run(
+              now + 60000,
+              work.id,
+            );
+            return JSON.parse(work.payload);
+          })
+          .immediate();
+        return out({ approved: true, task });
+      }
+      const task = isId(data.id) && job(data.id);
+      if (
+        action === "finish" &&
+        task &&
+        task.device === d.id &&
+        ["done", "failed"].includes(task.state) &&
+        task.result === JSON.stringify(data.result)
+      )
+        return out({ cancel: false });
+      if (action === "ack") {
+        if (
+          !isId(data.claim) ||
+          !task ||
+          task.device !== d.id ||
+          now - task.updated > 60000
+        )
+          return out({ accepted: false });
+        if (task.state === "running")
+          return out({
+            accepted: JSON.parse(task.result).claim === data.claim,
+          });
+        if (task.state !== "queued") return out({ accepted: false });
+        db.query(
+          "UPDATE runner_jobs SET state='running',updated=?,payload='',result=? WHERE id=?",
+        ).run(now, JSON.stringify({ claim: data.claim }), task.id);
+        return out({ accepted: true });
+      }
+      if (
+        !task ||
+        task.device !== d.id ||
+        task.state !== "running" ||
+        now - task.updated > 60000
+      )
+        return out({ cancel: true });
+      if (action === "progress") {
+        if (!Array.isArray(data.events) || !isId(data.batch))
+          return error("Invalid runner events.");
+        if (data.events.length) {
+          const bytes = db
+            .query<{ size: number }, [string]>(
+              "SELECT COALESCE(SUM(length(events)),0) AS size FROM runner_log WHERE job=?",
+            )
+            .get(task.id)!.size;
+          const events = JSON.stringify(data.events);
+          if (bytes + events.length <= 4 * 1024 * 1024)
+            db.query(
+              "INSERT OR IGNORE INTO runner_log(job,batch,events) VALUES(?,?,?)",
+            ).run(task.id, data.batch, events);
+          else
+            db.query(
+              "INSERT OR IGNORE INTO runner_log(job,batch,events) VALUES(?,'~truncated',?)",
+            ).run(
+              task.id,
+              JSON.stringify([
+                {
+                  type: "warning",
+                  text: "Runner log reached 4 MiB. Additional events may be missing.",
+                },
+              ]),
+            );
+        }
+        db.query("UPDATE runner_jobs SET updated=? WHERE id=?").run(
+          Date.now(),
+          task.id,
+        );
+      } else {
+        if (!data.result || typeof data.result !== "object")
+          return error("Invalid runner result.");
+        db.query(
+          "UPDATE runner_jobs SET state=?,result=?,updated=? WHERE id=?",
+        ).run(
+          data.result.error ? "failed" : "done",
+          JSON.stringify(data.result),
+          Date.now(),
+          task.id,
+        );
+      }
+      return out({ cancel: false });
+    }
+    const member = authorized();
+    if (!post && req.method === "GET" && !action) {
+      expire();
+      return out(
+        db
+          .query<Device, []>(
+            "SELECT id,name,platform,actions,approved,seen,access FROM runners ORDER BY name",
+          )
+          .all()
+          .filter((d) => canUse(d, member))
+          .map((d) => ({
+            ...d,
+            actions: JSON.parse(d.actions),
+            approved: !!d.approved,
+            online: now - d.seen <= 15000,
+          })),
+      );
+    }
+    if (!post) return error("Unknown runner route.", 404);
+    if (action === "submit") {
+      const data = await body(req, maxBody);
+      const sender = authorized();
+      const d = isId(data.device) && device(data.device);
+      if (!d || !d.approved || !canUse(d, sender))
+        return error("Runner not approved for this key.", 403);
+      if (Date.now() - d.seen > 15000) return error("Runner offline.", 409);
+      if (
+        !isId(data.id) ||
+        !sha(data.head) ||
+        !sha(data.tree) ||
+        typeof data.patch !== "string"
+      )
+        return error("Invalid workspace snapshot.");
+      if (data.kind === "action") {
+        if (!JSON.parse(d.actions).includes(data.action))
+          return error("Action unavailable.", 403);
+      } else if (
+        data.kind !== "agent" ||
+        !["codex", "claude"].includes(data.request?.provider) ||
+        typeof data.request?.prompt !== "string"
+      )
+        return error("Invalid runner job.");
+      expire();
+      if (
+        db
+          .query(
+            "SELECT id FROM runner_jobs WHERE device=? AND state IN ('queued','running')",
+          )
+          .get(d.id)
+      )
+        return error("Runner busy. Choose another device.", 409);
+      if (
+        !db
+          .query(
+            "INSERT OR IGNORE INTO runner_jobs(id,device,sender,state,payload,updated) VALUES(?,?,?,'queued',?,?)",
+          )
+          .run(data.id, d.id, sender.id, JSON.stringify(data), Date.now())
+          .changes
+      )
+        return error("Duplicate job.", 409);
+      return out({ id: data.id });
+    }
+    const data = await body(req, 4096);
+    const sender = authorized();
+    if (action === "status" || action === "cancel") {
+      const task = isId(data.id) && job(data.id);
+      if (!task || (task.sender !== sender.id && !sender.owner))
+        return error("Unknown runner job.", 404);
+      if (action === "cancel" || now - task.updated > 60000) {
+        db.query(
+          "UPDATE runner_jobs SET state=?,payload='',result='{}',updated=? WHERE id=? AND state IN ('queued','running')",
+        ).run(action === "cancel" ? "cancelled" : "failed", now, task.id);
+      }
+      const rows = db
+        .query<{ seq: number; events: string }, [string, number]>(
+          "SELECT seq,events FROM runner_log WHERE job=? AND seq>? ORDER BY seq LIMIT 8",
+        )
+        .all(task.id, Number.isSafeInteger(data.after) ? data.after : 0);
+      const final = job(task.id)!;
+      return out({
+        state: final.state,
+        result:
+          rows.length < 8 && ["done", "failed"].includes(final.state)
+            ? JSON.parse(final.result)
+            : {},
+        after: rows.at(-1)?.seq ?? data.after ?? 0,
+        events: rows.flatMap((row) => JSON.parse(row.events)),
+        more: rows.length === 8,
+      });
+    }
+    if (!sender.owner)
+      return error("Only the server owner can pair devices.", 403);
+    if (action === "pair") {
+      expire();
+      const code = "pair_" + issue(),
+        expires = Date.now() + 600000;
+      db.query("INSERT INTO runner_codes VALUES(?,?)").run(
+        digest(code),
+        expires,
+      );
+      return out({ code, expires, project: project.id });
+    }
+    if (!isId(data.id) || !device(data.id))
+      return error("Unknown runner.", 404);
+    if (action === "approve") {
+      if (
+        data.access &&
+        !db.query("SELECT id FROM keys WHERE id=?").get(data.access)
+      )
+        return error("Unknown access key.");
+      db.query("UPDATE runners SET approved=1,access=? WHERE id=?").run(
+        data.access || "",
+        data.id,
+      );
+      return out({ approved: true });
+    }
+    if (action === "revoke") {
+      db.query("DELETE FROM runners WHERE id=?").run(data.id);
+      db.query(
+        "UPDATE runner_jobs SET state='cancelled',payload='',result='{}' WHERE device=? AND state IN ('queued','running')",
+      ).run(data.id);
+      return out({ removed: true });
+    }
+    return error("Unknown runner route.", 404);
+  }
+}

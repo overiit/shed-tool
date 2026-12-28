@@ -1,3 +1,4 @@
+import { JsonTree } from "./JsonTree";
 import type { Message } from "./state";
 
 export function totals(records: unknown[]) {
@@ -32,7 +33,7 @@ export function Usage({ report }: { report: unknown }) {
       <summary>
         Tokens: <Counts records={[report]} />
       </summary>
-      <pre>{JSON.stringify(report, null, 2)}</pre>
+      <JsonTree value={report} />
     </details>
   );
 }
@@ -66,7 +67,7 @@ export function UsageSummary({ messages }: { messages: Message[] }) {
           <Counts records={records} />
           <details>
             <summary>Last report</summary>
-            <pre>{JSON.stringify(records.at(-1), null, 2)}</pre>
+            <JsonTree value={records.at(-1)} />
           </details>
         </section>
       ))}

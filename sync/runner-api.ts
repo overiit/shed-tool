@@ -1,0 +1,51 @@
+import { endpoint, request, HttpError, type Config } from "./client";
+export type Device = {
+  id: string;
+  name: string;
+  platform: string;
+  online: boolean;
+  approved: boolean;
+  seen: number;
+  actions: string[];
+  access: string;
+};
+export type Snapshot = { head: string; tree: string; patch: string };
+export type RunnerJob = Snapshot & {
+  id: string;
+  device: string;
+  kind: "agent" | "action";
+  request?: Record<string, unknown>;
+  action?: string;
+};
+export async function submitRunner(
+  config: Pick<Config, "url" | "key">,
+  job: RunnerJob,
+  signal?: AbortSignal,
+) {
+  try {
+    await runnerCall(config, "submit", job, signal);
+  } catch (e) {
+    if (!(e instanceof HttpError) || e.code >= 500)
+      await runnerCall(config, "cancel", { id: job.id }).catch(() => {});
+    throw e;
+  }
+}
+export async function runnerCall<T = any>(
+  config: Pick<Config, "url" | "key">,
+  action: string,
+  body?: object,
+  signal?: AbortSignal,
+): Promise<T> {
+  const url =
+    endpoint(config.url) + "/v1/runners" + (action ? "/" + action : "");
+  const response = await request(
+    url,
+    body ? { method: "POST", body: JSON.stringify(body) } : { method: "GET" },
+    config.key,
+    signal,
+    body && ["submit", "finish", "status", "next"].includes(action)
+      ? 90000
+      : 10000,
+  );
+  return response.json();
+}

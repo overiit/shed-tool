@@ -15,6 +15,10 @@ const bash =
 const dir = mkdtempSync(join(tmpdir(), "shed-release-"));
 const files = [
   "Shed-windows-x64.exe",
+  "shed-windows-x64.zip",
+  ...["linux", "macos"].flatMap((os) =>
+    ["arm64", "x64"].map((arch) => "shed-" + os + "-" + arch + ".tar.gz"),
+  ),
   "shed-sync-windows-x64.exe",
   ...["linux", "macos"].flatMap((os) =>
     ["arm64", "x64"].map((arch) => "shed-sync-" + os + "-" + arch + ".tar.gz"),

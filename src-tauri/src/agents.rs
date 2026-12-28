@@ -1,9 +1,15 @@
+#[path = "agents/context.rs"]
 mod context;
+#[path = "agents/events.rs"]
 mod events;
+#[path = "agents/process.rs"]
 mod process;
+#[path = "agents/redact.rs"]
 mod redact;
+#[path = "agents/staging.rs"]
 mod staging;
 #[cfg(test)]
+#[path = "agents/tests.rs"]
 mod tests;
 
 use context::Request;

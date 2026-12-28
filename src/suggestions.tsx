@@ -1,7 +1,10 @@
-import { useState } from "react";
-import { type Chat } from "./state";
+import { useMemo, useState } from "react";
+import { type Chat, type Message } from "./state";
+import { GitBranch } from "lucide-react";
 type Field =
   | { label: string; min: number; max: number; value: number }
+  | { label: string; type: "color" | "text"; value: string }
+  | { label: string; type: "toggle"; value: boolean }
   | { label: string; options: string[]; value: string };
 export function readFields(line: string): Field[] {
   try {
@@ -11,7 +14,21 @@ export function readFields(line: string): Field[] {
     for (const f of fields) {
       if (typeof f.label !== "string" || !f.label.trim() || f.label.length > 70)
         return [];
-      if (Array.isArray(f.options)) {
+      if (
+        "type" in f &&
+        !("options" in f) &&
+        !("min" in f) &&
+        ["color", "text", "toggle"].includes(f.type)
+      ) {
+        if (
+          f.type === "toggle"
+            ? typeof f.value !== "boolean"
+            : typeof f.value !== "string" ||
+              f.value.length > 240 ||
+              (f.type === "color" && !/^#[a-f0-9]{6}$/i.test(f.value))
+        )
+          return [];
+      } else if (Array.isArray(f.options)) {
         if (
           f.options.length > 20 ||
           !f.options.includes(f.value) ||
@@ -35,7 +52,7 @@ export function readFields(line: string): Field[] {
     return [];
   }
 }
-function Form({
+export function Form({
   initial,
   apply,
 }: {
@@ -67,7 +84,7 @@ function Form({
                   <option key={n}>{o}</option>
                 ))}
               </select>
-            ) : (
+            ) : "min" in f ? (
               <>
                 <input
                   className="grow"
@@ -85,6 +102,19 @@ function Form({
                 />
                 <output>{f.value}</output>
               </>
+            ) : f.type === "toggle" ? (
+              <input
+                type="checkbox"
+                checked={f.value}
+                onChange={(e) => set({ ...f, value: e.target.checked })}
+              />
+            ) : (
+              <input
+                type={f.type}
+                maxLength={240}
+                value={f.value}
+                onChange={(e) => set({ ...f, value: e.target.value })}
+              />
             )}
           </label>
         );
@@ -93,44 +123,186 @@ function Form({
     </form>
   );
 }
+type Option = { label: string; prompt: string };
+export function splitResponse(text: string) {
+  const body: string[] = [],
+    controls: string[] = [],
+    workspaces: Option[] = [],
+    runners: Option[] = [],
+    actions: Option[] = [];
+  let next = "",
+    fence = "";
+  for (const line of text.split(/\r?\n/)) {
+    const marker = line.match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
+    if (marker || fence) {
+      if (!fence) fence = marker!;
+      else if (marker?.startsWith(fence) && line.trim() === marker) fence = "";
+      body.push(line);
+      continue;
+    }
+    const directive = line.match(
+      /^SHED_(NEXT|CONTROLS|WORKSPACE|RUN|ACTION):\s*(.+)$/,
+    );
+    if (directive) {
+      const [, type, content] = directive;
+      const value = content.trim();
+      if (type === "NEXT" && value && value.length <= 320) {
+        next = value;
+        continue;
+      }
+      if (type === "CONTROLS" && readFields(value).length) {
+        controls.push(value);
+        continue;
+      }
+      const separator = value.indexOf("|");
+      if (
+        (type === "RUN" || type === "WORKSPACE" || type === "ACTION") &&
+        separator > 0
+      ) {
+        const label = value.slice(0, separator).trim(),
+          prompt = value.slice(separator + 1).trim();
+        if (label && prompt && label.length <= 100 && prompt.length <= 4000) {
+          (type === "RUN"
+            ? runners
+            : type === "ACTION"
+              ? actions
+              : workspaces
+          ).push({ label, prompt });
+          continue;
+        }
+      }
+    }
+    body.push(line);
+  }
+  return {
+    body: body.join("\n"),
+    next,
+    controls,
+    workspaces,
+    actions,
+    runners,
+  };
+}
+const hints = new WeakMap<Message, { text: string; hint: string }>();
+export function nextSuggestion(messages: Message[], thread: string) {
+  const m = messages.findLast(
+    (x) => x.thread === thread && !x.parent && x.role !== "comment",
+  );
+  if (m?.role !== "assistant" || m.state !== "done") return;
+  let cached = hints.get(m);
+  if (cached?.text !== m.text) {
+    cached = { text: m.text, hint: splitResponse(m.text).next };
+    hints.set(m, cached);
+  }
+  return cached.hint || undefined;
+}
+
+function Workspaces({
+  options,
+  open,
+  apply,
+}: {
+  options: Option[];
+  open: (prompt: string) => void;
+  apply: (prompt: string) => void;
+}) {
+  const [picked, select] = useState<number[]>([]);
+  const text = options
+    .filter((_, i) => picked.includes(i))
+    .map((o) => o.prompt)
+    .join("\n\n");
+  return (
+    <section className="replyOptions">
+      <strong>Possible next steps</strong>
+      {options.map((o, i) => (
+        <label key={i}>
+          <input
+            type="checkbox"
+            checked={picked.includes(i)}
+            onChange={(e) =>
+              select(
+                e.target.checked
+                  ? [...picked, i]
+                  : picked.filter((k) => k !== i),
+              )
+            }
+          />
+          <span>
+            <strong>{o.label}</strong>
+            <small>{o.prompt}</small>
+          </span>
+        </label>
+      ))}
+      <div className="row wrap">
+        <button
+          disabled={!text}
+          className="outline"
+          onClick={() => apply(text)}
+        >
+          Add to chat
+        </button>
+        <button disabled={!text} className="primary" onClick={() => open(text)}>
+          <GitBranch />
+          Plan in new workspace
+        </button>
+      </div>
+    </section>
+  );
+}
 export function Suggestions({
   text,
   chat,
   save,
   review,
+  suggestWorkspace,
+  runDevice,
 }: {
   text: string;
   chat: Chat;
   save: () => void;
   review: (label: string, cmd: string) => void;
+  runDevice?: (name: string, action: string) => void;
+  suggestWorkspace?: (prompt: string) => void;
 }) {
+  const { controls, actions, workspaces, runners } = useMemo(
+    () => splitResponse(text),
+    [text],
+  );
+  const apply = (value: string) => {
+    chat.draft = [chat.draft, value].filter(Boolean).join("\n");
+    save();
+  };
   return (
     <>
-      {text.split("\n").map((line, i) => {
-        if (line.startsWith("SHED_CONTROLS:"))
-          return (
-            <Form
-              key={line + i}
-              initial={readFields(line.slice(14))}
-              apply={(value) => {
-                chat.draft = [chat.draft, value].filter(Boolean).join("\n");
-                save();
-              }}
-            />
-          );
-        if (line.startsWith("SHED_ACTION:") && line.includes("|")) {
-          const [name, ...args] = line.slice(12).split("|");
-          return (
-            <button
-              key={i}
-              className="outline"
-              onClick={() => review(name.trim(), args.join("|").trim())}
-            >
-              Review action: {name}
-            </button>
-          );
-        }
-      })}
+      {controls.map((line, i) => (
+        <Form key={i} initial={readFields(line)} apply={apply} />
+      ))}
+      {runDevice &&
+        runners.map(({ label, prompt }, i) => (
+          <button
+            className="outline"
+            key={i}
+            onClick={() => runDevice(label, prompt)}
+          >
+            Review {prompt} on {label}
+          </button>
+        ))}
+      {actions.map(({ label, prompt }, i) => (
+        <button
+          key={i}
+          className="outline"
+          onClick={() => review(label, prompt)}
+        >
+          Review action: {label}
+        </button>
+      ))}
+      {!!workspaces.length && suggestWorkspace && (
+        <Workspaces
+          options={workspaces}
+          open={suggestWorkspace}
+          apply={apply}
+        />
+      )}
     </>
   );
 }

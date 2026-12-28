@@ -1,0 +1,567 @@
+import {
+  spawn,
+  execFile,
+  execFileSync,
+  type ChildProcessWithoutNullStreams,
+} from "node:child_process";
+import {
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+  renameSync,
+  mkdtempSync,
+  realpathSync,
+  existsSync,
+  statSync,
+  rmSync,
+} from "node:fs";
+import {
+  join,
+  basename,
+  dirname,
+  resolve,
+  relative,
+  isAbsolute,
+} from "node:path";
+import { hostname, homedir, tmpdir } from "node:os";
+import { createHash, randomUUID } from "node:crypto";
+import { createInterface } from "node:readline";
+import { parseArgs } from "node:util";
+import { setTimeout as delay } from "node:timers/promises";
+import { once } from "node:events";
+import { endpoint, HttpError } from "./client";
+import { isText } from "./protocol";
+import { runnerCall, type RunnerJob, type Snapshot } from "./runner-api";
+
+const help =
+  "shed-runner --server URL --repo PATH [--pair CODE] [--name NAME] [--action NAME=COMMAND] [--worker PATH] [--timeout SECONDS] [--once]\nStart only on a trusted machine with an existing checkout. Runners dial out to sync. Each job runs in a disposable Git worktree with this user's permissions. Actions are defined here, never by the client. After pairing, confirm the runner ID in server settings. Repeat --action to offer build or test commands.";
+const windows = process.platform === "win32";
+const environment = Object.fromEntries(
+  Object.entries(process.env).filter(
+    ([key]) => !/^SHED_(?!FIXTURE$)/i.test(key),
+  ),
+);
+const bounded = (line: string) =>
+  line
+    .replace(
+      /(?:authorization:|bearer |token[=:]|password[=:]|api[_-]?key[=:]|sk-(?:proj-|ant-)).*/gi,
+      "[redacted]",
+    )
+    .replaceAll(homedir(), "~")
+    .slice(0, 8000);
+const max = 48 * 1024 * 1024;
+const exec = (file: string, args: string[], cwd: string, input?: string) =>
+  new Promise<string>((resolve, reject) => {
+    const proc = execFile(
+      file,
+      args,
+      {
+        cwd,
+        encoding: "utf8",
+        windowsHide: true,
+        maxBuffer: max,
+        timeout: 120000,
+        env: { ...environment, GIT_TERMINAL_PROMPT: "0" },
+      },
+      (error, stdout) =>
+        error
+          ? reject(Object.assign(error, { stdout }))
+          : resolve(stdout.trim()),
+    );
+    proc.stdin?.on("error", () => {});
+    proc.stdin?.end(input);
+  });
+const git = (cwd: string, ...args: string[]) => exec("git", args, cwd);
+const workerGit = async (
+  worker: string,
+  root: string,
+  op: string,
+  args: object = {},
+) => {
+  try {
+    return JSON.parse(
+      await exec(
+        worker,
+        ["--repo", root, "--git", op],
+        root,
+        JSON.stringify(args) + "\n",
+      ),
+    ) as Snapshot;
+  } catch (e) {
+    const stdout = (e as { stdout?: string }).stdout;
+    let message = "Git operation failed on runner.";
+    try {
+      message = JSON.parse(stdout || "{}").error || message;
+    } catch {}
+    throw Error(message);
+  }
+};
+
+function stop(proc: ChildProcessWithoutNullStreams, agent: boolean) {
+  if (proc.exitCode !== null || !proc.pid) return;
+  if (agent) proc.stdin.write('{"cancel":true}\n');
+  const terminate = () => {
+    if (proc.exitCode !== null || !proc.pid) return;
+    try {
+      if (windows)
+        execFileSync(
+          join(process.env.SystemRoot!, "System32/taskkill.exe"),
+          ["/F", "/T", "/PID", String(proc.pid)],
+          { windowsHide: true, stdio: "ignore" },
+        );
+      else process.kill(-proc.pid, "SIGKILL");
+    } catch {
+      proc.kill("SIGKILL");
+    }
+  };
+  if (agent) setTimeout(terminate, 5000).unref();
+  else terminate();
+}
+
+async function execute(
+  work: RunnerJob,
+  worker: string,
+  root: string,
+  actions: Map<string, string>,
+  signal: AbortSignal,
+  event: (value: any) => void,
+) {
+  signal.throwIfAborted();
+  const agent = work.kind === "agent";
+  const command = actions.get(work.action || "");
+  if (!agent && !command) throw Error("Unavailable action.");
+  const proc = spawn(
+    agent
+      ? worker
+      : windows
+        ? join(process.env.SystemRoot!, "System32/cmd.exe")
+        : "/bin/sh",
+    agent
+      ? ["--repo", root]
+      : windows
+        ? ["/d", "/s", "/c", '"' + command! + '"']
+        : ["-c", command!],
+    {
+      cwd: root,
+      windowsHide: true,
+      windowsVerbatimArguments: windows && !agent,
+      detached: !windows,
+      env: environment,
+    },
+  );
+  const cancel = () => stop(proc, agent);
+  signal.addEventListener("abort", cancel, { once: true });
+  proc.stdin.on("error", () => {});
+  if (agent)
+    proc.stdin.write(JSON.stringify({ ...work.request, id: work.id }) + "\n");
+  else proc.stdin.end();
+  let result: any;
+  const stdout = createInterface({ input: proc.stdout });
+  const stderr = createInterface({ input: proc.stderr });
+  const consume = async (lines: AsyncIterable<string>, protocol = false) => {
+    for await (const line of lines) {
+      if (!protocol) {
+        event({ type: "tool", text: bounded(line) });
+        continue;
+      }
+      try {
+        const v = JSON.parse(line);
+        if (v.type === "result") result = v.result;
+        else if (v.type === "failure")
+          result = { error: bounded(String(v.error)) };
+        else if (typeof v.text === "string") {
+          const { type, text, status, usage } = v;
+          event({ type, text: bounded(text), status, usage });
+        }
+      } catch {
+        event({ type: "error", text: "Malformed agent output." });
+      }
+    }
+  };
+  let grace: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const [[status]] = await Promise.all([
+      once(proc, "exit").then((result) => {
+        grace = setTimeout(() => {
+          stdout.close();
+          stderr.close();
+          proc.stdout.destroy();
+          proc.stderr.destroy();
+          proc.stdin.destroy();
+        }, 1000);
+        return result;
+      }),
+      consume(stdout, agent),
+      consume(stderr),
+    ]);
+    signal.throwIfAborted();
+    if (!agent)
+      return status === 0
+        ? { text: work.action + " completed." }
+        : { error: work.action + " exited with code " + status };
+    if (!result) throw Error("Agent exited without a result.");
+    const media = [];
+    let budget = 12 * 1024 * 1024;
+    for (const file of result.media ?? []) {
+      try {
+        const actual = realpathSync(file);
+        const path = relative(root, actual);
+        if (
+          !path ||
+          path.startsWith("..") ||
+          isAbsolute(path) ||
+          path.split(/[\\/]/).includes(".git")
+        )
+          continue;
+        const size = statSync(actual).size;
+        if (size > budget) {
+          event({
+            type: "warning",
+            text: "Preview too large: " + basename(path),
+          });
+          continue;
+        }
+        media.push({
+          name: basename(path),
+          data: readFileSync(actual, "base64"),
+        });
+        budget -= size;
+      } catch {
+        event({ type: "warning", text: "Generated media unavailable." });
+      }
+    }
+    return { ...result, media };
+  } finally {
+    clearTimeout(grace);
+    signal.removeEventListener("abort", cancel);
+  }
+}
+
+async function runJob(
+  config: { url: string; key: string },
+  work: RunnerJob,
+  repo: string,
+  worker: string,
+  actions: Map<string, string>,
+  parent: AbortSignal,
+  timeout: number,
+) {
+  const controller = new AbortController();
+  const limit = timeout ? AbortSignal.timeout(timeout * 1000) : null;
+  const signal = AbortSignal.any([
+    controller.signal,
+    parent,
+    ...(limit ? [limit] : []),
+  ]);
+  const events: any[] = [];
+  let bytes = 0,
+    dropped = false;
+  const event = (v: any) => {
+    const size = Buffer.byteLength(JSON.stringify(v));
+    if (bytes + size > 128 * 1024) {
+      if (!dropped)
+        events.push({
+          type: "warning",
+          text: "High output rate. Some runner events were skipped.",
+        });
+      dropped = true;
+      return;
+    }
+    events.push(v);
+    bytes += size;
+  };
+  const id = work.id;
+  let pending: { id: string; batch: string; events: unknown[] } | undefined;
+  let sending = false,
+    lastSuccess = Date.now(),
+    retryAt = 0,
+    backoff = 500;
+  async function progress() {
+    if (Date.now() - lastSuccess >= 45000) controller.abort();
+    if (sending || signal.aborted || Date.now() < retryAt) return;
+    sending = true;
+    if (!pending) {
+      pending = { id, batch: randomUUID(), events: events.splice(0) };
+      bytes = 0;
+      dropped = false;
+    }
+    try {
+      const r = await runnerCall(config, "progress", pending);
+      pending = undefined;
+      if (r.cancel) controller.abort();
+      lastSuccess = Date.now();
+      backoff = 500;
+    } catch (e) {
+      if (e instanceof HttpError && [401, 403].includes(e.code))
+        controller.abort();
+      retryAt = Date.now() + backoff;
+      backoff = Math.min(4000, backoff * 2);
+    } finally {
+      sending = false;
+    }
+  }
+  async function finish(result: object) {
+    const deadline = Date.now() + 45000;
+    for (let n = 0; ; n++) {
+      try {
+        return await runnerCall(config, "finish", { id, result });
+      } catch (e) {
+        if (
+          Date.now() >= deadline ||
+          parent.aborted ||
+          (e instanceof HttpError && e.code < 500)
+        )
+          throw e;
+        await delay(Math.min(4000, 500 * 2 ** n, deadline - Date.now()));
+      }
+    }
+  }
+  const temp = realpathSync(tmpdir());
+  const folder = mkdtempSync(join(temp, "shed-run-"));
+  const timer = setInterval(progress, 500);
+  const root = join(folder, "checkout");
+  let added = false,
+    retain = false;
+  try {
+    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(work.head))
+      throw Error("Invalid base commit.");
+    console.log("Preparing", id, work.head.slice(0, 8));
+    event({
+      type: "tool",
+      text: "Opening temporary workspace at " + work.head.slice(0, 8),
+    });
+    try {
+      await git(repo, "cat-file", "-e", work.head + "^{commit}");
+    } catch {
+      try {
+        await git(repo, "fetch", "--no-tags", "origin");
+        await git(repo, "cat-file", "-e", work.head + "^{commit}");
+      } catch {
+        throw Error(
+          "Commit unavailable on runner. Push the branch or update its checkout first.",
+        );
+      }
+    }
+    signal.throwIfAborted();
+    await git(repo, "worktree", "add", "--detach", "--", root, work.head);
+    added = true;
+    signal.throwIfAborted();
+    let snapshot = await workerGit(worker, root, "runnerSnapshot");
+    if (work.patch)
+      snapshot = await workerGit(worker, root, "runnerApply", {
+        ...snapshot,
+        patch: work.patch,
+      });
+    if (snapshot.tree !== work.tree)
+      throw Error(
+        "Workspace snapshot differs on runner. Check LFS and line endings.",
+      );
+    await progress();
+    signal.throwIfAborted();
+    retain = true;
+    const result = await execute(work, worker, root, actions, signal, event);
+    signal.throwIfAborted();
+    const changes = await workerGit(worker, root, "runnerSnapshot", {
+      baseTree: work.tree,
+    });
+    if (work.request?.readOnly && changes.patch)
+      throw Error(
+        "Read-only agent modified the runner workspace. No changes were applied.",
+      );
+    do {
+      while (!signal.aborted && (sending || Date.now() < retryAt))
+        await delay(50);
+      await progress();
+    } while (!signal.aborted && (pending || events.length));
+    signal.throwIfAborted();
+    const delivered = await finish({ ...result, patch: changes.patch });
+    retain = !!delivered.cancel && !!changes.patch;
+    console.log("Finished", id);
+  } catch (e) {
+    const msg = limit?.aborted
+      ? "Runner time limit exceeded."
+      : signal.aborted
+        ? "Runner stopped."
+        : e instanceof Error
+          ? bounded(e.message)
+          : "Runner failed.";
+    console.error(msg);
+    if (!signal.aborted) await finish({ error: msg }).catch(() => {});
+    else
+      await runnerCall(config, "finish", { id, result: { error: msg } }).catch(
+        () => {},
+      );
+    if (retain)
+      try {
+        retain =
+          (await workerGit(worker, root, "runnerSnapshot")).tree !== work.tree;
+      } catch {}
+  } finally {
+    clearInterval(timer);
+    if (added && !retain) {
+      try {
+        await git(repo, "worktree", "remove", "--force", "--", root);
+      } catch {
+        retain = true;
+      }
+    }
+    if (retain) console.error("Workspace retained for recovery:", root);
+    else if (dirname(folder) === temp)
+      rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+export async function runRunner(argv: string[]) {
+  const { values: v } = parseArgs({
+    args: argv,
+    options: {
+      help: { type: "boolean", short: "h" },
+      repo: { type: "string" },
+      name: { type: "string" },
+      server: { type: "string" },
+      pair: { type: "string" },
+      worker: { type: "string" },
+      "state-dir": { type: "string" },
+      timeout: { type: "string" },
+      action: { type: "string", multiple: true },
+      once: { type: "boolean" },
+    },
+  });
+  if (v.help) {
+    console.log(help);
+    return;
+  }
+  if (!v.server || !v.repo) throw Error(help);
+  const url = endpoint(v.server);
+  const repo = realpathSync(v.repo);
+  if ((await git(repo, "rev-parse", "--is-inside-work-tree")) !== "true")
+    throw Error("Select a Git checkout.");
+  const worker = resolve(
+    v.worker ||
+      join(dirname(process.execPath), "shed-agent" + (windows ? ".exe" : "")),
+  );
+  if (!existsSync(worker))
+    throw Error("Install shed-agent next to shed-runner or pass --worker.");
+  const directory = resolve(
+    v["state-dir"] || join(homedir(), ".shed", "runners"),
+  );
+  if (
+    relative(repo, directory).split(/[\\/]/)[0] !== ".." &&
+    !isAbsolute(relative(repo, directory))
+  )
+    throw Error("Choose a checkout outside the runner configuration.");
+  const filename = join(
+    directory,
+    createHash("sha256")
+      .update(url + "\n" + repo)
+      .digest("hex") + ".json",
+  );
+  const timeout = Number(v.timeout ?? 0);
+  if (!Number.isSafeInteger(timeout) || timeout < 0 || timeout > 2147483)
+    throw Error("--timeout expects seconds from 0 to 2147483");
+  const stored = existsSync(filename)
+    ? JSON.parse(readFileSync(filename, "utf8"))
+    : undefined;
+  const specs: string[] = v.action || stored?.actions || [];
+  if (!Array.isArray(specs) || specs.length > 32)
+    throw Error("Supply up to 32 runner actions.");
+  const actions = new Map<string, string>();
+  for (const spec of specs) {
+    const pos = typeof spec === "string" ? spec.indexOf("=") : -1;
+    if (
+      pos < 1 ||
+      !isText(spec.slice(0, pos), 64) ||
+      !spec.slice(pos + 1).trim()
+    )
+      throw Error("Expected --action name=command");
+    actions.set(spec.slice(0, pos), spec.slice(pos + 1));
+  }
+  const names = Array.from(actions.keys());
+  function save(device: { id: string; key: string }) {
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const temporary = filename + "." + randomUUID();
+    writeFileSync(
+      temporary,
+      JSON.stringify({ id: device.id, key: device.key, actions: specs }),
+      { flag: "wx", mode: 0o600 },
+    );
+    renameSync(temporary, filename);
+  }
+  if (v.pair) {
+    const name = v.name || hostname();
+    const device = await runnerCall({ url, key: "" }, "redeem", {
+      code: v.pair,
+      name,
+      platform: process.platform + " / " + process.arch,
+      actions: names,
+    });
+    save(device);
+    console.log("Approve " + name + " (" + device.id + ") in Shed on " + url);
+  } else if (v.action && stored) save(stored);
+  if (!existsSync(filename))
+    throw Error("Pair first using the one-time code in Shed.");
+  const { key } = JSON.parse(readFileSync(filename, "utf8"));
+  const config = { url, key };
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  process.on("SIGINT", cancel);
+  process.on("SIGTERM", cancel);
+  let announced = false;
+  try {
+    while (!controller.signal.aborted) {
+      try {
+        const response = await runnerCall(
+          config,
+          "next",
+          announced ? {} : { actions: names },
+          controller.signal,
+        );
+        if (!response.approved) {
+          await delay(1400);
+          continue;
+        }
+        if (!announced) {
+          console.log("Ready for work");
+          announced = true;
+        }
+        if (response.task) {
+          const ack = { id: response.task.id, claim: randomUUID() };
+          let accepted = false;
+          for (let retry = 0; retry < 3; retry++) {
+            try {
+              accepted = (
+                await runnerCall(config, "ack", ack, controller.signal)
+              ).accepted;
+              break;
+            } catch (e) {
+              if (controller.signal.aborted || retry === 2) throw e;
+              await delay(500);
+            }
+          }
+          if (!accepted) continue;
+          await runJob(
+            config,
+            response.task,
+            repo,
+            worker,
+            actions,
+            controller.signal,
+            timeout,
+          );
+          if (v.once) break;
+        } else await delay(800);
+      } catch (e) {
+        if (e instanceof HttpError && [401, 403].includes(e.code)) throw e;
+        if (!controller.signal.aborted) await delay(2500);
+      }
+    }
+  } finally {
+    process.removeListener("SIGINT", cancel);
+    process.removeListener("SIGTERM", cancel);
+  }
+}
+if (import.meta.main)
+  runRunner(process.argv.slice(2)).catch((e) => {
+    console.error(e.message);
+    process.exitCode = 1;
+  });

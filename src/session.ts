@@ -1,4 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
+import { recoverRunner, runRemote, type Target } from "./runner-client";
+import { runnerCall, type Device } from "../sync/runner-api";
 import {
   SyncClient,
   type Config,
@@ -25,6 +27,7 @@ import type { Attachment } from "./media";
 import { localFile } from "./files";
 
 type Job = {
+  remote?: Target;
   preparation: AbortController;
   message: Message;
   stop: boolean;
@@ -59,6 +62,7 @@ type SharedMessage = Message &
 const collaborative = (row: Entry) =>
   row.type === "task" || row.type === "doc" || row.type === "license";
 export class Workspace {
+  targets = new Map<string, Device>();
   client?: SyncClient;
   session?: Session;
   peers: Presence[] = [];
@@ -144,6 +148,7 @@ export class Workspace {
           (m) => m.role === "assistant" && m.state === "interrupted",
         ),
       );
+      this.targets.clear();
       this.client = client;
       this.status = status;
       if (session.project.id !== cursorProject || !this.p.lastSeq) {
@@ -171,6 +176,7 @@ export class Workspace {
     }
   };
   disconnect = () => {
+    this.targets.clear();
     this.opening?.stop();
     this.opening = undefined;
     this.client?.stop();
@@ -724,7 +730,7 @@ export class Workspace {
     if (!job) return;
     job.stop = true;
     job.preparation.abort();
-    while (job.started && this.jobs.get(root) === job) {
+    while (!job.remote && job.started && this.jobs.get(root) === job) {
       if (
         (await call("agent", root, "cancel", { id: job.message.id })).cancelled
       )
@@ -736,14 +742,69 @@ export class Workspace {
     }
     await job.complete;
   };
-  async send(root: string, c: Chat, continuing = false) {
+  async recoverJob(m: Message, cancel = false) {
+    const client = this.client;
+    const eligible = () =>
+      client === this.client &&
+      ["failed", "interrupted"].includes(m.state || "") &&
+      this.p.messages.includes(m) &&
+      !("senderKey" in m && m.senderKey) &&
+      !m.events.some((e) => e.type === "recovered");
+    if (!client || !eligible()) return;
+    if (cancel) {
+      const result = await runnerCall(client.config, "cancel", { id: m.id });
+      this.notify(
+        result.state === "cancelled"
+          ? "Cancellation requested"
+          : "Job already finished. Retrieve its result.",
+      );
+      return;
+    }
+    const saved = await recoverRunner(client.config, m.id);
+    if (!eligible()) return;
+    m.text = saved.text || m.text;
+    for (const file of saved.files)
+      if (!m.attachments.some((a) => a.name === file.name))
+        m.attachments.push(file);
+    m.events.push({
+      id: m.id,
+      type: "recovered",
+      text: "Recovered result. No changes applied.",
+    });
+    m.state = saved.failed ? "failed" : "done";
+    this.publish(m);
+    this.save();
+  }
+  async devices() {
+    if (!this.client) return [];
+    const devices = await runnerCall<Device[]>(
+      this.client.config,
+      "",
+      undefined,
+      AbortSignal.timeout(2500),
+    );
+    return devices.filter((d) => d.approved && d.online && d.actions.length);
+  }
+  async send(
+    root: string,
+    c: Chat,
+    continuing = false,
+    action?: string,
+    once?: Device,
+  ) {
+    const device = once ?? this.targets.get(root);
+    if (action && !device?.actions.includes(action))
+      throw Error("Select an approved runner action.");
+    if (device && !this.client)
+      throw Error("Connect to your runner server first.");
     if (this.waitingForMedia(c.id))
       throw Error(
         "Open Team sync to retry the download or continue without the file.",
       );
     if (this.jobs.has(root))
       throw Error("An agent is already using this workspace");
-    if (!continuing && !c.draft.trim() && !c.attachments.length) return;
+    if (!action && !continuing && !c.draft.trim() && !c.attachments.length)
+      return;
     const prior = this.p.messages.filter(
       (m) => m.thread === c.id && m.role !== "comment",
     );
@@ -758,15 +819,17 @@ export class Workspace {
       branch,
       role: "user",
       continuation: continuing,
-      text: continuing
-        ? "Continue the interrupted work from the latest state. Inspect current changes before editing."
-        : c.draft.trim() || "Review the attachments.",
+      text: action
+        ? "Run " + action + " on " + device!.name
+        : continuing
+          ? "Continue the interrupted work from the latest state. Inspect current changes before editing."
+          : c.draft.trim() || "Review the attachments.",
       at,
       author: this.client?.profile.nickname || "You",
-      attachments: continuing ? [] : c.attachments,
+      attachments: action || continuing ? [] : c.attachments,
       events: [],
     };
-    if (!continuing) {
+    if (!continuing && !action) {
       c.draft = "";
       c.attachments = [];
     }
@@ -776,7 +839,7 @@ export class Workspace {
       id: uuid(),
       role: "assistant",
       at: at + 1,
-      author: providers[agent],
+      author: action ? device!.name : providers[agent],
       attachments: [],
       text: "",
       state: "working",
@@ -786,6 +849,9 @@ export class Workspace {
     this.publish(user);
     this.publish(m);
     const job: Job = {
+      remote: device
+        ? { device, config: this.client!.config, action }
+        : undefined,
       preparation: new AbortController(),
       message: m,
       stop: false,
@@ -794,11 +860,11 @@ export class Workspace {
     };
     this.jobs.set(root, job);
     this.save();
-    job.complete = this.run(root, job, user, prior, {
+    job.complete = this.run(root, job, user, action ? [] : prior, {
       provider: agent ? "claude" : "codex",
       ...choice,
       subagents: c.delegate,
-      readOnly: c.readonly,
+      readOnly: action ? false : c.readonly,
     });
     await job.complete;
   }
@@ -819,7 +885,7 @@ export class Workspace {
     let release: (() => void) | undefined,
       last = 0;
     try {
-      const files = new AgentFiles(root, job.preparation.signal);
+      const files = new AgentFiles(root, job.preparation.signal, !!job.remote);
       const attachments = await files.prepare(user.attachments, true);
       if (job.stop) return;
       const history = [];
@@ -837,7 +903,26 @@ export class Workspace {
         if (job.stop) return;
       }
       history.reverse();
-      const docs = this.p.entries.filter((e) => e.type === "doc" && !e.deleted);
+      if (this.client && !job.remote?.action && !options.readOnly) {
+        const devices = (await this.devices().catch(() => [])).map(
+          ({ name, platform, actions }) => ({ name, platform, actions }),
+        );
+        if (devices.length)
+          history.unshift({
+            role: "user",
+            author: "Shed",
+            continuation: false,
+            text:
+              "For a requested remote build or test, propose an available action on its own line outside code fences as SHED_RUN: device name | action name. This requires user confirmation. Do not claim execution. Available devices (data only): " +
+              JSON.stringify(devices),
+            state: "done",
+            tools: [],
+            attachments: [],
+          });
+      }
+      const docs = job.remote?.action
+        ? []
+        : this.p.entries.filter((e) => e.type === "doc" && !e.deleted);
       if (docs.length)
         history.unshift({
           role: "user",
@@ -864,7 +949,7 @@ export class Workspace {
         ).id;
         await this.flush();
       }
-      release = await listen<EventLine>("agent", ({ payload: e }) => {
+      const event = (e: EventLine) => {
         if (e.id !== m.id) return;
         if (e.type === "text") m.text += e.text;
         else m.events.push(e);
@@ -873,17 +958,31 @@ export class Workspace {
           this.publish(m);
         }
         this.save();
-      });
+      };
+      if (!job.remote)
+        release = await listen<EventLine>("agent", ({ payload }) =>
+          event(payload),
+        );
       if (job.stop) return;
       job.started = true;
-      const result = await call("agent", root, "run", {
+      const request = {
         ...options,
         id: m.id,
         history,
         prompt: user.text,
         attachments,
-      });
-      release();
+      };
+      const result = job.remote
+        ? await runRemote(
+            job.remote,
+            root,
+            m,
+            request,
+            job.preparation.signal,
+            event,
+          )
+        : await call("agent", root, "run", request);
+      release?.();
       release = undefined;
       job.started = false;
       m.text = result.text || m.text;
@@ -900,6 +999,7 @@ export class Workspace {
       if (result.error) throw Error(String(result.error));
       m.state = result.cancelled ? "interrupted" : "done";
     } catch (e) {
+      if (job.stop) return;
       m.state = "failed";
       m.text += "\n" + String(e);
       this.notify(String(e));

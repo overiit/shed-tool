@@ -20,6 +20,59 @@ impl Drop for Session {
 }
 #[derive(Default)]
 pub struct Terminals(Mutex<HashMap<String, Session>>);
+fn program(root: &Path, args: &Value) -> Result<CommandBuilder, String> {
+    let service = &args["program"];
+    let Some(name) = service["name"].as_str() else {
+        return Ok(CommandBuilder::new_default_prog());
+    };
+    let params: Vec<String> =
+        serde_json::from_value(service["args"].clone()).map_err(|e| e.to_string())?;
+    if name == "play" || name == "editor" {
+        let engine = service["engine"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("godot");
+        let mut cmd = CommandBuilder::new(engine);
+        if name == "editor" {
+            cmd.arg("--editor");
+        }
+        cmd.arg("--path");
+        cmd.arg(params.first().ok_or("Missing project path")?);
+        return Ok(cmd);
+    }
+    if !matches!(name, "runner" | "sync") {
+        return Err("Unknown service".into());
+    }
+    let path = std::env::current_exe()
+        .map_err(|e| e.to_string())?
+        .with_file_name(format!("shed-{name}{}", std::env::consts::EXE_SUFFIX));
+    if !path.is_file() {
+        return Err(format!(
+            "Install the complete Shed package. Missing {}",
+            path.display()
+        ));
+    }
+    let mut cmd = CommandBuilder::new(path);
+    if name == "sync" {
+        let port = params
+            .first()
+            .and_then(|s| s.parse::<u16>().ok())
+            .filter(|p| *p > 0)
+            .ok_or("Invalid port")?;
+        let data = std::env::var_os("SHED_SERVERS")
+            .map(std::path::PathBuf::from)
+            .or_else(|| std::env::home_dir().map(|p| p.join(".shed").join("servers")))
+            .ok_or("Missing user directory")?
+            .join(port.to_string());
+        cmd.env("SHED_DATA", data);
+        cmd.env("SHED_PORT", port.to_string());
+        cmd.env("SHED_HOST", "127.0.0.1");
+        cmd.env("SHED_PROJECT", root.file_name().unwrap_or_default());
+    } else {
+        cmd.args(params);
+    }
+    Ok(cmd)
+}
 impl Terminals {
     pub fn close_all(&self) {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -48,9 +101,11 @@ impl Terminals {
             let pair = native_pty_system()
                 .openpty(size)
                 .map_err(|e| e.to_string())?;
-            let mut cmd = CommandBuilder::new_default_prog();
+            let mut cmd = program(root, &args)?;
             cmd.cwd(root);
             cmd.env("TERM", "xterm-256color");
+            cmd.env("COLORTERM", "truecolor");
+            cmd.env_remove("NO_COLOR");
             let mut child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
             drop(pair.slave);
             let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
@@ -73,8 +128,8 @@ impl Terminals {
                         break;
                     }
                 }
-                let _ = child.wait();
-                let _ = app.emit("pty", json!({"id":id,"closed":true}));
+                let exit = child.wait().ok().map(|s| s.exit_code());
+                let _ = app.emit("pty", json!({"id":id,"closed":true,"exit":exit}));
             });
         } else {
             let session = sessions.get_mut(&id).ok_or("Terminal closed")?;

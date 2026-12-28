@@ -32,7 +32,18 @@ bun run sync
 
 ## Optional private R2 or S3 storage
 
-By default, each project keeps attachment bytes in `files/` below its data directory. To use [Bun's S3 client](https://bun.sh/docs/runtime/s3), configure these server variables before initial use:
+By default the server starts a private S3 service on a random loopback port. It supports signed object GET, HEAD and PUT requests for this project's attachments. Credentials rotate at each launch. Local data stays in `files/` below the server data directory. Existing files work in place. No separate daemon or cloud account is required.
+
+For shared projects we recommend a private hosted bucket. The owner can configure it in Team sync under **Attachment storage**.
+
+1. Select **Connect S3 or R2**. Enter the HTTPS endpoint origin, bucket name, region, access key ID and secret. Use credentials scoped to this bucket. Everyone connected can see the bucket details and key ID. The server never returns the secret.
+2. Select **Verify and connect**. The server writes and reads a small random test object under `shed/<project-id>/probe-<uuid>` and attempts to remove that probe. Without deletion rights the probe can remain in the bucket. Verification alone leaves attachments on the original storage.
+3. Select **Migrate to hosted bucket**. Each indexed attachment at `shed/<project-id>/<sha256>` must pass size and SHA-256 checks at the destination before the server switches. Downloads continue from the source. Uploads queue for retry. Cancellation, failure or an interrupted server leaves the original source active. Retry to recheck existing copies and finish.
+4. To return to standalone storage, use **Migrate to local server** before taking the hosted bucket offline. After completion, disconnect the bucket or configure another one. The server keeps source objects but subsequent uploads go only to active storage. Inactive copies can become outdated.
+
+Back up SQLite, `storage.key` and your files together. The server encrypts client-supplied secrets with a random key in `storage.key`. Limit access to the entire data directory, including backups. Anyone with both files can recover the credentials. If the key file is lost, reconnect the original bucket with fresh credentials.
+
+Alternatively, set these variables at startup for [Bun's S3 client](https://bun.sh/docs/runtime/s3). A fresh server uses the specified bucket immediately. An existing local server requires migration. Stored client credentials take precedence. Remove the environment settings before disconnecting a bucket.
 
 | Variable | Value |
 | --- | --- |
@@ -42,7 +53,7 @@ By default, each project keeps attachment bytes in `files/` below its data direc
 | SHED_ENDPOINT | For [Cloudflare R2](https://developers.cloudflare.com/r2/api/s3/api/), `https://<account-id>.r2.cloudflarestorage.com` |
 | SHED_REGION | Defaults to `auto`. For AWS, use the bucket region. |
 
-Objects live at `shed/<project-id>/<sha256>`. Downloads pass through the authenticated service. SQLite remains the metadata index. To migrate between storage backends, stop the server and copy every indexed file to the corresponding new path before restarting. The tests use a local S3 protocol fixture. Test credentials and bucket permissions against your own deployment before relying on remote storage.
+Downloads pass through the authenticated service. SQLite remains the metadata index. Client configuration accepts HTTP loopback endpoints only when the server sets `SHED_ALLOW_LOCAL_S3=1`. The tests use a local S3 protocol fixture. Verify your provider's path-style S3 support, credentials and bucket permissions before relying on remote storage.
 
 ## HTTP API v1
 
@@ -51,6 +62,11 @@ The base URL is the server address followed by `/v1/`. Send `Authorization: Bear
 | Method and path | Request and result |
 | --- | --- |
 | GET session | Returns `{project:{id,name,repo},owner,storage}`. Pin the project ID. |
+| GET storage | Returns active storage (`local` or `remote`), public bucket metadata, file count and bytes, and `migration:{state,target?,copied,total}`. Poll during a move. |
+| PUT storage/remote | Owner sends `{endpoint,bucket,region,accessKeyId,secretAccessKey}`. Returns storage status or 422 if verification fails. |
+| POST storage/migrate | Owner sends `{target:"local"}` or `{target:"remote"}`. Returns 202 and storage status. A busy server returns 409. |
+| POST storage/cancel | Owner requests cancellation at the next transfer boundary. Returns storage status. |
+| DELETE storage/remote | Owner removes hosted credentials after migration to local storage. Returns storage status. |
 | POST join | Send `{code}` without a token. Returns `{project,id,key}` once. Persist the member key securely. |
 | POST invites | Owner sends `{label}` and receives `{code,expires}`. |
 | GET keys | Owner receives a list of member `{id,label}` records. |

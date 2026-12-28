@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
@@ -162,6 +162,36 @@ await desktop("desktop", async ({ p, btn, title, label, snap, git, repo }) => {
   );
   await snap("terminal");
   assert.match(await p.locator(".xterm-rows").innerText(), /SHEDOK/);
+  writeFileSync(
+    join(repo + "-lighting-pass", "tint.cmd"),
+    "@echo \x1b[31mCOLORPROBE\x1b[0m\r\n",
+  );
+  await title("New terminal");
+  await delay(1200);
+  await p.keyboard.type("tint.cmd");
+  await p.keyboard.press("Enter");
+  await p
+    .locator(".xterm-rows:visible")
+    .getByText("COLORPROBE", { exact: true })
+    .first()
+    .waitFor({ timeout: 5000 });
+  assert.equal(
+    await p
+      .locator(".xterm-rows:visible")
+      .getByText("COLORPROBE", { exact: true })
+      .first()
+      .evaluate((el) => getComputedStyle(el).color),
+    "rgb(242, 140, 133)",
+  );
+  await btn("Hide");
+  await title("Terminal");
+  assert.match(
+    await p.locator(".xterm-rows:visible").innerText(),
+    /COLORPROBE/,
+  );
+  await p.getByRole("tab", { name: "Shell 1" }).click();
+  assert.match(await p.locator(".xterm-rows:visible").innerText(), /SHEDOK/);
+  await snap("terminal-tabs");
   await btn("Settings");
   await btn("Design system");
   await snap("design");
