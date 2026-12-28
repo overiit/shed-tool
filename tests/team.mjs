@@ -1,0 +1,125 @@
+import { desktop } from "./harness.mjs";
+import { execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { once } from "node:events";
+import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { strict as assert } from "node:assert";
+import { setTimeout as delay } from "node:timers/promises";
+
+const tmp = mkdtempSync(join(tmpdir(), "shed-team-")),
+  origin = join(tmp, "origin.git"),
+  key = randomUUID();
+const env = Object.fromEntries(
+  Object.entries(process.env).filter(([k]) => !k.startsWith("SHED_")),
+);
+const server = spawn(resolve("out/shed-sync.exe"), [], {
+  cwd: tmp,
+  windowsHide: true,
+  env: { ...env, SHED_OWNER_KEY: key, SHED_PORT: "0", SHED_DATA: tmp },
+});
+try {
+  const [line] = await once(server.stdout, "data");
+  const url = line.toString().trim().split(" at ")[1];
+  const connect = async ({ p, btn, label }, nickname, invite) => {
+    await p.locator("aside .bottom button").first().click();
+    await label("Server address").fill(url);
+    const method = invite ? "Invitation code" : "API key";
+    await btn(method);
+    await label(method).fill(invite || key);
+    await label("Nickname").fill(nickname);
+    await p.getByLabel(/I trust this server/).check();
+    await btn("Connect");
+    await p
+      .locator("dialog")
+      .getByText("Connected", { exact: true })
+      .first()
+      .waitFor();
+  };
+  execFileSync("git", ["init", "--bare", "-b", "main", origin]);
+  let invitation, sha;
+  await desktop("sender", async (a) => {
+    const { p, git, title, btn, label } = a;
+    git("remote", "add", "origin", origin);
+    git("add", ".");
+    git("commit", "-m", "Raise speed");
+    git("push", "-u", "origin", "main");
+    sha = git("rev-parse", "HEAD").trim();
+    await title("Refresh");
+    await label("Message").fill("Check the shared image @dish");
+    await p.locator(".refMenu button").first().click();
+    await title("Send");
+    await p
+      .locator(".answer strong")
+      .getByText("Image checked.", { exact: true })
+      .or(p.locator(".answer strong").filter({ hasText: "Image checked." }))
+      .first()
+      .waitFor();
+    await btn("Add choices to chat");
+    assert.match(await label("Message").inputValue(), /Brightness = 1/);
+    assert(
+      !(await p
+        .locator(".answer")
+        .innerText()
+        .then((s) => s.includes("SHED_CONTROLS"))),
+    );
+    await connect(a, "Alice");
+    await label("Member label").fill("Playtester");
+    await btn("Create invitation");
+    invitation = await p.locator("dialog code:visible").last().innerText();
+    await p.keyboard.press("Escape");
+    await p.locator("aside").getByText("Tasks").first().click();
+    await btn("New task");
+    await label("Title").fill("Test a shared revision");
+    await btn("Save");
+    await p.locator("aside").getByText("Team work").first().click();
+    await btn("Share pushed revision");
+    await delay(1800);
+  });
+  await desktop("receiver", async (a) => {
+    const { p, git, btn, title, snap } = a;
+    git("remote", "add", "origin", origin);
+    await title("Refresh");
+    await connect(a, "Bob", invitation);
+    await p.keyboard.press("Escape");
+    await p.locator("aside").getByText("Tasks").first().click();
+    await p.getByText("Test a shared revision").waitFor();
+    await p.locator("aside").getByText("Team work").first().click();
+    const share = p
+      .locator("dialog button")
+      .filter({ hasText: sha.slice(0, 8) })
+      .first();
+    await share.click();
+    await btn("Cancel");
+    assert(!git("branch", "--list", "main-review").trim());
+    await share.click();
+    await btn("Continue");
+    await p.getByText("This revision differs", { exact: false }).waitFor();
+    await btn("Continue");
+    await p.locator(".top strong").getByText("main-review").first().waitFor();
+    assert.equal(git("rev-parse", "main-review").trim(), sha);
+    assert.match(git("diff"), /speed = 10/);
+    await p
+      .locator(".answer strong")
+      .filter({ hasText: "Image checked." })
+      .waitFor();
+    await p
+      .locator(".feed article img")
+      .first()
+      .evaluate((el) => el.decode());
+    await btn("Add choices to chat");
+    assert.match(await a.label("Message").inputValue(), /Brightness = 1/);
+    await snap("offline-handoff");
+    await btn("Project actions");
+    await p.locator("dialog").getByText("Playtest").first().waitFor();
+    console.log("Offline desktop handoff passed");
+  });
+} finally {
+  if (server.exitCode === null) {
+    const exited = once(server, "exit");
+    server.kill();
+    await exited;
+  }
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 10 });
+}

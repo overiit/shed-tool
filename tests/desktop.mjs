@@ -1,0 +1,115 @@
+import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
+import { desktop } from "./harness.mjs";
+await desktop("desktop", async ({ p, btn, title, label, snap, git }) => {
+  await snap("chat");
+  await label("Message").fill("Look at @card.gd");
+  await p.locator(".refMenu button").first().click();
+  assert.match(await label("Message").inputValue(), /card-asd.gd/);
+  await btn("Assets");
+  const assetSearch = p.getByPlaceholder("Search files, folders", {
+    exact: false,
+  });
+  await assetSearch.fill("dish");
+  await title("Expand to full page");
+  assert.equal(await assetSearch.inputValue(), "dish");
+  await title("Collapse to side panel");
+  assert.equal(await assetSearch.inputValue(), "dish");
+  await title("Expand to full page");
+  await p.getByText("Used by (1)").first().waitFor();
+  await snap("assets");
+  await btn("Document license");
+  await p.locator("dialog textarea[name=body]").fill("Test license / fixture");
+  await btn("Save record");
+  await p.getByText("Test license / fixture", { exact: true }).waitFor();
+  await btn("Compare versions");
+  await snap("compare");
+  await p.keyboard.press("Escape");
+  await title("Close assets");
+  await btn("Commit");
+  await label("Commit message").fill("Change speed");
+  await snap("commit");
+  await p.locator("dialog button.primary").last().click();
+  await delay(1300);
+  assert.equal(git("log", "-1", "--format=%s").trim(), "Change speed");
+  await btn("New workspace");
+  await label("Workspace prompt").fill("Lighting pass");
+  await btn("Create empty workspace");
+  await p.locator(".top strong").getByText("lighting-pass").first().waitFor();
+  await snap("branch");
+  await title("Back");
+  await p.locator(".top strong").getByText("main").first().waitFor();
+  await title("Forward");
+  await p.locator(".top strong").getByText("lighting-pass").first().waitFor();
+  await p.locator("aside").getByText("Tasks").first().click();
+  await btn("New task");
+  await label("Title").fill("Review counter lighting");
+  await btn("Save");
+  await snap("tasks");
+  await p.locator(".boardItem").first().click();
+  await label("Title").fill("Review counter lighting now");
+  await label("Description").click();
+  await p.keyboard.type("Check shadows");
+  await btn("Start in new workspace");
+  assert.match(
+    await label("Workspace prompt").inputValue(),
+    /lighting now[\s\S]*Check shadows/,
+  );
+  await p.keyboard.press("Alt+ArrowLeft");
+  await p
+    .locator(".boardItem")
+    .getByText("Review counter lighting now")
+    .waitFor();
+  await btn("Project docs");
+  await btn("New doc");
+  await label("Title").fill("Kitchen");
+  await label("Description").click();
+  await p.keyboard.type("/table");
+  await p.keyboard.press("Enter");
+  await p.locator(".tiptap table").waitFor();
+  await p.keyboard.type("Timing");
+  await btn("Save");
+  await snap("docs");
+  await p.keyboard.press("Control+p");
+  await p.getByPlaceholder("Search pages", { exact: false }).fill("counter");
+  await title("Save search");
+  await snap("search");
+  await p.keyboard.press("Escape");
+  await btn("Chat");
+  await label("Message").fill("Unsent draft");
+  await delay(500);
+  await p.reload();
+  await p.locator(".treeNav").waitFor();
+  assert.equal(await label("Message").inputValue(), "Unsent draft");
+  await title("Terminal");
+  await delay(1500);
+  await p.keyboard.type("echo SHEDOK");
+  await p.keyboard.press("Enter");
+  await delay(700);
+  await snap("terminal");
+  assert.match(await p.locator(".xterm-rows").innerText(), /SHEDOK/);
+  await btn("Settings");
+  await btn("Design system");
+  await snap("design");
+  await btn("Sample attachment");
+  await btn("Open sample dialog");
+  await p
+    .getByRole("dialog", { name: "Review work" })
+    .getByRole("button", { name: "Done" })
+    .click();
+  await p.keyboard.press("Escape");
+  const session = await p.context().newCDPSession(p);
+  await session.send("Emulation.setDeviceMetricsOverride", {
+    width: 440,
+    height: 740,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await delay(500);
+  await snap("compact");
+  await title("Show sidebar");
+  await p.locator("aside").getByText("Tasks").first().click();
+  await title("Show sidebar");
+  await snap("compact-nav");
+  console.log("Desktop smoke passed");
+});
