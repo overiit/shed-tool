@@ -6,6 +6,20 @@ use std::{
     time::Duration,
 };
 
+fn generate(turn: u32, name: &str) {
+    let id = format!("00000000-0000-0000-0000-{turn:012}");
+    let folder = PathBuf::from(env::var_os("CODEX_HOME").unwrap())
+        .join("generated_images")
+        .join(&id);
+    fs::create_dir_all(&folder).unwrap();
+    fs::copy("dish.png", folder.join(name)).unwrap();
+    println!(r#"{{"type":"thread.started","thread_id":"{id}"}}"#);
+    println!(
+        "{}",
+        r#"{"type":"item.completed","item":{"type":"image_generation"}}"#
+    );
+}
+
 fn main() {
     let tmp = PathBuf::from(env::var_os("SHED_FIXTURE").unwrap());
     let args = env::args().skip(1).collect::<Vec<_>>();
@@ -29,7 +43,7 @@ fn main() {
 {"type":"turn.completed","usage":{"input_tokens":1}}"#
         );
     }
-    let turn = (1..=7)
+    let turn = (1..=8)
         .find(|n| !tmp.join(format!("input-{n}")).exists())
         .unwrap();
     fs::write(tmp.join(format!("input-{turn}")), text).unwrap();
@@ -54,13 +68,8 @@ fn main() {
 {"type":"assistant","message":{"id":"light","content":[{"type":"text","text":"Warm lighting selected."}]}}"#
         }
         (3, true) => {
-            let folder = PathBuf::from(env::var_os("CODEX_HOME").unwrap())
-                .join("generated_images/00000000-0000-0000-0000-000000000003");
-            fs::create_dir_all(&folder).unwrap();
-            fs::copy("dish.png", folder.join("preview.png")).unwrap();
-            r#"{"type":"thread.started","thread_id":"00000000-0000-0000-0000-000000000003"}
-{"type":"item.completed","item":{"type":"image_generation"}}
-{"type":"item.completed","item":{"type":"agent_message","text":"Preview generated."}}
+            generate(turn, "preview.png");
+            r#"{"type":"item.completed","item":{"type":"agent_message","text":"Preview generated."}}
 {"type":"turn.completed","usage":{"input_tokens":42}}"#
         }
         (4, false) => {
@@ -76,9 +85,18 @@ fn main() {
 {"type":"turn.completed","usage":{"input_tokens":28}}"#
         }
         (7, true) => {
+            generate(turn, "recovered.png");
+            println!(
+                "{}",
+                r#"{"type":"item.completed","item":{"type":"agent_message","text":"Partial preview."}}"#
+            );
+            io::stdout().flush().unwrap();
             eprintln!("Authorization: Bearer should-not-display");
             eprintln!("Fixture rejected model");
             std::process::exit(2)
+        }
+        (8, false) => {
+            r#"{"type":"result","result":"Recovery checked.","usage":{"output_tokens":4}}"#
         }
         _ => panic!("Unexpected provider for turn {turn}"),
     };

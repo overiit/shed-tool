@@ -25,14 +25,22 @@ fn cli_switch_and_interrupt() {
         root,
         request("generate"),
         &|e| events.lock().unwrap().push(e),
-        Command::new(&path),
+        |_, _| Ok(Command::new(&path)),
     )
     .unwrap();
     assert_eq!(events.lock().unwrap()[0]["type"], "subagent");
     assert_eq!(first["usage"]["input_tokens"], 18);
     assert!(first["media"][0].as_str().unwrap().ends_with("preview.png"));
+    let failed = launch(root, request("failed generation"), &|_| {}, |_, _| {
+        Ok(Command::new(&path))
+    })
+    .unwrap();
+    assert_eq!(failed["error"], "Quota reached");
+    assert_eq!(failed["cancelled"], false);
+    assert_eq!(failed["text"], first["text"]);
+    assert_eq!(failed["media"], first["media"]);
     let other=serde_json::from_value(json!({"provider":"Claude Code","id":"reply","prompt":"Describe this.","subagents":true,"readOnly":true,"history":[{"role":"user","text":"initial question"},{"role":"assistant","text":"prior agent"},{"role":"assistant","text":first["text"]}]})).unwrap();
-    let second = launch(root, other, &|_| {}, Command::new(&path)).unwrap();
+    let second = launch(root, other, &|_| {}, |_, _| Ok(Command::new(&path))).unwrap();
     assert_eq!(second["text"], "Seen.");
     let start = Instant::now();
     let cancelled = launch(
@@ -46,13 +54,55 @@ fn cli_switch_and_interrupt() {
                 true
             );
         },
-        Command::new(&path),
+        |_, _| Ok(Command::new(&path)),
     )
     .unwrap();
     assert!(start.elapsed() < Duration::from_secs(5));
     assert_eq!(cancelled["cancelled"], true);
     assert!(!root.join("unexpected").exists());
     assert!(!Job::cancel("stop"));
+}
+
+#[test]
+fn cancel_during_probe() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let output = launch(
+        root,
+        request("probing"),
+        &|_| panic!("Unexpected event"),
+        |req, stop| {
+            let cancelled = run(root, "cancel", json!({"id":req.id}), |_| {}).unwrap();
+            assert_eq!(cancelled["cancelled"], true);
+            assert!(stop.load(Ordering::Acquire));
+            Err("Capabilities probe interrupted".into())
+        },
+    )
+    .unwrap();
+    assert_eq!(output["cancelled"], true);
+    assert!(!Job::cancel("probing"));
+}
+
+#[test]
+fn chained_handoffs_keep_the_actual_request() {
+    let root = tempfile::tempdir().unwrap();
+    let request: Request = serde_json::from_value(json!({
+        "id":"chain","provider":"claude","prompt":"Resume now",
+        "history":[
+            {"role":"user","text":"Replace the stone floor."},
+            {"role":"assistant","text":"x".repeat(120_000)},
+            {"role":"user","text":"Continue the interrupted work from the latest state. Inspect current changes before editing."},
+            {"role":"assistant","text":"Prepared."},
+            {"role":"user","text":"Proceed.","continuation":true},
+            {"role":"assistant","text":"Checking textures."}
+        ]
+    })).unwrap();
+    let ctx = request.prepare(root.path()).unwrap();
+    assert!(ctx
+        .input
+        .contains("Latest prior user request (reference): Replace the stone floor."));
+    assert!(ctx.input.contains("Checking textures."));
+    assert!(ctx.input.contains("history.jsonl"));
 }
 
 #[test]

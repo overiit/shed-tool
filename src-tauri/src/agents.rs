@@ -84,12 +84,10 @@ pub fn run(
         "run" | "title" => {
             let mut req: Request =
                 serde_json::from_value(args).map_err(|e| format!("Invalid agent request: {e}"))?;
-            let cmd = process::cli(req.provider)?;
-            req.missing_flags = process::missing_flags(req.provider)?;
             if op == "title" {
                 req.prepare_title()?;
                 let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-                let mut output = launch(dir.path(), req, &|_| {}, cmd)?;
+                let mut output = launch(dir.path(), req, &|_| {}, process::prepare)?;
                 let title = output["text"]
                     .as_str()
                     .unwrap_or_default()
@@ -108,7 +106,7 @@ pub fn run(
                 output["text"] = json!(title);
                 return Ok(output);
             }
-            launch(root, req, &emit, cmd)
+            launch(root, req, &emit, process::prepare)
         }
         _ => Err("Unknown agent command".into()),
     }
@@ -116,21 +114,23 @@ pub fn run(
 
 fn launch(
     root: &Path,
-    req: Request,
+    mut req: Request,
     emit: &dyn Fn(Value),
-    cmd: std::process::Command,
+    prepare: impl FnOnce(&mut Request, &AtomicBool) -> Result<std::process::Command, String>,
 ) -> Result<Value, String> {
     let job = Job::register(&req.id)?;
-    if req.naming && !process::logged_in(req.provider) {
-        return Err("Sign in to the local CLI before generating titles".into());
-    }
     let workspace = root.canonicalize().map_err(|e| e.to_string())?;
     if !workspace.is_dir() {
         return Err("Select a workspace folder first".into());
     }
+    let prepared = prepare(&mut req, &job.stop);
+    let mut stream = Stream::new(&req.id, &workspace, req.read_only, emit);
+    if job.stop.load(Ordering::Acquire) {
+        return Ok(stream.finish(true));
+    }
+    let cmd = prepared?;
     let context = req.prepare(&workspace)?;
     let cmd = process::command(cmd, &workspace, &req, &context)?;
-    let mut stream = Stream::new(&req.id, &workspace, req.read_only, emit);
     let result = process::execute(
         cmd,
         context.input,
@@ -143,6 +143,15 @@ fn launch(
     }
     if let Some(e) = stream.failure(result.err()) {
         emit(json!({"id":req.id,"type":"error","text":e,"status":"failed"}));
+        let mut output = stream.finish(false);
+        if !req.naming
+            && output["media"]
+                .as_array()
+                .is_some_and(|files| !files.is_empty())
+        {
+            output["error"] = Value::String(e);
+            return Ok(output);
+        }
         return Err(e);
     }
     Ok(stream.finish(false))

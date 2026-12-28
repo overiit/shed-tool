@@ -126,6 +126,21 @@ await desktop(
     assert(
       !(await p.locator("body").textContent()).includes("should-not-display"),
     );
+    const failed = p.locator("article").filter({ hasText: "Partial preview." });
+    await failed.getByText("failed", { exact: true }).waitFor();
+    await failed
+      .getByAltText("recovered.png")
+      .evaluate((image) => image.decode());
+    assert.deepEqual(
+      readFileSync(join(root, ".shed", "generated", "recovered.png")),
+      readFileSync(join(root, "dish.png")),
+    );
+    await choose("Claude Code", false);
+    await btn("Continue with Claude Code");
+    await response("Recovery checked.", ["output_tokens"]);
+    assert.match(prompt(8), /recovered.png/);
+    assert.match(prompt(8), /Partial preview/);
+    assert(!prompt(8).includes("should-not-display"));
     console.log("Desktop handoff passed");
   },
 );

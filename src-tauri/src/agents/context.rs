@@ -276,16 +276,19 @@ impl Request {
                 start -= 1;
                 remaining -= recent[start].len() + 1;
             }
+            const RESUME: &str = "Continue the interrupted work from the latest state. Inspect current changes before editing.";
             let last_request = self
                 .history
                 .iter()
                 .rev()
-                .find(|row| {
+                .filter(|row| {
                     row["role"] == "user"
                         && row["author"] != "Project knowledge"
                         && row["projectKnowledge"] != true
+                        && row["continuation"] != true
                 })
-                .and_then(|row| row["text"].as_str());
+                .filter_map(|row| row["text"].as_str())
+                .find(|text| !text.trim().is_empty() && text.trim() != RESUME);
             if let Some(text) = last_request {
                 input.push_str("Latest prior user request (reference): ");
                 input.push_str(&text[..text.floor_char_boundary(12_000)]);

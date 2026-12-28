@@ -30,7 +30,7 @@ fn executable(name: &str) -> Option<PathBuf> {
     None
 }
 
-pub(super) fn cli(provider: Provider) -> Result<Command, String> {
+fn cli(provider: Provider) -> Result<Command, String> {
     let name = if provider == Provider::Codex {
         "codex"
     } else {
@@ -70,7 +70,10 @@ fn configure(cmd: &mut Command) {
     cmd.env_remove("CODEX_THREAD_ID").env_remove("CLAUDECODE");
 }
 
-fn probe(provider: Provider, args: &[&str]) -> Option<(bool, String)> {
+fn probe(provider: Provider, args: &[&str], stop: &AtomicBool) -> Option<(bool, String)> {
+    if stop.load(Ordering::Acquire) {
+        return None;
+    }
     let mut cmd = cli(provider).ok()?;
     configure(&mut cmd);
     let mut child = cmd
@@ -96,7 +99,9 @@ fn probe(provider: Provider, args: &[&str]) -> Option<(bool, String)> {
                 let out = rx.recv_timeout(Duration::from_secs(2)).ok()?;
                 return Some((s.success(), out.trim().to_owned()));
             }
-            Ok(None) if start.elapsed() < Duration::from_secs(12) => {
+            Ok(None)
+                if !stop.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(12) =>
+            {
                 thread::sleep(Duration::from_millis(50))
             }
             _ => {
@@ -107,7 +112,7 @@ fn probe(provider: Provider, args: &[&str]) -> Option<(bool, String)> {
     }
 }
 
-pub(super) fn missing_flags(provider: Provider) -> Result<Vec<String>, String> {
+fn missing_flags(provider: Provider, stop: &AtomicBool) -> Result<Vec<String>, String> {
     static CODEX: OnceLock<Vec<String>> = OnceLock::new();
     static CLAUDE: OnceLock<Vec<String>> = OnceLock::new();
     let (cache, args, flags): (_, &[&str], &[&str]) = match provider {
@@ -139,7 +144,7 @@ pub(super) fn missing_flags(provider: Provider) -> Result<Vec<String>, String> {
     if let Some(value) = cache.get() {
         return Ok(value.clone());
     }
-    let (_, help) = probe(provider, args)
+    let (_, help) = probe(provider, args, stop)
         .filter(|(ok, help)| *ok && !help.is_empty())
         .ok_or("Could not read CLI capabilities. Check the local installation.")?;
     let advertised: std::collections::HashSet<_> = help.split_whitespace().collect();
@@ -153,19 +158,33 @@ pub(super) fn missing_flags(provider: Provider) -> Result<Vec<String>, String> {
 }
 
 fn details(provider: Provider) -> Value {
-    let version = probe(provider, &["--version"]).filter(|p| p.0).map(|p| p.1);
-    let logged_in = version.is_some() && logged_in(provider);
-    let missing = version.as_ref().and_then(|_| missing_flags(provider).ok());
+    let stop = &super::STOPPING;
+    let version = probe(provider, &["--version"], stop)
+        .filter(|p| p.0)
+        .map(|p| p.1);
+    let logged_in = version.is_some() && logged_in(provider, stop);
+    let missing = version
+        .as_ref()
+        .and_then(|_| missing_flags(provider, stop).ok());
     json!({"installed":version.is_some(),"version":version.unwrap_or_default(),"loggedIn":logged_in,"missingFlags":missing})
 }
 
-pub(super) fn logged_in(provider: Provider) -> bool {
+fn logged_in(provider: Provider, stop: &AtomicBool) -> bool {
     match provider {
-        Provider::Codex => probe(provider, &["login", "status"]).is_some_and(|p| p.0),
-        Provider::Claude => probe(provider, &["auth", "status", "--json"])
+        Provider::Codex => probe(provider, &["login", "status"], stop).is_some_and(|p| p.0),
+        Provider::Claude => probe(provider, &["auth", "status", "--json"], stop)
             .and_then(|p| serde_json::from_str::<Value>(&p.1).ok())
             .is_some_and(|v| v["loggedIn"] == true),
     }
+}
+
+pub(super) fn prepare(req: &mut Request, stop: &AtomicBool) -> Result<Command, String> {
+    let cmd = cli(req.provider)?;
+    req.missing_flags = missing_flags(req.provider, stop)?;
+    if req.naming && !logged_in(req.provider, stop) {
+        return Err("Sign in to the local CLI before generating titles".into());
+    }
+    Ok(cmd)
 }
 
 pub(super) fn status() -> Value {

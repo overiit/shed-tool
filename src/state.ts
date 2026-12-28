@@ -26,6 +26,7 @@ export type EventLine = {
   status?: string;
 };
 export type Message = {
+  continuation?: boolean;
   id: string;
   thread: string;
   branch: string;

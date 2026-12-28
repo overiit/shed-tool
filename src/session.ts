@@ -44,7 +44,8 @@ type RemoteRow = {
 };
 type SharedMessage = Message &
   RemoteRow & { sharedProject?: string; sharedId?: string; senderKey?: string };
-const collaborative = (row: Entry) => row.type === "task" || row.type === "doc";
+const collaborative = (row: Entry) =>
+  row.type === "task" || row.type === "doc" || row.type === "license";
 export class Workspace {
   client?: SyncClient;
   session?: Session;
@@ -231,6 +232,7 @@ export class Workspace {
         thread: e.thread,
         branch: e.branch,
         role: v.role,
+        continuation: v.continuation === true,
         text: v.text + (unavailable ? "\n\n[Attachment unavailable]" : ""),
         author: v.role === "assistant" ? v.author || "Agent" : e.nickname,
         parent: v.parent,
@@ -628,6 +630,7 @@ export class Workspace {
       thread,
       branch,
       role: "user",
+      continuation: continuing,
       text: continuing
         ? "Continue the interrupted work from the latest state. Inspect current changes before editing."
         : c.draft.trim() || "Review the attachments.",
@@ -693,6 +696,7 @@ export class Workspace {
           role: row.role,
           author: row.author,
           text: row.text,
+          continuation: row.role === "user" && !!row.continuation,
           state: row.state,
           tools: row.events,
           attachments: await Promise.all(row.attachments.map(contextFile)),
@@ -703,6 +707,7 @@ export class Workspace {
         history.unshift({
           role: "user",
           author: "Project knowledge",
+          continuation: false,
           text: docs.map((d) => d.title + "\n" + d.body).join("\n"),
           state: "done",
           tools: [],
@@ -751,6 +756,7 @@ export class Workspace {
           m.events.push({ id: m.id, type: "error", text: String(e) });
         }
       }
+      if (result.error) throw Error(String(result.error));
       m.state = result.cancelled ? "interrupted" : "done";
     } catch (e) {
       m.state = "failed";

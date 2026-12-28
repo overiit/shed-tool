@@ -23,6 +23,13 @@ fn main() {
             "{}",
             r#"{"type":"item.completed","item":{"type":"agent_message","text":"[Screenshot](preview.png)"}}"#
         );
+        if input.ends_with("failed generation") {
+            println!(
+                "{}",
+                r#"{"type":"turn.failed","error":{"message":"Quota reached"}}"#
+            );
+            return;
+        }
         println!(
             "{}",
             r#"{"type":"turn.completed","usage":{"input_tokens":18}}"#
