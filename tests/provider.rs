@@ -55,7 +55,7 @@ fn main() {
     fs::write(tmp.join(format!("args-{turn}")), args.join(" ")).unwrap();
     let events = match (turn, codex) {
         (1, true) => {
-            r#"{"type":"item.completed","item":{"type":"command_execution","command":"inspect kitchen","aggregated_output":"Lighting setup ready. token: private-kitchen-value"}}
+            r#"{"type":"item.completed","item":{"type":"command_execution","id":"inspect-1","exit_code":0,"command":"inspect kitchen","aggregated_output":"Lighting setup ready. token: private-kitchen-value"}}
 {"type":"item.completed","item":{"type":"collab_tool_call","tool":"spawn_agent","receiver_thread_ids":["reviewer"]}}
 {"type":"item.completed","item":{"type":"agent_message","text":"Kitchen geometry inspected."}}"#
         }

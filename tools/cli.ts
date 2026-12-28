@@ -153,12 +153,17 @@ async function run(
     cancelled = true;
     if (child.stdin?.writable) child.stdin.end('{"cancel":true}\n');
   };
-  const signals: NodeJS.Signals[] = input
-    ? ["SIGINT", "SIGTERM", "SIGHUP"]
-    : ["SIGINT"];
-  for (const signal of signals) process.on(signal, forward);
+  const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
+  const listeners = signals.map((signal) => ({
+    signal,
+    handler: () => {
+      if (input) forward();
+      else if (signal !== "SIGINT" && !windows) child.kill(signal);
+    },
+  }));
+  for (const { signal, handler } of listeners) process.on(signal, handler);
   const [code] = await once(child, "exit");
-  for (const signal of signals) process.off(signal, forward);
+  for (const { signal, handler } of listeners) process.off(signal, handler);
   process.exitCode = cancelled ? 130 : (code ?? 1);
 }
 function repo(op: string, body: object) {

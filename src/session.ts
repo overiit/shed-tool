@@ -772,16 +772,29 @@ export class Workspace {
     }
     const saved = await recoverRunner(client.config, m.id);
     if (!eligible()) return;
-    m.text = saved.text || m.text;
-    for (const file of saved.files)
-      if (!m.attachments.some((a) => a.name === file.name))
-        m.attachments.push(file);
+    const wasFailed = m.state === "failed";
+    if (saved.text && saved.text !== m.text)
+      m.text = wasFailed
+        ? [m.text, saved.text].filter(Boolean).join("\n\n")
+        : saved.text;
+    for (const file of saved.files) {
+      let suffix = 1;
+      const name = file.name;
+      if (
+        name === "runner-" + m.id.slice(0, 8) + ".patch" &&
+        m.attachments.some((a) => a.name === name)
+      )
+        continue;
+      while (m.attachments.some((a) => a.name === file.name))
+        file.name = ++suffix + "-" + name;
+      m.attachments.push(file);
+    }
     m.events.push({
       id: m.id,
       type: "recovered",
       text: "Recovered result. No changes applied.",
     });
-    m.state = saved.failed ? "failed" : "done";
+    m.state = wasFailed || saved.failed ? "failed" : "done";
     this.publish(m);
     this.save();
   }

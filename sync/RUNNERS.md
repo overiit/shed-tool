@@ -23,7 +23,7 @@ On later starts, omit `--pair CODE`. Commands are saved privately on the
 runner. Omit `--action` to reuse them or pass a new list to replace them.
 The runner accepts multiple named actions and executes only commands configured
 on that computer. The GUI can pair or restart this computer with saved actions.
-Use `--timeout SECONDS` to cap a job including setup (zero means unlimited). Use `--once` to exit after one job, `--worker PATH` to locate shed-agent and
+Set `SHED_GIT_TIMEOUT_SECONDS` to change the ten minute per-command Git timeout. If invoking the internal shed-agent protocol directly, keep stdin open until the result. Closing it cancels work. Use `--timeout SECONDS` to cap a job including setup (zero means unlimited). Use `--once` to exit after one job, `--worker PATH` to locate shed-agent and
 `--state-dir DIR` to override the default private credential directory
 `~/.shed/runners`. Keep that directory outside the checkout. Revoke a device
 from Runners to cancel jobs and invalidate its credential.

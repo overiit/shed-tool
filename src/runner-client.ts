@@ -148,6 +148,17 @@ export async function runRemote(
           text: row.text,
           status: typeof row.status === "string" ? row.status : undefined,
           usage: row.usage,
+          callId:
+            typeof row.callId === "string"
+              ? row.callId.slice(0, 200)
+              : undefined,
+          exitCode: Number.isSafeInteger(row.exitCode)
+            ? row.exitCode
+            : undefined,
+          detail:
+            typeof row.detail === "string"
+              ? row.detail.slice(0, 8000)
+              : undefined,
         });
       }
       after = page.after;

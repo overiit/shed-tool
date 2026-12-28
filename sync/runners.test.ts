@@ -511,6 +511,13 @@ test.skipIf(!existsSync(worker))(
           "cancelled",
         );
         expect(JSON.stringify(completed.events)).toContain("inspect kitchen");
+        expect(completed.events).toContainEqual(
+          expect.objectContaining({
+            callId: "inspect-1",
+            exitCode: 0,
+            detail: expect.stringContaining("Lighting setup ready"),
+          }),
+        );
         expect(JSON.stringify(completed.events)).not.toContain(
           "private-kitchen-value",
         );

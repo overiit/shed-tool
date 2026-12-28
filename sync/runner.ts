@@ -50,7 +50,14 @@ const bounded = (line: string) =>
     .replaceAll(homedir(), "~")
     .slice(0, 8000);
 const max = 48 * 1024 * 1024;
-const exec = (file: string, args: string[], cwd: string, input?: string) =>
+const gitTimeout = Number(process.env.SHED_GIT_TIMEOUT_SECONDS || 600) * 1000;
+const exec = (
+  file: string,
+  args: string[],
+  cwd: string,
+  input?: string,
+  signal?: AbortSignal,
+) =>
   new Promise<string>((resolve, reject) => {
     const proc = execFile(
       file,
@@ -60,7 +67,13 @@ const exec = (file: string, args: string[], cwd: string, input?: string) =>
         encoding: "utf8",
         windowsHide: true,
         maxBuffer: max,
-        timeout: 120000,
+        timeout:
+          Number.isSafeInteger(gitTimeout) &&
+          gitTimeout > 0 &&
+          gitTimeout <= 2147483647
+            ? gitTimeout
+            : 600000,
+        signal,
         env: { ...environment, GIT_TERMINAL_PROMPT: "0" },
       },
       (error, stdout) =>
@@ -170,8 +183,16 @@ async function execute(
         else if (v.type === "failure")
           result = { error: bounded(String(v.error)) };
         else if (typeof v.text === "string") {
-          const { type, text, status, usage } = v;
-          event({ type, text: bounded(text), status, usage });
+          const { type, text, status, usage, callId, exitCode, detail } = v;
+          event({
+            type,
+            text: bounded(text),
+            status,
+            usage,
+            callId,
+            exitCode,
+            detail: typeof detail === "string" ? bounded(detail) : undefined,
+          });
         }
       } catch {
         event({ type: "error", text: "Malformed agent output." });
@@ -320,6 +341,8 @@ async function runJob(
   const folder = mkdtempSync(join(temp, "shed-run-"));
   const timer = setInterval(progress, 500);
   const root = join(folder, "checkout");
+  const prepareGit = (...args: string[]) =>
+    exec("git", args, repo, undefined, signal);
   let added = false,
     retain = false;
   try {
@@ -331,11 +354,11 @@ async function runJob(
       text: "Opening temporary workspace at " + work.head.slice(0, 8),
     });
     try {
-      await git(repo, "cat-file", "-e", work.head + "^{commit}");
+      await prepareGit("cat-file", "-e", work.head + "^{commit}");
     } catch {
       try {
-        await git(repo, "fetch", "--no-tags", "origin");
-        await git(repo, "cat-file", "-e", work.head + "^{commit}");
+        await prepareGit("fetch", "--no-tags", "origin");
+        await prepareGit("cat-file", "-e", work.head + "^{commit}");
       } catch {
         throw Error(
           "Commit unavailable on runner. Push the branch or update its checkout first.",
@@ -343,8 +366,8 @@ async function runJob(
       }
     }
     signal.throwIfAborted();
-    await git(repo, "worktree", "add", "--detach", "--", root, work.head);
     added = true;
+    await prepareGit("worktree", "add", "--detach", "--", root, work.head);
     signal.throwIfAborted();
     let snapshot = await workerGit(worker, root, "runnerSnapshot");
     if (work.patch)
