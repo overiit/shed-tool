@@ -1,0 +1,311 @@
+use super::*;
+use std::fs;
+
+fn repo() -> (tempfile::TempDir, PathBuf) {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("my game");
+    let info = run(&root, "init", json!({})).unwrap();
+    assert_eq!(info["branch"], "main");
+    assert_eq!(info["head"], "");
+    assert_eq!(info["changes"], json!([]));
+    identity(&root);
+    (temp, root)
+}
+
+fn identity(root: &Path) {
+    for (key, value) in [
+        ("user.email", "player@example.test"),
+        ("user.name", "Player"),
+        ("commit.gpgsign", "false"),
+        ("core.autocrlf", "false"),
+    ] {
+        query(root, &["config", "--local", key, value]).unwrap();
+    }
+}
+
+fn save(root: &Path, path: &str, content: &str) {
+    fs::write(root.join(path), content).unwrap();
+    run(root, "commit", json!({"message":content,"paths":[path]})).unwrap();
+}
+
+fn load(root: &Path, path: &str) -> String {
+    fs::read_to_string(root.join(path)).unwrap()
+}
+
+#[test]
+fn unborn_and_ignored() {
+    let (_temp, root) = repo();
+    let before = run(&root, "checkpoint", json!({})).unwrap();
+    assert_eq!(run(&root, "history", json!({})).unwrap(), json!([]));
+    fs::write(root.join(".gitignore"), "cache/\n").unwrap();
+    fs::create_dir(root.join("cache")).unwrap();
+    fs::write(root.join("cache/data"), "keep").unwrap();
+    fs::write(root.join("first"), "added").unwrap();
+    let files = run(&root, "files", json!({})).unwrap();
+    assert_eq!(files, json!([".gitignore", "first"]));
+    let info = run(&root, "status", json!({})).unwrap();
+    assert_eq!(info["checkpoints"][0]["id"], before["id"]);
+    assert_eq!(info["changes"].as_array().unwrap().len(), 2);
+    run(&root, "restore", before).unwrap();
+    assert_eq!(load(&root, "cache/data"), "keep");
+    assert!(!root.join("first").exists());
+    assert!(!root.join(".gitignore").exists());
+}
+
+#[test]
+fn restores_index_and_working_files() {
+    let (_temp, root) = repo();
+    save(&root, "scene", "base");
+    fs::write(root.join("scene"), "index").unwrap();
+    query(&root, &["add", "scene"]).unwrap();
+    fs::write(root.join("scene"), "working").unwrap();
+    fs::write(root.join("notes"), "local").unwrap();
+    let before = run(&root, "checkpoint", json!({"message":"before task"})).unwrap();
+    let rev = format!("refs/worktree/shed/{}", before["id"].as_str().unwrap());
+    assert_eq!(
+        run(&root, "changedPaths", json!({"rev":rev,"working":true})).unwrap(),
+        json!([])
+    );
+    assert_eq!(query(&root, &["show", ":scene"]).unwrap(), "index");
+    assert_eq!(load(&root, "scene"), "working");
+    fs::write(root.join("scene"), "wrong").unwrap();
+    query(&root, &["add", "scene"]).unwrap();
+    fs::remove_file(root.join("notes")).unwrap();
+    fs::write(root.join("after"), "agent work").unwrap();
+    assert_eq!(
+        run(&root, "changedPaths", json!({"rev":rev,"working":true})).unwrap(),
+        json!(["after", "notes", "scene"])
+    );
+    run(
+        &root,
+        "restore",
+        json!({"id":before["id"],"paths":["notes"]}),
+    )
+    .unwrap();
+    assert_eq!(load(&root, "notes"), "local");
+    assert_eq!(load(&root, "scene"), "wrong");
+    let result = run(&root, "restore", before.clone()).unwrap();
+    assert_eq!(load(&root, "scene"), "working");
+    assert_eq!(query(&root, &["show", ":scene"]).unwrap(), "index");
+    assert!(!root.join("after").exists());
+    run(&root, "restore", json!({"id":result["backup"]})).unwrap();
+    assert_eq!(load(&root, "after"), "agent work");
+    save(&root, "scene", "later");
+    assert!(run(&root, "restore", before).is_err());
+}
+
+#[test]
+fn empty_workspace_creation() {
+    let (_temp, root) = repo();
+    fs::write(root.join("pending"), "local").unwrap();
+    let created = run(&root, "worktree", json!({"name":"draft","base":"main"})).unwrap();
+    let work = Path::new(created["path"].as_str().unwrap());
+    assert_eq!(run(work, "status", json!({})).unwrap()["branch"], "draft");
+    assert!(!work.join("pending").exists());
+    assert_eq!(load(&root, "pending"), "local");
+}
+
+#[test]
+fn preserves_ignored_replacement() {
+    let (_temp, root) = repo();
+    fs::write(root.join("private"), "temporary").unwrap();
+    let before = run(&root, "checkpoint", json!({})).unwrap();
+    fs::write(root.join(".gitignore"), "private\n").unwrap();
+    fs::write(root.join("private"), "secret").unwrap();
+    assert!(run(&root, "restore", before).is_err());
+    assert_eq!(load(&root, "private"), "secret");
+}
+
+#[test]
+fn selective_commit_and_diff() {
+    let (_temp, root) = repo();
+    save(&root, "a file.txt", "start");
+    fs::write(root.join("a file.txt"), "edited").unwrap();
+    query(&root, &["add", "a file.txt"]).unwrap();
+    fs::write(root.join("scene"), "untracked").unwrap();
+    fs::write(root.join("sound.bin"), [1, 0, 2, 3]).unwrap();
+    let untracked = run(&root, "diff", json!({"path":"scene"})).unwrap();
+    assert!(
+        untracked["text"].as_str().unwrap().contains("+untracked"),
+        "{untracked}"
+    );
+    let binary = run(&root, "diff", json!({"path":"sound.bin"})).unwrap();
+    assert_eq!(binary["binary"], true);
+    run(
+        &root,
+        "commit",
+        json!({"paths":["scene","sound.bin"],"message":"Add sound"}),
+    )
+    .unwrap();
+    assert_eq!(query(&root, &["show", "HEAD:a file.txt"]).unwrap(), "start");
+    let diff = run(&root, "diff", json!({"path":"a file.txt","staged":true})).unwrap();
+    assert!(diff["text"].as_str().unwrap().contains("+edited"));
+    let bin = run(&root, "file", json!({"path":"sound.bin","rev":"HEAD"})).unwrap();
+    assert_eq!(bin["data"], "AQACAw==");
+    query(&root, &["mv", "a file.txt", "other file.txt"]).unwrap();
+    let status = run(&root, "open", json!({})).unwrap();
+    assert!(status["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["path"] == "other file.txt"));
+    let history = run(&root, "history", json!({"all":true})).unwrap();
+    assert_eq!(history[0]["parents"][0], history[1]["id"]);
+    assert_eq!(history[0]["message"], "Add sound");
+}
+
+#[test]
+fn preview_abort_and_continue_merge() {
+    let (_temp, root) = repo();
+    save(&root, "scene", "base");
+    let tree = run(&root, "worktree", json!({"name":"fix-light"})).unwrap();
+    let work = Path::new(tree["path"].as_str().unwrap());
+    save(work, "scene", "their scene");
+    let check = run(work, "checkpoint", json!({})).unwrap();
+    assert_ne!(check["id"], Value::Null);
+    save(&root, "scene", "my scene");
+    let args = json!({"rev":"fix-light"});
+    let preview = run(&root, "mergePreview", args.clone()).unwrap();
+    assert_eq!(preview["conflicts"], json!(["scene"]));
+    assert_eq!(load(&root, "scene"), "my scene");
+    assert!(run(&root, "merge", args.clone()).is_err());
+    let info = run(&root, "status", json!({})).unwrap();
+    assert_eq!(info["operation"], "merge");
+    assert_eq!(info["changes"][0]["conflict"], true);
+    assert_eq!(info["checkpoints"], json!([]));
+    let conflict = run(&root, "checkpoint", json!({})).unwrap();
+    let before = load(&root, "scene");
+    let stages = query(&root, &["ls-files", "-u", "-z"]).unwrap();
+    run(&root, "resolve", json!({"path":"scene","side":"ours"})).unwrap();
+    run(&root, "restore", conflict.clone()).unwrap();
+    assert_eq!(load(&root, "scene"), before);
+    assert_eq!(query(&root, &["ls-files", "-u", "-z"]).unwrap(), stages);
+    run(&root, "resolve", json!({"path":"scene","side":"theirs"})).unwrap();
+    run(
+        &root,
+        "restore",
+        json!({"id":conflict["id"],"paths":["scene"]}),
+    )
+    .unwrap();
+    assert_eq!(load(&root, "scene"), before);
+    assert_eq!(query(&root, &["ls-files", "-u", "-z"]).unwrap(), stages);
+    assert_eq!(info["worktrees"].as_array().unwrap().len(), 2);
+    run(&root, "abort", json!({})).unwrap();
+    assert_eq!(load(&root, "scene"), "my scene");
+    assert!(run(&root, "restore", conflict).is_err());
+    assert!(run(&root, "merge", args).is_err());
+    run(&root, "resolve", json!({"path":"scene","side":"theirs"})).unwrap();
+    run(&root, "continue", json!({})).unwrap();
+    assert_eq!(load(&root, "scene"), "their scene");
+}
+
+#[test]
+fn peer_handoff() {
+    let (temp, root) = repo();
+    save(&root, "scene", "start");
+    assert!(run(&root, "push", json!({})).is_err());
+    let remote = temp.path().join("remote.git");
+    fs::create_dir(&remote).unwrap();
+    query(&remote, &["init", "--bare", "-b", "main"]).unwrap();
+    query(
+        &root,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    )
+    .unwrap();
+    run(&root, "push", json!({})).unwrap();
+    let peer = temp.path().join("peer");
+    run(&peer, "clone", json!({"url":remote})).unwrap();
+    identity(&peer);
+    let tree = run(&root, "worktree", json!({"name":"new-level"})).unwrap();
+    let sender = Path::new(tree["path"].as_str().unwrap());
+    save(sender, "scene", "new level");
+    run(sender, "push", json!({})).unwrap();
+    run(&peer, "fetch", json!({})).unwrap();
+    let tree = run(
+        &peer,
+        "worktree",
+        json!({"name":"new-level","base":"origin/new-level"}),
+    )
+    .unwrap();
+    let receiver = Path::new(tree["path"].as_str().unwrap());
+    assert_eq!(load(receiver, "scene"), "new level");
+    assert_eq!(
+        run(receiver, "status", json!({})).unwrap()["upstream"],
+        "origin/new-level"
+    );
+    save(receiver, "scene", "peer edits");
+    run(receiver, "push", json!({})).unwrap();
+    run(sender, "pull", json!({})).unwrap();
+    assert_eq!(load(sender, "scene"), "peer edits");
+}
+
+#[test]
+fn rejects_unsafe_arguments() {
+    let (_temp, root) = repo();
+    for path in [
+        "../outside",
+        ".git/config",
+        "C:/temp/file",
+        "dir/../x",
+        "file:stream",
+        "./.git/config",
+        "dir\\..\\x",
+        "/root",
+    ] {
+        assert!(run(&root, "file", json!({"path":path})).is_err());
+    }
+    assert!(run(&root, "branch", json!({"name":"--help"})).is_err());
+    assert!(run(&root, "mergePr", json!({"id":"--help"})).is_err());
+    assert!(run(&root, "createPr", json!({"title":""})).is_err());
+    assert!(run(&root, "clone", json!({"url":"ext::command"})).is_err());
+    assert!(run(&root, "restore", json!({"id":"../HEAD"})).is_err());
+}
+
+#[test]
+fn local_lfs_preview() {
+    let (_temp, root) = repo();
+    if query(&root, &["lfs", "version"]).is_err() {
+        return;
+    }
+    query(&root, &["lfs", "install", "--local"]).unwrap();
+    run(&root, "lfsTrack", json!({"pattern":"*.bin"})).unwrap();
+    fs::write(root.join("data.bin"), [1, 2, 3, 4]).unwrap();
+    run(
+        &root,
+        "commit",
+        json!({"paths":[".gitattributes","data.bin"],"message":"Add binary"}),
+    )
+    .unwrap();
+    let pointer = run(&root, "file", json!({"path":"data.bin","rev":"HEAD"})).unwrap();
+    assert!(pointer["size"].as_u64().unwrap() > 4);
+    let data = run(
+        &root,
+        "file",
+        json!({"path":"data.bin","rev":"HEAD","lfs":true}),
+    )
+    .unwrap();
+    assert_eq!(data["data"], "AQIDBA==");
+}
+
+#[test]
+fn stash_cherry_pick_and_rebase() {
+    let (_temp, root) = repo();
+    save(&root, "main", "initial");
+    fs::write(root.join("local"), "notes").unwrap();
+    run(&root, "stash", json!({"message":"later"})).unwrap();
+    assert!(!root.join("local").exists());
+    let stash = run(&root, "status", json!({})).unwrap()["stashes"][0].clone();
+    run(&root, "stashApply", stash).unwrap();
+    assert_eq!(load(&root, "local"), "notes");
+    run(&root, "branch", json!({"name":"edit"})).unwrap();
+    let tree = run(&root, "worktree", json!({"name":"edit","existing":true})).unwrap();
+    let other = Path::new(tree["path"].as_str().unwrap());
+    save(other, "level", "feature");
+    save(&root, "base", "base");
+    run(other, "rebase", json!({"rev":"main"})).unwrap();
+    assert_eq!(load(other, "base"), "base");
+    run(&root, "cherryPick", json!({"rev":"edit"})).unwrap();
+    assert_eq!(load(&root, "level"), "feature");
+    let paths = run(&root, "changedPaths", json!({"rev":"HEAD"})).unwrap();
+    assert_eq!(paths, json!(["level"]));
+}

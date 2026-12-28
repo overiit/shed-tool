@@ -22,3 +22,4 @@ screens/
 coverage/
 test-results/
 src-tauri/icons/
+out/
