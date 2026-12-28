@@ -1,6 +1,15 @@
 use super::*;
 use std::{collections::HashSet, fs};
 
+use std::sync::{LazyLock, Mutex};
+
+static SCANS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
+
+pub(super) fn cancel(id: &str) -> Result<Value> {
+    SCANS.lock().map_err(|_| "Scan unavailable")?.remove(id);
+    Ok(Value::Null)
+}
+
 fn linked(meta: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
@@ -67,9 +76,16 @@ struct Usage {
     caches: Vec<Value>,
     #[serde(skip)]
     protected: HashSet<String>,
+    #[serde(skip)]
+    scan: Option<String>,
 }
 
 fn measure(root: &Path, dir: &Path, usage: &mut Usage, inside_cache: bool) -> Result<u64> {
+    if let Some(id) = &usage.scan {
+        if !SCANS.lock().map_err(|_| "Scan unavailable")?.contains(id) {
+            return Err("Scan cancelled".into());
+        }
+    }
     let mut total = 0;
     for entry in fs::read_dir(dir).map_err(err)? {
         let entry = entry.map_err(err)?;
@@ -99,7 +115,7 @@ fn measure(root: &Path, dir: &Path, usage: &mut Usage, inside_cache: bool) -> Re
                 !inside_cache && generated(&relative) && !usage.protected.contains(&relative);
             let size = match measure(root, &path, usage, inside_cache || cache) {
                 Ok(n) => n,
-                Err(_) if !inside_cache => {
+                Err(ref e) if !inside_cache && e != "Scan cancelled" => {
                     usage.skipped += 1;
                     continue;
                 }
@@ -140,8 +156,25 @@ fn measure(root: &Path, dir: &Path, usage: &mut Usage, inside_cache: bool) -> Re
     Ok(total)
 }
 
-pub(super) fn usage(root: &Path) -> Result<Value> {
-    let mut usage = Usage::default();
+pub(super) fn usage(root: &Path, id: Option<&str>) -> Result<Value> {
+    if let Some(id) = id {
+        SCANS
+            .lock()
+            .map_err(|_| "Scan unavailable")?
+            .insert(id.to_owned());
+    }
+    let result = scan(root, id);
+    if let Some(id) = id {
+        cancel(id)?;
+    }
+    result
+}
+
+fn scan(root: &Path, id: Option<&str>) -> Result<Value> {
+    let mut usage = Usage {
+        scan: id.map(str::to_owned),
+        ..Default::default()
+    };
     let protected = query(
         root,
         &[

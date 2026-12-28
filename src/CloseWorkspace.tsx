@@ -1,8 +1,39 @@
 import { useEffect, useState } from "react";
 import { Modal } from "./ui";
-import { git, type Tree } from "./native";
+import { git, type Tree, type Repo } from "./native";
 import { flushDrafts, hasEditorDraft } from "./Editor";
 
+export const treeArgs = (tree: Tree) => ({
+  name: tree.branch,
+  path: tree.path,
+  rev: tree.head,
+});
+export async function removeCheckout(primary: string, tree: Tree) {
+  try {
+    await git(primary, "removeWorkspace", {
+      ...treeArgs(tree),
+      confirmed: true,
+    });
+  } catch (error) {
+    const status = await git<Repo>(primary, "status").catch(() => undefined);
+    if (
+      !status ||
+      status.worktrees.some(
+        (t) => t.path === tree.path || t.branch === tree.branch,
+      ) ||
+      !status.branches.some((b) => !b.remote && b.name === tree.branch)
+    )
+      throw error;
+    return (
+      "Git unregistered " +
+      tree.branch +
+      " but reported an error. Check for remaining files in " +
+      tree.path +
+      ". " +
+      String(error)
+    );
+  }
+}
 export function CloseWorkspace({
   tree,
   primary,
@@ -16,7 +47,7 @@ export function CloseWorkspace({
   primary: string;
   active: () => boolean;
   cancel: () => void;
-  closed: () => void;
+  closed: (warning?: string) => void;
   review: () => void;
   persist: () => Promise<unknown>;
 }) {
@@ -41,14 +72,11 @@ export function CloseWorkspace({
         throw Error(
           "Finish the agent and close running terminals in this workspace first.",
         );
-      await git(primary, confirm ? "removeWorkspace" : "checkWorkspace", {
-        confirmed: confirm,
-        name: tree.branch,
-        path: tree.path,
-        rev: tree.head,
-      });
-      if (confirm) closed();
-      else setPhase("ready");
+      if (confirm) closed(await removeCheckout(primary, tree));
+      else {
+        await git(primary, "checkWorkspace", treeArgs(tree));
+        setPhase("ready");
+      }
     } catch (reason) {
       fail(String(reason));
       setPhase("blocked");

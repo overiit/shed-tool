@@ -24,6 +24,8 @@ In this demo an expired order kept firing a signal on every frame. We asked Code
 - **Assets.** Compare images, preview audio and video, inspect models, and organize files with tags and attributes.
 - **Teams.** Share selected work through a self-hosted sync server. Pair optional runners for work on other machines.
 
+**Hosting on Coolify?** Follow the [Coolify setup](docs/docker.md#coolify) for a runtime owner key, persistent storage and HTTPS on your domain.
+
 ## Shortcuts
 
 | Keys | Action |

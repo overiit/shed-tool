@@ -189,7 +189,15 @@ fn archive(root: &Path, target: &Path) -> Result<()> {
             continue;
         }
         let gitdir = fs::read_to_string(admin.join("gitdir")).map_err(err)?;
-        if Path::new(gitdir.trim_end()) != target.join(".git") {
+        let registered = admin.join(gitdir.trim_end());
+        let expected = target.join(".git");
+        if registered != expected
+            && registered
+                .canonicalize()
+                .ok()
+                .zip(expected.canonicalize().ok())
+                .is_none_or(|(a, b)| a != b)
+        {
             continue;
         }
         let read = |args: &[&str]| {
@@ -330,6 +338,14 @@ pub(super) fn run(root: &Path, op: &str, args: &Value) -> Result<String> {
                 {
                     return Err("Cannot remove a linked or enclosing folder.".into());
                 }
+                let admin = PathBuf::from(query(target, &["rev-parse", "--absolute-git-dir"])?);
+                if admin.join("modules").try_exists().map_err(err)?
+                    || query(target, &["ls-files", "--stage", "-z"])?
+                        .split_terminator('\0')
+                        .any(|record| record.starts_with("160000 "))
+                {
+                    return Err("Git cannot safely move or close workspaces with submodules. Hide or archive this workspace instead.".into());
+                }
                 if matches!(op, "suspendWorkspace" | "resumeWorkspace") {
                     if status::operation(target)?.is_some() {
                         return Err("Finish the pending Git operation first.".into());
@@ -360,7 +376,15 @@ pub(super) fn run(root: &Path, op: &str, args: &Value) -> Result<String> {
                     if op == "suspendWorkspace" {
                         checkpoint::create(target, &format!("Suspended {name}"))?;
                     }
-                    bytes(git(root).args(["worktree", "move", "--", path]).arg(&dest))?;
+                    bytes(git(root).args(["worktree", "move", "--", path]).arg(&dest)).map_err(
+                        |error| {
+                            if op == "suspendWorkspace" {
+                                format!("Suspension failed. Kept the recovery checkpoint. {error}")
+                            } else {
+                                error
+                            }
+                        },
+                    )?;
                     return query(&dest, &["rev-parse", "--show-toplevel"]);
                 }
                 clean(target, true)?;

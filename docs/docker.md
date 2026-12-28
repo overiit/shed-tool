@@ -2,7 +2,19 @@
 
 Use one Compose project and one local data volume per team project. The server stores shared history and files. Git, agent sign-ins and any [paired runners](../sync/RUNNERS.md) live separately. These instructions use Docker Engine 28 or newer, Compose v2 or newer and a reverse proxy running on the same host.
 
-## Get the server files
+## Coolify
+
+1. Create a Docker Compose application from `overiit/shed-tool` on `main`. Set the base directory to `/` and Compose location to `/compose.yaml`. Use only that file. Keep the existing resource and its data volume if redeploying.
+2. Run `openssl rand -hex 32` locally. Save the result in a password manager and set it as the private runtime variable `SHED_OWNER_KEY` in Coolify. Disable build-time injection. Use the same key on subsequent deploys. Do not paste it in Git, logs or support tickets. Container administrators can inspect runtime variables.
+3. Optionally set `SHED_PROJECT` and `SHED_REPO` before first boot. Keep `/data` on the named volume. Use one resource per project.
+4. Point your DNS record at the host. Under Domains, route the `sync` service to internal HTTP port `4320`, for example `https://sync.example.org:4320`. Coolify terminates TLS. Leave host port mappings empty. See [Coolify Compose domains](https://coolify.io/docs/applications/builds/docker-compose).
+5. Deploy and check `curl -fsS https://sync.example.org/v1/version`. Use `https://sync.example.org` in Shed under Team sync with the owner key. Issue separate keys or invitations for teammates.
+
+If a deployment still asks for `.shed-sync/docker/owner`, verify the deployed commit and reload the Compose definition from Git. Remove any saved owner file mount. The base file requires no local bind mounts. Plain `docker compose up` for a standalone Linux host [automatically merges](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/) `compose.override.yaml`, which provides the local key file and loopback port below. Explicit `-f compose.yaml` selects the runtime variable setup.
+
+## Standalone Linux host
+
+### Get the server files
 
 Use a **Shed source checkout** on your server. The game repository stays on contributors' machines. The binary downloads do not contain the Compose configuration. Install [Docker Engine with the Compose plugin](https://docs.docker.com/engine/install/), Git, OpenSSL and curl first. Use an account that can run Docker.
 

@@ -647,3 +647,46 @@ fn suspend_roundtrip() {
     assert_eq!(query(side, &["show", ":dish"]).unwrap(), "staged");
     assert_eq!(checkpoint::list(side).unwrap().len(), 1);
 }
+
+#[test]
+fn missing_upstream_and_submodules() {
+    let (_temp, root) = repo();
+    save(&root, "item", "initial");
+    query(
+        &root,
+        &["remote", "add", "origin", "https://example.invalid/project"],
+    )
+    .unwrap();
+    query(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"]).unwrap();
+    query(&root, &["branch", "--set-upstream-to", "origin/main"]).unwrap();
+    assert_eq!(status::info(&root).unwrap()["upstream"], "origin/main");
+    query(&root, &["update-ref", "-d", "refs/remotes/origin/main"]).unwrap();
+    assert_eq!(status::info(&root).unwrap()["upstream"], "");
+    let tree = workspace(&root, &json!({"name":"nested"})).unwrap();
+    let target = Path::new(field(&tree, "path").unwrap());
+    query(target, &["branch", "--set-upstream-to", "main"]).unwrap();
+    assert_eq!(status::info(target).unwrap()["upstream"], "");
+    let rev = revision(&root, "HEAD").unwrap();
+    query(
+        target,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            "160000",
+            &rev,
+            "module",
+        ],
+    )
+    .unwrap();
+    for op in ["checkWorkspace", "suspendWorkspace"] {
+        assert!(run(
+            &root,
+            op,
+            json!({"name":"nested","path":target,"rev":rev,"confirmed":true})
+        )
+        .unwrap_err()
+        .contains("submodules"));
+    }
+    assert!(checkpoint::list(target).unwrap().is_empty());
+}

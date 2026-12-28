@@ -1,6 +1,12 @@
 import { desktop } from "./harness.mjs";
 import { join } from "node:path";
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import assert from "node:assert/strict";
 
 await desktop("switching", async ({ p, git, tmp, btn, label, title, snap }) => {
@@ -25,6 +31,17 @@ await desktop("switching", async ({ p, git, tmp, btn, label, title, snap }) => {
     .locator("article")
     .filter({ hasText: "Queued turn complete." });
   await reply.waitFor({ timeout: 30000 });
+  const palette = join(tmp, "palette");
+  mkdirSync(palette);
+  writeFileSync(join(palette, "spice.txt"), "cinnamon");
+  await title("Attach files");
+  await btn("From repository");
+  await p.locator(".repoPicker input[type=file]").setInputFiles(palette);
+  await p.getByText("Imports (1)").waitFor();
+  await title("Close picker");
+  await label("Message").fill("Try @dish");
+  await p.locator(".refMenu [role=option]").first().click();
+  await p.locator(".composer .draftFile").getByText("dish.png").waitFor();
   await label("Message").fill("saved kitchen draft");
   await p.getByText("Checking Git...").waitFor({ state: "hidden" });
   await main.click();
@@ -80,6 +97,14 @@ await desktop("switching", async ({ p, git, tmp, btn, label, title, snap }) => {
   await kitchen.waitFor();
   assert.equal(await label("Message").inputValue(), "saved kitchen draft");
   await reply.waitFor();
+  await p
+    .locator(".composer .draftFile img")
+    .first()
+    .evaluate((img) => img.decode());
+  await title("Attach files");
+  await btn("From repository");
+  await p.getByText("Imports (1)").waitFor();
+  await title("Close picker");
   assert.match(git("worktree", "list"), /\[kitchen\]/);
   console.log(
     "Workspace cleanup, restore, drafts, dirty guards and reopening passed",

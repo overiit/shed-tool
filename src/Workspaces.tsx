@@ -1,18 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { promptAttachment } from "./files";
 import { git, type Repo, type Tree, type Commit } from "./native";
 import { flushDrafts, hasEditorDraft } from "./Editor";
+import { removeCheckout } from "./CloseWorkspace";
 import { confirmAction } from "./confirm";
 import type { Workspace } from "./session";
 import type { Chat } from "./state";
 import { splitResponse } from "./suggestions";
 
 export const parked = (tree: Tree) => tree.path.endsWith(".shed-suspended");
-export const treeArgs = (tree: Tree) => ({
-  name: tree.branch,
-  path: tree.path,
-  rev: tree.head,
-});
 type Usage = {
   total: number;
   dependencies: number;
@@ -55,23 +51,27 @@ export function WorkspaceStorage({
   const [messages, log] = useState<string[]>([]);
   const trees = repo.worktrees.filter((t) => !t.prunable && !t.bare);
   const signature = JSON.stringify(trees.map((t) => t.path));
+  const paused = !!progress;
   useEffect(() => {
+    if (paused) return;
+    const id = crypto.randomUUID();
     let cancelled = false;
     set({});
     select([]);
     void (async () => {
       for (const tree of trees) {
-        const result = await git<Usage>(tree.path, "workspaceUsage").catch(
-          String,
-        );
+        const result = await git<Usage>(tree.path, "workspaceUsage", {
+          id,
+        }).catch(String);
         if (cancelled) return;
         set((old) => ({ ...old, [tree.path]: result }));
       }
     })();
     return () => {
       cancelled = true;
+      void git(repo.root, "cancelUsage", { id }).catch(() => {});
     };
-  }, [signature, scan]);
+  }, [signature, scan, paused]);
   async function perform(items: Tree[], cache?: Usage["caches"][number]) {
     if (
       !(await confirmAction(
@@ -89,6 +89,7 @@ export function WorkspaceStorage({
     )
       return;
     lock(true);
+    report("Preparing...");
     log([]);
     try {
       await flushDrafts();
@@ -103,10 +104,8 @@ export function WorkspaceStorage({
           if (cache)
             await git(t.path, "recycleCache", { ...cache, confirmed: true });
           else {
-            await git(repo.worktrees[0].path, "removeWorkspace", {
-              ...treeArgs(t),
-              confirmed: true,
-            });
+            const warning = await removeCheckout(repo.worktrees[0].path, t);
+            if (warning) log((old) => [...old, warning]);
             closed(t);
           }
           log((old) => [
@@ -287,20 +286,21 @@ export function Handoff({
   );
   const latest = messages.at(-1);
   const generated = chat.handoff || (latest && splitResponse(latest.text).body);
-  const [note, write] = useState(chat.note ?? generated ?? "");
+  const note = chat.note ?? generated ?? "";
   const otherNotes = ws.p.chats.filter(
     (c) =>
       c.id !== chat.id && c.branch === chat.branch && (c.note || c.handoff),
   );
   const [error, fail] = useState("");
-  const [waiting, wait] = useState(false);
+  const waiting = ws.generatingNotes.has(chat.id);
   const update = (text: string) => {
-    write(text);
     chat.note = text;
     ws.save();
   };
   async function generate() {
-    wait(true);
+    if (waiting) return;
+    ws.generatingNotes.add(chat.id);
+    ws.render();
     fail("");
     try {
       const status = await git<Repo>(repo.root, "status");
@@ -333,6 +333,13 @@ export function Handoff({
       };
       await ws.send(repo.root, {
         ...chat,
+        onResult: (result) => {
+          if (result.state === "done")
+            chat.handoff = splitResponse(result.text).body;
+          else fail("Generation failed. Check this conversation.");
+          ws.generatingNotes.delete(chat.id);
+          ws.save();
+        },
         attachments: [
           promptAttachment({
             title: "Git summary",
@@ -347,16 +354,10 @@ export function Handoff({
         draft:
           "Write a short handoff for another contributor. Cover edits, verification, blockers and next steps. Use the attached local Git summary. Do not run Git or edit files. Distinguish current changes from earlier commits. Return only the handoff.",
       });
-      const result = ws.p.messages.findLast(
-        (m) => m.thread === chat.id && m.role === "assistant",
-      );
-      if (!result || result.state !== "done")
-        throw Error("Generation failed. Check this conversation.");
-      update(splitResponse(result.text).body);
     } catch (e) {
       fail(String(e));
-    } finally {
-      wait(false);
+      ws.generatingNotes.delete(chat.id);
+      ws.render();
     }
   }
   return (
@@ -411,9 +412,30 @@ export function Handoff({
             : "Generate with " + (chat.agent ? "Claude" : "Codex")}
         </button>
         {generated && note !== generated && (
-          <button onClick={() => update(generated)} disabled={waiting}>
-            Use latest summary
-          </button>
+          <details className="handoffDraft">
+            <summary>Review generated summary</summary>
+            <p>{generated}</p>
+            <button
+              onClick={() => update(note + "\n\n" + generated)}
+              disabled={waiting}
+            >
+              Append to note
+            </button>
+            <button
+              onClick={async () => {
+                if (
+                  !note ||
+                  (await confirmAction(
+                    "Replace your current handoff note with this summary?",
+                  ))
+                )
+                  update(generated);
+              }}
+              disabled={waiting}
+            >
+              Replace note
+            </button>
+          </details>
         )}
       </div>
       {error && <p role="alert">{error}</p>}
@@ -472,7 +494,12 @@ export function QuickSwitch({
   changes: (path: string) => number | undefined;
   title: (tree: Tree) => string;
 }) {
-  const [cycle, set] = useState<Tree[]>([]);
+  const [cycle, draw] = useState<Tree[]>([]);
+  const pending = useRef<Tree[]>([]);
+  function set(order: Tree[]) {
+    pending.current = order;
+    draw(order);
+  }
   useEffect(() => {
     ws.p.recentTrees = [
       current,
@@ -482,6 +509,7 @@ export function QuickSwitch({
   useEffect(() => {
     const clear = () => set([]);
     const down = (e: KeyboardEvent) => {
+      const cycle = pending.current;
       if (
         document.querySelector(
           "dialog[open],:popover-open,.refMenu,.slashList",
@@ -520,6 +548,7 @@ export function QuickSwitch({
       set([...order.slice(i), ...order.slice(0, i)]);
     };
     const up = (e: KeyboardEvent) => {
+      const cycle = pending.current;
       if (e.key === "Control" && cycle.length) {
         const target = cycle[0].path;
         clear();

@@ -17,10 +17,17 @@ const hash = createHash("sha256").update(data).digest("hex");
 const env = Object.fromEntries(
   Object.entries(process.env).filter(([k]) => !/^(SHED|COMPOSE)_/.test(k)),
 );
+let hosted = false;
 const docker = (args, input) =>
   execFileSync(
     "docker",
-    ["compose", "--project-name", name, "--file", "compose.yaml", ...args],
+    [
+      "compose",
+      "--project-name",
+      name,
+      ...(hosted ? ["--file", "compose.yaml"] : []),
+      ...args,
+    ],
     {
       input,
       maxBuffer: 16 * 1024 * 1024,
@@ -29,7 +36,7 @@ const docker = (args, input) =>
       env: {
         ...env,
         COMPOSE_DISABLE_ENV_FILE: "1",
-        SHED_OWNER_FILE: file,
+        ...(hosted ? { SHED_OWNER_KEY: key } : { SHED_OWNER_FILE: file }),
         SHED_PROJECT: name,
         SHED_VERSION: process.env.SHED_VERSION || "0.2.123",
         SHED_HTTP_PORT: "0",
@@ -78,6 +85,13 @@ async function check(previous) {
 }
 
 try {
+  hosted = true;
+  const base = JSON.parse(compose("config", "--format", "json")).services.sync;
+  assert(!base.secrets && !base.ports);
+  assert(base.volumes.every((v) => v.type === "volume"));
+  assert.equal(base.environment.SHED_OWNER_KEY, key);
+  assert(!JSON.stringify(base.build).includes(key));
+  hosted = false;
   writeFileSync(file, key + "\n");
   chmodSync(file, 0o444);
   const config = JSON.parse(compose("config", "--format", "json"));
@@ -93,7 +107,21 @@ try {
   if (!configOnly) {
     try {
       compose("build", "sync");
+      hosted = true;
+      compose("up", "-d", "--wait", "--wait-timeout", "120");
+      const projectId = compose(
+        "exec",
+        "-T",
+        "sync",
+        "bun",
+        "-e",
+        `const response=await fetch("http://127.0.0.1:4320/v1/session",{headers:{Authorization:"Bearer "+process.env.SHED_OWNER_KEY}});if(!response.ok)process.exit(1);console.log((await response.json()).project.id)`,
+      );
+      assert(projectId);
+      compose("down");
+      hosted = false;
       const previous = await check();
+      assert.equal(previous.id, projectId);
       compose("down");
       const restarted = await check(previous);
       compose("stop", "sync");

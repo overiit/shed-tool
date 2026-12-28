@@ -1,0 +1,9 @@
+services:
+  sync:
+    ports:
+      - "127.0.0.1:${SHED_HTTP_PORT:-4320}:4320"
+    secrets:
+      - owner
+secrets:
+  owner:
+    file: "${SHED_OWNER_FILE:-./.shed-sync/docker/owner}"

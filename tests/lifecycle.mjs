@@ -34,13 +34,27 @@ await desktop("lifecycle", async ({ p, git, tmp, btn, label, title, snap }) => {
   await action("Workspace handoff");
   const note = label("Handoff note");
   assert.match(await note.inputValue(), /Check touch controls/);
-  await btn("Generate with Codex");
-  await p.waitForFunction(() =>
-    document
-      .querySelector(".workspaceNote textarea")
-      ?.value.includes("updated kitchen controls"),
-  );
   await note.fill("Please test with two players.");
+  await btn("Generate with Codex");
+  await p.keyboard.press("Escape");
+  await p.getByTitle("Stop", { exact: true }).first().waitFor();
+  await label("Message").fill("Queue fixture queued");
+  await label("Message").press("Enter");
+  await p.locator(".messageQueue").waitFor();
+  await p
+    .locator("article")
+    .filter({ hasText: "Queued turn complete." })
+    .waitFor();
+  await action("Workspace handoff");
+  assert.equal(await note.inputValue(), "Please test with two players.");
+  await p.getByText("Review generated summary").click();
+  await p
+    .locator(".handoffDraft")
+    .getByText("Test the updated kitchen controls.")
+    .waitFor();
+  await btn("Replace note");
+  await btn("Cancel");
+  assert.equal(await note.inputValue(), "Please test with two players.");
   await snap("workspace-handoff");
   await btn("Add to chat");
   await p.locator(".composer .draftFile").first().waitFor();
@@ -55,6 +69,10 @@ await desktop("lifecycle", async ({ p, git, tmp, btn, label, title, snap }) => {
   await editor.click();
   await p.keyboard.press("Control+End");
   await p.keyboard.type("unsaved line");
+  await p.keyboard.press("Control+1");
+  await p.locator(".branchrow.here").filter({ hasText: "main" }).waitFor();
+  await p.keyboard.press("Control+2");
+  await editor.filter({ hasText: "unsaved line" }).waitFor();
   await action("Suspend workspace...");
   await btn("Continue");
   await p.getByText("Suspended workspaces").waitFor();

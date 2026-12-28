@@ -71,6 +71,7 @@ export type Message = {
 };
 export type Entry = {
   handoffNote?: string;
+  pendingEvent?: string;
   awaitingEcho?: boolean;
   revision?: string;
   baseRevision?: string;
@@ -103,6 +104,7 @@ export type Project = {
   recentTrees?: string[];
   suspendedPlaces?: Record<string, Place>;
   closedBranches?: string[];
+  closedPaths?: Record<string, string>;
   workspaceModes?: Record<string, WorkspaceMode>;
   taskView?: "board" | "list";
   replies: Record<string, { text: string; attachments: Attachment[] }>;
@@ -242,6 +244,12 @@ export async function load(key: string): Promise<Project> {
     });
     cache.set(project, { messages: new Map(), blobs: new Set(blobIds) });
   } else project = data;
+  for (const entry of project.entries) {
+    if (entry.type === "handoff" && entry.awaitingEcho && !entry.pendingEvent) {
+      entry.localOnly = true;
+      entry.awaitingEcho = false;
+    }
+  }
   project.replies ??= {};
   for (const chat of project.chats)
     if (chat.queue?.length) chat.queuePaused = true;

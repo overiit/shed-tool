@@ -67,16 +67,10 @@ import {
   type Repo,
   type Tree,
 } from "./native";
-import { CloseWorkspace } from "./CloseWorkspace";
+import { CloseWorkspace, treeArgs } from "./CloseWorkspace";
 import { HardDrive } from "lucide-react";
 import { promptAttachment } from "./files";
-import {
-  WorkspaceStorage,
-  QuickSwitch,
-  Handoff,
-  parked,
-  treeArgs,
-} from "./Workspaces";
+import { WorkspaceStorage, QuickSwitch, Handoff, parked } from "./Workspaces";
 import { WorkspaceCache } from "./workspace-cache";
 import { Workspace } from "./session";
 import {
@@ -130,6 +124,59 @@ async function snapshot(a: Attachment) {
     mark: a.mark,
   };
 }
+function repoReferences(
+  project: Workspace["p"],
+  move?: { from: string; to: string },
+) {
+  const groups = [
+    ...project.chats,
+    ...project.chats.flatMap((c) => c.queue ?? []),
+    ...project.messages,
+    ...project.entries,
+    ...Object.values(project.replies),
+    ...(project.pending ? [project.pending.chat] : []),
+  ];
+  if (move && move.from !== move.to) {
+    const before = keyFor(move.from),
+      after = keyFor(move.to);
+    if (project.imports[before]) {
+      project.imports[after] = [
+        ...(project.imports[after] ?? []),
+        ...project.imports[before],
+      ];
+      delete project.imports[before];
+    }
+    for (const chat of project.chats)
+      for (const item of chat.queue ?? [])
+        if (item.root === move.from) item.root = move.to;
+    for (const row of groups)
+      row.attachments = row.attachments.map((a) =>
+        !a.file &&
+        !a.folder &&
+        a.source &&
+        asset(move.from, a.source).url === a.url
+          ? { ...a, url: asset(move.to, a.source).url }
+          : a,
+      );
+  }
+  return [
+    ...groups.map((row) => row.attachments),
+    ...Object.values(project.imports),
+  ]
+    .flat()
+    .filter((a) => !a.file && !a.folder && a.source);
+}
+
+async function authorizeTree(path: string, references: Attachment[]) {
+  const paths = [
+    ...new Set(
+      references
+        .filter((a) => asset(path, a.source!).url === a.url)
+        .map((a) => a.source!),
+    ),
+  ];
+  if (paths.length) await call("assets", path, "authorize", { paths });
+}
 function App() {
   const [restoring, restore] = useState(!!localStorage.getItem("last"));
   const [licensed, setLicensed] = useState(!!localStorage.getItem("shed.mode")),
@@ -180,30 +227,12 @@ function App() {
         notify,
       );
       const project = ws.p;
-      const groups = [
-        ...project.chats,
-        ...project.chats.flatMap((c) => c.queue ?? []),
-        ...project.messages,
-        ...project.entries,
-        ...Object.values(project.replies),
-        ...(project.pending ? [project.pending.chat] : []),
-      ].map((row) => row.attachments);
-      const references = [...groups, ...Object.values(project.imports)]
-        .flat()
-        .filter((a) => !a.file && !a.folder && a.source);
+      const references = repoReferences(project);
       for (const tree of repo.worktrees) {
         if (tree.bare || tree.prunable) continue;
-        const paths = [
-          ...new Set(
-            references
-              .filter((a) => asset(tree.path, a.source!).url === a.url)
-              .map((a) => a.source!),
-          ),
-        ];
-        if (paths.length)
-          await call("assets", tree.path, "authorize", { paths }).catch((e) =>
-            notify("Attachments: " + e),
-          );
+        await authorizeTree(tree.path, references).catch((e) =>
+          notify("Attachments: " + e),
+        );
       }
       cache.current.set(key, ws);
       if (ws.p.config)
@@ -451,6 +480,7 @@ function Workbench({
   const [checking, setChecking] = useState<"pending" | "failed" | null>(null);
   const titleOf = (tree: Tree) =>
     p.titles[tree.branch] || tree.branch || tree.head.slice(0, 8);
+  const recentPlaces = useRef(new Map<string, Place>());
   const [closingTree, closeWorkspace] = useState<Tree>();
   const [reopening, setReopening] = useState("");
   const closedBranches = (p.closedBranches ?? []).filter(
@@ -468,7 +498,10 @@ function Workbench({
       p.closedBranches = [
         ...new Set([...(p.closedBranches ?? []), tree.branch]),
       ];
-    if (!suspended) delete modes[tree.path];
+    if (!suspended) {
+      delete modes[tree.path];
+      (p.closedPaths ??= {})["branch:" + tree.branch] = tree.path;
+    }
     if (tree.path === root) {
       void jump({ root: primary.path, page: "Chat", thread: "" }, false);
     } else {
@@ -491,7 +524,11 @@ function Workbench({
         : "Closed " + tree.branch + ". Branch and chats kept.",
     );
   }
-  async function moveTree(tree: Tree, resume = false) {
+  async function moveTree(
+    tree: Tree,
+    resume = false,
+    requested?: Place,
+  ): Promise<string | undefined> {
     if (locked) return;
     if (
       !resume &&
@@ -513,11 +550,11 @@ function Workbench({
           !pages.includes(page) &&
           page !== "New workspace"
             ? commitPlace()
-            : {
+            : (recentPlaces.current.get(tree.path) ?? {
                 root: tree.path,
                 page: "Chat",
                 thread: p.active[tree.branch] || "",
-              }),
+              })),
         };
         await ws.flush(true);
       }
@@ -530,12 +567,19 @@ function Workbench({
       );
       if (!resume) closed(tree, { ...tree, path: result.text });
       else {
-        const place = places[result.text];
-        await jump(place ?? { root: result.text, page: "Chat", thread: "" });
+        const place = requested
+          ? { ...requested, root: result.text }
+          : places[result.text];
+        await authorizeTree(result.text, repoReferences(p)).catch(fail);
+        const opened = await jump(
+          place ?? { root: result.text, page: "Chat", thread: "" },
+        );
+        if (!opened) return;
         if (place?.file) editor.restore(result.text, place.file);
         delete places[result.text];
         save();
         notify("Resumed " + tree.branch);
+        return opened;
       }
     } catch (error) {
       fail(error);
@@ -556,6 +600,12 @@ function Workbench({
         name,
         existing: true,
       });
+      const from = p.closedPaths?.["branch:" + name] ?? tree.path;
+      await authorizeTree(
+        tree.path,
+        repoReferences(p, { from, to: tree.path }),
+      ).catch(fail);
+      if (p.closedPaths) delete p.closedPaths["branch:" + name];
       p.closedBranches = p.closedBranches?.filter((branch) => branch !== name);
       save();
       await openWorkspace(tree.path);
@@ -609,6 +659,7 @@ function Workbench({
     try {
       const next = await git<Repo>(root, "status");
       if (current.current !== root || counter !== version.current) return;
+      ws.changedRoots.delete(root);
       snapshots.remember(next);
       received = true;
       setChecking(null);
@@ -633,11 +684,11 @@ function Workbench({
     const tree =
       place.root !== root && trees.find((t) => t.path === place.root);
     if (tree && suspended.includes(tree)) {
-      await moveTree(tree, true);
-      return;
+      return moveTree(tree, true, place);
     }
     openTarget(place.root === root || tree ? "" : place.root);
     try {
+      if (tree && ws.changedRoots.has(tree.path)) snapshots.forget(tree.path);
       if (tree) dest = snapshots.preview(repo, tree);
       else if (place.root !== root) dest = await git<Repo>(place.root, "open");
     } finally {
@@ -674,6 +725,8 @@ function Workbench({
       wanted.closed = false;
       p.active[target] = wanted.id;
     }
+    if (!pages.includes(here.page) && here.page !== "New workspace")
+      recentPlaces.current.set(root, here);
     current.current = dest.root;
     setRepo(dest);
     setThread(undefined);
@@ -682,7 +735,9 @@ function Workbench({
     if (compact) setNav(false);
     if (root !== dest.root) {
       ++version.current;
-      if (!checking) snapshots.remember(repo);
+
+      if (!checking && !ws.changedRoots.has(root)) snapshots.remember(repo);
+      if (ws.changedRoots.has(dest.root)) snapshots.forget(dest.root);
       if (mode(dest.root) !== "pinned") delete modes[dest.root];
       setChecking(tree ? "pending" : null);
       setPaths(snapshots.index(dest.root)?.files ?? []);
@@ -724,6 +779,24 @@ function Workbench({
       }
     }
     updateHistory((n) => n + 1);
+  }
+  function quickOpen(path: string) {
+    if (path === root && !pages.includes(page) && !isNew) return;
+    const place = recentPlaces.current.get(path);
+    const tree = trees.find((t) => t.path === path);
+    if (
+      !place ||
+      !tree ||
+      !p.chats.some(
+        (c) =>
+          !c.closed &&
+          c.id === place.thread &&
+          c.branch === (tree.branch || "detached-" + tree.head.slice(0, 8)),
+      )
+    )
+      return openWorkspace(path);
+    if (place.page === "Files" && place.file) editor.restore(path, place.file);
+    return jump(place).catch(fail);
   }
   function openWorkspace(path: string) {
     return jump({ root: path, page: "Chat", thread: "" }).catch((e) => {
@@ -1424,8 +1497,24 @@ function Workbench({
     open: follow,
     choose: newWorkspace,
   };
-  function shareHandoff(text?: string) {
+  async function shareHandoff(text?: string) {
     if (checking) return notify("Wait for Git to refresh before sharing.");
+    const client = ws.client;
+    const fresh = await git<Repo>(root, "status").catch(fail);
+    if (
+      !fresh ||
+      !client ||
+      client !== ws.client ||
+      root !== current.current ||
+      fresh.branch !== repo.branch ||
+      fresh.head !== repo.head ||
+      !fresh.upstream ||
+      fresh.ahead ||
+      fresh.behind
+    ) {
+      void refresh(false);
+      return notify("Refresh and push the branch before sharing.");
+    }
     ws.edit({
       ...entry("handoff", chat.title, repo.head),
       thread: chat.id,
@@ -1959,6 +2048,16 @@ function Workbench({
                 {e.title} / {e.branch} / {e.body.slice(0, 8)}
                 <ArrowUpRight />
               </button>
+              {e.localOnly &&
+                e.sharedProject === ws.client?.config.projectId && (
+                  <button
+                    disabled={!ws.client}
+                    onClick={() => ws.edit({ ...e })}
+                  >
+                    Retry handoff
+                  </button>
+                )}
+              {e.awaitingEcho && <small>Waiting for sync</small>}
               {e.handoffNote && (
                 <>
                   <p className="handoffText">{e.handoffNote}</p>
@@ -2273,13 +2372,15 @@ function Workbench({
               <QuickSwitch
                 trees={visible}
                 current={root}
-                open={openWorkspace}
+                open={quickOpen}
                 ws={ws}
                 title={titleOf}
                 changes={(path) =>
                   path === root && !checking
                     ? repo.changes.length
-                    : snapshots.index(path)?.repo.changes.length
+                    : ws.changedRoots.has(path) || activeTree(path)
+                      ? undefined
+                      : snapshots.index(path)?.repo.changes.length
                 }
               />
               {nav && (
@@ -2462,14 +2563,18 @@ function Workbench({
                                       name: "Archive workspace",
                                       run: () => organize(t.path, "archived"),
                                     },
-                                    {
-                                      name: "Suspend workspace...",
-                                      run: () => moveTree(t),
-                                    },
-                                    {
-                                      name: "Close workspace...",
-                                      run: () => closeWorkspace(t),
-                                    },
+                                    ...(t.branch && t.head && !t.locked
+                                      ? [
+                                          {
+                                            name: "Suspend workspace...",
+                                            run: () => moveTree(t),
+                                          },
+                                          {
+                                            name: "Close workspace...",
+                                            run: () => closeWorkspace(t),
+                                          },
+                                        ]
+                                      : []),
                                   ]),
                               {
                                 name: "Copy branch",
@@ -3075,13 +3180,16 @@ function Workbench({
                       root={session.root}
                       command={session.cmd}
                       program={session.program}
-                      ended={(exit) =>
+                      ended={(exit) => {
+                        ws.changedRoots.add(session.root);
+                        if (session.root === current.current)
+                          void refresh(false);
                         setTerms((prev) =>
                           prev.map((t) =>
                             t.id === session.id ? { ...t, exit } : t,
                           ),
-                        )
-                      }
+                        );
+                      }}
                     />
                   </section>
                 ))}
@@ -3154,7 +3262,10 @@ function Workbench({
                   active={() => activeTree(closingTree.path)}
                   persist={() => ws.flush(true)}
                   cancel={() => closeWorkspace(undefined)}
-                  closed={() => closed(closingTree)}
+                  closed={(warning) => {
+                    closed(closingTree);
+                    if (warning) notify(warning);
+                  }}
                   review={() => {
                     closeWorkspace(undefined);
                     void jump({

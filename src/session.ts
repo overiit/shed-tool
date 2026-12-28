@@ -71,6 +71,8 @@ export class Workspace {
   peers: Presence[] = [];
   status = "Local";
   jobs = new Map<string, Job>();
+  generatingNotes = new Set<string>();
+  changedRoots = new Set<string>();
   private pending = Promise.resolve();
   private writeTimer = 0;
   constructor(
@@ -102,6 +104,17 @@ export class Workspace {
     const client = new SyncClient(config, {
       onRejected: (eventId) => {
         if (client !== this.client) return;
+        if (eventId) {
+          const handoff = this.p.entries.find(
+            (row) => row.type === "handoff" && row.pendingEvent === eventId,
+          );
+          if (handoff) {
+            handoff.localOnly = true;
+            handoff.awaitingEcho = false;
+            delete handoff.pendingEvent;
+            this.save();
+          }
+        }
         if (!eventId) this.media = new WeakMap();
         else
           for (const [id, pending] of this.queuedMessages)
@@ -371,6 +384,12 @@ export class Workspace {
       }
       const prior = this.p.entries.find((x) => x.id === id);
       if (prior && prior.type !== v.type) return;
+      if (mine && prior?.type === "handoff" && prior.updated === v.updated) {
+        delete prior.pendingEvent;
+        prior.awaitingEcho = false;
+        prior.localOnly = false;
+        return;
+      }
       if (tracked && prior) {
         if (mine && prior.awaitingEcho && prior.revision !== revision) return;
         if (prior.revision === revision && mine) {
@@ -583,6 +602,7 @@ export class Workspace {
         sharedProject: undefined,
         localOnly: undefined,
         awaitingEcho: undefined,
+        pendingEvent: undefined,
         sharedId: undefined,
         senderKey: undefined,
         live: undefined,
@@ -629,6 +649,10 @@ export class Workspace {
             thread: copy.thread || undefined,
           },
         );
+        if ("type" in item && item.type === "handoff" && item.awaitingEcho) {
+          item.pendingEvent = eventId;
+          this.save();
+        }
         if ("role" in item && "state" in copy && copy.state === "working")
           return;
         if ("role" in item && client === this.client)
@@ -647,7 +671,7 @@ export class Workspace {
         await send();
       })
       .catch((e) => {
-        if ("type" in row && collaborative(row)) {
+        if ("type" in row && (collaborative(row) || row.type === "handoff")) {
           const current = this.p.entries.find((x) => x.id === row.id);
           if (current && current.revision === row.revision) {
             current.localOnly = true;
@@ -675,6 +699,12 @@ export class Workspace {
   };
   edit = (row: Entry & RemoteRow, removed?: ReadonlySet<Attachment>) => {
     let copy = false;
+    if (row.type === "handoff") {
+      delete row.pendingEvent;
+      row.sharedProject = this.client?.config.projectId;
+      row.awaitingEcho = !!this.client;
+      row.localOnly = !this.client;
+    }
     if (collaborative(row)) {
       const prior: (Entry & RemoteRow) | undefined = this.p.entries.find(
         (e) => e.id === row.id,
@@ -875,7 +905,7 @@ export class Workspace {
   }
   async send(
     root: string,
-    c: Chat,
+    c: Chat & { onResult?: (message: Message) => void },
     continuing = false,
     action?: string,
     once?: Device,
@@ -977,6 +1007,8 @@ export class Workspace {
       readOnly: action ? false : input.readonly,
     });
     await job.complete;
+    c.onResult?.(m);
+    c = this.p.chats.find((chat) => chat.id === c.id) ?? c;
     const pending = c.queue?.[0];
     if (!pending) return;
     if (job.stop || m.state !== "done" || c.closed || c.branch !== branch) {
@@ -1166,6 +1198,7 @@ export class Workspace {
     } finally {
       release?.();
       if (job.stop || m.state === "working") m.state = "interrupted";
+      this.changedRoots.add(root);
       this.jobs.delete(root);
       this.publish(m);
       this.save();

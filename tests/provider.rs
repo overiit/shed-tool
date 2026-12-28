@@ -91,6 +91,7 @@ fn main() {
             let note = if request == "Write fixture handoff" {
                 "All done.\\nSHED_HANDOFF: Changed the menu | Tests passed | Check touch controls"
             } else {
+                thread::sleep(Duration::from_secs(3));
                 assert!(text.contains("totalChanges") && text.contains(".gitignore"));
                 "Test the updated kitchen controls."
             };

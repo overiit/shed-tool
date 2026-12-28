@@ -180,6 +180,14 @@ pub(super) fn info(root: &Path) -> Result<Value> {
             .parse::<usize>()
             .unwrap_or_default()
     });
+    let upstream = if attr("# branch.ab ").is_empty()
+        || !query(root, &["rev-parse", "--symbolic-full-name", "@{upstream}"])
+            .is_ok_and(|s| s.starts_with("refs/remotes/"))
+    {
+        ""
+    } else {
+        attr("# branch.upstream ")
+    };
     let remote = remote(root, name)?;
     let changes = parse_changes(&raw)?;
     let (worktrees, branches, stashes, operation, checkpoints) = std::thread::scope(|ctx| {
@@ -198,7 +206,7 @@ pub(super) fn info(root: &Path) -> Result<Value> {
     });
     Ok(
         json!({"root":root,"branch":if name=="(detached)"{""}else{name},"head":if head=="(initial)"{""}else{head},
-        "upstream":attr("# branch.upstream "),"ahead":ab.next().unwrap_or_default(),"behind":ab.next().unwrap_or_default(),
+        "upstream":upstream,"ahead":ab.next().unwrap_or_default(),"behind":ab.next().unwrap_or_default(),
         "remote":remote,"changes":changes,"operation":operation?,"worktrees":worktrees?,"branches":branches?,
         "stashes":stashes?,"checkpoints":checkpoints?}),
     )

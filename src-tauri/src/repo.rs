@@ -571,6 +571,9 @@ fn pull_request(root: &Path, op: &str, args: &Value) -> Result<Value> {
 }
 
 pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
+    if op == "cancelUsage" {
+        return storage::cancel(field(&args, "id")?);
+    }
     match op {
         "init" => {
             std::fs::create_dir_all(root).map_err(err)?;
@@ -615,7 +618,7 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
         "diff" => return diff(root, &args),
         "worktree" => return workspace(root, &args),
         "runnerSnapshot" | "runnerApply" => return runner::run(root, op, &args),
-        "workspaceUsage" => return storage::usage(root),
+        "workspaceUsage" => return storage::usage(root, args["id"].as_str()),
         "recycleCache" => return storage::recycle(root, &args),
         "suspendWorkspace" | "resumeWorkspace" | "checkWorkspace" | "removeWorkspace"
         | "pruneWorkspace" | "switchBranch" | "deleteBranch" => maintenance::run(root, op, &args)?,
