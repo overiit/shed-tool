@@ -29,6 +29,7 @@ export function Frame() {
       <div data-tauri-drag-region="" className="frameDrag grow">
         <span>{context}</span>
       </div>
+      <div id="agentSlot" />
       <button title="Minimize" onClick={() => win.minimize()}>
         <Minus />
       </button>

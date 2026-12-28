@@ -9,6 +9,8 @@ import {
 } from "react";
 import {
   FolderOpen,
+  Activity,
+  CircleAlert,
   Check,
   Plus,
   Search,
@@ -17,10 +19,117 @@ import {
   ChevronDown,
   Command,
 } from "lucide-react";
+import { createPortal } from "react-dom";
+import type { Workspace } from "./session";
+import { activityLabel } from "./Activity";
 import { leaf } from "./native";
 import { Pop } from "./controls";
 import { searchText } from "./search";
 export type Action = { name: string; run: () => unknown; key?: string };
+export function AgentMenu({
+  projects,
+  open,
+}: {
+  projects: Workspace[];
+  open: (ws: Workspace, root: string, id: string) => Promise<void>;
+}) {
+  const host = document.getElementById("agentSlot");
+  const running = projects.flatMap((ws) =>
+    Array.from(ws.jobs, ([root, job]) => ({
+      ws,
+      root,
+      message: job.message,
+      live: true,
+    })),
+  );
+  const finished = projects
+    .flatMap((ws) =>
+      Array.from(ws.results.values(), (r) => ({ ws, ...r, live: false })),
+    )
+    .sort((a, b) => b.message.at - a.message.at);
+  if (!host || (!running.length && !finished.length)) return null;
+  const summary = [
+    running.length && running.length + " running",
+    finished.length && finished.length + " finished",
+  ]
+    .filter(Boolean)
+    .join(", ");
+  return createPortal(
+    <Pop
+      cls="agentTrigger"
+      title="Agent activity"
+      label={
+        <>
+          <Activity />
+          <strong aria-live="polite">{summary}</strong>
+        </>
+      }
+    >
+      {(close) => (
+        <div className="agentMenu">
+          <div className="row">
+            <strong className="grow">Agent activity</strong>
+            {finished.length > 0 && (
+              <button
+                onClick={() => {
+                  if (!running.length) close();
+                  for (const ws of projects) ws.results.clear();
+                  projects[0].render();
+                }}
+              >
+                Clear finished
+              </button>
+            )}
+          </div>
+          {[...running, ...finished].map(({ ws, root, message: m, live }) => {
+            const chat = ws.p.chats.find((c) => c.id === m.thread);
+            const event = m.events.findLast(
+              (e) => !e.usage && e.type !== "update",
+            );
+            const state = live
+              ? "Running"
+              : m.state === "done"
+                ? "Completed"
+                : m.state === "failed"
+                  ? "Failed"
+                  : "Interrupted";
+            const queued = chat?.queue?.length;
+            return (
+              <button
+                key={m.id}
+                title={root}
+                onClick={() => {
+                  close();
+                  void open(ws, root, m.thread);
+                }}
+              >
+                {live ? (
+                  <Activity className="liveRun" />
+                ) : m.state === "done" ? (
+                  <Check />
+                ) : (
+                  <CircleAlert />
+                )}
+                <div className="grow">
+                  <strong>
+                    {leaf(ws.key)} / {m.branch}
+                  </strong>
+                  <div>{chat?.title || "Chat"}</div>
+                  <small>
+                    {m.author} / {state}
+                    {live && queued ? " / " + queued + " queued" : ""}
+                    {live && event ? " / " + activityLabel(event).label : ""}
+                  </small>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </Pop>,
+    host,
+  );
+}
 export function Loading({ label }: { label: string }) {
   return (
     <div className="boot" role="status">
@@ -33,11 +142,13 @@ export function Loading({ label }: { label: string }) {
 }
 export function Switcher({
   project,
+  projects = [],
   items,
   pick,
   more,
 }: {
   project: string;
+  projects?: Workspace[];
   items: string[];
   pick: (path: string) => void;
   more: () => void;
@@ -82,6 +193,9 @@ export function Switcher({
                   {leaf(path)}
                   <small>{path}</small>
                 </span>
+                {projects.some((ws) => ws.key === path && ws.jobs.size > 0) && (
+                  <Activity className="liveRun" aria-label="Agent running" />
+                )}
                 {project === path && <Check />}
               </button>
             ))}

@@ -1,7 +1,9 @@
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { listen } from "@tauri-apps/api/event";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import type { Workspace } from "./session";
 import { call } from "./native";
 export type Program = {
   name: "runner" | "sync" | "play" | "editor" | "auth";
@@ -9,6 +11,8 @@ export type Program = {
   engine?: string;
 };
 export type TerminalTab = {
+  project: Workspace;
+  mount: HTMLDivElement;
   id: string;
   root: string;
   cmd?: string;
@@ -17,6 +21,46 @@ export type TerminalTab = {
   exit?: number;
   stopped?: boolean;
 };
+export function useTerminalPool() {
+  const [tabs, update] = useState<TerminalTab[]>([]);
+  const start = (
+    project: Workspace,
+    tab: Omit<TerminalTab, "project" | "mount">,
+  ) => {
+    const mount = document.createElement("div");
+    mount.style.display = "contents";
+    update((prev) => [...prev, { ...tab, project, mount }]);
+  };
+  const hosts = tabs.map((t) =>
+    createPortal(
+      <Shell
+        id={t.id}
+        root={t.root}
+        command={t.cmd}
+        program={t.program}
+        ended={(exit) => {
+          t.project.changedRoots.add(t.root);
+          update((prev) =>
+            prev.map((row) => (row.id === t.id ? { ...row, exit } : row)),
+          );
+        }}
+      />,
+      t.mount,
+      t.id,
+    ),
+  );
+  return { tabs, update, start, hosts };
+}
+export function TerminalDock({ mount }: { mount: HTMLDivElement }) {
+  return (
+    <div
+      style={{ display: "contents" }}
+      ref={(node) => {
+        if (node && !node.contains(mount)) node.append(mount);
+      }}
+    />
+  );
+}
 const starting = new Map<string, Promise<void>>();
 export async function stopTerminal({ root, id }: TerminalTab) {
   await starting.get(id);

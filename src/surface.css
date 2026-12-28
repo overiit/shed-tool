@@ -22,7 +22,7 @@
   width: 44px;
   border-radius: 0;
 }
-.frame button:last-child:hover {
+.frame > button:last-child:hover {
   background: #a53a35;
   color: white;
 }

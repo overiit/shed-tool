@@ -5,6 +5,7 @@ import {
   Menus,
   RightClick,
   Switcher,
+  AgentMenu,
 } from "./Navigation";
 import { flushDrafts, Editor, EditorOpen, useEditorNavigation } from "./Editor";
 import { APP_VERSION, describeVersion } from "../sync/version";
@@ -104,7 +105,8 @@ import { Archive, Catalog, Universal, Inspector } from "./catalog";
 import { Team } from "./Team";
 import { Compare } from "./Compare";
 import {
-  Shell,
+  TerminalDock,
+  useTerminalPool,
   stopTerminal,
   type TerminalTab,
   type Program,
@@ -196,6 +198,7 @@ function App() {
     timer.current = window.setTimeout(() => setNote(""), 5800);
   };
   const updates = useUpdates();
+  const terminals = useTerminalPool();
   const opening = useRef(false);
   async function choose(...args: Parameters<typeof openProject>) {
     if (opening.current) throw Error("Another project is opening");
@@ -212,6 +215,7 @@ function App() {
     url?: string,
     resume = false,
     transfer?: Attachment,
+    focus?: { ws: Workspace; thread: string },
   ) {
     if (!isTauri())
       throw Error(
@@ -219,6 +223,8 @@ function App() {
       );
     let repo = await git<Repo>(path, op, { url });
     const key = repo.worktrees[0]?.path || repo.root;
+    if (focus && focus.ws.key !== key)
+      throw Error("This folder no longer belongs to the project.");
     let ws = cache.current.get(key);
     if (!ws) {
       ws = new Workspace(
@@ -247,7 +253,14 @@ function App() {
       )
     )
       repo = await git<Repo>(ws.p.place.root, "open");
-    if (!resume) ws.p.place = undefined;
+    if (focus) {
+      const target = ws.p.chats.find((c) => c.id === focus.thread);
+      if (!target || target.branch !== branchOf(repo))
+        throw Error("This chat's workspace has changed.");
+      target.closed = false;
+      ws.p.active[target.branch] = target.id;
+      ws.p.place = { root: repo.root, page: "Chat", thread: target.id };
+    } else if (!resume) ws.p.place = undefined;
     if (transfer) {
       const chat = addChat(ws.p, branchOf(repo));
       addFiles(chat.attachments, transfer);
@@ -299,6 +312,8 @@ function App() {
       ) : (
         <Menus key={ready.opened} fail={(e) => notify(String(e))}>
           <Workbench
+            terminals={terminals}
+            projects={Array.from(cache.current.values())}
             updates={updates}
             prepare={async () => {
               const workspaces = [...cache.current.values()];
@@ -317,6 +332,7 @@ function App() {
           />
         </Menus>
       )}
+      {terminals.hosts}
       <Installing state={updates} />
       {note && (
         <button className="toast" role="status" onClick={() => setNote("")}>
@@ -327,12 +343,16 @@ function App() {
   );
 }
 function Workbench({
+  terminals,
+  projects,
   updates,
   prepare,
   initial,
   ws,
   choose,
 }: {
+  terminals: ReturnType<typeof useTerminalPool>;
+  projects: Workspace[];
   updates: ReturnType<typeof useUpdates>;
   prepare: () => Promise<void>;
   initial: Repo;
@@ -343,6 +363,7 @@ function Workbench({
     url?: string,
     resume?: boolean,
     transfer?: Attachment,
+    focus?: { ws: Workspace; thread: string },
   ) => Promise<void>;
 }) {
   const p = ws.p,
@@ -370,7 +391,6 @@ function Workbench({
     [paths, setPaths] = useState<string[]>([]),
     [compact, setCompact] = useState(innerWidth < 980),
     [nav, setNav] = useState(innerWidth >= 980),
-    [terms, setTerms] = useState<TerminalTab[]>([]),
     [selectedTerms, selectTerm] = useState<Record<string, string>>({}),
     [port, setPort] = useState("4320"),
     [engine, setEngine] = useState(
@@ -392,8 +412,10 @@ function Workbench({
     [find, setFind] = useState(false),
     [opening, openTarget] = useState(""),
     navigation = useRef(0);
-  const liveTerms = useRef(terms);
-  liveTerms.current = terms;
+  const terms = terminals.tabs.filter((tab) => tab.project === ws);
+  const setTerms = terminals.update;
+  const liveTerms = useRef(terminals.tabs);
+  liveTerms.current = terminals.tabs;
   const root = repo.root,
     branch = branchOf(repo),
     chat = chatFor(p, branch),
@@ -1118,6 +1140,7 @@ function Workbench({
     };
     window.addEventListener("focus", focus);
     return () => {
+      if (current.current === root) current.current = "";
       clearTimeout(timer);
       window.removeEventListener("focus", focus);
     };
@@ -1135,6 +1158,18 @@ function Workbench({
       );
   }, [root, chat.id, page, item, shelf, base, work, task]);
   useEffect(() => setThread(undefined), [root, chat.id]);
+  useEffect(() => {
+    if (page !== "Chat" || shelf === "page") return;
+    ws.viewing = chat.id;
+    if (ws.results.delete(chat.id)) ws.render();
+    return () => {
+      ws.viewing = undefined;
+    };
+  }, [ws, page, chat.id, shelf]);
+  const exited = terms.filter((t) => t.root === root && t.exit != null).length;
+  useEffect(() => {
+    if (ws.changedRoots.has(root)) void refresh(false);
+  }, [exited, busy?.message.id]);
   useEffect(() => {
     const client = ws.client;
     return () => client?.leave();
@@ -1245,7 +1280,7 @@ function Workbench({
   function terminal(cmd?: string, create = false, name?: string) {
     if (cmd || !term || create) {
       const id = uuid();
-      setTerms((prev) => [...prev, { id, root, cmd, name }]);
+      terminals.start(ws, { id, root, cmd, name });
       activate(id);
     } else setTermOpen(!termOpen);
     setModal("");
@@ -1256,7 +1291,7 @@ function Workbench({
   const runningCommand = (cmd: string) =>
     localTerms.find((t) => t.cmd === cmd && t.exit == null);
   const stopping = useRef(new Set<string>());
-  const editorOpen = terms.some(
+  const editorOpen = terminals.tabs.some(
     (t) => t.program?.name === "editor" && t.exit == null,
   );
   const closeEditor = () =>
@@ -1299,7 +1334,7 @@ function Workbench({
   }
   function program(name: string, program: Program) {
     const id = uuid();
-    setTerms((prev) => [...prev, { id, root, name, program }]);
+    terminals.start(ws, { id, root, name, program });
     activate(id);
     setModal("");
   }
@@ -1670,22 +1705,13 @@ function Workbench({
       />
     ) : modal === "Projects" ? (
       <>
-        {" "}
-        {terms.some((t) => t.exit == null) && (
-          <p role="alert">
-            Switching projects ends all{" "}
-            {terms.filter((t) => t.exit == null).length} terminal sessions,
-            including any servers and runners started here. Finish important
-            work before switching.
-          </p>
-        )}
         <Projects
           recent={recent()}
           choose={async (...args) => {
-            if (editorOpen && !(await closeEditor())) return;
             const a = transfer.current;
             const copy = a ? await snapshot(a) : undefined;
-            await choose(args[0], args[1], args[2], false, copy);
+            const resume = args[1] === "open" && args[0] !== ws.key && !copy;
+            await choose(args[0], args[1], args[2], resume, copy);
             transfer.current = undefined;
             close();
           }}
@@ -2382,6 +2408,22 @@ function Workbench({
                 })
               }
             >
+              <AgentMenu
+                projects={projects}
+                open={async (other, path, id) => {
+                  try {
+                    if (other === ws)
+                      await jump({ root: path, page: "Chat", thread: id });
+                    else
+                      await choose(path, "open", undefined, false, undefined, {
+                        ws: other,
+                        thread: id,
+                      });
+                  } catch (e) {
+                    fail(e);
+                  }
+                }}
+              />
               <QuickSwitch
                 trees={visible}
                 current={root}
@@ -2418,20 +2460,17 @@ function Workbench({
                     </div>
                     <Switcher
                       project={ws.key}
+                      projects={projects}
                       items={recent()}
                       more={() => panel("Projects")}
                       pick={async (path) => {
-                        if (
-                          terms.some((t) => t.exit == null) &&
-                          !(await (editorOpen
-                            ? closeEditor()
-                            : confirmAction(
-                                "Switching projects ends running terminals and services. Continue?",
-                              )))
-                        )
-                          return;
                         try {
-                          await choose(path, "open");
+                          await choose(
+                            path,
+                            "open",
+                            undefined,
+                            path !== ws.key,
+                          );
                         } catch (e) {
                           fail(e);
                         }
@@ -3188,22 +3227,7 @@ function Workbench({
                         )}
                       <button onClick={() => setTermOpen(false)}>Hide</button>
                     </header>
-                    <Shell
-                      id={session.id}
-                      root={session.root}
-                      command={session.cmd}
-                      program={session.program}
-                      ended={(exit) => {
-                        ws.changedRoots.add(session.root);
-                        if (session.root === current.current)
-                          void refresh(false);
-                        setTerms((prev) =>
-                          prev.map((t) =>
-                            t.id === session.id ? { ...t, exit } : t,
-                          ),
-                        );
-                      }}
-                    />
+                    <TerminalDock mount={session.mount} />
                   </section>
                 ))}
                 {opening && (

@@ -154,7 +154,9 @@ Use **Queue** to send a follow-up when the current request finishes. Each messag
 
 The composer shows the active provider, elapsed time and latest activity. Expand the progress log to see intermediate messages and tool results. The final reply is separate.
 
-Use the plus button in Terminal for independent shells. Hide preserves colors and scrollback until you close the session or leave the project. Open an activity row to see reported output, status and expandable data. Provider CLIs sometimes buffer output until a command finishes. Run a project action in the terminal for live output.
+Switch projects without stopping agents or terminals. Open **Agent activity** in the title bar to jump to a running chat or see results that arrived while you were away. The list lasts until you quit Shed.
+
+Use the plus button in Terminal for independent shells. Hide preserves colors and scrollback until you close the session or quit Shed. Open an activity row to see reported output, status and expandable data. Provider CLIs sometimes buffer output until a command finishes. Run a project action in the terminal for live output.
 
 Agents can mix Markdown with graphs, measured charts, static HTML, drawings, model previews and forms. A form fills a draft. Workspace proposals can be combined. Press Tab in an empty composer to accept a suggested follow-up. Review it before sending.
 
@@ -249,6 +251,6 @@ The other desktop tests create disposable repositories, WebView2 profiles and fi
 
 Push to `main` in a GitHub repository with Actions enabled to run [Release Shed](.github/workflows/release.yml). Each push builds its tip commit. You can also run the workflow manually on main. The publish job needs permission to write repository contents. It uses the repository's built-in token. No personal token, storage credentials or model accounts are needed.
 
-All five platform jobs must pass before publishing. The workflow uploads five full packages, a per-user Windows installer, five standalone server downloads and SHA256SUMS. Tags and filenames use the release version, with the workflow run number as the patch number. If uploading fails, rerun the failed job to complete the draft. Repeating an already published run leaves it alone. A build that finishes after main advances will not claim Latest.
+All five platform jobs must pass before publishing. The workflow uploads five full packages, a per-user Windows installer, five standalone server downloads and SHA256SUMS. Tags and filenames use the release version, independent of the GitHub run number. Each first-parent commit on main after the last change to [VERSION](VERSION) advances the patch by one. Multiple commits per push can skip numbers. To start a new minor or major series, change VERSION to e.g. `0.3.0` or `1.0.0` in the release commit. Leave it unchanged for normal patches. Reruns keep the same version. If uploading fails, rerun the failed job to complete the draft. Repeating an already published run leaves it alone. A build that finishes after main advances will not claim Latest.
 
 `node tests/release.mjs` exercises the publishing script with fake files and a local CLI stub. It makes no GitHub requests.

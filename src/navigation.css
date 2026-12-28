@@ -315,3 +315,49 @@
   height: 16px;
   opacity: 0.8;
 }
+.frame #agentSlot > .agentTrigger {
+  width: auto;
+  font-size: 12px;
+  padding-inline: 12px;
+  gap: 7px;
+  color: var(--accent);
+}
+.agentTrigger strong {
+  font-weight: 500;
+}
+.liveRun {
+  color: var(--accent);
+}
+#agentSlot .shedPop {
+  width: min(380px, 92vw);
+}
+.agentMenu > .row {
+  padding: 6px 10px 8px;
+  border-bottom: 1px solid var(--line);
+}
+#agentSlot .agentMenu > .row button {
+  padding: 4px 7px;
+  height: auto;
+  width: auto;
+  font-size: 12px;
+  color: var(--muted);
+}
+#agentSlot .agentMenu > button {
+  height: auto;
+  text-align: left;
+  gap: 12px;
+  padding: 11px;
+}
+.agentMenu button > div {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.agentMenu button > div > * {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agentMenu small {
+  color: var(--muted);
+}

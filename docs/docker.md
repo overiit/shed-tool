@@ -22,7 +22,7 @@ Use a **Shed source checkout** on your server. The game repository stays on cont
 git clone https://github.com/overiit/shed-tool.git
 cd shed-tool
 git fetch --tags
-tag=$(git tag --list 'v0.2.*' --sort=-v:refname | head -n 1)
+tag=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)
 git switch --detach "$tag"
 export SHED_VERSION="${tag#v}"
 docker compose version
@@ -78,7 +78,7 @@ To upgrade after a backup, fetch and switch to the new release. Keep your existi
 
 ```sh
 git fetch --tags
-tag=$(git tag --list 'v0.2.*' --sort=-v:refname | head -n 1)
+tag=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)
 git switch --detach "$tag"
 export SHED_VERSION="${tag#v}"
 docker compose up -d --build --wait

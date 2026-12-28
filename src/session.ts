@@ -71,6 +71,8 @@ export class Workspace {
   peers: Presence[] = [];
   status = "Local";
   jobs = new Map<string, Job>();
+  results = new Map<string, { root: string; message: Message }>();
+  viewing?: string;
   generatingNotes = new Set<string>();
   changedRoots = new Set<string>();
   private pending = Promise.resolve();
@@ -1089,6 +1091,7 @@ export class Workspace {
       complete: Promise.resolve(),
       started: false,
     };
+    this.results.delete(m.thread);
     this.jobs.set(root, job);
     this.save();
     job.complete = this.run(root, job, user, action ? [] : prior, {
@@ -1297,6 +1300,9 @@ export class Workspace {
       if (job.stop || m.state === "working") m.state = "interrupted";
       this.changedRoots.add(root);
       this.jobs.delete(root);
+      if (this.viewing !== m.thread) {
+        this.results.set(m.thread, { root, message: m });
+      }
       this.publish(m);
       this.save();
       await this.flush();

@@ -117,7 +117,19 @@ fn main() {
                     r#"{"type":"item.completed","item":{"type":"agent_message","text":"Planning first pass."}}"#
                 );
                 io::stdout().flush().unwrap();
-                thread::sleep(Duration::from_secs(60));
+                for _ in 0..600 {
+                    if tmp.join("finish-project").exists() {
+                        println!(
+                            "{}",
+                            r#"{"type":"item.completed","item":{"type":"agent_message","text":"Background turn complete."}}"#
+                        );
+                        return println!(
+                            "{}",
+                            r#"{"type":"turn.completed","usage":{"input_tokens":2}}"#
+                        );
+                    }
+                    thread::sleep(Duration::from_millis(100));
+                }
                 panic!("Expected steering")
             }
             if stage == "queued" {
