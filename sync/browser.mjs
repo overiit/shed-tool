@@ -879,7 +879,7 @@ try {
       stage: "Review",
       attachments: [{ name: file.name, file, url: URL.createObjectURL(file) }],
     });
-    window.taskDraft = { ...doc };
+    window.taskDraft = w.entryDraft(doc);
   });
   await first.waitForFunction(() =>
     window.ws.p.entries.some(
@@ -964,6 +964,31 @@ try {
       stage,
     );
   }
+  await second.evaluate(async () => {
+    window.ws.client.stop();
+    await window.ws.flush();
+  });
+  await second.reload();
+  await second.waitForFunction(() => !!window.probe?.workspace);
+  await second.evaluate((c) => window.probe.workspace(c), bobConfig);
+  await second.waitForFunction(() => window.ws.status === "Connected");
+  assert.equal(
+    await second.evaluate(() => {
+      const w = window.ws;
+      const row = w.p.entries.find((e) => e.id === "failed-task");
+      w.edit({ ...row, body: "Edited after restart" });
+      return w.missingCount(row);
+    }),
+    1,
+  );
+  await first.waitForFunction(() =>
+    window.ws.p.entries.some(
+      (e) =>
+        e.id === "failed-task" &&
+        e.body === "Edited after restart" &&
+        e.attachments[0]?.mark?.time === 5,
+    ),
+  );
   const cancelCount = await second.evaluate(async () => {
     const w = window.ws;
     let count = 0,

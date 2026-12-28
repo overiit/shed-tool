@@ -352,6 +352,14 @@ export class Workspace {
       (m: SharedMessage) => m.thread === thread && !!m.incoming,
     );
   missingCount = (row: Entry) => pendingFiles(row).length;
+  entryDraft = (row: Entry & RemoteRow): Entry =>
+    ({
+      ...row,
+      incoming: row.incoming && {
+        ...row.incoming,
+        received: row.incoming.received?.slice(),
+      },
+    }) as Entry & RemoteRow;
   pendingMedia = () =>
     [...this.p.messages, ...this.p.entries].flatMap((item) => {
       const row: RemoteRow = item;
@@ -572,6 +580,7 @@ export class Workspace {
     return rows.length;
   };
   edit = (row: Entry & RemoteRow, removed?: ReadonlySet<Attachment>) => {
+    let copy = false;
     if (collaborative(row)) {
       const prior: (Entry & RemoteRow) | undefined = this.p.entries.find(
         (e) => e.id === row.id,
@@ -580,6 +589,7 @@ export class Workspace {
         prior &&
         (row.revision !== prior.revision || row.updated !== prior.updated)
       ) {
+        copy = true;
         row.id = uuid();
         row.title += " (conflict copy)";
         row.deleted = false;
@@ -606,6 +616,8 @@ export class Workspace {
     }
     row.updated = Date.now();
     upsert(this.p.entries, row);
+    if (copy && this.client && row.incoming)
+      this.restoreMedia(this.client, row);
     this.publish(row);
     this.save();
   };

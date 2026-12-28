@@ -39,7 +39,7 @@ function Editor({
   save: (e: Entry, removed: ReadonlySet<Attachment>) => void;
   preview: Props["preview"];
 }) {
-  const [draft, D] = useState({ ...row });
+  const [draft, D] = useState(() => ws.entryDraft(row));
   const [removed, remove] = useState(new Set<Attachment>());
   const stale =
     draft.revision !== row.revision || draft.updated !== row.updated;
