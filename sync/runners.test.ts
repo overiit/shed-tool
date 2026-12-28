@@ -448,6 +448,37 @@ test.skipIf(!existsSync(worker))(
         expect(Bun.which("codex", { PATH: env.PATH })?.toLowerCase()).toBe(
           codex.toLowerCase(),
         );
+        const isolated = join(dir, "eof");
+        mkdirSync(isolated);
+        const orphan = Bun.spawn([worker, "--repo", local], {
+          env: { ...env, SHED_FIXTURE: isolated },
+          stdin: "pipe",
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        try {
+          orphan.stdin.write(
+            JSON.stringify({
+              id: crypto.randomUUID(),
+              provider: "codex",
+              prompt: "Inspect kitchen",
+            }) + "\n",
+          );
+          await orphan.stdin.flush();
+          const marker = join(isolated, "process-1");
+          for (let i = 0; i < 100 && !existsSync(marker); i++) await delay(100);
+          expect(existsSync(marker)).toBe(true);
+          orphan.stdin.end();
+          expect(
+            await Promise.race([orphan.exited, delay(8000).then(() => -1)]),
+          ).toBe(0);
+          expect(await new Response(orphan.stdout).text()).toContain(
+            '"cancelled":true',
+          );
+        } finally {
+          if (orphan.exitCode === null) orphan.kill();
+        }
+
         proc = run(env);
         const next = crypto.randomUUID();
         const original = operation("runnerSnapshot");

@@ -132,13 +132,23 @@ Object.assign(window, {
   async recover() {
     const message = {
       id: "runner-test",
+      senderKey: "mine",
+      runnerOrigin: {
+        url: "http://127.0.0.1",
+        project: "project",
+        keyId: "mine",
+      },
       state: "interrupted",
       attachments: [],
       events: [],
     } as unknown as Message;
     let published = 0;
     const ws = {
-      client: { config: { url: "http://127.0.0.1", key: "test" } },
+      client: {
+        config: { url: "http://127.0.0.1", key: "test", projectId: "project" },
+      },
+      session: { keyId: "mine" },
+      canRecover: Workspace.prototype.canRecover,
       p: { messages: [message] },
       save() {},
       publish() {

@@ -567,6 +567,7 @@ export class Workspace {
         ...item,
         ...delta?.payload,
         attachments: undefined,
+        runnerOrigin: undefined,
         checkpoint: undefined,
         sharedProject: undefined,
         localOnly: undefined,
@@ -742,14 +743,23 @@ export class Workspace {
     }
     await job.complete;
   };
+  canRecover(m: Message) {
+    const origin = m.runnerOrigin;
+    return (
+      !!origin &&
+      origin.url === this.client?.config.url &&
+      origin.project === this.client.config.projectId &&
+      origin.keyId === this.session?.keyId &&
+      ["failed", "interrupted"].includes(m.state || "") &&
+      !m.events.some((e) => e.type === "recovered")
+    );
+  }
   async recoverJob(m: Message, cancel = false) {
     const client = this.client;
     const eligible = () =>
       client === this.client &&
-      ["failed", "interrupted"].includes(m.state || "") &&
       this.p.messages.includes(m) &&
-      !("senderKey" in m && m.senderKey) &&
-      !m.events.some((e) => e.type === "recovered");
+      this.canRecover(m);
     if (!client || !eligible()) return;
     if (cancel) {
       const result = await runnerCall(client.config, "cancel", { id: m.id });
@@ -845,6 +855,12 @@ export class Workspace {
       state: "working",
       events: [],
     };
+    if (device && this.client?.config.projectId && this.session?.keyId)
+      m.runnerOrigin = {
+        url: this.client.config.url,
+        project: this.client.config.projectId,
+        keyId: this.session.keyId,
+      };
     this.p.messages.push(user, m);
     this.publish(user);
     this.publish(m);

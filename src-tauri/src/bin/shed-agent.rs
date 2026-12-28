@@ -86,10 +86,10 @@ fn execute() -> Result<(), String> {
     std::thread::spawn(|| {
         for line in io::stdin().lock().lines().map_while(Result::ok) {
             if serde_json::from_str::<Value>(&line).is_ok_and(|v| v["cancel"] == true) {
-                agents::shutdown();
                 break;
             }
         }
+        agents::shutdown();
     });
     let result = repo::with_agent(&root, || agents::run(&root, "run", input, output))?;
     output(json!({"type":"result","id":id,"result":result}));

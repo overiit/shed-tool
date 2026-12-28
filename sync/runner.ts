@@ -506,6 +506,7 @@ export async function runRunner(argv: string[]) {
   const cancel = () => controller.abort();
   process.on("SIGINT", cancel);
   process.on("SIGTERM", cancel);
+  process.on("SIGHUP", cancel);
   let announced = false;
   try {
     while (!controller.signal.aborted) {
@@ -558,6 +559,7 @@ export async function runRunner(argv: string[]) {
   } finally {
     process.removeListener("SIGINT", cancel);
     process.removeListener("SIGTERM", cancel);
+    process.removeListener("SIGHUP", cancel);
   }
 }
 if (import.meta.main)

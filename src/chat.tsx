@@ -369,36 +369,32 @@ export function Feed({
                   </button>
                 </div>
               )}
-              {ws.client &&
-                ["failed", "interrupted"].includes(m.state || "") &&
-                m.events.some((e) => e.type === "runner") &&
-                !m.events.some((e) => e.type === "recovered") &&
-                !("senderKey" in m && m.senderKey) && (
-                  <div className="row">
-                    <button
-                      className="outline"
-                      onClick={() =>
-                        ws.recoverJob(m).catch((e) => ws.notify(String(e)))
-                      }
-                    >
-                      Retrieve runner result
-                    </button>
-                    <button
-                      onClick={async () => {
-                        if (
-                          await confirmRun(
-                            "Cancel this job if it is still running on the device?",
-                          )
+              {ws.canRecover(m) && (
+                <div className="row">
+                  <button
+                    className="outline"
+                    onClick={() =>
+                      ws.recoverJob(m).catch((e) => ws.notify(String(e)))
+                    }
+                  >
+                    Retrieve runner result
+                  </button>
+                  <button
+                    onClick={async () => {
+                      if (
+                        await confirmRun(
+                          "Cancel this job if it is still running on the device?",
                         )
-                          await ws
-                            .recoverJob(m, true)
-                            .catch((e) => ws.notify(String(e)));
-                      }}
-                    >
-                      Cancel runner job
-                    </button>
-                  </div>
-                )}
+                      )
+                        await ws
+                          .recoverJob(m, true)
+                          .catch((e) => ws.notify(String(e)));
+                    }}
+                  >
+                    Cancel runner job
+                  </button>
+                </div>
+              )}
               {m === end &&
                 ["failed", "interrupted"].includes(m.state || "") && (
                   <button className="outline" onClick={repeat}>

@@ -153,9 +153,12 @@ async function run(
     cancelled = true;
     if (child.stdin?.writable) child.stdin.end('{"cancel":true}\n');
   };
-  process.on("SIGINT", forward);
+  const signals: NodeJS.Signals[] = input
+    ? ["SIGINT", "SIGTERM", "SIGHUP"]
+    : ["SIGINT"];
+  for (const signal of signals) process.on(signal, forward);
   const [code] = await once(child, "exit");
-  process.off("SIGINT", forward);
+  for (const signal of signals) process.off(signal, forward);
   process.exitCode = cancelled ? 130 : (code ?? 1);
 }
 function repo(op: string, body: object) {
