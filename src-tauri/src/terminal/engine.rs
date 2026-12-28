@@ -130,7 +130,11 @@ mod tests {
             .unwrap();
             let found = detect(&sibling, ".").unwrap();
             assert_eq!(found["local"], true);
-            assert_eq!(Path::new(found["path"].as_str().unwrap()), local);
+            let detected = Path::new(found["path"].as_str().unwrap());
+            assert_eq!(
+                detected.canonicalize().unwrap(),
+                local.canonicalize().unwrap()
+            );
         }
     }
 }
