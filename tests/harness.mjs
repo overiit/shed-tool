@@ -45,6 +45,8 @@ function fixture(tmp) {
       delimiter,
     ),
     HOME: tmp,
+    TMP: tmp,
+    TEMP: tmp,
     CODEX_HOME: join(tmp, "codex"),
     CLAUDE_CONFIG_DIR: join(tmp, "claude"),
     SHED_FIXTURE: tmp,
@@ -101,41 +103,68 @@ export async function desktop(name, run, liveReview = false) {
       resolve(process.env.SHED_EXE || "src-tauri/target/debug/shed.exe"),
       exe,
     );
-    const port = await freePort();
-    child = spawn(exe, [], {
-      cwd: tmp,
-      windowsHide: true,
-      env: {
-        ...env,
-        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
-          "--remote-debugging-port=" + port,
-        WEBVIEW2_USER_DATA_FOLDER: join(tmp, "webview"),
-      },
-    });
-    child.stderr.on("data", (b) => console.log(b.toString().slice(-300)));
-    for (let n = 0; n < 80 && !browser; n++) {
-      if (child.exitCode !== null)
-        throw Error("Desktop exited with " + child.exitCode);
-      try {
-        browser = await chromium.connectOverCDP("http://127.0.0.1:" + port, {
-          timeout: 1000,
-        });
-      } catch (e) {
-        if (n === 79) throw e;
-        await delay(250);
+    async function launch() {
+      const port = await freePort();
+      child = spawn(exe, [], {
+        cwd: tmp,
+        windowsHide: true,
+        env: {
+          ...env,
+          WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
+            "--disable-backgrounding-occluded-windows --disable-renderer-backgrounding --remote-debugging-port=" +
+            port,
+          WEBVIEW2_USER_DATA_FOLDER: join(tmp, "webview"),
+        },
+      });
+      child.stderr.on("data", (b) => console.log(b.toString().slice(-300)));
+      for (let n = 0; n < 80 && !browser; n++) {
+        if (child.exitCode !== null)
+          throw Error("Desktop exited with " + child.exitCode);
+        try {
+          browser = await chromium.connectOverCDP("http://127.0.0.1:" + port, {
+            timeout: 1000,
+          });
+        } catch (e) {
+          if (n === 79) throw e;
+          await delay(250);
+        }
       }
+      if (!browser) throw Error("No WebView2 connection");
+      for (let n = 0; n < 50 && !p; n++) {
+        p = browser.contexts()[0]?.pages()[0];
+        await delay(100);
+      }
+      if (!p) throw Error("No desktop window");
+      if (!process.env.SHED_SHOW_TESTS)
+        execFileSync(
+          "powershell.exe",
+          [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            `Add-Type -Name Window -Namespace Test -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int w,int h,uint flags);'
+          [Test.Window]::SetWindowPos((Get-Process -Id ${child.pid}).MainWindowHandle,[IntPtr]::Zero,-16000,-16000,0,0,21)`,
+          ],
+          { windowsHide: true },
+        );
+      p.on("console", (m) => {
+        if (m.type() === "error") console.error(m.text().slice(0, 300));
+      });
+      p.on("pageerror", (err) => console.error(err.message));
+      p.setDefaultTimeout(10000);
     }
-    if (!browser) throw Error("No WebView2 connection");
-    for (let n = 0; n < 50 && !p; n++) {
-      p = browser.contexts()[0]?.pages()[0];
-      await delay(100);
+    async function restart() {
+      await browser.close();
+      const closed = once(child, "exit");
+      child.kill();
+      await closed;
+      browser = undefined;
+      p = undefined;
+      await launch();
+      await p.locator(".treeNav").waitFor();
+      return p;
     }
-    if (!p) throw Error("No desktop window");
-    p.on("console", (m) => {
-      if (m.type() === "error") console.error(m.text().slice(0, 300));
-    });
-    p.on("pageerror", (err) => console.error(err.message));
-    p.setDefaultTimeout(10000);
+    await launch();
     await p.getByRole("checkbox").first().waitFor();
     const btn = (name) =>
       p.getByRole("button", { name, exact: true }).first().click();
@@ -149,7 +178,7 @@ export async function desktop(name, run, liveReview = false) {
     await label("Project folder").fill(repo);
     await btn("Open project");
     await p.locator(".treeNav").waitFor();
-    await run({ p, btn, title, label, snap, git, repo, tmp });
+    await run({ p, btn, title, label, snap, git, repo, tmp, restart });
   } catch (e) {
     if (p && !p.isClosed()) {
       await snap(name + "-failure");
@@ -160,10 +189,17 @@ export async function desktop(name, run, liveReview = false) {
     await browser?.close();
     if (child && child.exitCode === null) {
       const closed = once(child, "exit");
-      child.kill();
+      try {
+        execFileSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], {
+          windowsHide: true,
+          stdio: "ignore",
+        });
+      } catch {
+        child.kill();
+      }
       await closed;
     }
     if (dirname(tmp) === resolve(tmpdir()))
-      rmSync(tmp, { recursive: true, force: true, maxRetries: 10 });
+      rmSync(tmp, { recursive: true, force: true, maxRetries: 18 });
   }
 }

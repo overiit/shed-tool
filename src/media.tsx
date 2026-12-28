@@ -15,6 +15,8 @@ import {
   X,
 } from "lucide-react";
 import { Model } from "./model";
+import { readAttachment } from "./native";
+import { usePreview } from "./media-version";
 export type Mark = {
   label: string;
   x?: number;
@@ -94,6 +96,7 @@ export function Destination({
             const Icon = [MessageSquare, GitBranch, FolderPlus][i];
             return (
               <button
+                type="button"
                 key={i}
                 onClick={() => {
                   close();
@@ -140,6 +143,10 @@ export function FileIcon({ item }: { item: Attachment }) {
     Model: Box,
   }[kind(item)];
   return <Icon />;
+}
+export function PreviewImage({ item }: { item: Attachment }) {
+  const preview = usePreview(item);
+  return preview ? <img src={preview.url} alt="" /> : <FileIcon item={item} />;
 }
 function Waveform({
   item,
@@ -216,9 +223,11 @@ function Waveform({
 }
 function Player({
   item,
+  preview,
   attach,
 }: {
   item: Attachment;
+  preview: Attachment;
   attach?: (item: Attachment) => void;
 }) {
   const [mark, setMark] = useState<Mark | undefined>(item.mark),
@@ -270,15 +279,15 @@ function Player({
     </p>
   );
 
-  const [error, setError] = useState(false),
+  const [error, setError] = useState(""),
     [audio, setAudio] = useState<HTMLAudioElement | null>(null);
   const type = kind(item);
-  const onError = () => setError(true);
+  const onError = () => setError(preview.url);
   const solo = (e: React.SyntheticEvent<HTMLMediaElement>) =>
     document.querySelectorAll<HTMLMediaElement>("audio,video").forEach((el) => {
       if (el !== e.currentTarget) el.pause();
     });
-  if (error)
+  if (error && error === preview.url)
     return (
       <p role="status">
         This browser can't decode {item.name}. Download the original or try{" "}
@@ -303,7 +312,7 @@ function Player({
             controls
             playsInline
             preload="metadata"
-            src={item.url}
+            src={preview.url}
             onError={onError}
             onPlay={solo}
           />
@@ -333,12 +342,12 @@ function Player({
     case "Audio":
       return (
         <div className="sound">
-          <Waveform item={item} audio={audio} />
+          <Waveform key={preview.url} item={preview} audio={audio} />
           <audio
             aria-label={item.name}
             controls
             preload="metadata"
-            src={item.url}
+            src={preview.url}
             ref={setAudio}
             onError={onError}
             onPlay={solo}
@@ -349,7 +358,8 @@ function Player({
       return (
         <>
           <Model
-            item={item}
+            key={preview.url}
+            item={preview}
             pick={attach ? (part) => pick({ part, label: part }) : undefined}
           />
           {attach && !editing && (
@@ -369,7 +379,7 @@ function Player({
               {...draggableFile(item)}
               className="still"
               alt={item.name}
-              src={item.url}
+              src={preview.url}
               onError={onError}
               onClick={(e) => {
                 if (!attach) return;
@@ -405,7 +415,7 @@ function Player({
         /\.(md|txt|gd|tscn|gdshader|json|rs|ts|css)$/i.test(item.name) &&
         (item.file || item.url.startsWith("data:text/plain") || !!item.source)
       )
-        return <TextPreview item={item} />;
+        return <TextPreview item={preview} />;
       return (
         <p>
           {/\.blend$/i.test(item.name)
@@ -420,9 +430,50 @@ type Props = {
   attach?: (item: Attachment) => void;
   open?: (item: Attachment) => void;
 };
+function DownloadFile({ item }: { item: Attachment }) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  async function save() {
+    setBusy(true);
+    setFailed(false);
+    try {
+      const file = await readAttachment(item);
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(file);
+      link.download = item.name;
+      document.body.append(link);
+      try {
+        link.click();
+      } finally {
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+      }
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      {failed && <span role="alert">File unavailable. Try again.</span>}
+      <button
+        type="button"
+        title="Download"
+        disabled={busy}
+        aria-busy={busy}
+        onClick={save}
+      >
+        <Download />
+      </button>
+    </>
+  );
+}
+
 export function Gallery({ items, attach, open }: Props) {
   const [index, select] = useState(0);
   const item = items[index] ?? items[0];
+  const preview = usePreview(item);
   return (
     <figure className="gallery">
       {items.length > 1 && (
@@ -450,7 +501,14 @@ export function Gallery({ items, attach, open }: Props) {
           ))}
         </div>
       )}
-      <Player key={index} item={item} attach={attach} />
+      {preview && (
+        <Player
+          key={item.url || index}
+          item={item}
+          preview={preview}
+          attach={attach}
+        />
+      )}
       <figcaption {...draggableFile(item)} className="row">
         <FileIcon item={item} />
         <span title={item.source ?? item.name}>
@@ -473,9 +531,9 @@ export function Gallery({ items, attach, open }: Props) {
             <Destination item={item} />
           </span>
         )}
-        <a href={item.url} download={item.name} title="Download">
-          <Download />
-        </a>
+        {!item.folder && preview && (
+          <DownloadFile key={preview.url} item={preview} />
+        )}
       </figcaption>
     </figure>
   );

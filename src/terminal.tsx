@@ -49,10 +49,18 @@ export function Shell({ root, command }: { root: string; command?: string }) {
         return;
       }
       ready = true;
-      term.onData((data) => void send("input", { data }).catch(fail));
+      let input = Promise.resolve();
+      function write(data: string) {
+        input = input
+          .then(async () => {
+            if (!stopped) await send("input", { data });
+          })
+          .catch(fail);
+      }
+      term.onData(write);
       term.onResize((size) => void send("resize", size).catch(fail));
       term.focus();
-      if (command) await send("input", { data: command + "\r" });
+      if (command) write(command + "\r");
     }
     start().catch(fail);
     return () => {

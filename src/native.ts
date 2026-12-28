@@ -80,27 +80,132 @@ export function slug(title: string, branches: string[]) {
     name = stem + "-" + n;
   return name;
 }
-export function encode(file: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-}
-export async function readAttachment(a: Attachment) {
+export async function readAttachment(a: Attachment, signal?: AbortSignal) {
   if (a.file) return a.file;
-  const res = await fetch(a.url);
+  const res = await fetch(a.url, { signal });
   if (!res.ok) throw Error(a.name + " is unavailable");
   return res.blob();
 }
-export async function contextFile(a: Attachment) {
-  const external = a.file || (a.url.startsWith("data:") && !a.folder);
-  return {
-    name: a.name,
-    mark: a.mark,
-    folder: a.folder,
-    path: external ? undefined : a.source,
-    data: external ? await encode(await readAttachment(a)) : undefined,
-  };
+
+const MiB = 1024 * 1024;
+const chunkSize = MiB / 4;
+const fileLimit = 128 * MiB;
+const staged = new WeakMap<
+  File | Attachment,
+  { root: string; id: string; size: number }
+>();
+type ContextFile = Pick<Attachment, "name" | "mark" | "folder"> & {
+  path?: string;
+  staged?: string;
+  unavailable?: boolean;
+};
+
+function chunkData(blob: Blob, signal: AbortSignal) {
+  return new Promise<string>((resolve, reject) => {
+    signal.throwIfAborted();
+    const reader = new FileReader();
+    const cancel = () => reader.abort();
+    signal.addEventListener("abort", cancel, { once: true });
+    reader.onloadend = () => {
+      signal.removeEventListener("abort", cancel);
+      if (typeof reader.result === "string")
+        resolve(reader.result.slice(reader.result.indexOf(",") + 1));
+      else
+        reject(
+          reader.error || signal.reason || Error("Unable to read attachment"),
+        );
+    };
+    reader.readAsDataURL(blob);
+  });
+}
+
+export class AgentFiles {
+  private readonly root: string;
+  private readonly signal: AbortSignal;
+  private bytes = 0;
+  private count = 0;
+  skipped = 0;
+
+  constructor(root: string, signal: AbortSignal) {
+    this.root = root;
+    this.signal = signal;
+  }
+
+  private reserve(size: number) {
+    if (size > fileLimit)
+      throw Error(
+        "Device uploads are limited to 128 MiB. Reference a file in the workspace instead.",
+      );
+    if (this.count >= 128 || this.bytes + size > 256 * MiB)
+      throw Error(
+        "Send up to 128 uploads or 256 MiB per turn. Reference larger files in the workspace.",
+      );
+    this.bytes += size;
+    this.count++;
+  }
+
+  private async upload(a: Attachment) {
+    const key = a.file || a;
+    const saved = staged.get(key);
+    const { root, signal } = this;
+    if (
+      saved?.root === root &&
+      (await call<boolean>("agent", root, "staged", { id: saved.id }))
+    ) {
+      this.reserve(saved.size);
+      return saved.id;
+    }
+    signal.throwIfAborted();
+    if (!a.file && a.url.length > Math.ceil(fileLimit / 3) * 4 + 1024)
+      throw Error("Device upload exceeds 128 MiB.");
+    const blob = await readAttachment(a, signal);
+    const size = blob.size;
+    this.reserve(size);
+    const id = crypto.randomUUID();
+    try {
+      let offset = 0;
+      do {
+        const part = blob.slice(offset, offset + chunkSize);
+        const data = await chunkData(part, signal);
+        signal.throwIfAborted();
+        await call("agent", root, "stage", { id, size, offset, data });
+        offset += part.size;
+      } while (offset < size);
+      signal.throwIfAborted();
+      staged.set(key, { root, id, size });
+      return id;
+    } catch (error) {
+      await call("agent", root, "unstage", { id }).catch(() => {});
+      throw error;
+    }
+  }
+
+  async prepare(items: Attachment[], required = false): Promise<ContextFile[]> {
+    const files: ContextFile[] = [];
+    for (const a of items) {
+      if (this.signal.aborted) break;
+      const file: ContextFile = {
+        name: a.file && a.source ? a.source : a.name,
+        mark: a.mark,
+        folder: a.folder,
+      };
+      try {
+        if (a.file || (!a.folder && a.url.startsWith("data:")))
+          file.staged = await this.upload(a);
+        else file.path = a.source;
+      } catch (error) {
+        if (this.signal.aborted) break;
+        if (required)
+          throw Error(
+            a.name +
+              ": " +
+              (error instanceof Error ? error.message : String(error)),
+          );
+        file.unavailable = true;
+        this.skipped++;
+      }
+      files.push(file);
+    }
+    return files;
+  }
 }

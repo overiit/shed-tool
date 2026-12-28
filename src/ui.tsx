@@ -5,7 +5,13 @@ import { localFile } from "./files";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { X, Paperclip, FolderOpen, Check } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { type Attachment, kind, FileIcon, draggableFile } from "./media";
+import {
+  type Attachment,
+  kind,
+  FileIcon,
+  draggableFile,
+  PreviewImage,
+} from "./media";
 import { leaf } from "./native";
 export function Modal({
   title,
@@ -21,6 +27,7 @@ export function Modal({
   locked?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const backdrop = useRef(false);
   useEffect(() => {
     ref.current?.showModal();
   }, []);
@@ -33,8 +40,16 @@ export function Modal({
       }}
       ref={ref}
       aria-label={title}
+      onPointerDown={(e) => {
+        backdrop.current = e.button === 0 && e.target === ref.current;
+      }}
+      onPointerCancel={() => {
+        backdrop.current = false;
+      }}
       onClick={(e) => {
-        if (!locked && e.target === ref.current) close();
+        const dismiss = backdrop.current && !locked && e.target === ref.current;
+        backdrop.current = false;
+        if (dismiss) close();
       }}
     >
       <div className="dialogbody">
@@ -122,11 +137,16 @@ export function Chips({
       {items.map((a, i) => (
         <div className="draftFile row" key={i}>
           <button
+            type="button"
             {...draggableFile(a)}
             title={a.source || a.name}
             onClick={() => show(a)}
           >
-            {kind(a) === "Image" ? <img src={a.url} /> : <FileIcon item={a} />}
+            {kind(a) === "Image" ? (
+              <PreviewImage item={a} />
+            ) : (
+              <FileIcon item={a} />
+            )}
             <span>
               {a.name}
               {a.mark && (
@@ -137,7 +157,11 @@ export function Chips({
             </span>
           </button>
           {remove && (
-            <button title={"Remove " + a.name} onClick={() => remove(i)}>
+            <button
+              type="button"
+              title={"Remove " + a.name}
+              onClick={() => remove(i)}
+            >
               <X />
             </button>
           )}

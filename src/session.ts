@@ -7,8 +7,8 @@ import {
   type Presence,
 } from "../sync/client";
 import { MessageStream } from "../sync/stream";
-import { desktopEvent, MAX_FILE, isText } from "../sync/protocol";
-import { asset, call, git, contextFile, readAttachment } from "./native";
+import { desktopEvent, MAX_FILE, isText, validEvent } from "../sync/protocol";
+import { asset, call, git, AgentFiles, readAttachment } from "./native";
 import {
   type Project,
   type Message,
@@ -25,6 +25,7 @@ import type { Attachment } from "./media";
 import { localFile } from "./files";
 
 type Job = {
+  preparation: AbortController;
   message: Message;
   stop: boolean;
   complete: Promise<void>;
@@ -87,6 +88,7 @@ export class Workspace {
   private media = new WeakMap<File, string>();
   private failedMedia = new Set<RemoteRow>();
   private queuedMessages = new Map<string, string>();
+  private interrupted = new Set<Message>();
   private stream = new MessageStream();
   connect = async (config: Config) => {
     let status = "Connecting";
@@ -98,7 +100,10 @@ export class Workspace {
           for (const [id, pending] of this.queuedMessages)
             if (pending === eventId) this.queuedMessages.delete(id);
       },
-      onCaughtUp: () => this.reconcile(client),
+      onCaughtUp: () => {
+        this.reconcile(client);
+        this.reportInterruptions(client);
+      },
       onRecovered: () => {
         if (this.client !== client) return;
         const failed = Array.from(this.failedMedia);
@@ -134,6 +139,11 @@ export class Workspace {
       this.failedMedia.clear();
       this.stream = new MessageStream();
       this.queuedMessages.clear();
+      this.interrupted = new Set(
+        this.p.messages.filter(
+          (m) => m.role === "assistant" && m.state === "interrupted",
+        ),
+      );
       this.client = client;
       this.status = status;
       if (session.project.id !== cursorProject || !this.p.lastSeq) {
@@ -175,13 +185,59 @@ export class Workspace {
     for (const e of events) {
       if (this.client !== client) return;
       if (e.seq <= this.p.lastSeq) continue;
-      if (e.kind === "message" || e.kind === "entry") {
+      if (e.kind === "message-interrupted" && validEvent(e)) {
+        const m = this.p.messages.find((m) => m.id === e.payload.id);
+        const live = m?.live;
+        if (
+          m &&
+          live &&
+          live.id === m.id &&
+          live.project === client.config.projectId &&
+          live.thread === e.thread &&
+          live.branch === e.branch &&
+          live.key === e.keyId &&
+          live.device === e.deviceId
+        ) {
+          if (m.state === "working") m.state = "interrupted";
+          delete m.live;
+        }
+      } else if (e.kind === "message" || e.kind === "entry") {
         if (desktopEvent(e)) this.applyEvent(client, e);
         else this.notify("Skipped invalid sync update " + e.seq);
       }
       if (this.client !== client) return;
       this.p.lastSeq = e.seq;
       this.save();
+    }
+  }
+  private reportInterruptions(client: SyncClient) {
+    if (client !== this.client) return;
+    for (const m of this.interrupted) {
+      this.interrupted.delete(m);
+      const live = m.live;
+      if (
+        !live?.local ||
+        m.state !== "interrupted" ||
+        live.id !== m.id ||
+        live.thread !== m.thread ||
+        live.branch !== m.branch ||
+        live.project !== client.config.projectId ||
+        live.key !== this.session?.keyId ||
+        live.device !== client.profile.deviceId
+      )
+        continue;
+      void client
+        .publish(
+          "message-interrupted",
+          { id: live.id },
+          { branch: live.branch, thread: live.thread },
+        )
+        .catch(() => {
+          if (this.client === client)
+            this.notify(
+              "Could not share the interruption. Reconnect to retry.",
+            );
+        });
     }
   }
   private applyEvent(client: SyncClient, e: SyncEvent) {
@@ -200,6 +256,21 @@ export class Workspace {
       const prior: SharedMessage | undefined = this.p.messages.find(
         (m) => m.id === v.id,
       );
+      const live: Message["live"] =
+        v.state === "working" &&
+        v.role === "assistant" &&
+        e.keyId &&
+        client.config.projectId
+          ? {
+              project: client.config.projectId,
+              key: e.keyId,
+              device: e.deviceId,
+              id: v.id,
+              thread: e.thread,
+              branch: e.branch,
+              local: mine && !!prior && !prior.senderKey,
+            }
+          : undefined;
       if (prior) {
         if (
           prior.thread !== e.thread ||
@@ -213,6 +284,10 @@ export class Workspace {
           prior.sharedProject === client.config.projectId
         )
           return;
+        if (prior.state === "done" && v.state === "working") return;
+        prior.live = live;
+        if (mine && live?.local && prior.state === "interrupted")
+          this.interrupted.add(prior);
         if (mine && v.state !== "working") {
           const pending = this.queuedMessages.get(v.id);
           if (!pending || pending === e.id) {
@@ -224,7 +299,6 @@ export class Workspace {
         }
         if (mine && (prior.state !== "interrupted" || v.state === "working"))
           return;
-        if (prior.state === "done" && v.state === "working") return;
         if (v.append) {
           prior.text += v.text;
           prior.events = prior.events.concat(v.events);
@@ -239,6 +313,7 @@ export class Workspace {
           title: v.title,
         });
       const row: SharedMessage = {
+        live,
         id: v.id,
         thread: e.thread,
         branch: e.branch,
@@ -492,6 +567,7 @@ export class Workspace {
         awaitingEcho: undefined,
         sharedId: undefined,
         senderKey: undefined,
+        live: undefined,
         incoming: undefined,
       });
       const attachments: ({ local: Attachment } | { remote: Upload })[] =
@@ -647,6 +723,7 @@ export class Workspace {
     const job = this.jobs.get(root);
     if (!job) return;
     job.stop = true;
+    job.preparation.abort();
     while (job.started && this.jobs.get(root) === job) {
       if (
         (await call("agent", root, "cancel", { id: job.message.id })).cancelled
@@ -709,6 +786,7 @@ export class Workspace {
     this.publish(user);
     this.publish(m);
     const job: Job = {
+      preparation: new AbortController(),
       message: m,
       stop: false,
       complete: Promise.resolve(),
@@ -741,17 +819,24 @@ export class Workspace {
     let release: (() => void) | undefined,
       last = 0;
     try {
-      const history = await Promise.all(
-        prior.map(async (row) => ({
+      const files = new AgentFiles(root, job.preparation.signal);
+      const attachments = await files.prepare(user.attachments, true);
+      if (job.stop) return;
+      const history = [];
+      for (let i = prior.length - 1; i >= 0; i--) {
+        const row = prior[i];
+        history.push({
           role: row.role,
           author: row.author,
           text: row.text,
           continuation: row.role === "user" && !!row.continuation,
           state: row.state,
           tools: row.events,
-          attachments: await Promise.all(row.attachments.map(contextFile)),
-        })),
-      );
+          attachments: await files.prepare(row.attachments),
+        });
+        if (job.stop) return;
+      }
+      history.reverse();
       const docs = this.p.entries.filter((e) => e.type === "doc" && !e.deleted);
       if (docs.length)
         history.unshift({
@@ -761,12 +846,18 @@ export class Workspace {
           text: docs.map((d) => d.title + "\n" + d.body).join("\n"),
           state: "done",
           tools: [],
-          attachments: await Promise.all(
-            docs.flatMap((d) => d.attachments).map(contextFile),
-          ),
+          attachments: await files.prepare(docs.flatMap((d) => d.attachments)),
         });
-      const attachments = await Promise.all(user.attachments.map(contextFile));
       if (job.stop) return;
+      if (files.skipped)
+        m.events.push({
+          id: m.id,
+          type: "warning",
+          text:
+            "Unavailable earlier attachments: " +
+            files.skipped +
+            ". Their names and feedback remain in the conversation.",
+        });
       if (!options.readOnly) {
         m.checkpoint = (
           await git(root, "checkpoint", { message: user.text.slice(0, 100) })

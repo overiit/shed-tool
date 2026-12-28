@@ -1,3 +1,5 @@
+import { totals } from "../src/usage";
+import { MessageStream } from "../sync/stream";
 import { test, expect } from "bun:test";
 import { slug } from "../src/native";
 import { searchText, visibleFile, defaults } from "../src/search";
@@ -43,4 +45,83 @@ test("render validated controls only, preserve invalid responses for review", ()
     readFields('[{"label":"Run","options":"bad","value":"bad"}]'),
   ).toHaveLength(0);
   expect(responseText("SHED_CONTROLS: invalid")).toBe("SHED_CONTROLS: invalid");
+});
+
+test("streamed and final activity omit private media paths", () => {
+  const stream = new MessageStream();
+  const path = ["C:", "Users", "private", "file.png"].join("/");
+  const item = {
+    role: "assistant",
+    state: "working",
+    text: "",
+    events: [
+      {
+        id: "1",
+        type: "media",
+        path,
+        text: "Read " + path,
+      },
+    ],
+  };
+  for (const state of ["working", "done"]) {
+    item.state = state;
+    const event = stream.capture(item).payload.events[0];
+    expect(event.text).toBe("Read ~/file.png");
+    expect(event).not.toHaveProperty("path");
+  }
+});
+
+test("provider cache fields do not double count input", () => {
+  expect(
+    totals([
+      { input_tokens: 100, cached_input_tokens: 70, output_tokens: 8 },
+      {
+        input_tokens: 10,
+        cache_creation_input_tokens: 4,
+        cache_read_input_tokens: 55,
+        output_tokens: 12,
+      },
+    ]),
+  ).toEqual({ input: 169, cached: 125, output: 20 });
+});
+
+test("home directory redaction keeps adjacent commands", () => {
+  const stream = new MessageStream();
+  const home = ["C:", "Users", "test"].join("\\");
+  const text =
+    "cd " +
+    home +
+    " && ls /home/bob && cat src/x && cd " +
+    home.replaceAll("\\", "\\\\") +
+    "\\\\src";
+  const result = stream.capture({
+    role: "assistant",
+    text: "",
+    events: [{ id: "1", type: "tool", text }],
+  });
+  expect(result.payload.events[0].text).toBe(
+    "cd ~ && ls ~ && cat src/x && cd ~/src",
+  );
+});
+
+test("redaction preserves repository paths and hides spaced home names", () => {
+  const home = ["C:", "Users", "Example Person", "src"].join("\\");
+  const relative = "src/home/index.tsx app/users/list/page.tsx";
+  const text = relative + " Read " + home;
+  const result = new MessageStream().capture({
+    role: "assistant",
+    text: "",
+    events: [{ id: "1", type: "tool", text }],
+  });
+  expect(result.payload.events[0].text).toBe(relative + " Read ~/src");
+});
+
+test("home redaction handles WSL, Git Bash and separate command arguments", () => {
+  const text = "cp /home/bob src/x && cp /c/Users/Jane/x /mnt/c/Users/Jane/y";
+  const result = new MessageStream().capture({
+    role: "assistant",
+    text: "",
+    events: [{ id: "1", type: "tool", text }],
+  });
+  expect(result.payload.events[0].text).toBe("cp ~ src/x && cp ~/x ~/y");
 });

@@ -1,3 +1,4 @@
+import { Usage } from "./usage";
 import { ResponseText } from "./response";
 import { Suggestions } from "./suggestions";
 import { useEffect, useRef, useState } from "react";
@@ -72,9 +73,9 @@ export function Composer({
           placeholder ||
           "Message " + providers[chat.agent] + " or reference files with @"
         }
-        selectFile={(a, text) => {
+        selectFiles={(items, text) => {
           chat.draft = text;
-          add(a);
+          add(...items);
         }}
         onChange={(e) => {
           chat.draft = e.target.value;
@@ -239,12 +240,13 @@ export function Feed({
                     {m.events.length} activity{" "}
                     {m.events.length === 1 ? "update" : "updates"}
                   </summary>
-                  {m.events.map((e, i) => (
-                    <pre key={i}>
-                      {e.usage ? "Usage" : e.type + " " + e.text}{" "}
-                      {e.usage ? JSON.stringify(e.usage, null, 2) : ""}
-                    </pre>
-                  ))}
+                  {m.events.map((e, i) =>
+                    e.usage ? (
+                      <Usage key={i} report={e.usage} />
+                    ) : (
+                      <pre key={i}>{e.type + " " + e.text}</pre>
+                    ),
+                  )}
                 </details>
               )}
               <div className="prose">
@@ -325,10 +327,20 @@ export function Discussion({
   close: () => void;
   attach: (a: Attachment) => void;
 }) {
-  const [files, F] = useState<Attachment[]>([]),
-    [text, T] = useState(""),
+  const draft = ws.p.replies[parent.id];
+  const [files, F] = useState<Attachment[]>(draft?.attachments ?? []),
+    [text, T] = useState(draft?.text ?? ""),
     [sharing, S] = useState(false),
     [skip, exclude] = useState<string[]>([]);
+  useEffect(() => {
+    const old = ws.p.replies[parent.id];
+    if (text || files.length) {
+      if (old?.text === text && old.attachments === files) return;
+      ws.p.replies[parent.id] = { text, attachments: files };
+    } else if (old) delete ws.p.replies[parent.id];
+    else return;
+    ws.save();
+  }, [ws, parent.id, text, files]);
   const rows = [parent, ...ws.p.messages.filter((x) => x.parent === parent.id)];
   return (
     <>

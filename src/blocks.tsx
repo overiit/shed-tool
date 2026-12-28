@@ -275,24 +275,33 @@ export function Blocks({ value, label, change, files }: Props) {
               <Icon />
             </button>
           ))}
-          <button title="Insert table" onClick={() => commands[0][2]()}>
+          <button
+            type="button"
+            title="Insert table"
+            onClick={() => commands[0][2]()}
+          >
             <Table2 />
           </button>
           {e?.isActive("table") && (
             <>
               <button
+                type="button"
                 title="Add row"
                 onClick={() => e.chain().focus().addRowAfter().run()}
               >
                 + Row
               </button>
               <button
+                type="button"
                 title="Add column"
                 onClick={() => e.chain().focus().addColumnAfter().run()}
               >
                 + Column
               </button>
-              <button onClick={() => e.chain().focus().deleteTable().run()}>
+              <button
+                type="button"
+                onClick={() => e.chain().focus().deleteTable().run()}
+              >
                 Delete table
               </button>
             </>

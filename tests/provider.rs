@@ -69,7 +69,7 @@ fn main() {
         }
         (3, true) => {
             generate(turn, "preview.png");
-            r#"{"type":"item.completed","item":{"type":"agent_message","text":"Preview generated."}}
+            r#"{"type":"item.completed","item":{"type":"agent_message","text":"Preview generated. [Dish](dish.png:12:3)"}}
 {"type":"turn.completed","usage":{"input_tokens":42}}"#
         }
         (4, false) => {

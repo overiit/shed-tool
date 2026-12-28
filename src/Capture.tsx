@@ -1,3 +1,4 @@
+import { localFile } from "./files";
 import { useEffect, useRef, useState } from "react";
 import { Camera, Clipboard, Monitor } from "lucide-react";
 import { Gallery, type Attachment } from "./media";
@@ -13,7 +14,7 @@ export function Capture({
   const [note, setNote] = useState(""),
     [total, setTotal] = useState(0),
     start = useRef(0);
-  function flag() {
+  async function flag() {
     let item = frame;
     const video = ref.current;
     const time = sharing ? Math.floor((Date.now() - start.current) / 1000) : 0;
@@ -24,10 +25,16 @@ export function Capture({
       canvas
         .getContext("2d")!
         .drawImage(video, 0, 0, canvas.width, canvas.height);
-      item = {
-        name: "capture-" + time + "s.jpg",
-        url: canvas.toDataURL("image/jpeg", 0.8),
-      };
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, "image/jpeg", 0.8),
+      );
+      if (!blob) {
+        M("Unable to capture frame.");
+        return;
+      }
+      item = localFile(
+        new File([blob], "capture-" + time + "s.jpg", { type: "image/jpeg" }),
+      );
     }
     log(
       (sharing
@@ -55,7 +62,7 @@ export function Capture({
   function importImage(file?: File) {
     if (file?.type.startsWith("image/")) {
       stop();
-      F({ file, name: file.name, url: URL.createObjectURL(file) });
+      F(localFile(file));
       M("");
     }
   }

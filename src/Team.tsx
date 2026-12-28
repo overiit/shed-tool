@@ -629,8 +629,9 @@ export function Team({
             docs, handoffs, asset license notes, preferences and presence with
             this server. Sharing a revision also sends the selected conversation
             and its attachments, including earlier messages. Shared history is
-            visible to all project members. Your API key is stored on this
-            device in IndexedDB to reconnect.
+            visible to all project members. Messages and command output can
+            include local paths and personal information. Your API key is stored
+            on this device in IndexedDB to reconnect.
           </p>
           <label className="row">
             <input

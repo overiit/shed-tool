@@ -31,7 +31,10 @@ export const ResponseText = memo(function ResponseText({
       return;
     }
     const path = await call<string>("assets", root, "media", {
-      path: decodeURIComponent(href.split("#")[0]),
+      path: decodeURIComponent(href.split("#")[0]).replace(
+        /:\d+(?::\d+)?(?:-\d+(?::\d+)?)?$/,
+        "",
+      ),
     });
     preview(asset(root, path));
   }

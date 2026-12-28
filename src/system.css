@@ -888,16 +888,32 @@ dialog[aria-label="Save commit"] {
   padding: 0 14px 20px;
   display: block;
 }
-.assetlist h4 {
-  margin: 10px 0;
+.assetWindow {
+  position: relative;
+}
+.assetWindow > * {
+  position: absolute;
+  inset-inline: 0;
+}
+.assetWindow h4 {
+  margin: 0;
+  line-height: 34px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--hint);
   font-weight: 500;
-  overflow-wrap: anywhere;
 }
-.tiles {
+.assetWindow .tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(126px, 100%), 1fr));
   gap: 10px;
+}
+.assetWindow .tiles .shelfTile {
+  height: 100%;
+}
+.assetWindow .tiles .shelfTile > div {
+  height: 90px;
+  aspect-ratio: auto;
 }
 .assetlist button.shelfTile {
   padding: 6px;

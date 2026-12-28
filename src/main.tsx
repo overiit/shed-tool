@@ -1,3 +1,5 @@
+import { UsageSummary } from "./usage";
+import { ProfileLock } from "./profile-lock";
 import { confirmAction } from "./confirm";
 import { createRoot } from "react-dom/client";
 import { useMemo, useEffect, useRef, useState } from "react";
@@ -63,7 +65,7 @@ import { localFile, RepoFiles } from "./files";
 import { preferences, FilePrefs, FileSettings, visibleFile } from "./search";
 import { Pop } from "./controls";
 import { Composer, Feed, Discussion } from "./chat";
-import { Catalog, Universal, Inspector } from "./catalog";
+import { Archive, Catalog, Universal, Inspector } from "./catalog";
 import { Team } from "./Team";
 import { Compare } from "./Compare";
 import { Shell } from "./terminal";
@@ -117,6 +119,31 @@ function App() {
         () => invalidate((n) => n + 1),
         notify,
       );
+      const project = ws.p;
+      const groups = [
+        ...project.chats,
+        ...project.messages,
+        ...project.entries,
+        ...Object.values(project.replies),
+        ...(project.pending ? [project.pending.chat] : []),
+      ].map((row) => row.attachments);
+      const references = [...groups, ...Object.values(project.imports)]
+        .flat()
+        .filter((a) => !a.file && !a.folder && a.source);
+      for (const tree of repo.worktrees) {
+        if (tree.bare || tree.prunable) continue;
+        const paths = [
+          ...new Set(
+            references
+              .filter((a) => asset(tree.path, a.source!).url === a.url)
+              .map((a) => a.source!),
+          ),
+        ];
+        if (paths.length)
+          await call("assets", tree.path, "authorize", { paths }).catch((e) =>
+            notify("Attachments: " + e),
+          );
+      }
       cache.current.set(key, ws);
       if (ws.p.config)
         ws.connect(ws.p.config).catch((e) => notify("Sync: " + e));
@@ -257,9 +284,7 @@ function Workbench({
     shelf,
   });
   const fail = (e: unknown) => notify(String(e));
-  function show(a: Attachment) {
-    setPreview(a);
-  }
+  const show = setPreview;
   function review(path: string, rev?: string) {
     setCompare({ path, rev });
     setModal("Compare versions");
@@ -424,22 +449,86 @@ function Workbench({
         title,
         repo.branches.map((b) => b.name),
       );
-      const refs = await Promise.all(
-        work.attachments.map(async (a) => {
-          if (!a.source || a.file || a.folder) return a;
-          if (
-            base === repo.branch &&
-            !repo.changes.some((c) => c.path === a.source)
-          )
-            return a;
-          return snapshot(a);
-        }),
+      const sources = work.attachments.some((a) => a.source && !a.file);
+      const tracked = new Set(
+        sources && base === repo.branch
+          ? await git<string[]>(root, "tracked")
+          : [],
       );
+      const changes = sources ? (await git<Repo>(root, "status")).changes : [];
+      const dirty = new Set(
+        changes.flatMap((c) => (c.oldPath ? [c.path, c.oldPath] : [c.path])),
+      );
+      const refs: Attachment[] = [];
+      let indexed: string[] | undefined;
+      for (const a of work.attachments) {
+        if (!a.source || a.file) {
+          refs.push(a);
+          continue;
+        }
+        if (!a.folder) {
+          refs.push(
+            tracked.has(a.source) && !dirty.has(a.source)
+              ? a
+              : await snapshot(a),
+          );
+          continue;
+        }
+        const prefix = a.source.replace(/\/?$/, "/");
+        if (
+          [...tracked].some((path) => path.startsWith(prefix)) &&
+          ![...dirty].some((path) => path.startsWith(prefix))
+        ) {
+          refs.push(a);
+          continue;
+        }
+        indexed ??= await git<string[]>(root, "files");
+        const deleted = new Set(
+          changes
+            .filter((c) => c.work === "D" && c.path.startsWith(prefix))
+            .map((c) => c.path),
+        );
+        const inside = indexed.filter(
+          (path) => path.startsWith(prefix) && !deleted.has(path),
+        );
+        if (!inside.length || inside.length + refs.length > 128)
+          throw Error(
+            prefix +
+              " differs from the base. Commit your changes or attach individual files before starting.",
+          );
+        if (
+          !(await confirmAction(
+            prefix +
+              " differs from the base. Attach " +
+              inside.length +
+              " current files as chat copies? The new workspace starts with committed files only. Ignored files stay here." +
+              (deleted.size
+                ? " Deleted files omitted: " + deleted.size + "."
+                : ""),
+          ))
+        )
+          return;
+        await call("assets", root, "authorize", {
+          paths: inside,
+          snapshot: true,
+        });
+        for (const path of inside)
+          refs.push({ ...(await snapshot(asset(root, path))), source: path });
+      }
       const created = await git(root, "worktree", {
         name,
         base: base || "HEAD",
       });
-      work.attachments = refs;
+      const paths = refs.flatMap((a) =>
+        a.source && !a.file && !a.folder ? [a.source] : [],
+      );
+      if (paths.length)
+        await call("assets", created.path, "authorize", { paths }).catch(fail);
+      work.attachments = refs.map((a) =>
+        a.source && !a.file && !a.folder
+          ? { ...a, url: asset(created.path, a.source).url }
+          : a,
+      );
       delete p.pending;
       work.branch = created.branch;
       work.title = title;
@@ -679,6 +768,10 @@ function Workbench({
     p.imports[key] = [...(p.imports[key] || []), ...a];
     save();
   };
+  const removeImports = (items: Set<Attachment>) => {
+    p.imports[key] = (p.imports[key] || []).filter((a) => !items.has(a));
+    save();
+  };
   const godot = paths
     .find((f) => f === "project.godot" || f.endsWith("/project.godot"))
     ?.split("/")
@@ -872,6 +965,7 @@ function Workbench({
           "AI accounts",
           "Team sync",
           "Files and assets",
+          "Archived items",
           "Extensions",
           "Design system",
         ].map((s) => (
@@ -881,15 +975,14 @@ function Workbench({
           </button>
         ))}
         <p>License selection: {localStorage.getItem("shed.mode")}</p>
-        <button
-          onClick={() => {
-            localStorage.removeItem("shed.mode");
-            location.reload();
-          }}
-        >
+        <button onClick={() => setModal("Change license")}>
           Change license
         </button>
       </>
+    ) : modal === "Archived items" ? (
+      <Archive ws={ws} />
+    ) : modal === "Change license" ? (
+      <License done={() => setModal("Settings")} />
     ) : modal === "AI accounts" ? (
       <>
         {accounts ? (
@@ -914,18 +1007,12 @@ function Workbench({
         ) : (
           <p>Checking local sessions...</p>
         )}
-        <h3>Reported usage</h3>
-        {p.messages
-          .flatMap((m) =>
-            m.events
-              .filter((e) => e.usage)
-              .map((e) => (
-                <pre key={m.id + e.text}>
-                  {m.author} {JSON.stringify(e.usage)}
-                </pre>
-              )),
-          )
-          .slice(-20)}
+        <p>
+          Claude Code can edit files in write mode. Commands that need approval
+          are blocked. Review those commands and run them in the workspace
+          terminal.
+        </p>
+        <UsageSummary messages={p.messages} />
       </>
     ) : modal === "Extensions" ? (
       <Extensions
@@ -1190,7 +1277,9 @@ function Workbench({
     busy && jobHere && busy.message.author !== providers[chat.agent];
   return (
     <FilePrefs.Provider value={prefs}>
-      <RepoFiles.Provider value={{ branch, items: () => files, include }}>
+      <RepoFiles.Provider
+        value={{ branch, items: () => files, include, removeImports }}
+      >
         <Routes.Provider
           value={(a, target) => {
             setPreview(undefined);
@@ -1591,8 +1680,8 @@ function Workbench({
                     )}
                     {pages.includes(page) && (
                       <Catalog
-                        {...docsProps}
                         key={page}
+                        {...docsProps}
                         task={page === "Tasks"}
                         capture={() => setModal("Capture feedback")}
                         focus={item}
@@ -1730,4 +1819,41 @@ function Workbench({
     </FilePrefs.Provider>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+function Start() {
+  const [ready, setReady] = useState(!isTauri());
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true;
+    async function recover() {
+      while (active) {
+        if (await call<boolean>("agent", ".", "recover")) {
+          if (active) setReady(true);
+          return;
+        }
+      }
+    }
+    recover().catch((e) => setError(String(e)));
+    return () => {
+      active = false;
+    };
+  }, []);
+  if (ready) return <App />;
+  return (
+    <section className="welcome" role="status">
+      {error ? (
+        <>
+          <p>{error}</p>
+          <button onClick={() => location.reload()}>Retry</button>
+        </>
+      ) : (
+        "Checking for interrupted work..."
+      )}
+    </section>
+  );
+}
+createRoot(document.getElementById("root")!).render(
+  <ProfileLock>
+    <Start />
+  </ProfileLock>,
+);

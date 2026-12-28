@@ -26,20 +26,30 @@ type Props = {
   preview: (a: Attachment) => void;
   attach: (a: Attachment) => void;
 };
+async function dismissEditor(dirty: boolean, close: () => void) {
+  if (
+    !dirty ||
+    (await confirmAction("Discard unsaved changes? Cancel to keep editing."))
+  )
+    close();
+}
 function Editor({
   ws,
   row,
   save,
   preview,
   start,
+  close,
 }: {
+  close: () => void;
   start: (x: Entry) => void;
   ws: Workspace;
   row: Entry;
   save: (e: Entry, removed: ReadonlySet<Attachment>) => void;
   preview: Props["preview"];
 }) {
-  const [draft, D] = useState(() => ws.entryDraft(row));
+  const [original] = useState(() => ws.entryDraft(row));
+  const [draft, D] = useState(original);
   const [removed, remove] = useState(new Set<Attachment>());
   const stale =
     draft.revision !== row.revision || draft.updated !== row.updated;
@@ -48,99 +58,162 @@ function Editor({
   ).filter((a) => !removed.has(a));
   const pending = ws.missingCount(stale ? draft : row);
   const overLimit = items.length + pending > 128;
+  const dirty =
+    draft.title !== original.title ||
+    draft.body !== original.body ||
+    draft.stage !== original.stage ||
+    items.some(
+      (a) => !row.attachments.includes(a) && !original.attachments.includes(a),
+    ) ||
+    [...removed].some(
+      (a) => original.attachments.includes(a) || row.attachments.includes(a),
+    );
   const submit = (archive = false) => {
     const updated = { ...draft, attachments: items, deleted: archive };
     save(updated, removed);
     return updated;
   };
   return (
-    <form
-      className="editor"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (draft.title.trim() && !overLimit) submit();
-      }}
+    <Modal
+      title={draft.type === "task" ? "Task" : "Project doc"}
+      close={() => dismissEditor(dirty, close)}
+      wide
     >
-      {stale && (
-        <p role="status">
-          A newer version arrived. Save a separate copy to keep both versions.
-        </p>
-      )}
-      <input
-        autoFocus
-        aria-label="Title"
-        value={draft.title}
-        placeholder="Title"
-        onChange={(e) => D({ ...draft, title: e.target.value })}
-      />
-      {draft.type === "task" && (
-        <select
-          value={draft.stage}
-          aria-label="Status"
-          onChange={(e) => D({ ...draft, stage: e.target.value })}
-        >
-          {lanes.map((l) => (
-            <option key={l}>{l}</option>
-          ))}
-        </select>
-      )}
-      <Blocks
-        label="Description"
-        value={draft.body}
-        change={(body) => D((d) => ({ ...d, body }))}
-        files={(files) =>
-          D((d) => ({
-            ...d,
-            attachments: [...d.attachments, ...files.map(localFile)],
-          }))
-        }
-      />
-      {pending > 0 && (
-        <small>
-          {pending} shared attachments are unavailable locally. Saving keeps
-          them on the server.
-        </small>
-      )}
-      {overLimit && (
-        <p role="alert">
-          Remove extra files to stay within the 128 attachment limit.
-        </p>
-      )}
-      <Chips
-        items={items}
-        show={preview}
-        remove={(i) => remove(new Set(removed).add(items[i]))}
-      />
-      <footer className="row">
-        <small className="grow">Type / to add a block</small>
-        {!stale && ws.p.entries.includes(row) && (
-          <button
-            type="button"
-            onClick={async () => {
-              if (await confirmAction("Archive " + row.title + "?"))
-                submit(true);
-            }}
-          >
-            Archive
-          </button>
+      <form
+        className="editor"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (draft.title.trim() && !overLimit) submit();
+        }}
+      >
+        {stale && (
+          <p role="status">
+            A newer version arrived. Save a separate copy to keep both versions.
+          </p>
         )}
+        <input
+          autoFocus
+          aria-label="Title"
+          value={draft.title}
+          placeholder="Title"
+          onChange={(e) => D({ ...draft, title: e.target.value })}
+        />
         {draft.type === "task" && (
+          <select
+            value={draft.stage}
+            aria-label="Status"
+            onChange={(e) => D({ ...draft, stage: e.target.value })}
+          >
+            {lanes.map((l) => (
+              <option key={l}>{l}</option>
+            ))}
+          </select>
+        )}
+        <Blocks
+          label="Description"
+          value={draft.body}
+          change={(body) => D((d) => ({ ...d, body }))}
+          files={(files) =>
+            D((d) => ({
+              ...d,
+              attachments: [...d.attachments, ...files.map(localFile)],
+            }))
+          }
+        />
+        {pending > 0 && (
+          <small>
+            {pending} shared attachments are unavailable locally. Saving keeps
+            them on the server.
+          </small>
+        )}
+        {overLimit && (
+          <p role="alert">
+            Remove extra files to stay within the 128 attachment limit.
+          </p>
+        )}
+        <Chips
+          items={items}
+          show={preview}
+          remove={(i) => remove(new Set(removed).add(items[i]))}
+        />
+        <footer className="row">
+          <small className="grow">Type / to add a block</small>
+          {!stale && ws.p.entries.includes(row) && (
+            <button
+              type="button"
+              onClick={async () => {
+                if (await confirmAction("Archive " + row.title + "?"))
+                  submit(true);
+              }}
+            >
+              Archive
+            </button>
+          )}
+          {draft.type === "task" && (
+            <button
+              type="button"
+              className="outline"
+              disabled={stale || overLimit || !draft.title.trim()}
+              onClick={() => {
+                start(submit());
+              }}
+            >
+              {draft.thread ? "Continue work" : "Start in new workspace"}
+            </button>
+          )}
           <button
-            type="button"
-            className="outline"
-            disabled={stale || overLimit || !draft.title.trim()}
+            disabled={overLimit || !draft.title.trim()}
+            className="primary"
+          >
+            {stale ? "Save as copy" : "Save"}
+          </button>
+        </footer>
+      </form>
+    </Modal>
+  );
+}
+export function Archive({ ws }: Pick<Props, "ws">) {
+  const [query, filter] = useState("");
+  const items = ws.p.entries
+    .filter(
+      (e) =>
+        e.deleted &&
+        ["license", "task", "doc"].includes(e.type) &&
+        searchText([e.title, e.path, e.type].join(" "), query),
+    )
+    .sort((a, b) => b.updated - a.updated);
+  return (
+    <>
+      <input
+        aria-label="Search archive"
+        placeholder="Search archived tasks, docs and licenses"
+        value={query}
+        onChange={(e) => filter(e.target.value)}
+      />
+      {items.length === 0 && (
+        <p>{query ? "No matches." : "No archived items."}</p>
+      )}
+      {items.map((item) => (
+        <div key={item.id} className="row">
+          <div className="grow">
+            <strong>{item.title}</strong>
+            <br />
+            <small>
+              {item.type} /{" "}
+              {item.path || new Date(item.updated).toLocaleDateString()}
+            </small>
+          </div>
+          <button
             onClick={() => {
-              start(submit());
+              ws.edit({ ...item, deleted: false });
+              ws.notify(item.title + " restored");
             }}
           >
-            {draft.thread ? "Continue work" : "Start in new workspace"}
+            Restore
           </button>
-        )}
-        <button disabled={overLimit || !draft.title.trim()} className="primary">
-          {stale ? "Save as copy" : "Save"}
-        </button>
-      </footer>
-    </form>
+        </div>
+      ))}
+    </>
   );
 }
 export function Catalog({
@@ -302,23 +375,19 @@ export function Catalog({
         </div>
       )}
       {edit && (
-        <Modal
+        <Editor
+          key={edit.id}
           close={() => E(undefined)}
-          title={task ? "Task" : "Project doc"}
-          wide
-        >
-          <Editor
-            start={(row) => (row.thread ? open(row) : choose(row))}
-            row={edit}
-            ws={ws}
-            preview={preview}
-            save={(e, removed) => {
-              ws.edit(e, removed);
-              S(e.id);
-              E(undefined);
-            }}
-          />
-        </Modal>
+          start={(row) => (row.thread ? open(row) : choose(row))}
+          row={edit}
+          ws={ws}
+          preview={preview}
+          save={(e, removed) => {
+            ws.edit(e, removed);
+            S(e.id);
+            E(undefined);
+          }}
+        />
       )}
     </section>
   );
@@ -346,6 +415,7 @@ export function Inspector({
     [edit, E] = useState<Entry>();
   const path = item.source;
   const [selectedLicense, selectLicense] = useState<string>();
+  const [dirty, setDirty] = useState(false);
   const records = ws.p.entries.filter(
     (e) => !e.deleted && e.type === "license" && e.path === path,
   );
@@ -411,11 +481,19 @@ export function Inspector({
         </>
       )}
       <div className="prose">{doc?.body || "Unverified"}</div>
-      <button onClick={() => E({ ...(doc || entry("license", item.name)) })}>
+      <button
+        onClick={() => {
+          setDirty(false);
+          E({ ...(doc || entry("license", item.name)) });
+        }}
+      >
         Document license
       </button>
       {edit && (
-        <Modal title="Asset license" close={() => E(undefined)}>
+        <Modal
+          title="Asset license"
+          close={() => dismissEditor(dirty, () => E(undefined))}
+        >
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -431,6 +509,9 @@ export function Inspector({
             <textarea
               name="body"
               rows={10}
+              onChange={(e) =>
+                setDirty(e.currentTarget.value !== e.currentTarget.defaultValue)
+              }
               defaultValue={
                 edit.body ||
                 "Creator: \nSource: \nLicense and version: \nAttribution: \nCommercial use: unverified\nEvidence: "

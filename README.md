@@ -4,7 +4,7 @@ Shed is a source-available desktop workbench for one Git project at a time. A wo
 
 ## Run locally
 
-The tested target is Windows with WebView2, Git for Windows, Bun, Node.js for the desktop tests, stable Rust MSVC and the Visual Studio C++ build tools. See the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). Other operating systems need separate validation.
+The tested target is Windows with WebView2, Git for Windows, Bun, Node.js for the desktop tests, stable Rust MSVC and the Visual Studio C++ build tools. See the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). The [sync server](sync/README.md) also targets Linux and macOS.
 
 ```powershell
 bun install --frozen-lockfile
@@ -55,6 +55,14 @@ bun run sync:compile
 $env:SHED_EXE = (Resolve-Path src-tauri/target/release/shed.exe).Path
 node tests/desktop.mjs
 node tests/handoff.mjs
+node tests/handoff.mjs --reload
+node tests/uploads.mjs
+node tests/imports.mjs
+node tests/folder.mjs
+node tests/assets.mjs
+node tests/profile-lock.mjs
+node tests/server-smoke.mjs
+node tests/release.mjs
 node tests/team.mjs
 node sync/browser.mjs --compiled
 bun run verify
@@ -62,4 +70,16 @@ bun run verify
 
 For media fixtures, install FFmpeg and run `node tests/media.mjs`. With Godot 4 on PATH, `node tests/playtest.mjs` opens a temporary scene that exits after recording a successful launch. To opt in to a real read-only provider test, run `node tests/review.mjs --live`. This uses authenticated Claude and Codex accounts and can consume provider usage.
 
-The other desktop tests create disposable repositories, WebView2 profiles and fixture executables. They exercise real process and Git boundaries without using provider accounts. Browser sync tests require Playwright Chromium or CHROMIUM pointed at a compatible executable. Tests do not validate paid provider features, a production bucket, GitHub permissions or a signed installer. The verifier checks the staged index for printable ASCII, basic whitespace, unexpected artifacts and selected private data patterns. Review the diff as well. To enable the hook on a new clone use `git config --local core.hooksPath .githooks` after inspecting it.
+For optional live integration checks, run `node tests/live.mjs --live image` or replace `image` with `codex`, `claude`, `switch`, `codex-test` or `build`. These use your signed-in accounts and may cost money. They check image decoding, real delegation, interrupted handoff, a sandboxed Node test and a Claude Git command followed by a file write. Other shell commands can require approval and be denied by the provider. No permission bypass is enabled. On Windows, a Codex provisioning error means the local shell could not start. Check the Codex runtime before retrying. You can also review and run a command directly in the workspace terminal.
+
+Device uploads are staged locally for reuse across turns. Limits are 128 MiB per file, 256 MiB and 128 files per request. For larger assets use workspace references. Closing normally removes cached files. An abrupt shutdown may leave temporary files behind.
+
+The other desktop tests create disposable repositories, WebView2 profiles and fixture executables. They exercise real process and Git boundaries without using provider accounts. Browser sync tests require Playwright Chromium or CHROMIUM pointed at a compatible executable. Local tests do not validate production storage, GitHub permissions or a signed installer. The verifier checks the staged index for printable ASCII, basic whitespace, unexpected artifacts and selected private data patterns. Review the diff as well. To enable the hook on a new clone use `git config --local core.hooksPath .githooks` after inspecting it.
+
+## GitHub releases
+
+Push to `main` in a GitHub repository with Actions enabled to run [Release Shed](.github/workflows/release.yml). Each push builds its tip commit. You can also run the workflow manually on main. The publish job needs permission to write repository contents. It uses the repository's built-in token. No personal token, storage credentials or model accounts are needed.
+
+All five platform jobs must pass before publishing. The workflow uploads an unsigned Windows desktop executable, five standalone server downloads and SHA256SUMS. Tags include the run number and the first 12 characters of the commit. If uploading fails, rerun the failed job to complete the draft. Repeating an already published run leaves it alone. A build that finishes after main advances will not claim Latest.
+
+`node tests/release.mjs` exercises the publishing script with fake files and a local CLI stub. It makes no GitHub requests.

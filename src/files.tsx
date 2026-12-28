@@ -2,13 +2,15 @@ import { FilePrefs, searchText, visibleFile } from "./search";
 import { createContext, useContext, useState, useRef, useEffect } from "react";
 import { Paperclip, FolderOpen, Monitor, Search, X } from "lucide-react";
 import { Pop } from "./controls";
-import { kind, FileIcon, type Attachment } from "./media";
+import { confirmAction } from "./confirm";
+import { kind, FileIcon, PreviewImage, type Attachment } from "./media";
 import { createPortal } from "react-dom";
 export const RepoFiles = createContext<{
   branch: string;
   items: (branch: string) => Attachment[];
   include: (branch: string, items: Attachment[]) => void;
-}>({ branch: "", items: () => [], include: () => {} });
+  removeImports: (items: Set<Attachment>) => void;
+}>({ branch: "", items: () => [], include: () => {}, removeImports: () => {} });
 export const localFile = (file: File): Attachment => ({
   name: file.name,
   file,
@@ -47,10 +49,36 @@ function Picker({
   const repo = useContext(RepoFiles);
   const prefs = useContext(FilePrefs);
   const [snapshot, update] = useState(items),
+    [importsOnly, showImports] = useState(false),
     [limit, more] = useState(100);
   const list = snapshot
-    .filter((a) => visibleFile(a.source || a.name, prefs) && matchesFile(a, q))
+    .filter(
+      (a) =>
+        (importsOnly ? !!a.file : visibleFile(a.source || a.name, prefs)) &&
+        matchesFile(a, q),
+    )
     .sort((a, b) => a.name.localeCompare(b.name));
+  const imported = snapshot.filter((a) => a.file);
+  async function removeImports() {
+    const removing = new Set(
+      (picked.length ? picked : list).filter((a) => a.file),
+    );
+    if (
+      !removing.size ||
+      !(await confirmAction(
+        "Remove " +
+          removing.size +
+          " imported " +
+          (removing.size === 1 ? "file" : "files") +
+          " from this workspace? Original files and existing attachments will be kept.",
+      ))
+    )
+      return;
+    repo.removeImports(removing);
+    update(snapshot.filter((a) => !removing.has(a)));
+    P([]);
+    if (removing.size === imported.length) showImports(false);
+  }
   useEffect(() => {
     ref.current?.showModal();
     ref.current?.querySelector("input")?.focus();
@@ -68,6 +96,19 @@ function Picker({
         <header className="row">
           <strong>Worktree files</strong>
           <small className="grow">{branch}</small>
+          {!!imported.length && (
+            <button
+              aria-pressed={importsOnly}
+              onClick={() => {
+                showImports(!importsOnly);
+                P([]);
+                Q("");
+                more(100);
+              }}
+            >
+              Imports ({imported.length})
+            </button>
+          )}
           <button title="Close picker" onClick={close}>
             <X />
           </button>
@@ -84,6 +125,10 @@ function Picker({
             }}
           />
         </label>
+        <small>
+          Imported copies stay on this device for this workspace. Manage them
+          under Imports.
+        </small>
         <div className="pickScroll">
           {list.slice(0, limit).map((a, i) => (
             <label key={i} className="row">
@@ -99,13 +144,17 @@ function Picker({
                 }
               />
               {kind(a) === "Image" ? (
-                <img src={a.url} alt="" />
+                <PreviewImage item={a} />
               ) : (
                 <FileIcon item={a} />
               )}
               <span>
                 {a.name}
-                <small>{a.source || "Imported"}</small>
+                <small>
+                  {a.file
+                    ? "Imported" + (a.source ? " / " + a.source : "")
+                    : a.source}
+                </small>
               </span>
             </label>
           ))}
@@ -122,7 +171,7 @@ function Picker({
         <footer className="row">
           <label
             className="folderSource row"
-            title="Include a local folder in this worktree for this session"
+            title="Save a local copy of this folder in Shed for this workspace"
           >
             <FolderOpen />
             Add folder
@@ -151,11 +200,28 @@ function Picker({
                   }));
                 repo.include(branch, added);
                 update([...snapshot, ...added]);
+                if (added.length) {
+                  showImports(true);
+                  Q("");
+                  P([]);
+                }
                 e.target.value = "";
               }}
             />
           </label>
           <small className="grow">{list.length} files</small>
+          {importsOnly && (
+            <button
+              onClick={removeImports}
+              disabled={!picked.length && !list.length}
+            >
+              {picked.length
+                ? "Remove selected"
+                : q
+                  ? "Remove matches"
+                  : "Remove all"}
+            </button>
+          )}
           <button onClick={close}>Cancel</button>
           <button
             className="primary"
@@ -233,19 +299,21 @@ export function FileMenu({
 
 export function Prompt({
   branch,
-  selectFile,
+  selectFiles,
   ref,
   ...props
 }: React.ComponentProps<"textarea"> & {
   branch: string;
-  selectFile: (file: Attachment, text: string) => void;
+  selectFiles: (files: Attachment[], text: string) => void;
 }) {
   const repo = useContext(RepoFiles),
     prefs = useContext(FilePrefs);
   const [range, R] = useState<{ start: number; end: number; q: string }>(),
+    [warning, warn] = useState(""),
     [active, A] = useState(0);
   const menu = useRef<HTMLDivElement>(null);
   function sync(el: HTMLTextAreaElement) {
+    warn("");
     const end = el.selectionStart,
       m = el.value.slice(0, end).match(/(?:^|\s)@([^@\n]{0,90})$/);
     if (!m || el.selectionEnd !== end) {
@@ -260,23 +328,27 @@ export function Prompt({
     path: string;
     name: string;
     count?: number;
+    imported?: number;
   }[] = [];
   if (range) {
-    const dirs = new Map<string, number>();
+    const dirs = new Map<string, { count: number; imported: number }>();
     for (const file of repo.items(branch)) {
       const path = file.source?.includes("/") ? file.source : file.name;
       if (!visibleFile(path, prefs)) continue;
       const parts = path.split("/");
       for (let n = 1; n < parts.length; n++) {
         const dir = parts.slice(0, n).join("/");
-        dirs.set(dir, (dirs.get(dir) || 0) + 1);
+        const stats = dirs.get(dir) ?? { count: 0, imported: 0 };
+        stats.count++;
+        if (file.file) stats.imported++;
+        dirs.set(dir, stats);
       }
       if (matchesFile(file, range.q))
         entries.push({ file, path, name: file.name });
     }
-    for (const [path, count] of dirs)
+    for (const [path, stats] of dirs)
       if (searchText(path, range.q))
-        entries.push({ path, name: path.split("/").pop()!, count });
+        entries.push({ path, name: path.split("/").pop()!, ...stats });
     const query = range.q.toLowerCase(),
       suffix = query.includes(".") ? query.slice(query.lastIndexOf(".")) : "";
     const rank = (x: (typeof entries)[number]) => {
@@ -292,22 +364,43 @@ export function Prompt({
   }
   function pick(i: number) {
     if (!range || !entries[i]) return;
-    const { path, name, file, count } = entries[i],
+    const { path, name, file, count, imported = 0 } = entries[i],
       v = String(props.value || ""),
       token =
         "@" +
         (path.includes(" ") ? '"' + path + '"' : path) +
         (file ? "" : "/") +
         " ";
-    const item = file || {
-      name: name + "/",
-      source: path + "/",
-      url:
-        "data:text/plain;charset=utf-8," +
-        encodeURIComponent(path + "/\n" + count + " indexed files"),
-      folder: true,
-    };
-    selectFile(item, v.slice(0, range.start) + token + v.slice(range.end));
+    const items = file
+      ? [file]
+      : imported
+        ? repo
+            .items(branch)
+            .filter(
+              (a) =>
+                a.file &&
+                a.source?.startsWith(path + "/") &&
+                visibleFile(a.source, prefs),
+            )
+        : [];
+    if (imported > 128) {
+      warn(
+        "Choose a smaller folder or individual files. A message supports up to 128 uploads.",
+      );
+      return;
+    }
+    if (!file && count !== imported)
+      items.unshift({
+        name: name + "/",
+        source: path + "/",
+        url:
+          "data:text/plain;charset=utf-8," +
+          encodeURIComponent(
+            path + "/\n" + ((count || 0) - imported) + " indexed files",
+          ),
+        folder: true,
+      });
+    selectFiles(items, v.slice(0, range.start) + token + v.slice(range.end));
     const pos = range.start + token.length;
     R(undefined);
     requestAnimationFrame(() => {
@@ -335,29 +428,39 @@ export function Prompt({
             <strong className="grow">Files and folders</strong>
             {branch}
           </header>
-          {entries.slice(0, 60).map(({ file, path, name, count }, i) => (
-            <button
-              type="button"
-              key={path + i}
-              role="option"
-              aria-selected={i === active}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => pick(i)}
-            >
-              {!file ? (
-                <FolderOpen />
-              ) : kind(file) === "Image" ? (
-                <img src={file.url} alt="" />
-              ) : (
-                <FileIcon item={file} />
-              )}
-              <span>
-                {name}
-                <small>{path}</small>
-              </span>
-              <small>{file ? kind(file) : count + " files"}</small>
-            </button>
-          ))}
+          {warning && <p role="alert">{warning}</p>}
+          {entries
+            .slice(0, 60)
+            .map(({ file, path, name, count, imported }, i) => (
+              <button
+                type="button"
+                key={path + i}
+                role="option"
+                aria-selected={i === active}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => pick(i)}
+              >
+                {!file ? (
+                  <FolderOpen />
+                ) : kind(file) === "Image" ? (
+                  <PreviewImage item={file} />
+                ) : (
+                  <FileIcon item={file} />
+                )}
+                <span>
+                  {name}
+                  <small>
+                    {path}
+                    {file?.file
+                      ? " / imported"
+                      : imported
+                        ? " / " + imported + " imported"
+                        : ""}
+                  </small>
+                </span>
+                <small>{file ? kind(file) : count + " files"}</small>
+              </button>
+            ))}
           {!entries.length && <p>No matches in this workspace</p>}
         </div>
       )}

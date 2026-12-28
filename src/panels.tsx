@@ -1,12 +1,22 @@
-import { useMemo, useContext } from "react";
+import {
+  useMemo,
+  useContext,
+  useCallback,
+  useLayoutEffect,
+  useState,
+  useRef,
+  useEffect,
+} from "react";
+import { AssetGrid, type Groups } from "./asset-grid";
 import { FilePrefs, fileGroup, visibleFile } from "./search";
-import { draggableFile } from "./media";
-import { ExternalLink } from "lucide-react";
-import { useState, useRef, useEffect } from "react";
-import { Paperclip, Play, Plus } from "lucide-react";
 import { ModelTile } from "./model";
+import { usePreview } from "./media-version";
 import { matchesFile } from "./files";
 import {
+  ExternalLink,
+  Paperclip,
+  Play,
+  Plus,
   Folder,
   FolderPlus,
   Search,
@@ -19,6 +29,7 @@ import {
   ArrowUpZA,
 } from "lucide-react";
 import {
+  draggableFile,
   Preview,
   Gallery,
   FileIcon,
@@ -27,6 +38,25 @@ import {
   type Attachment,
 } from "./media";
 import { extensions, indexAssets } from "./extensions";
+
+function MediaTile({ item }: { item: Attachment }) {
+  const preview = usePreview(item);
+  if (!preview) return <FileIcon item={item} />;
+  switch (kind(item)) {
+    case "Image":
+      return <img src={preview.url} loading="lazy" alt="" />;
+    case "Model":
+      return <ModelTile key={preview.url} item={preview} />;
+    default:
+      return <video muted preload="metadata" src={preview.url} />;
+  }
+}
+const collator = new Intl.Collator(undefined, { numeric: true });
+const dir = (a: Attachment) =>
+  a.source?.split("/").slice(0, -1).join("/") || "";
+const id = (a: Attachment) => a.source || a.name;
+const ext = (a: Attachment) => a.name.split(".").pop()!.toLowerCase();
+
 export function Assets({
   compact = false,
   inspect,
@@ -96,72 +126,170 @@ export function Assets({
         .map((asset) => ({ asset, focus: undefined })),
     ];
   }, [items, prefs, disabled]);
-  const groupOf = (a: Attachment) => fileGroup(a.name, prefs) || "Other";
-  const dir = (a: Attachment) =>
-    a.source?.split("/").slice(0, -1).join("/") || "";
-  const id = (a: Attachment) => a.source || a.name;
-  const ext = (a: Attachment) => a.name.split(".").pop()!.toLowerCase();
-  const folders = useMemo(
-    () =>
-      [
-        ...new Set(
-          all.flatMap(({ asset }) =>
-            dir(asset)
-              .split("/")
-              .map((_, i, arr) => arr.slice(0, i + 1).join("/"))
-              .filter(Boolean),
-          ),
-        ),
-      ].sort(),
-    [all],
+  const pinned = useMemo(() => new Set(pins), [pins]);
+  const selection = useMemo(() => new Set(selected), [selected]);
+  const { folders, counts, types } = useMemo(() => {
+    const counts = new Map<string, number>(),
+      types = new Set<string>();
+    for (const { asset } of all) {
+      types.add("." + ext(asset));
+      let folder = "";
+      for (const part of dir(asset).split("/")) {
+        if (!part) continue;
+        folder += (folder ? "/" : "") + part;
+        counts.set(folder, (counts.get(folder) || 0) + 1);
+      }
+    }
+    const folders = [...counts.keys()].sort(collator.compare);
+    counts.set("", all.length);
+    return { folders, counts, types: [...types].sort() };
+  }, [all]);
+  const favorites = useMemo(
+    () => all.reduce((n, e) => n + Number(pinned.has(id(e.asset))), 0),
+    [all, pinned],
   );
-  const within = (a: Attachment, d: string) =>
-    !d ||
-    (d === "*"
-      ? pins.includes(id(a))
-      : dir(a) === d || dir(a).startsWith(d + "/"));
+  const navigation = useMemo(
+    () => (
+      <nav>
+        {["", "*", ...folders].map((d) => (
+          <button
+            key={d}
+            title={d || "All media"}
+            style={{
+              paddingLeft: 8 + Math.min(3, d.split("/").length - 1) * 13,
+            }}
+            aria-pressed={folder === d}
+            onClick={() => D(d)}
+          >
+            {d === "*" ? <Star /> : d ? <Folder /> : <LayoutGrid />}
+            <span>
+              {d === "*" ? "Favorites" : d.split("/").pop() || "All media"}
+            </span>
+            <small>{d === "*" ? favorites : counts.get(d)}</small>
+          </button>
+        ))}
+      </nav>
+    ),
+    [folders, counts, favorites, folder],
+  );
+  const sorted = useMemo(() => {
+    return [...all].sort((a, b) =>
+      collator.compare(a.asset.name, b.asset.name),
+    );
+  }, [all]);
   const matches = useMemo(() => {
-    const collator = new Intl.Collator(undefined, { numeric: true });
-    return all
-      .filter(
-        ({ asset: a }) =>
-          within(a, folder) &&
-          matchesFile(a, query) &&
-          (filter === "All" ||
-            "group:" + groupOf(a) === filter ||
-            kind(a) === filter ||
-            "." + ext(a) === filter),
+    const results = sorted.filter(({ asset: a }) => {
+      if (
+        folder === "*"
+          ? !pinned.has(id(a))
+          : folder && !a.source?.startsWith(folder + "/")
       )
-      .sort(
-        (a, b) =>
-          (reverse ? -1 : 1) * collator.compare(a.asset.name, b.asset.name),
+        return false;
+      return (
+        (!query || matchesFile(a, query)) &&
+        (filter === "All" ||
+          "group:" + (fileGroup(a.name, prefs) || "Other") === filter ||
+          kind(a) === filter ||
+          "." + ext(a) === filter)
       );
-  }, [all, folder, query, filter, reverse, pins]);
-  const picked = matches
-    .filter((e) => selected.includes(id(e.asset)))
-    .map((e) => e.asset);
-  const groups = new Map<string, typeof matches>();
-  for (const e of matches) {
-    const label =
-      group === "Group"
-        ? groupOf(e.asset)
-        : group === "Type"
-          ? kind(e.asset)
-          : group === "Folder"
-            ? dir(e.asset) || "Other"
-            : "";
-    if (!groups.has(label)) groups.set(label, []);
-    groups.get(label)!.push(e);
-  }
-  const entry =
-    matches.find((e) => e.asset === picked[0]) ??
-    matches.find((e) => e.asset.url === chosen?.url) ??
-    matches[0];
-  function reset() {
+    });
+    return reverse ? results.reverse() : results;
+  }, [sorted, folder, query, filter, reverse, pinned, prefs]);
+  const { picked, entry } = useMemo(() => {
+    const chosenEntries = selection.size
+      ? matches.filter((e) => selection.has(id(e.asset)))
+      : [];
+    return {
+      picked: chosenEntries.map((e) => e.asset),
+      entry:
+        chosenEntries[0] ??
+        (chosen && matches.find((e) => e.asset.url === chosen.url)) ??
+        matches[0],
+    };
+  }, [selection, matches, chosen]);
+  const groups = useMemo<Groups>(() => {
+    const result = new Map<string, Attachment[]>();
+    for (const { asset: a } of matches) {
+      const label =
+        group === "Group"
+          ? fileGroup(a.name, prefs) || "Other"
+          : group === "Type"
+            ? kind(a)
+            : group === "Folder"
+              ? dir(a) || "Other"
+              : "";
+      if (!result.has(label)) result.set(label, []);
+      result.get(label)!.push(a);
+    }
+    return [...result].sort(([a], [b]) => collator.compare(a, b));
+  }, [matches, group, prefs]);
+  const reset = useCallback(() => {
     Q("");
     F("All");
     D("");
-  }
+  }, []);
+  const handler = useRef(attach);
+  useLayoutEffect(() => {
+    handler.current = attach;
+  }, [attach]);
+  const toggle = useCallback((asset: Attachment) => {
+    const key = id(asset);
+    select((current) =>
+      current.includes(key)
+        ? current.filter((x) => x !== key)
+        : [...current, key],
+    );
+  }, []);
+  const renderTile = useCallback(
+    (a: Attachment, i: number) => (
+      <div className="tileWrap" key={id(a) + i}>
+        <button
+          {...draggableFile(a, selection.has(id(a)) ? picked : [a])}
+          className="shelfTile"
+          title={id(a)}
+          aria-pressed={
+            picked.length ? selection.has(id(a)) : entry?.asset === a
+          }
+          onClick={(e) => {
+            if (e.ctrlKey || e.metaKey || e.shiftKey) {
+              toggle(a);
+              return;
+            }
+            select([]);
+            C(a);
+
+            if (compact) V(a);
+          }}
+          onDoubleClick={() => V(a)}
+        >
+          <div>
+            {["Image", "Model", "Video"].includes(kind(a)) ? (
+              <MediaTile item={a} />
+            ) : (
+              <FileIcon item={a} />
+            )}
+            {pinned.has(id(a)) && <Star />}
+          </div>
+          <span>{a.name}</span>
+          {list && <small>{dir(a)}</small>}
+        </button>
+        <button
+          className="tileAttach"
+          title={"Attach " + a.name}
+          onClick={() => handler.current(a)}
+        >
+          <Paperclip />
+        </button>
+        <input
+          aria-label={"Select " + a.name}
+          type="checkbox"
+          checked={selection.has(id(a))}
+          onChange={() => toggle(a)}
+        />
+      </div>
+    ),
+    [pinned, toggle, selection, entry, list, picked, compact],
+  );
   function pin(a: Attachment) {
     const next = pins.includes(id(a))
       ? pins.filter((x) => x !== id(a))
@@ -208,11 +336,9 @@ export function Assets({
             ))}
           </optgroup>
           <optgroup label="Extensions">
-            {[...new Set(all.map((e) => "." + ext(e.asset)))]
-              .sort()
-              .map((t) => (
-                <option key={t}>{t}</option>
-              ))}
+            {types.map((t) => (
+              <option key={t}>{t}</option>
+            ))}
           </optgroup>
         </select>
         <select
@@ -292,25 +418,7 @@ export function Assets({
         </div>
       )}
       <div className="shelfGrid">
-        <nav>
-          {["", "*", ...folders].map((d) => (
-            <button
-              key={d}
-              title={d || "All media"}
-              style={{
-                paddingLeft: 8 + Math.min(3, d.split("/").length - 1) * 13,
-              }}
-              aria-pressed={folder === d}
-              onClick={() => D(d)}
-            >
-              {d === "*" ? <Star /> : d ? <Folder /> : <LayoutGrid />}
-              <span>
-                {d === "*" ? "Favorites" : d.split("/").pop() || "All media"}
-              </span>
-              <small>{all.filter((e) => within(e.asset, d)).length}</small>
-            </button>
-          ))}
-        </nav>
+        {navigation}
         <section className="fileGrid">
           <div className="row shelfBar">
             <small className="grow">
@@ -334,92 +442,13 @@ export function Assets({
               <List />
             </button>
           </div>
-          <div className="assetlist" key={folder + query + filter}>
-            {!matches.length && (
-              <p>
-                No assets here. <button onClick={reset}>View all media</button>
-              </p>
-            )}
-            {[...groups]
-              .sort(([a], [b]) => a.localeCompare(b))
-              .map(([label, rows]) => (
-                <div key={label}>
-                  {label && (
-                    <h4>
-                      {label} / {rows.length}
-                    </h4>
-                  )}
-                  <div className={list ? "tileRows" : "tiles"}>
-                    {rows.map(({ asset: a }, i) => (
-                      <div className="tileWrap" key={id(a) + i}>
-                        <button
-                          {...draggableFile(
-                            a,
-                            selected.includes(id(a)) ? picked : [a],
-                          )}
-                          className="shelfTile"
-                          title={id(a)}
-                          aria-pressed={
-                            picked.length
-                              ? selected.includes(id(a))
-                              : entry?.asset === a
-                          }
-                          onClick={(e) => {
-                            if (e.ctrlKey || e.metaKey || e.shiftKey) {
-                              select(
-                                selected.includes(id(a))
-                                  ? selected.filter((x) => x !== id(a))
-                                  : [...selected, id(a)],
-                              );
-                              return;
-                            }
-                            select([]);
-                            C(a);
-
-                            if (compact) V(a);
-                          }}
-                          onDoubleClick={() => V(a)}
-                        >
-                          <div>
-                            {kind(a) === "Image" ? (
-                              <img src={a.url} loading="lazy" alt="" />
-                            ) : kind(a) === "Model" ? (
-                              <ModelTile key={a.url.slice(-48)} item={a} />
-                            ) : kind(a) === "Video" ? (
-                              <video muted preload="metadata" src={a.url} />
-                            ) : (
-                              <FileIcon item={a} />
-                            )}
-                            {pins.includes(id(a)) && <Star />}
-                          </div>
-                          <span>{a.name}</span>
-                          {list && <small>{dir(a)}</small>}
-                        </button>
-                        <button
-                          className="tileAttach"
-                          title={"Attach " + a.name}
-                          onClick={() => attach(a)}
-                        >
-                          <Paperclip />
-                        </button>
-                        <input
-                          aria-label={"Select " + a.name}
-                          type="checkbox"
-                          checked={selected.includes(id(a))}
-                          onChange={() =>
-                            select(
-                              selected.includes(id(a))
-                                ? selected.filter((x) => x !== id(a))
-                                : [...selected, id(a)],
-                            )
-                          }
-                        />
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ))}
-          </div>
+          <AssetGrid
+            key={JSON.stringify([folder, query, filter])}
+            list={list}
+            groups={groups}
+            reset={reset}
+            renderTile={renderTile}
+          />
         </section>
         {!compact && (
           <section className="inspectAsset">

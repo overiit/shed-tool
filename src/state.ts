@@ -26,6 +26,15 @@ export type EventLine = {
   status?: string;
 };
 export type Message = {
+  live?: {
+    project: string;
+    key: string;
+    device: string;
+    id: string;
+    branch: string;
+    thread: string;
+    local: boolean;
+  };
   continuation?: boolean;
   id: string;
   thread: string;
@@ -66,6 +75,7 @@ export type Place = {
   shelf?: "page" | "panel" | null;
 };
 export type Project = {
+  replies: Record<string, { text: string; attachments: Attachment[] }>;
   cursorProject?: string;
   deferredEntries?: Record<string, Entry>;
   entryHeads?: Record<string, string>;
@@ -115,6 +125,7 @@ export const blank = (): Project => ({
   disabled: [],
   searches: [],
   panels: {},
+  replies: {},
   imports: {},
   lastSeq: 0,
 });
@@ -188,12 +199,15 @@ export async function load(key: string): Promise<Project> {
     });
     cache.set(project, { messages: new Map(), blobs: new Set(blobIds) });
   } else project = data;
+  project.replies ??= {};
   for (const m of project.messages)
-    if (m.state === "working") m.state = "interrupted";
+    if (m.state === "working" && m.live?.local !== false)
+      m.state = "interrupted";
   const groups = [
     ...project.chats,
     ...project.messages,
     ...project.entries,
+    ...Object.values(project.replies),
     ...Object.values(project.deferredEntries || {}),
     ...(project.pending ? [project.pending.chat] : []),
   ].map((row) => row.attachments);
@@ -276,6 +290,7 @@ function persist(key: string, p: Project) {
         entries: p.entries.map(row),
         pending: p.pending && { ...p.pending, chat: row(p.pending.chat) },
         deferredEntries: p.deferredEntries && map(p.deferredEntries, row),
+        replies: map(p.replies, row),
         imports: map(p.imports, (items) => items.map(encode)),
         blobIds: [...blobs],
       };

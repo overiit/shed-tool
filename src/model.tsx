@@ -39,6 +39,30 @@ function dispose(root: Object3D) {
     }
   });
 }
+function embeddedManager() {
+  const manager = new LoadingManager();
+  manager.setURLModifier((url) => {
+    if (!/^(blob:|data:)/i.test(url))
+      throw Error(
+        "Use a self-contained GLB with embedded textures and buffers.",
+      );
+    return url;
+  });
+  return manager;
+}
+
+async function loadGltf(data: ArrayBuffer, manager: LoadingManager) {
+  let failed = false;
+  manager.onError = () => {
+    failed = true;
+  };
+  const gltf = await new GLTFLoader(manager).parseAsync(data, "");
+  if (failed) {
+    dispose(gltf.scene);
+    throw Error("Use a self-contained model with readable embedded textures.");
+  }
+  return gltf;
+}
 export function Model({
   item,
   pick,
@@ -69,14 +93,7 @@ export function Model({
       const data = await (item.file ?? (await fetch(item.url))).arrayBuffer();
       const ext = item.name.split(".").pop()?.toLowerCase();
       if (disposed) return;
-      const manager = new LoadingManager();
-      manager.setURLModifier((url) => {
-        if (!/^(blob:|data:)/i.test(url))
-          throw Error(
-            "Use a self-contained GLB with embedded textures and buffers.",
-          );
-        return url;
-      });
+      const manager = embeddedManager();
       const decoder = new TextDecoder();
       if (
         decoder.decode(data.slice(0, 40)).startsWith("version https://git-lfs")
@@ -85,9 +102,7 @@ export function Model({
           "This is an LFS pointer. Download the model from Git LFS first.",
         );
       const gltf =
-        ext === "glb" || ext === "gltf"
-          ? await new GLTFLoader(manager).parseAsync(data, "")
-          : null;
+        ext === "glb" || ext === "gltf" ? await loadGltf(data, manager) : null;
       const model =
         gltf?.scene ??
         (ext === "obj"
@@ -295,7 +310,6 @@ export function Model({
   );
 }
 
-// A single temporary canvas serves visible GLB tiles, without an orbit loop per tile.
 let tileRenderer: WebGLRenderer | undefined,
   idleTimer = 0,
   queue = Promise.resolve();
@@ -304,7 +318,11 @@ export function ModelTile({ item }: { item: Attachment }) {
   const ref = useRef<HTMLSpanElement>(null);
   const [src, S] = useState(thumbnails.get(item.url));
   useEffect(() => {
-    if (src || !/\.glb$/i.test(item.name) || (item.file?.size || 0) > 8000000)
+    if (
+      src ||
+      !/\.(glb|gltf)$/i.test(item.name) ||
+      (item.file?.size || 0) > 8000000
+    )
       return;
     let visible = false;
     const obs = new IntersectionObserver(([entry]) => {
@@ -321,13 +339,8 @@ export function ModelTile({ item }: { item: Attachment }) {
           const data = await (
             item.file ?? (await fetch(item.url))
           ).arrayBuffer();
-          if (new DataView(data).getUint32(0, true) !== 0x46546c67) return;
-          const manager = new LoadingManager();
-          manager.setURLModifier((u) => {
-            if (!/^(blob:|data:)/i.test(u)) throw Error();
-            return u;
-          });
-          const { scene } = await new GLTFLoader(manager).parseAsync(data, "");
+          if (data.byteLength > 8000000) return;
+          const { scene } = await loadGltf(data, embeddedManager());
           try {
             if (!visible) return;
             const box = new Box3().setFromObject(scene),

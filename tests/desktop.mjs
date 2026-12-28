@@ -1,7 +1,13 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { desktop } from "./harness.mjs";
-await desktop("desktop", async ({ p, btn, title, label, snap, git }) => {
+await desktop("desktop", async ({ p, btn, title, label, snap, git, repo }) => {
+  const keepDraft = async () => {
+    await p.getByText("Discard unsaved changes?", { exact: false }).waitFor();
+    await btn("Cancel");
+  };
   await snap("chat");
   await label("Message").fill("Look at @card.gd");
   await p.locator(".refMenu button").first().click();
@@ -20,6 +26,12 @@ await desktop("desktop", async ({ p, btn, title, label, snap, git }) => {
   await snap("assets");
   await btn("Document license");
   await p.locator("dialog textarea[name=body]").fill("Test license / fixture");
+  await p.keyboard.press("Escape");
+  await keepDraft();
+  assert.equal(
+    await p.locator("dialog textarea[name=body]").inputValue(),
+    "Test license / fixture",
+  );
   await btn("Save record");
   await p.getByText("Test license / fixture", { exact: true }).waitFor();
   await btn("Compare versions");
@@ -44,8 +56,28 @@ await desktop("desktop", async ({ p, btn, title, label, snap, git }) => {
   await p.locator("aside").getByText("Tasks").first().click();
   await btn("New task");
   await label("Title").fill("Review counter lighting");
+  const field = await label("Title").boundingBox();
+  await p.mouse.move(field.x + 30, field.y + 10);
+  await p.mouse.down();
+  await p.mouse.move(2, 2, { steps: 5 });
+  await p.mouse.up();
+  assert.equal(await p.locator("dialog[open]").count(), 1);
+  await p.mouse.click(2, 2);
+  await keepDraft();
+  assert.equal(await label("Title").inputValue(), "Review counter lighting");
   await btn("Save");
   await snap("tasks");
+  await p.locator(".boardItem").first().click();
+  await btn("Archive");
+  await btn("Continue");
+  await p.locator(".boardItem").waitFor({ state: "detached" });
+  await btn("Settings");
+  await btn("Archived items");
+  await label("Search archive").fill("counter");
+  await snap("archive");
+  await btn("Restore");
+  await p.keyboard.press("Escape");
+  await p.locator(".boardItem").first().waitFor();
   await p.locator(".boardItem").first().click();
   await label("Title").fill("Review counter lighting now");
   await label("Description").click();
@@ -62,7 +94,18 @@ await desktop("desktop", async ({ p, btn, title, label, snap, git }) => {
     .waitFor();
   await btn("Project docs");
   await btn("New doc");
+  await label("Title").fill("Discard this draft");
+  await p.locator("dialog button[title=Close]").click();
+  await btn("Continue");
+  await p.locator("dialog[open]").waitFor({ state: "detached" });
+  await btn("New doc");
+  assert.equal(await label("Title").inputValue(), "");
   await label("Title").fill("Kitchen");
+  await label("Description").click();
+  await title("Insert table");
+  await title("Add row");
+  await title("Add column");
+  await btn("Delete table");
   await label("Description").click();
   await p.keyboard.type("/table");
   await p.keyboard.press("Enter");
@@ -106,9 +149,17 @@ await desktop("desktop", async ({ p, btn, title, label, snap, git }) => {
   await p.locator(".composer .draftFile").getByText("record.txt").waitFor();
   await title("Terminal");
   await delay(1500);
-  await p.keyboard.type("echo SHEDOK");
+  await p.keyboard.type(
+    "echo SHEDOK0123456789abcdefghijklmnopqrstuvwxyz>ordered.txt",
+  );
   await p.keyboard.press("Enter");
   await delay(700);
+  assert.equal(
+    readFileSync(join(repo + "-lighting-pass", "ordered.txt"), "utf8")
+      .replaceAll("\0", "")
+      .trim(),
+    "SHEDOK0123456789abcdefghijklmnopqrstuvwxyz",
+  );
   await snap("terminal");
   assert.match(await p.locator(".xterm-rows").innerText(), /SHEDOK/);
   await btn("Settings");
