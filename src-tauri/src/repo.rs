@@ -613,9 +613,8 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
         "diff" => return diff(root, &args),
         "worktree" => return workspace(root, &args),
         "runnerSnapshot" | "runnerApply" => return runner::run(root, op, &args),
-        "removeWorkspace" | "pruneWorkspace" | "switchBranch" | "deleteBranch" => {
-            maintenance::run(root, op, &args)?
-        }
+        "checkWorkspace" | "removeWorkspace" | "pruneWorkspace" | "switchBranch"
+        | "deleteBranch" => maintenance::run(root, op, &args)?,
         "commit" => commit(root, &args)?,
         "fetch" => query(root, &["fetch", "--prune"])?,
         "pull" => {

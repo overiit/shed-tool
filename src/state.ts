@@ -97,6 +97,7 @@ export type Place = {
 };
 export type WorkspaceMode = "pinned" | "hidden" | "archived";
 export type Project = {
+  closedBranches?: string[];
   workspaceModes?: Record<string, WorkspaceMode>;
   taskView?: "board" | "list";
   replies: Record<string, { text: string; attachments: Attachment[] }>;

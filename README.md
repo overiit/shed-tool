@@ -40,6 +40,8 @@ Use Command in place of Ctrl on macOS for search and save. Right-click a workspa
 
 Right-click a secondary workspace to **Pin** it below the primary checkout, **Hide** it under Hidden workspaces, or **Archive** it for later. Middle-click also hides it. Click a hidden workspace to reopen it, or use **Archived workspaces > Restore**. These choices only affect your local sidebar. Files, branches, uncommitted changes and chats stay intact.
 
+To free disk space, right-click a secondary workspace and choose **Close workspace**. Review the folder path before confirming. Shed checks again before removing it. Commit or move local edits first, including untracked files. Move ignored files such as local settings or engine caches outside the checkout. Finish running agents and terminals and save editor drafts. Use **Closed workspaces > Reopen** to check out the local branch again with its chats. Reopening uses the current branch tip and may create a different folder. Keep the local branch until you are done with it.
+
 ## Install
 
 Pick a package on [GitHub Releases](https://github.com/overiit/shed-tool/releases/latest). Git is required for local projects. You can start with one computer and add a sync server later.

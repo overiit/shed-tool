@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { get, set, del, getMany, setMany } from "idb-keyval";
+import { get, set, del, getMany, setMany, keys } from "idb-keyval";
 import { EditorView } from "@codemirror/view";
 import { openSearchPanel } from "@codemirror/search";
 import {
@@ -166,6 +166,12 @@ const writing = new Map<string, Promise<void>>();
 const savePositions = new Set<() => void>();
 const draftKey = (root: string, path: string) =>
   "editor:" + JSON.stringify([root, path]);
+export async function hasEditorDraft(root: string) {
+  const prefix = draftKey(root, "").slice(0, -3);
+  const matches = (key: unknown) =>
+    typeof key === "string" && key.startsWith(prefix);
+  return [...drafts.keys()].some(matches) || (await keys()).some(matches);
+}
 export async function flushDrafts() {
   for (const save of savePositions) save();
   await Promise.all(writing.values());

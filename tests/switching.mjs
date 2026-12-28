@@ -1,6 +1,6 @@
 import { desktop } from "./harness.mjs";
 import { join } from "node:path";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 
 await desktop("switching", async ({ p, git, tmp, btn, label, title, snap }) => {
@@ -19,6 +19,12 @@ await desktop("switching", async ({ p, git, tmp, btn, label, title, snap }) => {
   await kitchen.waitFor();
   await action("Pin workspace");
   await kitchen.click();
+  await label("Message").fill("Queue fixture queued");
+  await title("Send");
+  const reply = p
+    .locator("article")
+    .filter({ hasText: "Queued turn complete." });
+  await reply.waitFor({ timeout: 30000 });
   await label("Message").fill("saved kitchen draft");
   await p.getByText("Checking Git...").waitFor({ state: "hidden" });
   await main.click();
@@ -41,5 +47,41 @@ await desktop("switching", async ({ p, git, tmp, btn, label, title, snap }) => {
   assert.equal(readFileSync(draft, "utf8"), "uncommitted");
   assert.equal(await p.locator(".opening").count(), 0);
   await snap("switching");
-  console.log("Workspace cleanup, restore, drafts and files passed");
+  await action("Close workspace...");
+  const dialog = p.getByRole("dialog", { name: "Close workspace?" });
+  await dialog.getByText(/recipe.txt/).waitFor();
+  assert.equal(readFileSync(draft, "utf8"), "uncommitted");
+  await snap("close-blocked");
+  unlinkSync(draft);
+  await btn("Check again");
+  const confirm = dialog.getByRole("button", {
+    name: "Close workspace",
+    exact: true,
+  });
+  await p.getByText("Only committed files", { exact: false }).waitFor();
+  writeFileSync(draft, "late change");
+  await confirm.click();
+  await dialog.getByText(/recipe.txt/).waitFor();
+  assert.equal(readFileSync(draft, "utf8"), "late change");
+  unlinkSync(draft);
+  await btn("Check again");
+  await confirm.click();
+  await p
+    .locator(".sidebtn")
+    .filter({ hasText: "Closed workspaces" })
+    .waitFor();
+  assert(!existsSync(folder));
+  assert.equal(git("rev-parse", "kitchen"), git("rev-parse", "main"));
+  assert.equal(await label("Message").inputValue(), "main draft");
+  await p.waitForTimeout(500);
+  await p.reload();
+  await p.locator(".sidebtn").filter({ hasText: "Closed workspaces" }).click();
+  await btn("Reopen");
+  await kitchen.waitFor();
+  assert.equal(await label("Message").inputValue(), "saved kitchen draft");
+  await reply.waitFor();
+  assert.match(git("worktree", "list"), /\[kitchen\]/);
+  console.log(
+    "Workspace cleanup, restore, drafts, dirty guards and reopening passed",
+  );
 });

@@ -36,6 +36,7 @@ type Props = {
   notify: (message: string) => void;
   review: (path: string, rev?: string) => void;
   openWorkspace: (path: string) => void;
+  closeWorkspace: (tree: Repo["worktrees"][number]) => void;
 };
 type Change = Repo["changes"][number];
 type PullRequest = {
@@ -53,7 +54,6 @@ const actions = {
   push: "Push",
   branch: "New branch",
   worktree: "Open in a new workspace",
-  removeWorkspace: "Remove workspace",
   pruneWorkspace: "Forget missing workspace",
   deleteBranch: "Delete local branch",
   switchBranch: "Switch branch here",
@@ -216,11 +216,7 @@ function OperationDialog({
     {},
   );
   const selectedPr = pulls.value?.find((p) => String(p.number) === id);
-  const cleanup = [
-    "removeWorkspace",
-    "pruneWorkspace",
-    "deleteBranch",
-  ].includes(op);
+  const cleanup = ["pruneWorkspace", "deleteBranch"].includes(op);
   const maintenance = cleanup || op === "switchBranch";
   const fields = {
     rev,
@@ -327,9 +323,7 @@ function OperationDialog({
             <p>
               {op === "deleteBranch"
                 ? "Only merged branches without an open workspace can be deleted. Remote branches are kept."
-                : op === "pruneWorkspace"
-                  ? "Remove Git metadata for this missing folder. If it is on a disconnected drive, reconnect the drive instead. The branch and checkpoints will be kept."
-                  : "Remove this checkout from disk. Its branch will stay available and its checkpoints will be kept here. Dirty or active workspaces and those containing ignored files cannot be removed."}
+                : "Remove Git metadata for this missing folder. If it is on a disconnected drive, reconnect the drive instead. The branch and checkpoints will be kept."}
             </p>
             <label>
               Type {name} to confirm
@@ -1062,6 +1056,7 @@ function Branches({
   begin,
   review,
   openWorkspace,
+  closeWorkspace,
   version,
 }: ViewProps) {
   const [selected, select] = useState(""),
@@ -1202,11 +1197,13 @@ function Branches({
                 return tree ? (
                   <button
                     disabled={tree.locked || activeRoots.includes(tree.path)}
-                    onClick={() =>
-                      action(
-                        tree.prunable ? "pruneWorkspace" : "removeWorkspace",
-                      )
-                    }
+                    onClick={() => {
+                      if (tree.prunable) action("pruneWorkspace");
+                      else {
+                        dismiss();
+                        closeWorkspace(tree);
+                      }
+                    }}
                   >
                     {tree.locked
                       ? "Workspace locked"
@@ -1214,7 +1211,7 @@ function Branches({
                         ? "Workspace in use"
                         : tree.prunable
                           ? "Forget missing workspace"
-                          : "Remove workspace"}
+                          : "Close workspace"}
                   </button>
                 ) : (
                   <>

@@ -134,8 +134,18 @@ fn guarded_maintenance() {
     query(&root, &["worktree", "lock", side.to_str().unwrap()]).unwrap();
     assert!(run(&root, "removeWorkspace", args.clone()).is_err());
     query(&root, &["worktree", "unlock", side.to_str().unwrap()]).unwrap();
+    let preview = json!({"name":"side","path":side,"rev":rev});
+    run(&root, "checkWorkspace", preview.clone()).unwrap();
+    assert!(side.exists());
+    assert!(run(&root, "removeWorkspace", preview.clone()).is_err());
+    fs::write(side.join(".gitignore"), "changed").unwrap();
+    assert!(run(&root, "checkWorkspace", preview.clone()).is_err());
+    query(side, &["add", ".gitignore"]).unwrap();
+    assert!(run(&root, "checkWorkspace", preview.clone()).is_err());
+    query(side, &["restore", "--staged", "--worktree", ".gitignore"]).unwrap();
     for path in ["cache", "notes"] {
         fs::write(side.join(path), "keep").unwrap();
+        assert!(run(&root, "checkWorkspace", preview.clone()).is_err());
         let error = run(&root, "removeWorkspace", args.clone()).unwrap_err();
         assert!(error.contains(path), "{error}");
         assert_eq!(load(side, path), "keep");

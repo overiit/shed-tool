@@ -236,7 +236,7 @@ fn archive(root: &Path, target: &Path) -> Result<()> {
 }
 
 pub(super) fn run(root: &Path, op: &str, args: &Value) -> Result<String> {
-    if args["confirmed"] != true {
+    if op != "checkWorkspace" && args["confirmed"] != true {
         return Err("Confirm this workspace operation first.".into());
     }
     let name = field(args, "name")?;
@@ -297,7 +297,7 @@ pub(super) fn run(root: &Path, op: &str, args: &Value) -> Result<String> {
             query(root, &["checkout", "--no-overwrite-ignore", name, "--"])?;
             Ok(format!("Switched to {name}"))
         }
-        "removeWorkspace" | "pruneWorkspace" => {
+        "checkWorkspace" | "removeWorkspace" | "pruneWorkspace" => {
             let tree = occupied.ok_or("Workspace no longer exists")?;
             let path = field(tree, "path")?;
             let target = Path::new(path);
@@ -332,6 +332,9 @@ pub(super) fn run(root: &Path, op: &str, args: &Value) -> Result<String> {
                 clean(target, true)?;
                 Some(guard)
             };
+            if op == "checkWorkspace" {
+                return Ok("Ready to close".into());
+            }
             archive(root, target)?;
             query(root, &["worktree", "remove", "--", path])?;
             Ok(format!(

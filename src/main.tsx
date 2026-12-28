@@ -67,6 +67,7 @@ import {
   type Repo,
   type Tree,
 } from "./native";
+import { CloseWorkspace } from "./CloseWorkspace";
 import { WorkspaceCache } from "./workspace-cache";
 import { Workspace } from "./session";
 import {
@@ -441,6 +442,50 @@ function Workbench({
   const [checking, setChecking] = useState<"pending" | "failed" | null>(null);
   const titleOf = (tree: Tree) =>
     p.titles[tree.branch] || tree.branch || tree.head.slice(0, 8);
+  const [closingTree, closeWorkspace] = useState<Tree>();
+  const [reopening, setReopening] = useState("");
+  const closedBranches = (p.closedBranches ?? []).filter(
+    (name) =>
+      !repo.worktrees.some((tree) => tree.branch === name) &&
+      repo.branches.some((b) => !b.remote && b.name === name),
+  );
+  function closed(tree: Tree) {
+    closeWorkspace(undefined);
+    p.closedBranches = [...new Set([...(p.closedBranches ?? []), tree.branch])];
+    delete modes[tree.path];
+    if (tree.path === root) {
+      void jump({ root: primary.path, page: "Chat", thread: "" }, false);
+    } else {
+      void refresh(false);
+    }
+    setRepo((currentRepo) => ({
+      ...currentRepo,
+      worktrees: currentRepo.worktrees.filter((t) => t.path !== tree.path),
+    }));
+    snapshots.forget(tree.path);
+    const keep = (place: Place) => place.root !== tree.path;
+    history.current.past = history.current.past.filter(keep);
+    history.current.future = history.current.future.filter(keep);
+    save();
+    notify("Closed " + tree.branch + ". Branch and chats kept.");
+  }
+  async function reopen(name: string) {
+    setReopening(name);
+    try {
+      const tree = await git<Tree>(primary.path, "worktree", {
+        name,
+        existing: true,
+      });
+      p.closedBranches = p.closedBranches?.filter((branch) => branch !== name);
+      save();
+      await openWorkspace(tree.path);
+    } catch (error) {
+      fail(error);
+      void refresh(false);
+    } finally {
+      setReopening("");
+    }
+  }
   const [hiddenOpen, showHidden] = useState(false);
   const modes = (p.workspaceModes ??= {});
   const trees = repo.worktrees.filter((t) => !t.bare && !t.prunable);
@@ -1255,6 +1300,7 @@ function Workbench({
         )
         .map((t) => t.root),
     ],
+    closeWorkspace,
     focusCommit: item,
     refresh,
     navigate: go,
@@ -1525,6 +1571,19 @@ function Workbench({
         owner={!!ws.session?.owner}
         select={setModal}
       />
+    ) : modal === "Closed workspaces" ? (
+      <div className="missingTrees">
+        <p>Reopen a local branch in a new folder with its existing chats.</p>
+        {closedBranches.map((name) => (
+          <section key={name}>
+            <b>{p.titles[name] || name}</b>
+            <code>{name}</code>
+            <button disabled={!!reopening} onClick={() => reopen(name)}>
+              {reopening === name ? "Reopening..." : "Reopen"}
+            </button>
+          </section>
+        ))}
+      </div>
     ) : modal === "Archived workspaces" ? (
       <div className="missingTrees">
         <p>
@@ -2210,6 +2269,10 @@ function Workbench({
                                       name: "Archive workspace",
                                       run: () => organize(t.path, "archived"),
                                     },
+                                    {
+                                      name: "Close workspace...",
+                                      run: () => closeWorkspace(t),
+                                    },
                                   ]),
                               {
                                 name: "Copy branch",
@@ -2281,6 +2344,16 @@ function Workbench({
                               </button>
                             ))}
                         </>
+                      )}
+                      {!!closedBranches.length && (
+                        <button
+                          className="sidebtn missingLink"
+                          onClick={() => setModal("Closed workspaces")}
+                        >
+                          <History />
+                          Closed workspaces
+                          <small>{closedBranches.length}</small>
+                        </button>
                       )}
                       {!!archived.length && (
                         <button
@@ -2864,8 +2937,32 @@ function Workbench({
                   </footer>
                 </Modal>
               )}
+              {closingTree && (
+                <CloseWorkspace
+                  tree={closingTree}
+                  primary={primary.path}
+                  active={() =>
+                    ws.jobs.has(closingTree.path) ||
+                    liveTerms.current.some(
+                      (t) => t.root === closingTree.path && t.exit == null,
+                    )
+                  }
+                  persist={() => ws.flush(true)}
+                  cancel={() => closeWorkspace(undefined)}
+                  closed={() => closed(closingTree)}
+                  review={() => {
+                    closeWorkspace(undefined);
+                    void jump({
+                      root: closingTree.path,
+                      page: "Changes",
+                      thread: "",
+                    }).catch(fail);
+                  }}
+                />
+              )}
               {overlay && (
                 <Modal
+                  locked={!!reopening}
                   title={isPreference(modal) ? "Settings" : modal}
                   close={close}
                   wide={

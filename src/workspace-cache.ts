@@ -38,6 +38,10 @@ export class WorkspaceCache {
     };
   }
 
+  forget(root: string) {
+    this.entries.delete(root);
+  }
+
   index(root: string) {
     return this.entries.get(root);
   }
