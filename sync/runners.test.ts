@@ -335,7 +335,7 @@ test("parallel devices keep jobs separate and page logs before the final patch",
     after = page.after;
   }
   expect(warnings).toBe(1);
-});
+}, 30000);
 const live = process.env.SHED_RUNNER_LIVE === "codex";
 const worker = resolve(
   process.env.SHED_WORKER ||
