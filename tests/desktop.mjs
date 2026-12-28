@@ -67,7 +67,7 @@ await desktop("desktop", async ({ p, btn, title, label, snap, git, repo }) => {
   await btn("Save");
   await snap("tasks");
   await p.locator(".boardItem").first().click();
-  await btn("Archive");
+  await btn("Remove task");
   await btn("Continue");
   await p.locator(".boardItem").waitFor({ state: "detached" });
   await btn("Settings");

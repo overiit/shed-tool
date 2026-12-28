@@ -23,6 +23,23 @@ fn generate(turn: u32, name: &str) {
 fn main() {
     let tmp = PathBuf::from(env::var_os("SHED_FIXTURE").unwrap());
     let args = env::args().skip(1).collect::<Vec<_>>();
+    if args.first().is_some_and(|s| s == "pr") {
+        let marker = tmp.join("pull-request");
+        match args[1].as_str() {
+            "list" if marker.exists() => println!(
+                "{}",
+                r#"[{"number":42,"title":"Add table","headRefName":"table","baseRefName":"main","isDraft":false,"isCrossRepository":false}]"#
+            ),
+            "list" => println!("[]"),
+            "create" => fs::write(marker, "published").unwrap(),
+            "merge" => {
+                assert_eq!(args[2], "42");
+                fs::remove_file(marker).unwrap();
+            }
+            _ => panic!("Unexpected PR command"),
+        }
+        return;
+    }
     let codex = env::current_exe().unwrap().file_stem().unwrap() == "codex";
     if let Some(accounts) =
         env::var_os("SHED_ACCOUNTS").filter(|_| args.last().is_some_and(|s| s == "login"))

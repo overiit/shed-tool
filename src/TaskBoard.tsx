@@ -6,6 +6,11 @@ import { kind, PreviewImage } from "./media";
 import { lanes, type Entry } from "./state";
 import type { Workspace } from "./session";
 
+import { confirmAction } from "./confirm";
+export const confirmRemoveTask = () =>
+  confirmAction(
+    "Remove this task from the board for everyone? Restore it in Archived items.",
+  );
 const mime = "application/x-shed-task";
 const date = new Intl.DateTimeFormat(undefined, {
   month: "short",
@@ -149,6 +154,13 @@ export function TaskBoard({
                     name: "Move to " + l,
                     run: () => move(task, l, true),
                   })),
+                {
+                  name: "Remove task",
+                  run: async () => {
+                    if (await confirmRemoveTask())
+                      ws.edit({ ...task, deleted: true });
+                  },
+                },
               ];
               return (
                 <div

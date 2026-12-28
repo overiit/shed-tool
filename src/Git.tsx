@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Archive,
@@ -45,6 +45,7 @@ type PullRequest = {
   headRefName: string;
   baseRefName: string;
   isDraft: boolean;
+  isCrossRepository: boolean;
 };
 type Preview = { text: string; conflicts: string[]; paths: string[] };
 const actions = {
@@ -128,7 +129,10 @@ function useQuery<T>(
   return result?.key === key ? result : { key };
 }
 
-function useCommands(props: Props, success?: (op: Operation) => void) {
+function useCommands(
+  props: Props,
+  success?: (op: Operation, pr?: PullRequest) => void,
+) {
   const [intent, begin] = useState<Intent>();
   return {
     begin: (action: Intent) =>
@@ -187,7 +191,7 @@ function OperationDialog({
 }: Props & {
   intent: Intent;
   close: () => void;
-  success?: (op: Operation) => void;
+  success?: (op: Operation, pr?: PullRequest) => void;
 }) {
   const { op } = intent;
   const [busy, wait] = useState(false),
@@ -213,7 +217,7 @@ function OperationDialog({
   const pulls = useQuery<PullRequest[]>(
     r.root,
     op === "mergePr" ? "prList" : "",
-    {},
+    intent.id ? { branch: r.branch } : {},
   );
   const selectedPr = pulls.value?.find((p) => String(p.number) === id);
   const cleanup = ["pruneWorkspace", "deleteBranch"].includes(op);
@@ -290,7 +294,7 @@ function OperationDialog({
         op,
         args,
       );
-      success?.(op);
+      success?.(op, selectedPr);
       close();
       notify(result.text?.trim().slice(0, 200) || heading + " complete");
       if (result.path) openWorkspace(result.path);
@@ -522,6 +526,7 @@ function OperationDialog({
                     />
                     <span>
                       #{p.number} {p.title}
+                      {p.isCrossRepository ? " (fork)" : ""}
                       {p.isDraft ? " (draft)" : ""}
                       <small>
                         {p.headRefName} into {p.baseRefName}
@@ -651,12 +656,42 @@ export function GitActions(props: Props) {
   const changed = !!r.changes.length;
   const blocked = !!r.operation || r.changes.some(conflict);
   const [prOpened, remember] = useState("");
-  const { begin, dialog } = useCommands(props, (op) => {
-    if (op === "createPr") remember(r.root);
-    if (op === "mergePr") remember("");
+  const ref = JSON.stringify([r.root, r.branch, r.head]);
+  const mergedKey = "merged." + JSON.stringify([r.root, r.branch]);
+  const { begin, dialog } = useCommands(props, (op, pr) => {
+    if (op === "createPr") {
+      localStorage.removeItem(mergedKey);
+      remember(ref);
+    }
+    if (
+      op === "mergePr" &&
+      pr &&
+      !pr.isCrossRepository &&
+      pr.headRefName === r.branch
+    ) {
+      localStorage.setItem(mergedKey, r.head);
+      remember("merged:" + ref);
+    }
   });
   const canRequest =
-    !!r.upstream && r.branch !== primary(r) && !!r.remote && !r.ahead;
+    !!r.branch &&
+    !!r.upstream &&
+    r.branch !== primary(r) &&
+    !!r.remote &&
+    !r.ahead &&
+    !r.behind;
+  const prs = useQuery<PullRequest[]>(
+    r.root,
+    canRequest && !changed && !blocked ? "prList" : "",
+    { branch: r.branch },
+    r,
+  );
+  const published = prs.value?.find(
+    (p) =>
+      !p.isCrossRepository &&
+      p.headRefName === r.branch &&
+      p.baseRefName === primary(r),
+  );
   const rows = [
     { op: "commit", icon: GitCommitHorizontal, enabled: !blocked && changed },
     { op: "pull", icon: ArrowDownToLine, enabled: !blocked && !!r.upstream },
@@ -685,20 +720,26 @@ export function GitActions(props: Props) {
       ? rows[0]
       : r.behind
         ? rows[1]
-        : r.ahead || !r.upstream
+        : (r.ahead || !r.upstream) && rows[2].enabled
           ? rows[2]
-          : canRequest
-            ? prOpened === r.root
+          : canRequest &&
+              (published || localStorage.getItem(mergedKey) !== r.head) &&
+              prOpened !== "merged:" + ref
+            ? (prOpened === ref && !prs.value) || published
               ? rows[4]
               : rows[3]
-            : rows[1];
+            : rows[5];
   const current = step?.enabled ? step : undefined;
   function invoke(op: Operation) {
-    begin({ op });
+    begin({
+      op,
+      id: op === "mergePr" && published ? String(published.number) : undefined,
+    });
   }
   return (
     <div className="launch row gitPair">
       <button
+        title={!current && !blocked ? "Commit history" : undefined}
         className="outline"
         onClick={() =>
           current
@@ -718,14 +759,23 @@ export function GitActions(props: Props) {
           </>
         ) : (
           <>
-            <GitBranch />
-            Branches
+            <History />
+            History
           </>
         )}
       </button>
       <Pop title="Git quick actions" label={null} cls="outline">
         {(close) => (
           <>
+            <button
+              onClick={() => {
+                close();
+                navigate("Branches");
+              }}
+            >
+              <History />
+              Commit history
+            </button>
             {rows.map(({ op, icon: Icon, enabled }) => (
               <button
                 key={op}
@@ -1062,6 +1112,7 @@ function Branches({
   const [selected, select] = useState(""),
     [hash, setHash] = useState(focusCommit || ""),
     [limit, more] = useState(focusCommit ? 500 : 75),
+    [filter, search] = useState(""),
     [path, setPath] = useState("");
   const branch = r.branches.find((b) => b.name === selected);
   const history = useQuery<Commit[]>(
@@ -1070,8 +1121,25 @@ function Branches({
     { all: !branch, rev: branch?.head, limit },
     version,
   );
-  const commits = history.value || [];
-  const graph = lanes(commits);
+  const loaded = history.value || [];
+  const [query, match] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => match(filter.trim().toLowerCase()), 130);
+    return () => clearTimeout(timer);
+  }, [filter]);
+  const commits = useMemo(
+    () =>
+      query
+        ? loaded.filter((c) =>
+            [c.message, c.author, c.refs, c.id]
+              .join(" ")
+              .toLowerCase()
+              .includes(query),
+          )
+        : loaded,
+    [loaded, query],
+  );
+  const graph = useMemo(() => (query ? [] : lanes(loaded)), [loaded, query]);
   useEffect(() => {
     if (focusCommit && commits.some((c) => c.id === focusCommit))
       document
@@ -1164,7 +1232,7 @@ function Branches({
       </section>
       <section className="scDetail">
         <div className="row">
-          <strong className="grow">{branch?.name || "History"}</strong>
+          <strong className="grow">{branch?.name || "Commit history"}</strong>
           {target && target !== r.branch && !tree?.prunable && (
             <button
               className="outline"
@@ -1264,6 +1332,13 @@ function Branches({
             edits. Pull to update it.
           </p>
         )}
+        <input
+          type="search"
+          aria-label="Filter commits"
+          placeholder="Filter loaded commits by message, author, branch or hash"
+          value={filter}
+          onChange={(e) => search(e.target.value)}
+        />
         <div className="scHistory">
           {commits.map((c, i) => (
             <button
@@ -1272,7 +1347,7 @@ function Branches({
               aria-pressed={c === commit}
               onClick={() => setHash(c.id)}
             >
-              {graph[i]}
+              {query ? <GitCommitHorizontal /> : graph[i]}
               <span className="grow">
                 {c.message}
                 <small>
@@ -1282,7 +1357,7 @@ function Branches({
               <small title={c.refs}>{c.refs || c.id.slice(0, 8)}</small>
             </button>
           ))}
-          {!!commits.length && commits.length === limit && limit < 1000 && (
+          {loaded.length === limit && limit < 1000 && (
             <button onClick={() => more(Math.min(limit + 100, 1000))}>
               Older commits
             </button>
@@ -1290,7 +1365,11 @@ function Branches({
           {!commits.length && (
             <p>
               {history.error ||
-                (history.value ? "No commits yet" : "Reading history...")}
+                (history.value
+                  ? query
+                    ? "No matching commits in this history"
+                    : "No commits yet"
+                  : "Reading history...")}
             </p>
           )}
         </div>

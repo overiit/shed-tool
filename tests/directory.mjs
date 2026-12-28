@@ -67,10 +67,7 @@ try {
             .locator("aside .branchrow")
             .filter({ hasText: "dining-room" })
             .click();
-          await p
-            .locator(".frameDrag")
-            .getByText(/dining-room/)
-            .waitFor();
+          await p.locator(".top[aria-label$=dining-room]").waitFor();
           await label("Message").fill("Look at the restaurant");
           await title("Send");
           await p

@@ -11,22 +11,9 @@
   overflow: hidden;
   padding-left: 72px;
 }
-.frame .frameDrag span {
-  margin: 0;
-  display: block;
-  max-width: 100%;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--muted);
-  font-weight: 450;
-}
 .frame button {
   height: 36px;
   min-height: 0;
-}
-.frame:has(+ .shell) span:first-child {
-  color: var(--muted);
 }
 #root:has(.frame) .shell {
   height: calc(100dvh - 36px);

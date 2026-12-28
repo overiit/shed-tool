@@ -215,6 +215,7 @@ export function ShareGuide({
   );
 }
 export function LaunchMenu({
+  ready = true,
   playing,
   running,
   items,
@@ -223,6 +224,7 @@ export function LaunchMenu({
   review,
   more,
 }: {
+  ready?: boolean;
   playing: boolean;
   running: (item: Entry) => boolean;
   items: Entry[];
@@ -268,7 +270,8 @@ export function LaunchMenu({
                   <button
                     onClick={() => {
                       close();
-                      launch("play", godot);
+                      if (ready) launch("play", godot);
+                      else more();
                     }}
                   >
                     {playing ? (
@@ -279,7 +282,7 @@ export function LaunchMenu({
                     ) : (
                       <>
                         <Play />
-                        Playtest
+                        {ready ? "Playtest" : "Set up playtest"}
                       </>
                     )}
                   </button>

@@ -245,9 +245,11 @@ export function License({ done }: { done: () => void }) {
   );
 }
 export function Projects({
+  remove,
   recent,
   choose,
 }: {
+  remove: (path: string) => Promise<void>;
   recent: string[];
   choose: (
     path: string,
@@ -329,18 +331,35 @@ export function Projects({
       {error && <p role="alert">{error}</p>}
       {recent.length > 0 && <h3>Recent projects</h3>}
       {recent.map((root) => (
-        <button
-          key={root}
-          disabled={busy}
-          className="choice"
-          onClick={() => submit(root, "open", true)}
-        >
-          <FolderOpen />
-          <span>
-            {leaf(root)}
-            <small>{root}</small>
-          </span>
-        </button>
+        <div className="row recentRow" key={root}>
+          <button
+            disabled={busy}
+            className="choice"
+            onClick={() => submit(root, "open", true)}
+          >
+            <FolderOpen />
+            <span>
+              {leaf(root)}
+              <small>{root}</small>
+            </span>
+          </button>
+          <button
+            title={"Remove " + leaf(root) + " from Shed"}
+            disabled={busy}
+            onClick={async () => {
+              B(true);
+              try {
+                await remove(root);
+              } catch (e) {
+                E(String(e));
+              } finally {
+                B(false);
+              }
+            }}
+          >
+            <X />
+          </button>
+        </div>
       ))}
     </div>
   );

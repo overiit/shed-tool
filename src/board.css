@@ -45,33 +45,6 @@
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
-.shell.fileOver::after {
-  content: "";
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 1000;
-  border: 2px solid var(--accent);
-  background: color-mix(in srgb, var(--accent) 4%, transparent);
-}
-#root:has(.frame) .shell.fileOver::after {
-  top: 36px;
-}
-.shell.fileOver::before {
-  content: "Drop to attach to chat";
-  position: fixed;
-  z-index: 1001;
-  pointer-events: none;
-  left: 50%;
-  bottom: 60px;
-  transform: translateX(-50%);
-  background: var(--raised);
-  color: var(--ink);
-  border: 1px solid var(--accent);
-  border-radius: var(--radius);
-  padding: 10px 16px;
-  box-shadow: var(--shadow);
-}
 .catalog {
   container-type: inline-size;
 }

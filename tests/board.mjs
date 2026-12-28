@@ -22,7 +22,7 @@ await desktop("board", async ({ p, label, title, btn, repo, snap }) => {
   const nav = p.locator(".shell aside").first();
   const hover = p.locator(".fileOver");
   await nav.dispatchEvent("dragover", { dataTransfer: drag });
-  assert.equal(await p.locator(".shell.fileOver").count(), 1);
+  assert.equal(await p.locator(".shell.fileOver").count(), 0);
   await snap("board-drop");
   await nav.dispatchEvent("dragleave", { dataTransfer: drag });
   assert.equal(await hover.count(), 0);
@@ -62,9 +62,26 @@ await desktop("board", async ({ p, label, title, btn, repo, snap }) => {
     true,
   );
   const feed = p.locator(".feed");
+  const rect = await feed.boundingBox();
+  const data = {
+    items: [],
+    files: [join(repo, "card-asd.gd")],
+    dragOperationsMask: 1,
+  };
+  for (const type of ["dragEnter", "dragOver", "drop"])
+    await cdp.send("Input.dispatchDragEvent", {
+      type,
+      x: Math.floor(rect.x + 15),
+      y: Math.floor(rect.y + 15),
+      data,
+    });
+  assert.equal(await chips.count(), 2);
+  assert.ok(p.url().includes("tauri.localhost"));
+  await feed.dispatchEvent("drop", { dataTransfer: drag });
+  assert.equal(await chips.count(), 2);
   for (let i = 0; i < 2; i++) {
-    await feed.dispatchEvent("dragover", { dataTransfer: drag });
-    await feed.dispatchEvent("drop", { dataTransfer: drag });
+    await chat.dispatchEvent("dragover", { dataTransfer: drag });
+    await chat.dispatchEvent("drop", { dataTransfer: drag });
     assert.equal(await hover.count(), 0);
     assert.equal(await chips.count(), 3);
   }

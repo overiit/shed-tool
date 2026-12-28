@@ -11,7 +11,8 @@ await desktop(
     git("worktree", "add", "-b", "lighting", join(tmp, "Lighting"));
     await title("Refresh");
     await p.locator(".branchrow").filter({ hasText: "lighting" }).click();
-    const active = (text) => p.locator(".frameDrag").getByText(text).waitFor();
+    const active = (text) =>
+      p.locator(".top[aria-label=" + JSON.stringify(text) + "]").waitFor();
     await active("Demo kitchen / lighting");
     const port = await freePort();
     await btn("Settings");

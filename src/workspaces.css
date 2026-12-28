@@ -110,3 +110,143 @@
   gap: 6px;
   padding-right: 4px;
 }
+#root:has(.frame) .shell {
+  height: 100dvh;
+}
+#root:has(.shell) .frame {
+  position: fixed;
+  top: 0;
+  right: 0;
+  height: 45px;
+  align-items: center;
+  background: transparent;
+}
+#root:has(.shell) .frame .frameDrag {
+  display: none;
+}
+#root:has(.shell) .frame > button {
+  width: 34px;
+  height: 100%;
+}
+#root:has(.frame) .workspaceMain > .top {
+  padding-right: 112px;
+  min-height: 45px;
+}
+#root:has(#agentSlot:not(:empty)) .workspaceMain > .top {
+  padding-right: 154px;
+}
+#root .frame #agentSlot > .agentTrigger {
+  padding: 0 6px;
+}
+@media (min-width: 1100px) {
+  #root:has(#agentSlot:not(:empty)) .workspaceMain > .top {
+    padding-right: 282px;
+  }
+  #agentSlot .agentTrigger strong {
+    max-width: 130px;
+    text-overflow: ellipsis;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+}
+@media (max-width: 1099px) {
+  #agentSlot .agentTrigger strong {
+    display: none;
+  }
+}
+#agentSlot .agentTrigger > svg:last-child {
+  display: none;
+}
+.navscroll .newSplit.launch {
+  margin: 8px 0 16px;
+}
+.navscroll .newSplit.launch .sidebtn.newTree.primary {
+  margin: 0;
+  max-width: none;
+  flex: 1;
+}
+.navscroll .newSplit.launch > button:nth-child(2) {
+  height: 36px;
+}
+.shell aside > .sidebtn.missingLink {
+  flex: none;
+  margin: 6px auto;
+  width: calc(100% - 16px);
+  border: 1px solid var(--line);
+  background: var(--raised);
+  gap: 8px;
+}
+.shell aside > .sidebtn.missingLink small {
+  margin-left: auto;
+}
+.recentRow > .choice {
+  min-width: 0;
+  flex: 1;
+}
+.recentRow .choice span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.surfaceDialog:has(.taskEdit) {
+  width: min(600px, 96vw);
+  height: fit-content;
+}
+.surfaceDialog:has(.taskEdit) > .dialogbody > header.row {
+  padding: 10px 16px 0;
+  border: 0;
+}
+.surfaceDialog .dialogbody > .taskEdit {
+  padding-top: 0;
+  gap: 4px;
+}
+.dialogbody .taskEdit > input[aria-label="Title"] {
+  margin-inline: 14px;
+  width: calc(100% - 28px);
+  padding: 4px;
+  outline-offset: -1px;
+  font-size: 20px;
+}
+.taskEdit .taskStates {
+  padding: 0 14px 6px;
+}
+.taskEdit .editContent {
+  padding: 0 14px 10px;
+}
+.taskEdit .editContent .blockSurface {
+  min-height: 84px;
+  max-height: 38vh;
+  overflow: auto;
+}
+.taskEdit .blocks.editable {
+  border: none;
+  background: transparent;
+}
+.dialogbody .editor.taskEdit > footer {
+  padding: 10px 14px;
+  gap: 6px;
+}
+.taskEdit footer small {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 950px) {
+  .workspaceMain .top button[title="Refresh"],
+  .workspaceMain .top .title strong {
+    display: none;
+  }
+}
+@media (max-width: 740px) {
+  .workspaceMain .top .title,
+  .workspaceMain .top button[title="Forward"] {
+    display: none;
+  }
+  #root:has(.shell) .frame > button {
+    width: 27px;
+  }
+  #root:has(.frame) .workspaceMain > .top {
+    padding-right: 88px;
+  }
+  #root:has(#agentSlot:not(:empty)) .workspaceMain > .top {
+    padding-right: 120px;
+  }
+}

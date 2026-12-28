@@ -105,7 +105,7 @@ import { Modal, License, Projects, Resize } from "./ui";
 import { Assets, Extensions } from "./panels";
 import { Installing, Updates, useUpdates } from "./Updates";
 import { Routes, Preview, type Attachment } from "./media";
-import { addFiles, fileDrop, localFile, RepoFiles } from "./files";
+import { addFiles, localFile, RepoFiles } from "./files";
 import { preferences, FilePrefs, FileSettings, visibleFile } from "./search";
 import { Pop } from "./controls";
 import { Composer, Feed, Discussion } from "./chat";
@@ -188,6 +188,9 @@ async function authorizeTree(path: string, references: Attachment[]) {
   ];
   if (paths.length) await call("assets", path, "authorize", { paths });
 }
+function guardFileDrop(e: React.DragEvent) {
+  if (e.dataTransfer.types.includes("Files")) e.preventDefault();
+}
 function App() {
   const [directory, showDirectory] = useState(false);
   const link: LinkProject = async (path, clone, config, include) => {
@@ -221,6 +224,51 @@ function App() {
   const updates = useUpdates();
   const terminals = useTerminalPool();
   const opening = useRef(false);
+  const tabsRef = useRef(terminals.tabs);
+  tabsRef.current = terminals.tabs;
+  async function removeProject(path: string) {
+    const project = cache.current.get(path);
+    if (
+      !(await confirmAction(
+        "Remove " +
+          leaf(path) +
+          " from Shed? Your files, chat history and shared project will stay intact. You can reopen this folder later.",
+      ))
+    )
+      return;
+    const ensureIdle = () => {
+      if (
+        project &&
+        (project.jobs.size ||
+          tabsRef.current.some((t) => t.project === project && t.exit == null))
+      )
+        throw Error(
+          "Finish active work and close project terminals before removing this project.",
+        );
+    };
+    if (opening.current) throw Error("Another project is opening");
+    ensureIdle();
+    opening.current = true;
+    try {
+      await flushDrafts();
+      await project?.flush(true);
+      ensureIdle();
+      project?.stopSync();
+      cache.current.delete(path);
+      if (project)
+        terminals.update((prev) => prev.filter((t) => t.project !== project));
+      localStorage.setItem(
+        "projects",
+        JSON.stringify(recent().filter((p) => p !== path)),
+      );
+      if (localStorage.getItem("last") === path)
+        localStorage.removeItem("last");
+      if (ready?.ws === project) setReady(undefined);
+      invalidate((n) => n + 1);
+    } finally {
+      opening.current = false;
+    }
+  }
   async function choose(...args: Parameters<typeof openProject>) {
     if (opening.current) throw Error("Another project is opening");
     opening.current = true;
@@ -362,11 +410,12 @@ function App() {
               <Servers recent={recent()} link={link} />
             </Modal>
           )}
-          <Projects recent={recent()} choose={choose} />
+          <Projects remove={removeProject} recent={recent()} choose={choose} />
         </section>
       ) : (
         <Menus key={ready.opened} fail={(e) => notify(String(e))}>
           <Workbench
+            removeProject={removeProject}
             link={link}
             terminals={terminals}
             projects={Array.from(cache.current.values())}
@@ -399,6 +448,7 @@ function App() {
   );
 }
 function Workbench({
+  removeProject,
   link,
   terminals,
   projects,
@@ -408,6 +458,7 @@ function Workbench({
   ws,
   choose,
 }: {
+  removeProject: (path: string) => Promise<void>;
   link: LinkProject;
   terminals: ReturnType<typeof useTerminalPool>;
   projects: Workspace[];
@@ -493,27 +544,13 @@ function Workbench({
     }),
     current = useRef(root),
     version = useRef(0);
-  useEffect(() => {
-    window.dispatchEvent(
-      new CustomEvent("shed-frame", {
-        detail:
-          leaf(ws.key) +
-          " / " +
-          (pages.includes(page)
-            ? page === "Docs"
-              ? "Project docs"
-              : "Tasks"
-            : branch),
-      }),
-    );
-  }, [ws.key, branch, page]);
   const [, updateHistory] = useState(0);
   const [previous, setPrevious] = useState(0);
   const commitPlace = (): Place => ({
     root,
     page,
     thread: chat.id,
-    item,
+    item: page === "Tasks" && item?.startsWith("new:") ? undefined : item,
     shelf,
     file: page === "Files" ? editor.capture() : undefined,
   });
@@ -1496,7 +1533,7 @@ function Workbench({
     return () => {
       active = false;
     };
-  }, [root, godot, engine]);
+  }, [root, godot, engine, modal === "Project actions"]);
   const launching = useRef(new Set<string>());
   const launch = async (mode: string, path = "") => {
     if (mode !== "play" && mode !== "godot")
@@ -1537,6 +1574,17 @@ function Workbench({
       launching.current.delete(job);
     }
   };
+  const lastPlay = localTerms.filter((t) => t.program?.name === "play").at(-1);
+  const failedPlay = !!(
+    lastPlay?.launchFailed &&
+    !lastPlay.stopped &&
+    (lastPlay.program?.engine === engine ||
+      (!engine && lastPlay.program?.engine === detected?.path))
+  );
+  const readyToPlay = !!(
+    playing ||
+    (!failedPlay && (engine || detected?.path))
+  );
   const playButton = godot !== undefined && (
     <button
       className={playing ? "primary stopRun" : "primary"}
@@ -1780,6 +1828,7 @@ function Workbench({
     ) : modal === "Projects" ? (
       <>
         <Projects
+          remove={removeProject}
           recent={recent()}
           choose={async (path, op, url, recent) => {
             const a = transfer.current;
@@ -2324,7 +2373,14 @@ function Workbench({
         <div className="actionGrid">
           {godot !== undefined && (
             <>
-              {playButton}
+              {readyToPlay || failedPlay ? (
+                playButton
+              ) : (
+                <small>
+                  Choose the Godot executable below to enable playtesting, or
+                  add a custom run action.
+                </small>
+              )}
               <button className="choice" onClick={() => launch("godot", godot)}>
                 Open in Godot
               </button>
@@ -2363,7 +2419,9 @@ function Workbench({
                 ? leaf(engine)
                 : detected?.local
                   ? leaf(detected.path) + " (project)"
-                  : "System default"}
+                  : detected?.path
+                    ? "System default"
+                    : "Godot not found"}
             </small>
             {engine && (
               <button
@@ -2487,7 +2545,8 @@ function Workbench({
             }}
           >
             <div
-              {...fileDrop(attachBatch)}
+              onDragOver={guardFileDrop}
+              onDrop={guardFileDrop}
               className={"shell desktop" + (!nav ? " hiddenSide" : "")}
               style={{ "--rail": width + "px" } as React.CSSProperties}
               onPointerMove={(e) =>
@@ -2536,7 +2595,7 @@ function Workbench({
                     />
                   )}
                   <aside className="flexcol">
-                    <div className="brand row">
+                    <div className="brand row" data-tauri-drag-region="">
                       <img src="/shed.svg" width="31" />
                       Shed
                       <div className="grow" />
@@ -2586,13 +2645,32 @@ function Workbench({
                         ])
                       }
                     >
-                      <button
-                        className="sidebtn newTree primary"
-                        onClick={() => newWorkspace()}
-                      >
-                        <Plus />
-                        New workspace
-                      </button>
+                      <div className="newSplit launch row">
+                        <button
+                          className="sidebtn newTree primary"
+                          onClick={() => newWorkspace()}
+                        >
+                          <Plus />
+                          New workspace
+                        </button>
+                        <Pop
+                          title="More creation options"
+                          label={null}
+                          cls="primary"
+                        >
+                          {(close) => (
+                            <button
+                              onClick={() => {
+                                close();
+                                go("Tasks", "new:" + crypto.randomUUID());
+                              }}
+                            >
+                              <Plus />
+                              New task
+                            </button>
+                          )}
+                        </Pop>
+                      </div>
                       <button
                         className="sidebtn"
                         onClick={() => panel("Search")}
@@ -2828,16 +2906,7 @@ function Workbench({
                           Suspended workspaces<small>{suspended.length}</small>
                         </button>
                       )}
-                      {!!closedBranches.length && (
-                        <button
-                          className="sidebtn missingLink"
-                          onClick={() => setModal("Closed workspaces")}
-                        >
-                          <History />
-                          Closed workspaces
-                          <small>{closedBranches.length}</small>
-                        </button>
-                      )}
+
                       {!!archived.length && (
                         <button
                           className="sidebtn missingLink"
@@ -2859,6 +2928,16 @@ function Workbench({
                         </button>
                       )}
                     </div>
+                    {!!closedBranches.length && (
+                      <button
+                        className="sidebtn missingLink"
+                        onClick={() => setModal("Closed workspaces")}
+                      >
+                        <History />
+                        Closed workspaces
+                        <small>{closedBranches.length}</small>
+                      </button>
+                    )}
                     <div className="navFoot">
                       <button
                         onClick={() => setModal("Server projects")}
@@ -2900,7 +2979,15 @@ function Workbench({
                 </>
               )}
               <main className="workspaceMain flexcol">
-                <header className="top row">
+                <header
+                  className="top row"
+                  aria-label={
+                    leaf(ws.key) +
+                    " / " +
+                    (pages.includes(page) ? page : branch)
+                  }
+                  data-tauri-drag-region=""
+                >
                   {!nav && (
                     <button title="Show sidebar" onClick={() => setNav(true)}>
                       <PanelLeft />
@@ -2923,7 +3010,11 @@ function Workbench({
                   {pages.includes(page) ? (
                     <>
                       <strong>{leaf(ws.key)}</strong>
-                      <div className="grow" />
+                      <div
+                        className="grow"
+                        data-tauri-drag-region=""
+                        style={{ alignSelf: "stretch" }}
+                      />
                       <button
                         className="outline"
                         onClick={() => setModal("Share project")}
@@ -2942,7 +3033,21 @@ function Workbench({
                         <GitBranch />
                         <strong>{branch}</strong>
                       </button>
-                      <div className="grow" />
+                      <div
+                        className="grow"
+                        data-tauri-drag-region=""
+                        style={{ alignSelf: "stretch" }}
+                      />
+                      {(repo.remote ||
+                        repo.changes.length > 0 ||
+                        repo.operation) && (
+                        <button
+                          title="Commit history"
+                          onClick={() => go("Branches")}
+                        >
+                          <History />
+                        </button>
+                      )}
                       <button title="Refresh" onClick={() => refresh()}>
                         <RefreshCw />
                       </button>
@@ -2961,8 +3066,18 @@ function Workbench({
                         <GitActions {...gitProps} />
                       )}
                       <div className="launch row">
-                        {playButton}
+                        {godot !== undefined && !readyToPlay ? (
+                          <button
+                            className="primary"
+                            onClick={() => setModal("Project actions")}
+                          >
+                            Set up playtest
+                          </button>
+                        ) : (
+                          playButton
+                        )}
                         <LaunchMenu
+                          ready={readyToPlay}
                           playing={!!playing}
                           running={(item) => !!runningCommand(item.body)}
                           godot={godot}

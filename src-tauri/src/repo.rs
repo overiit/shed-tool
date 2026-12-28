@@ -538,12 +538,15 @@ fn pull_request(root: &Path, op: &str, args: &Value) -> Result<Value> {
     cmd.arg("pr");
     match op {
         "prList" => {
-            return serde_json::from_slice(&bytes(cmd.args([
+            cmd.args([
                 "list",
                 "--json",
-                "number,title,url,headRefName,baseRefName,state,isDraft",
-            ]))?)
-            .map_err(|e| e.to_string())
+                "number,title,url,headRefName,baseRefName,state,isDraft,isCrossRepository",
+            ]);
+            if let Some(head) = args["branch"].as_str() {
+                cmd.arg("--head").arg(head);
+            }
+            return serde_json::from_slice(&bytes(&mut cmd)?).map_err(|e| e.to_string());
         }
         "createPr" => {
             cmd.args([

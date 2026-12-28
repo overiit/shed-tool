@@ -217,13 +217,16 @@ export class Workspace {
       if (this.opening === client) this.opening = undefined;
     }
   };
-  disconnect = () => {
-    this.recoverQueue();
-    this.targets.clear();
+  stopSync = () => {
     this.opening?.stop();
     this.opening = undefined;
     this.client?.stop();
     this.client = undefined;
+  };
+  disconnect = () => {
+    this.recoverQueue();
+    this.targets.clear();
+    this.stopSync();
     this.p.config = undefined;
     this.peers = [];
     this.session = undefined;

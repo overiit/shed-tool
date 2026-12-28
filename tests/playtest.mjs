@@ -77,6 +77,10 @@ func _ready():
     .getByText(/requires Godot 99\.8/)
     .first()
     .waitFor();
+  await p
+    .getByRole("button", { name: "Set up playtest", exact: true })
+    .first()
+    .waitFor();
   await title("Project actions");
   await p.getByText("Open in Godot").first().waitFor();
   await snap("playtest");

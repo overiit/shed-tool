@@ -21,6 +21,7 @@ export type TerminalTab = {
   name?: string;
   exit?: number;
   stopped?: boolean;
+  launchFailed?: boolean;
 };
 export function useTerminalPool() {
   const [tabs, update] = useState<TerminalTab[]>([]);
@@ -39,10 +40,12 @@ export function useTerminalPool() {
         root={t.root}
         command={t.cmd}
         program={t.program}
-        ended={(exit) => {
+        ended={(exit, launchFailed) => {
           t.project.changedRoots.add(t.root);
           update((prev) =>
-            prev.map((row) => (row.id === t.id ? { ...row, exit } : row)),
+            prev.map((row) =>
+              row.id === t.id ? { ...row, exit, launchFailed } : row,
+            ),
           );
         }}
       />,
@@ -78,7 +81,7 @@ export function Shell({
   root: string;
   command?: string;
   program?: Program;
-  ended: (code: number) => void;
+  ended: (code: number, launchFailed?: boolean) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -174,7 +177,7 @@ export function Shell({
       .catch((e) => {
         if (stopped) return;
         fail(e);
-        ended(1);
+        ended(1, true);
       })
       .finally(() => {
         if (starting.get(id) === pending) starting.delete(id);

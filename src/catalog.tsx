@@ -1,4 +1,4 @@
-import { TaskBoard } from "./TaskBoard";
+import { TaskBoard, confirmRemoveTask } from "./TaskBoard";
 import { RepoFiles, matchesFile, localFile, addFiles, fileDrop } from "./files";
 import { useMetadata, assetId, labels } from "./asset-meta";
 import { kind, PreviewImage } from "./media";
@@ -83,7 +83,7 @@ function Editor({
       wide
     >
       <form
-        className="editor"
+        className={draft.type === "task" ? "editor taskEdit" : "editor"}
         onDragOver={drops.onDragOver}
         onDragLeave={drops.onDragLeave}
         onDropCapture={drops.onDrop}
@@ -157,11 +157,15 @@ function Editor({
             <button
               type="button"
               onClick={async () => {
-                if (await confirmAction("Archive " + row.title + "?"))
+                if (
+                  await (draft.type === "task"
+                    ? confirmRemoveTask()
+                    : confirmAction("Archive " + row.title + "?"))
+                )
                   submit(true);
               }}
             >
-              Archive
+              {draft.type === "task" ? "Remove task" : "Archive"}
             </button>
           )}
           {draft.type === "task" && (
@@ -277,7 +281,8 @@ export function Catalog({
   const current = rows.find((x) => x.id === selected) || rows[0];
   useEffect(() => {
     S(focus);
-    if (task && focus) E(rows.find((e) => e.id === focus));
+    if (task && focus?.startsWith("new:")) create();
+    else if (task && focus) E(rows.find((e) => e.id === focus));
   }, [focus, task]);
   function create(stage = lanes[0]) {
     E({ ...entry(task ? "task" : "doc", ""), stage });
