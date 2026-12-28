@@ -503,7 +503,7 @@ function Workbench({
       (p.closedPaths ??= {})["branch:" + tree.branch] = tree.path;
     }
     if (tree.path === root) {
-      void jump({ root: primary.path, page: "Chat", thread: "" }, false);
+      void jump({ root: home.path, page: "Chat", thread: "" }, false);
     } else {
       void refresh(false);
     }
@@ -561,7 +561,7 @@ function Workbench({
       if (activeTree(tree.path))
         throw Error("Finish running agents and terminals first.");
       const result = await git<{ text: string }>(
-        primary.path,
+        home.path,
         resume ? "resumeWorkspace" : "suspendWorkspace",
         { ...treeArgs(tree), confirmed: true },
       );
@@ -596,7 +596,7 @@ function Workbench({
   async function reopen(name: string) {
     setReopening(name);
     try {
-      const tree = await git<Tree>(primary.path, "worktree", {
+      const tree = await git<Tree>(home.path, "worktree", {
         name,
         existing: true,
       });
@@ -3258,7 +3258,7 @@ function Workbench({
               {closingTree && (
                 <CloseWorkspace
                   tree={closingTree}
-                  primary={primary.path}
+                  primary={home.path}
                   active={() => activeTree(closingTree.path)}
                   persist={() => ws.flush(true)}
                   cancel={() => closeWorkspace(undefined)}

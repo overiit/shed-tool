@@ -104,7 +104,7 @@ export function WorkspaceStorage({
           if (cache)
             await git(t.path, "recycleCache", { ...cache, confirmed: true });
           else {
-            const warning = await removeCheckout(repo.worktrees[0].path, t);
+            const warning = await removeCheckout(trees[0].path, t);
             if (warning) log((old) => [...old, warning]);
             closed(t);
           }
@@ -153,7 +153,7 @@ export function WorkspaceStorage({
       {trees.map((t) => {
         const r = results[t.path];
         const disabled =
-          t === repo.worktrees[0] ||
+          t === trees[0] ||
           t.path === repo.root ||
           t.locked ||
           !t.branch ||
@@ -181,7 +181,7 @@ export function WorkspaceStorage({
                   ? "Suspended"
                   : t.path === repo.root
                     ? "Current"
-                    : t === repo.worktrees[0]
+                    : t === trees[0]
                       ? "Primary"
                       : active(t.path)
                         ? "Busy"

@@ -170,3 +170,44 @@ test("a delayed steering confirmation cannot stop a dispatched request", async (
   );
   expect(sent).toBe(1);
 });
+
+test("rejected handoff retries and edits stay local until shared", async () => {
+  const p = blank();
+  const ws = new Workspace(
+    "root",
+    p,
+    () => {},
+    () => {},
+  );
+  ws.save = () => {};
+  let sequence = 0;
+  ws.client = {
+    config: { projectId: "team" },
+    publish: async () => String(++sequence),
+  } as unknown as NonNullable<Workspace["client"]>;
+  for (const type of ["handoff", "task", "doc", "license"] as const) {
+    ws.edit({
+      type,
+      id: type,
+      title: type,
+      body: "original",
+      updated: 0,
+      attachments: [],
+    });
+    await ws["pending"];
+    const row = p.entries.find((r) => r.id === type)!;
+    const first = String(sequence);
+    ws["rejectEntry"](first);
+    expect(row.localOnly).toBe(true);
+    ws.edit({ ...row, body: "retry" });
+    await ws["pending"];
+    ws["rejectEntry"](first);
+    expect(row.awaitingEcho).toBe(true);
+    expect(row.pendingEvent).toBe(String(sequence));
+    ws["rejectEntry"](String(sequence));
+    expect(row.localOnly).toBe(true);
+    expect(row.awaitingEcho).toBe(false);
+    expect(row.pendingEvent).toBeUndefined();
+    expect(row.body).toBe("retry");
+  }
+});

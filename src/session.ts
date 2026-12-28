@@ -99,26 +99,25 @@ export class Workspace {
   private queuedMessages = new Map<string, string>();
   private interrupted = new Set<Message>();
   private stream = new MessageStream();
+  private rejectEntry(eventId: string) {
+    const row = this.p.entries.find((e) => e.pendingEvent === eventId);
+    if (!row) return;
+    row.localOnly = true;
+    row.awaitingEcho = false;
+    delete row.pendingEvent;
+    this.save();
+  }
   connect = async (config: Config) => {
     let status = "Connecting";
     const client = new SyncClient(config, {
       onRejected: (eventId) => {
         if (client !== this.client) return;
-        if (eventId) {
-          const handoff = this.p.entries.find(
-            (row) => row.type === "handoff" && row.pendingEvent === eventId,
-          );
-          if (handoff) {
-            handoff.localOnly = true;
-            handoff.awaitingEcho = false;
-            delete handoff.pendingEvent;
-            this.save();
-          }
-        }
         if (!eventId) this.media = new WeakMap();
-        else
+        else {
+          this.rejectEntry(eventId);
           for (const [id, pending] of this.queuedMessages)
             if (pending === eventId) this.queuedMessages.delete(id);
+        }
       },
       onCaughtUp: () => {
         this.reconcile(client);
@@ -393,6 +392,7 @@ export class Workspace {
       if (tracked && prior) {
         if (mine && prior.awaitingEcho && prior.revision !== revision) return;
         if (prior.revision === revision && mine) {
+          delete prior.pendingEvent;
           prior.sharedProject = client.config.projectId;
           prior.localOnly = false;
           prior.awaitingEcho = false;
@@ -407,6 +407,7 @@ export class Workspace {
         return;
       const row: Entry & RemoteRow = {
         id,
+        pendingEvent: undefined,
         awaitingEcho: false,
         revision: tracked ? revision : undefined,
         sharedProject: client.config.projectId,
@@ -587,6 +588,17 @@ export class Workspace {
         ? this.opening
         : undefined);
     if (!client) return;
+    const revision = "type" in row ? row.revision : undefined;
+    const updated = "type" in row ? row.updated : undefined;
+    const currentEntry = () =>
+      this.client === client
+        ? this.p.entries.find(
+            (e) =>
+              e.id === row.id &&
+              e.revision === revision &&
+              e.updated === updated,
+          )
+        : undefined;
     const share = (item: Entry | SharedMessage) => {
       const title =
         "role" in item
@@ -649,8 +661,9 @@ export class Workspace {
             thread: copy.thread || undefined,
           },
         );
-        if ("type" in item && item.type === "handoff" && item.awaitingEcho) {
-          item.pendingEvent = eventId;
+        const current = "type" in item && currentEntry();
+        if (current && current.awaitingEcho) {
+          current.pendingEvent = eventId;
           this.save();
         }
         if ("role" in item && "state" in copy && copy.state === "working")
@@ -672,8 +685,8 @@ export class Workspace {
       })
       .catch((e) => {
         if ("type" in row && (collaborative(row) || row.type === "handoff")) {
-          const current = this.p.entries.find((x) => x.id === row.id);
-          if (current && current.revision === row.revision) {
+          const current = currentEntry();
+          if (current) {
             current.localOnly = true;
             current.awaitingEcho = false;
             this.save();
@@ -700,7 +713,6 @@ export class Workspace {
   edit = (row: Entry & RemoteRow, removed?: ReadonlySet<Attachment>) => {
     let copy = false;
     if (row.type === "handoff") {
-      delete row.pendingEvent;
       row.sharedProject = this.client?.config.projectId;
       row.awaitingEcho = !!this.client;
       row.localOnly = !this.client;
@@ -738,6 +750,7 @@ export class Workspace {
       row.localOnly = !this.client && !this.opening;
       row.awaitingEcho = !row.localOnly;
     }
+    row.pendingEvent = undefined;
     row.updated = Date.now();
     upsert(this.p.entries, row);
     if (copy && this.client && row.incoming)
