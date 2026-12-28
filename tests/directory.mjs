@@ -16,6 +16,12 @@ const server = spawn(resolve("out/shed-sync.exe"), [], {
 try {
   const [message] = await once(server.stdout, "data");
   const url = message.toString().trim().split(" at ")[1];
+  const member = await fetch(new URL("v1/keys", url), {
+    method: "POST",
+    headers: { authorization: "Bearer " + key },
+    body: JSON.stringify({ label: "Contributor" }),
+  }).then((r) => r.json());
+  assert.ok(member.key);
   for (const author of ["Ali", "Bo"]) {
     await desktop(
       "directory-" + author,
@@ -39,7 +45,7 @@ try {
         }
         await title("Server projects");
         await label("Server address").fill(url);
-        await label("API key").fill(key);
+        await label("API key").fill(first ? key : member.key);
         await label("Nickname").fill(author);
         await btn("Connect server");
         if (first) {

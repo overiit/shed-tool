@@ -11,11 +11,13 @@ import {
   ArrowRight,
 } from "lucide-react";
 import {
+  directory,
   projects,
   projectUrl,
   type Config,
   type DirectoryProject,
 } from "../sync/client";
+import { remotePattern, repositoryId as identity } from "../sync/repository";
 import { git, leaf } from "./native";
 import { connectionError } from "./Team";
 import type { Workspace } from "./session";
@@ -23,16 +25,6 @@ import { confirmAction } from "./confirm";
 
 type Host = Pick<Config, "key" | "nickname" | "url">;
 const store = "shed.hosts.v1";
-const remotePattern =
-  /^(https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?\/|git@[a-zA-Z0-9.-]+:)[a-zA-Z0-9_./-]+$/;
-const identity = (s: string) =>
-  s
-    .replace(/^https:\/\//, "")
-    .replace(/^git@([^:]+):/, "$1/")
-    .replace(/^[^/]+/, (host) => host.toLowerCase())
-    .replace(/^github\.com\/.+/, (path) => path.toLowerCase())
-    .replace(/\.git\/?$/, "")
-    .replace(/\/$/, "");
 const base = (url: string) => projectUrl(url, "");
 export async function remember(config: Config, replace = false) {
   const host = {
@@ -68,6 +60,8 @@ export function Servers({
     [form, show] = useState(false),
     [busy, wait] = useState(false),
     [error, fail] = useState(""),
+    [owner, isOwner] = useState(false),
+    [emptyRoot, hideRoot] = useState<string>(),
     [loaded, ready] = useState(false),
     [pending, createdRow] = useState<DirectoryProject>(),
     [rows, list] = useState<DirectoryProject[]>([]),
@@ -114,7 +108,9 @@ export function Servers({
   }
   async function load(h: Host, save = false) {
     ready(false);
-    const data = await projects(h.url, h.key);
+    const { projects: data, owner, emptyRoot } = await directory(h.url, h.key);
+    isOwner(owner);
+    hideRoot(emptyRoot);
     if (save) {
       await remember(h, true);
       setHosts((await get(store)) || []);
@@ -207,8 +203,10 @@ export function Servers({
     nickname(host?.nickname || "");
     fail("");
   };
-  const visible = rows.filter((p) =>
-    (p.name + " " + p.repo).toLowerCase().includes(filter.toLowerCase()),
+  const visible = rows.filter(
+    (p) =>
+      (p.id !== emptyRoot || config?.projectId === p.id) &&
+      (p.name + " " + p.repo).toLowerCase().includes(filter.toLowerCase()),
   );
   return (
     <section className="serverDirectory">
@@ -471,7 +469,7 @@ export function Servers({
       ) : (
         host && (
           <>
-            {ws && !config && (
+            {ws && !config && (owner || match) && (
               <div className="serverShare row">
                 <CloudUpload />
                 <div className="grow">
@@ -508,7 +506,9 @@ export function Servers({
               <p>
                 {filter
                   ? "No matching projects."
-                  : "No projects yet. Open a repository to share it here."}
+                  : owner
+                    ? "Open a repository to share it here."
+                    : "No projects yet. Ask the owner to share one."}
               </p>
             )}
             {visible.map((row) => {

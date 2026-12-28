@@ -12,6 +12,7 @@ import {
   checkServer,
   VersionUnavailable,
   projects,
+  directory as readDirectory,
   projectUrl,
   HttpError,
   type DirectoryProject,
@@ -181,7 +182,8 @@ function OwnerTools({
         Invite a teammate
       </h3>
       <p style={muted}>
-        Members can view, create and update all projects on this server.
+        Members can view and update every project on this server. Only the owner
+        can add a project.
       </p>
       {issued ? (
         <div>
@@ -329,6 +331,7 @@ export function Team({
   >({ shareTyping: config?.shareTyping, shareCursor: config?.shareCursor });
   const [auth, setAuth] = useState<"key" | "code">("key");
   const [secret, setSecret] = useState("");
+  const [owner, isOwner] = useState(false);
   const [directory, list] = useState<DirectoryProject[]>();
   const [target, choose] = useState("");
   const [name, rename] = useState(projectName || "");
@@ -399,12 +402,16 @@ export function Team({
         } else {
           if (!directory) {
             try {
-              const rows = await projects(address, secret.trim());
+              const { projects: rows, owner } = await readDirectory(
+                address,
+                secret.trim(),
+              );
+              isOwner(owner);
               list(rows);
               choose(
                 rows.find((p) => p.path && address.endsWith(p.path))?.id ||
                   rows.find((p) => p.name === name)?.id ||
-                  "new",
+                  (owner ? "new" : rows[0]?.id || ""),
               );
               return;
             } catch (e) {
@@ -773,7 +780,7 @@ export function Team({
                   value={target}
                   onChange={(e) => choose(e.target.value)}
                 >
-                  <option value="new">Create a new project</option>
+                  {owner && <option value="new">Create a new project</option>}
                   {directory.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name}
