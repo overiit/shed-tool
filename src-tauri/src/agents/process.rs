@@ -1,0 +1,464 @@
+use super::context::{display, Context, Provider, Request};
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::OnceLock;
+use std::thread;
+use std::time::{Duration, Instant};
+
+fn executable(name: &str) -> Option<PathBuf> {
+    let mut dirs: Vec<_> =
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+    if let Some(home) = std::env::home_dir() {
+        dirs.push(home.join(".local/bin"));
+        #[cfg(windows)]
+        dirs.push(home.join("AppData/Local/Microsoft/WinGet/Links"));
+    }
+    dirs.extend([
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+    ]);
+    for dir in dirs.into_iter().filter(|p| p.is_absolute()) {
+        let path = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    None
+}
+
+pub(super) fn cli(provider: Provider) -> Result<Command, String> {
+    let name = if provider == Provider::Codex {
+        "codex"
+    } else {
+        "claude"
+    };
+    let cmd = if let Some(path) = executable(name) {
+        Command::new(path)
+    } else if cfg!(windows) {
+        let rel = if name == "codex" {
+            "node_modules/@openai/codex/bin/codex.js"
+        } else {
+            "node_modules/@anthropic-ai/claude-code/cli.js"
+        };
+        let script = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .filter(|p| p.is_absolute())
+            .map(|p| p.join(rel))
+            .find(|p| p.is_file());
+        match (executable("node"), script) {
+            (Some(node), Some(script)) => {
+                let mut cmd = Command::new(node);
+                cmd.arg(script);
+                cmd
+            }
+            _ => return Err(format!("Install {name} and add it to PATH")),
+        }
+    } else {
+        return Err(format!("Install {name} and add it to PATH"));
+    };
+    Ok(cmd)
+}
+
+fn configure(cmd: &mut Command) {
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(cmd, 0x08000000);
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(cmd, 0);
+    cmd.env_remove("CODEX_THREAD_ID").env_remove("CLAUDECODE");
+}
+
+fn probe(provider: Provider, args: &[&str]) -> Option<(bool, String)> {
+    let mut cmd = cli(provider).ok()?;
+    configure(&mut cmd);
+    let mut child = cmd
+        .args(args)
+        .current_dir(std::env::temp_dir())
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .ok()?;
+    let start = Instant::now();
+    let stdout = child.stdout.take()?;
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let mut out = String::new();
+        if stdout.take(256 * 1024).read_to_string(&mut out).is_ok() {
+            let _ = tx.send(out);
+        }
+    });
+    loop {
+        match child.try_wait() {
+            Ok(Some(s)) => {
+                let out = rx.recv_timeout(Duration::from_secs(2)).ok()?;
+                return Some((s.success(), out.trim().to_owned()));
+            }
+            Ok(None) if start.elapsed() < Duration::from_secs(12) => {
+                thread::sleep(Duration::from_millis(50))
+            }
+            _ => {
+                stop_child(&mut child);
+                return None;
+            }
+        }
+    }
+}
+
+pub(super) fn missing_flags(provider: Provider) -> Result<Vec<String>, String> {
+    static CODEX: OnceLock<Vec<String>> = OnceLock::new();
+    static CLAUDE: OnceLock<Vec<String>> = OnceLock::new();
+    let (cache, args, flags): (_, &[&str], &[&str]) = match provider {
+        Provider::Codex => (
+            &CODEX,
+            &["exec", "--help"],
+            &[
+                "--subagents",
+                "--no-subagents",
+                "--effort",
+                "--ignore-user-config",
+                "--no-read-memories",
+                "--web-search",
+            ],
+        ),
+        Provider::Claude => (
+            &CLAUDE,
+            &["--help"],
+            &[
+                "--restricted",
+                "--permission-prompts",
+                "--strict-mcp-config",
+                "--no-session-persistence",
+                "--forward-subagent-text",
+                "--effort",
+            ],
+        ),
+    };
+    if let Some(value) = cache.get() {
+        return Ok(value.clone());
+    }
+    let (_, help) = probe(provider, args)
+        .filter(|(ok, help)| *ok && !help.is_empty())
+        .ok_or("Could not read CLI capabilities. Check the local installation.")?;
+    let advertised: std::collections::HashSet<_> = help.split_whitespace().collect();
+    let missing: Vec<String> = flags
+        .iter()
+        .copied()
+        .filter(|flag| !advertised.contains(*flag))
+        .map(str::to_string)
+        .collect();
+    Ok(cache.get_or_init(|| missing).clone())
+}
+
+fn details(provider: Provider) -> Value {
+    let version = probe(provider, &["--version"]).filter(|p| p.0).map(|p| p.1);
+    let logged_in = version.is_some() && logged_in(provider);
+    let missing = version.as_ref().and_then(|_| missing_flags(provider).ok());
+    json!({"installed":version.is_some(),"version":version.unwrap_or_default(),"loggedIn":logged_in,"missingFlags":missing})
+}
+
+pub(super) fn logged_in(provider: Provider) -> bool {
+    match provider {
+        Provider::Codex => probe(provider, &["login", "status"]).is_some_and(|p| p.0),
+        Provider::Claude => probe(provider, &["auth", "status", "--json"])
+            .and_then(|p| serde_json::from_str::<Value>(&p.1).ok())
+            .is_some_and(|v| v["loggedIn"] == true),
+    }
+}
+
+pub(super) fn status() -> Value {
+    let codex = thread::spawn(|| details(Provider::Codex));
+    let claude = details(Provider::Claude);
+    json!({"codex":codex.join().unwrap_or_default(),"claude":claude})
+}
+
+pub(super) fn command(
+    mut cmd: Command,
+    root: &Path,
+    req: &Request,
+    ctx: &Context,
+) -> Result<Command, String> {
+    configure(&mut cmd);
+    cmd.current_dir(root);
+    let supported = |flag: &str| !req.missing_flags.iter().any(|x| x == flag);
+    let require = |flags: &[&str]| {
+        if let Some(flag) = flags.iter().find(|f| !supported(f)) {
+            return Err(format!(
+                "Your local CLI lacks {flag}. Update it before continuing."
+            ));
+        }
+        Ok(())
+    };
+    match req.provider {
+        Provider::Codex => {
+            cmd.args([
+                "exec",
+                "--json",
+                "--ephemeral",
+                "--skip-git-repo-check",
+                if req.read_only {
+                    "--disable"
+                } else {
+                    "--enable"
+                },
+                "image_generation",
+                "--sandbox",
+                if req.read_only {
+                    "read-only"
+                } else {
+                    "workspace-write"
+                },
+            ]);
+            let flag = if req.subagents {
+                "--subagents"
+            } else {
+                "--no-subagents"
+            };
+            if supported(flag) {
+                cmd.arg(flag);
+            } else {
+                cmd.arg("-c")
+                    .arg(format!("features.multi_agent={}", req.subagents));
+            }
+            for image in &ctx.images {
+                cmd.arg("--image").arg(display(image));
+            }
+            cmd.args(["--color", "never"]);
+            if req.naming {
+                require(&["--ignore-user-config", "--no-read-memories", "--web-search"])?;
+                cmd.args([
+                    "--ignore-user-config",
+                    "--no-read-memories",
+                    "--web-search",
+                    "disabled",
+                ]);
+            }
+        }
+        Provider::Claude => {
+            require(&[
+                "--restricted",
+                "--permission-prompts",
+                "--strict-mcp-config",
+                "--no-session-persistence",
+            ])?;
+            let mut tools = if req.naming {
+                String::new()
+            } else {
+                "Read,Glob,Grep".to_owned()
+            };
+            if !req.read_only {
+                tools.push_str(",Edit,Write,Bash")
+            }
+            if req.subagents {
+                tools.push_str(",Agent");
+                if supported("--forward-subagent-text") {
+                    cmd.arg("--forward-subagent-text");
+                }
+            }
+            cmd.args([
+                "--print",
+                "--restricted",
+                "--strict-mcp-config",
+                "--verbose",
+                "--output-format",
+                "stream-json",
+                "--include-partial-messages",
+                "--no-session-persistence",
+                "--permission-prompts",
+                "none",
+                "--permission-mode",
+                if req.read_only { "plan" } else { "acceptEdits" },
+                "--tools",
+                &tools,
+                "--add-dir",
+            ])
+            .arg(display(ctx.files.path()));
+        }
+    }
+    if let Some(m) = req
+        .model
+        .as_deref()
+        .filter(|s| !matches!(*s, "" | "auto" | "default"))
+    {
+        if m.len() > 160
+            || m.starts_with('-')
+            || !m
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"._-:/[]".contains(&c))
+        {
+            return Err("Invalid agent model".into());
+        }
+        cmd.args(["--model", m]);
+    }
+    if let Some(e) = req
+        .effort
+        .as_deref()
+        .filter(|s| !matches!(*s, "" | "auto" | "default"))
+    {
+        if !matches!(
+            e,
+            "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+        ) {
+            return Err("Invalid reasoning effort".into());
+        }
+        if req.provider == Provider::Codex && !supported("--effort") {
+            cmd.arg("-c").arg(format!("model_reasoning_effort=\"{e}\""));
+        } else {
+            require(&["--effort"])?;
+            cmd.args(["--effort", e]);
+        }
+    }
+    if req.provider == Provider::Codex {
+        cmd.arg("-");
+    }
+    Ok(cmd)
+}
+
+fn stop_child(child: &mut Child) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        if let Some(system) = std::env::var_os("SystemRoot") {
+            let _ = Command::new(Path::new(&system).join("System32/taskkill.exe"))
+                .args(["/T", "/F", "/PID", &child.id().to_string()])
+                .creation_flags(0x08000000)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+    #[cfg(unix)]
+    let _ = Command::new("/bin/kill")
+        .args(["-KILL", "--", &format!("-{}", child.id())])
+        .status();
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+pub(super) fn diagnostics(mut stderr: impl Read) -> String {
+    let mut buffer = [0; 4096];
+    let mut tail = Vec::new();
+    let mut truncated = false;
+    while let Ok(n) = stderr.read(&mut buffer) {
+        if n == 0 {
+            break;
+        }
+        tail.extend_from_slice(&buffer[..n]);
+        if tail.len() > buffer.len() {
+            tail.drain(..tail.len() - buffer.len());
+            truncated = true;
+        }
+    }
+    let raw = String::from_utf8_lossy(&tail);
+    if raw.contains("PRIVATE KEY-----") {
+        return " Potential credential hidden.".into();
+    }
+    let mut hint = "";
+    let mut lines = Vec::new();
+    for line in raw.lines().skip(usize::from(truncated)) {
+        let line = super::events::small(line);
+        let clean: String = line.chars().filter(|c| !c.is_control()).collect();
+        let text = clean.to_ascii_lowercase();
+        if text.contains("login") || text.contains("log in") || text.contains("authenticat") {
+            hint = " Check CLI sign-in."
+        } else if text.contains("unknown option") || text.contains("unexpected argument") {
+            hint = " Update the local CLI."
+        } else if text.contains("model") && text.contains("support") {
+            hint = " Check the selected model."
+        }
+        if !clean.trim().is_empty() {
+            lines.push(clean);
+        }
+    }
+    if lines.is_empty() {
+        return hint.into();
+    }
+    format!("{hint}\n{}", lines.join("\n"))
+}
+
+pub(super) fn execute(
+    mut cmd: Command,
+    input: String,
+    stop: &AtomicBool,
+    timeout: Option<Duration>,
+    mut event: impl FnMut(Value),
+) -> Result<(), String> {
+    if stop.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Cannot start agent: {e}"))?;
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let (tx, rx) = mpsc::sync_channel(64);
+    thread::spawn(move || {
+        let _ = stdin.write_all(input.as_bytes());
+    });
+    thread::spawn(move || {
+        for line in BufReader::new(stdout).split(b'\n').map_while(Result::ok) {
+            if let Ok(value) = serde_json::from_slice::<Value>(&line) {
+                if tx.send(value).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+    let (err_tx, err_rx) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = err_tx.send(diagnostics(stderr));
+    });
+    let mut exited = None;
+    let start = Instant::now();
+    let delay = Duration::from_millis(50);
+    loop {
+        if exited.is_none() && timeout.is_some_and(|limit| start.elapsed() > limit) {
+            stop_child(&mut child);
+            return Err("The CLI request timed out".into());
+        }
+        if stop.load(Ordering::Acquire) && exited.is_none() {
+            stop_child(&mut child);
+            return Ok(());
+        }
+        let disconnected = match rx.recv_timeout(delay) {
+            Ok(v) => {
+                event(v);
+                false
+            }
+            Err(RecvTimeoutError::Disconnected) => true,
+            Err(RecvTimeoutError::Timeout) => false,
+        };
+        if exited.is_none() {
+            match child.try_wait() {
+                Ok(Some(s)) => exited = Some((s, Instant::now())),
+                Ok(None) => {
+                    if disconnected {
+                        thread::sleep(delay)
+                    }
+                }
+                Err(e) => {
+                    stop_child(&mut child);
+                    return Err(e.to_string());
+                }
+            }
+        }
+        if let Some((status, at)) = exited {
+            if disconnected || at.elapsed() > Duration::from_secs(2) {
+                if status.success() {
+                    return Ok(());
+                }
+                let hint = err_rx
+                    .recv_timeout(Duration::from_millis(500))
+                    .unwrap_or_default();
+                return Err(format!("Agent exited with {status}.{hint}"));
+            }
+        }
+    }
+}

@@ -1,0 +1,44 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod agents;
+mod assets;
+mod repo;
+mod terminal;
+use serde_json::Value;
+use std::path::PathBuf;
+use tauri::{AppHandle, Emitter, Manager};
+
+#[tauri::command]
+async fn request(
+    app: AppHandle,
+    root: PathBuf,
+    service: String,
+    op: String,
+    args: Value,
+) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || match service.as_str() {
+        "git" => repo::run(&root, &op, args),
+        "assets" => assets::run(&app, &root, &op, args),
+        "pty" => app
+            .state::<terminal::Terminals>()
+            .handle(app.clone(), &root, &op, args),
+        "agent" => agents::run(&root, &op, args, move |ev| {
+            let _ = app.emit("agent", ev);
+        }),
+        _ => Err("Unknown service".into()),
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+fn main() {
+    tauri::Builder::default()
+        .manage(terminal::Terminals::default())
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![request])
+        .build(tauri::generate_context!())
+        .expect("Shed failed to start")
+        .run(|_, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                agents::shutdown();
+            }
+        });
+}
