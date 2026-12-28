@@ -1,8 +1,8 @@
 use super::context::{attachment_path, display};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::{env, fs};
 
 fn home_pattern(home: &str) -> Option<regex::Regex> {
     if home.len() <= 3 {
@@ -551,12 +551,7 @@ impl<'a> Stream<'a> {
             }
         }
         if !self.thread.is_empty() {
-            if let Some(home) = self
-                .codex_home
-                .clone()
-                .or_else(|| env::var_os("CODEX_HOME").map(PathBuf::from))
-                .or_else(|| env::home_dir().map(|p| p.join(".codex")))
-            {
+            if let Some(home) = super::process::codex_home(self.codex_home.as_deref()) {
                 self.generated(&home.join("generated_images"))
             }
         }

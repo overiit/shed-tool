@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { confirmAction } from "./confirm";
+import { call } from "./native";
 import { Storage } from "./Storage";
 import { Diagnostics, Playtests } from "./ServerTools";
 import { describeVersion, compatible } from "../sync/version";
@@ -9,6 +10,7 @@ import { Clipboard, KeyRound, Link2, RefreshCw, Users } from "lucide-react";
 import {
   SyncClient,
   checkServer,
+  VersionUnavailable,
   projects,
   projectUrl,
   HttpError,
@@ -41,6 +43,25 @@ type Grant = {
 const muted = { color: "var(--muted)", fontSize: 12, lineHeight: 1.55 };
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
+async function connectionError(error: unknown) {
+  if (!(error instanceof VersionUnavailable)) return errorText(error);
+  const result = await call<{ status: number; same: boolean }>(
+    "sync",
+    ".",
+    "diagnose",
+    { url: error.url },
+  ).catch(() => null);
+  if (!result) return error.message;
+  const { status, same } = result;
+  if (status >= 300 && status < 400) {
+    return same
+      ? `Redirect loop (HTTP ${status}). The version URL redirects to itself. Check proxy HTTPS rules. With Cloudflare, use Full (strict) with a valid origin certificate.`
+      : `The server redirected the version check (HTTP ${status}). Enter the final server address and check proxy login rules.`;
+  }
+  if (status === 200)
+    return "The host responds, but Shed cannot read the version. Check CORS, allowed origins and proxy access rules.";
+  return `Version check returned HTTP ${status}. Check the proxy and sync service port.`;
+}
 function VersionCheck({ address }: { address: string }) {
   const [result, setResult] = useState("");
   const [busy, setBusy] = useState(false);
@@ -58,7 +79,7 @@ function VersionCheck({ address }: { address: string }) {
           try {
             setResult(describeVersion(await checkServer(address)));
           } catch (error) {
-            setResult(errorText(error));
+            setResult(await connectionError(error));
           } finally {
             setBusy(false);
           }
@@ -414,7 +435,7 @@ export function Team({
       setAccepted(false);
       notify("Sync settings saved");
     } catch (e) {
-      setError(errorText(e));
+      setError(await connectionError(e));
     } finally {
       setBusy(false);
     }

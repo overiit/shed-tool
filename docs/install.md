@@ -86,6 +86,16 @@ For a headless installation, skip the desktop launch. See [native sync hosting](
 
 For game projects, install the engine and import assets first. If the project uses Git LFS, install it, then run `git lfs install` and `git lfs pull` in the checkout. Follow the project's own instructions for native libraries. For Godot, check the version in the project's build instructions and use **Project actions > More actions > Select Godot** to choose a matching binary. Only allow a detected project executable if you trust its source.
 
+### Codex cannot list files on Windows
+
+If even `Get-ChildItem -Name` or `git status --short` returns "approval request failed", check the computer running the agent. Shed uses noninteractive Codex. Typing approval in chat cannot accept a CLI permission prompt.
+
+1. Update Shed and check the Codex CLI version in **Settings > AI accounts**. On a remote runner, update the runner and its CLI too.
+2. Try a read-only chat in the same workspace. Ask Codex to run both commands above. If they fail, launch `codex` interactively using the same account and profile, complete Windows sandbox setup if prompted, then retry in Shed. For a managed PC, ask the administrator which sandbox is allowed.
+3. If basic reads work, check the exact command and path that requested extra access. Review it yourself before running it in Terminal.
+
+When the profile has no Windows sandbox configured, Shed requests Microsoft's native isolation (MXC) where supported and the elevated sandbox as a fallback. The fallback can require administrator approval for setup. Shed keeps explicit sandbox settings from the user's Codex config.toml and does not edit your Codex config or automatically approve commands. See [Codex Windows sandbox setup](https://developers.openai.com/codex/windows/).
+
 ## Add a team later
 
 Start [one sync server](docker.md) for your team. Every key can list, create and join projects. In **Settings > Team sync**, connect to its HTTPS URL. Keep the owner key private. Issue separate invites for teammates. Each contributor opens the corresponding repository locally. A linked remote helps transfer branches but is optional for chat.

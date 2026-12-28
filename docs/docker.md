@@ -8,7 +8,15 @@ Use one Compose service and one local data volume for the whole team. The server
 2. Run `openssl rand -hex 32` locally. Save the result in a password manager and set it as the private runtime variable `SHED_OWNER_KEY` in Coolify. Disable build-time injection. Use the same key on subsequent deploys. Do not paste it in Git, logs or support tickets. Container administrators can inspect runtime variables.
 3. Keep `/data` on its named volume. A single server hosts multiple projects. In Team sync, use any server key to choose or create a project. All keys can access all projects.
 4. Point your DNS record at the host. Under Domains, route the `sync` service to internal HTTP port `4320`, for example `https://sync.example.org:4320`. Coolify terminates TLS. Leave host port mappings empty. See [Coolify Compose domains](https://coolify.io/docs/applications/builds/docker-compose).
-5. Deploy and check `curl -fsS https://sync.example.org/v1/version`. Use `https://sync.example.org` in Shed under Team sync with the owner key. Issue separate keys or invitations for teammates.
+5. Deploy and check `curl -i https://sync.example.org/v1/version`. Expect HTTP 200 and JSON with a release and protocol. Use `https://sync.example.org` in Shed under Team sync with the owner key. Issue separate keys or invitations for teammates.
+
+### Cloudflare and Coolify
+
+Use a valid certificate on the Coolify proxy and **Full (strict)** for this hostname in Cloudflare. The proxy handles HTTPS on port 443 and forwards HTTP to the container on port 4320. The internal port belongs in the [Coolify domain](https://coolify.io/docs/knowledge-base/domains), not the address entered in Shed.
+
+If `Location` points back to the same URL, check for [Cloudflare redirect loops](https://developers.cloudflare.com/ssl/troubleshooting/too-many-redirects/). Flexible mode sends HTTP to Coolify, which may redirect it to HTTPS indefinitely. If you already use Full (strict), inspect redirect and origin rules and any additional proxy in front of Coolify.
+
+Check preflight with `curl -i -X OPTIONS -H "Origin: http://tauri.localhost" -H "Access-Control-Request-Method: GET" https://sync.example.org/v1/version`. Expect a successful response with a matching `Access-Control-Allow-Origin`. Keep browser challenges, login redirects and caching off the API routes. Shed checks compatibility without credentials and refuses redirects.
 
 If a deployment still asks for `.shed-sync/docker/owner`, verify the deployed commit and reload the Compose definition from Git. Remove any saved owner file mount. The base file requires no local bind mounts. Plain `docker compose up` for a standalone Linux host [automatically merges](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/) `compose.override.yaml`, which provides the local key file and loopback port below. Explicit `-f compose.yaml` selects the runtime variable setup.
 

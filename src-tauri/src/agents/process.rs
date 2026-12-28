@@ -317,6 +317,40 @@ pub(super) fn status(accounts: Profiles) -> Value {
     json!({"codex":codex.join().unwrap_or_default(),"claude":claude})
 }
 
+pub(super) fn codex_home(profile: Option<&Path>) -> Option<PathBuf> {
+    profile
+        .map(Path::to_owned)
+        .or_else(|| std::env::var_os("CODEX_HOME").map(PathBuf::from))
+        .or_else(|| std::env::home_dir().map(|p| p.join(".codex")))
+}
+
+#[cfg(windows)]
+fn windows_sandbox(cmd: &mut Command, home: &Path) {
+    let config = match std::fs::read_to_string(home.join("config.toml")) {
+        Ok(text) => match text.trim_start_matches('\u{feff}').parse::<toml::Table>() {
+            Ok(config) => config,
+            Err(_) => return,
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => toml::Table::new(),
+        Err(_) => return,
+    };
+    if config
+        .get("windows")
+        .and_then(|v| v.get("sandbox"))
+        .is_some()
+    {
+        return;
+    }
+    if config
+        .get("features")
+        .and_then(|v| v.get("prefer_mxc"))
+        .is_none()
+    {
+        cmd.args(["-c", "features.prefer_mxc=true"]);
+    }
+    cmd.args(["-c", r#"windows.sandbox="elevated""#]);
+}
+
 pub(super) fn command(
     mut cmd: Command,
     root: &Path,
@@ -354,6 +388,12 @@ pub(super) fn command(
                     "workspace-write"
                 },
             ]);
+            #[cfg(windows)]
+            if !req.naming {
+                if let Some(home) = codex_home(req.codex_home.as_deref()) {
+                    windows_sandbox(&mut cmd, &home);
+                }
+            }
             let flag = if req.subagents {
                 "--subagents"
             } else {
@@ -633,15 +673,46 @@ pub(super) fn execute(
         }
         if let Some((status, at)) = exited {
             if disconnected || at.elapsed() > Duration::from_secs(2) {
-                if status.success() {
-                    return Ok(());
-                }
                 let hint = err_rx
                     .recv_timeout(Duration::from_millis(500))
                     .unwrap_or_default();
+                if hint.contains("client approval request failed") {
+                    event(json!({"type":"error","message":"Codex approval request failed"}));
+                }
+                if status.success() {
+                    return Ok(());
+                }
                 return Err(format!("Agent exited with {status}.{hint}"));
             }
         }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn sandbox_defaults_respect_the_selected_profile() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("config.toml");
+    let args = || {
+        let mut cmd = Command::new("codex");
+        windows_sandbox(&mut cmd, temp.path());
+        cmd.get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+    };
+    let fallback = r#"windows.sandbox="elevated""#;
+    assert_eq!(args(), ["-c", "features.prefer_mxc=true", "-c", fallback]);
+    assert!(!file.exists());
+    std::fs::write(&file, "[features]\nprefer_mxc = false").unwrap();
+    assert_eq!(args(), ["-c", fallback]);
+    for existing in [
+        "[windows]\nsandbox = 'elevated'",
+        "windows.sandbox = 'unelevated'",
+        "[invalid",
+    ] {
+        std::fs::write(&file, existing).unwrap();
+        assert!(args().is_empty());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), existing);
     }
 }
 

@@ -165,17 +165,22 @@ export async function request(
   }
   return response;
 }
+export class VersionUnavailable extends TypeError {
+  constructor(readonly url: string) {
+    super(
+      "Cannot reach " +
+        url +
+        ". Check DNS, TLS certificates and proxy routing.",
+    );
+  }
+}
 export async function checkServer(
   url: string,
   signal?: AbortSignal,
 ): Promise<VersionInfo> {
+  const target = endpoint(url) + "/v1/version";
   try {
-    const response = await request(
-      endpoint(url) + "/v1/version",
-      {},
-      undefined,
-      signal,
-    );
+    const response = await request(target, {}, undefined, signal);
     const value = await response.json().catch(() => null);
     const info = serverVersion(response.headers)!;
     if (
@@ -187,6 +192,12 @@ export async function checkServer(
       throw new ProtocolError();
     return info;
   } catch (error) {
+    if (
+      !signal?.aborted &&
+      (error instanceof TypeError ||
+        (error instanceof DOMException && error.name === "TimeoutError"))
+    )
+      throw new VersionUnavailable(target);
     if (error instanceof HttpError && [401, 404, 405].includes(error.code))
       throw new ProtocolError(undefined, error.code);
     throw error;

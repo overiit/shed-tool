@@ -468,6 +468,19 @@ export function Feed({
           const addMessage = () =>
             chipsForThread(chat, [{ ...m, text }]).forEach(attach);
           const notes = m.events.filter((e) => e.type === "update");
+          const approvalFailed =
+            m.role === "assistant" &&
+            m.author === "Codex" &&
+            m.events.some((e) => {
+              if (e.type === "error")
+                return /approval request failed/i.test(e.text);
+              return (
+                e.type === "tool" &&
+                e.status === "failed" &&
+                e.exitCode == null &&
+                /approval request failed/i.test(e.detail || m.text)
+              );
+            });
           return (
             <article
               key={m.id}
@@ -522,6 +535,17 @@ export function Feed({
                 </div>
               </div>
               <Activity message={m} />
+              {approvalFailed && (
+                <div className="turnFailure" role="alert">
+                  <CircleAlert />
+                  <span>
+                    Codex blocked a command. Chat retries cannot grant approval.
+                    If basic reads fail on Windows, update the Codex CLI and
+                    complete sandbox setup in the interactive CLI on the machine
+                    running the agent. Review the command before retrying.
+                  </span>
+                </div>
+              )}
               {!!notes.length && (
                 <details className="progressNotes">
                   <summary>

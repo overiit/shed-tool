@@ -85,6 +85,27 @@ fn main() {
     }
     let text = io::read_to_string(io::stdin()).unwrap();
     if let Some((_, request)) = text.rsplit_once("Current request:\n") {
+        if matches!(request, "Blocked command fixture" | "Blocked tool fixture") {
+            assert!(args.iter().any(|a| a == "features.prefer_mxc=true"));
+            assert!(args.iter().any(|a| a == r#"windows.sandbox="elevated""#));
+            assert!(args.iter().any(|a| a == "read-only"));
+            if request == "Blocked command fixture" {
+                eprintln!("ERROR codex_app_server: client approval request failed");
+            } else {
+                println!(
+                    "{}",
+                    r#"{"type":"item.completed","item":{"id":"cmd","type":"command_execution","command":"git status","status":"failed","aggregated_output":"Approval request failed","exit_code":null}}"#
+                );
+            }
+            println!(
+                "{}",
+                r#"{"type":"item.completed","item":{"type":"agent_message","text":"Cannot list files."}}"#
+            );
+            return println!(
+                "{}",
+                r#"{"type":"turn.completed","usage":{"input_tokens":2}}"#
+            );
+        }
         if request == "Write fixture handoff"
             || request.starts_with("Write a short handoff for another contributor.")
         {

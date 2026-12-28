@@ -2,6 +2,7 @@
 mod agents;
 mod assets;
 mod repo;
+mod sync_probe;
 mod terminal;
 mod update;
 use serde_json::Value;
@@ -16,6 +17,9 @@ async fn request(
     op: String,
     args: Value,
 ) -> Result<Value, String> {
+    if service == "sync" && op == "diagnose" {
+        return sync_probe::diagnose(args["url"].as_str().unwrap_or_default()).await;
+    }
     tauri::async_runtime::spawn_blocking(move || match service.as_str() {
         "updates" => update::run(&app, &op, args).map_err(|e| e.to_string()),
         "git" => repo::run(&root, &op, args),

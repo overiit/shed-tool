@@ -2927,6 +2927,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tempfile",
  "tokio",
+ "toml",
  "trash2",
 ]
 

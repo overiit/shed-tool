@@ -7,11 +7,46 @@ if (!process.argv.includes("--live"))
   throw Error("Pass --live to use authenticated agents and image generation.");
 const mode = process.argv[3];
 assert(
-  ["image", "codex", "claude", "switch", "build", "codex-test"].includes(mode),
+  [
+    "image",
+    "codex",
+    "claude",
+    "switch",
+    "build",
+    "codex-test",
+    "access",
+  ].includes(mode),
 );
 await desktop(
   "live-" + mode,
   async ({ p, label, title, btn, git, repo, snap }) => {
+    if (mode === "access") {
+      for (const review of [false, true]) {
+        if (review) {
+          await title("New chat");
+          await title("Read-only review");
+        }
+        const file = randomUUID() + ".txt";
+        writeFileSync(join(repo, file), "temporary");
+        await label("Message").fill(
+          "Use the PowerShell shell to run Get-ChildItem -Name and git status --short as two separate commands here. Report the exact output from each in separate blocks. No edits. If blocked report the error, do not request escalation.",
+        );
+        await title("Send");
+        const row = p.locator(".feed article").nth(1);
+        await row.locator(".answer").waitFor({ timeout: 150000 });
+        const answer = await row.locator(".prose").innerText();
+        assert.ok(
+          answer.split(file).length >= 3 && answer.includes("?? " + file),
+          answer,
+        );
+        assert.equal(await row.locator(".turnFailure").count(), 0);
+        console.log(
+          "Live Windows workspace access passed",
+          review ? "read-only" : "workspace-write",
+        );
+      }
+      return;
+    }
     if (mode === "codex-test") {
       await btn("Codex / Usage");
       await p

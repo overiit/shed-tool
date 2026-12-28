@@ -27,6 +27,9 @@ regex = "1"
 open = "5"
 trash2 = "5.8.0"
 
+[target.'cfg(windows)'.dependencies]
+toml = { version = "1", default-features = false, features = ["parse", "std"] }
+
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.28", features = ["signal", "process"] }
 flate2 = "1"
