@@ -123,6 +123,10 @@ fn main() {
             );
         }
     }
+    if codex && text.contains("Suggest kitchen commands") {
+        println!("{}", r#"{"type":"item.completed","item":{"type":"agent_message","text":"I found two commands.\nSHED_ACTION: Test kitchen | ping -n 40 127.0.0.1\nSHED_ACTION: Show version | git --version"}}"#);
+        return println!("{}", r#"{"type":"turn.completed","usage":{"input_tokens":2}}"#);
+    }
     if codex && text.contains("Delegate lighting review") {
         let reply = if text.contains("fixture-sunrise") {
             r#"{"type":"item.completed","item":{"type":"agent_message","text":"Review came back."}}"#

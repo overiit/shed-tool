@@ -27,6 +27,7 @@ import { type Attachment, Gallery } from "./media";
 import { FileMenu, Prompt, localFile, addFiles, fileDrop } from "./files";
 import { AgentControl, Voice } from "./controls";
 import { Chips } from "./ui";
+import { PromptLibrary } from "./PromptLibrary";
 import { type Chat, type Message, type QueuedPrompt, providers } from "./state";
 import type { Workspace } from "./session";
 function RunStatus({ message }: { message: Message }) {
@@ -106,6 +107,7 @@ export function Composer({
   start?: boolean;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
+  const [library, setLibrary] = useState(false);
   const job = ws && root ? ws.jobs.get(root) : undefined;
   const current = job?.message.thread === chat.id ? job.message : undefined;
   const last =
@@ -291,13 +293,19 @@ export function Composer({
           }
         }}
       />
-      {suggestion && (
-        <button type="button" className="acceptNext" onClick={accept}>
-          <kbd>Tab</kbd> Use suggestion
-        </button>
+      {library && (
+        <PromptLibrary
+          draft={chat.draft}
+          attach={add}
+          close={() => setLibrary(false)}
+        />
       )}
       <div className="row">
-        <FileMenu branch={branch} add={(a) => add(...a)} />
+        <FileMenu
+          branch={branch}
+          add={(a) => add(...a)}
+          library={() => setLibrary(true)}
+        />
         <AgentControl c={chat} refresh={refresh} />
         <Voice c={chat} refresh={refresh} focus={() => ref.current?.focus()} />
         <button

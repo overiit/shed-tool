@@ -1,7 +1,7 @@
 <p align="center"><img src="src/shed.svg" alt="" width="68"></p>
 <h1 align="center">Shed</h1>
 <p align="center">A local Git workspace for working on your own, with a teammate, or with an agent.</p>
-<p align="center"><a href="https://github.com/overiit/shed-tool/releases/latest">Download</a> &nbsp; / &nbsp; <a href="#install">Install</a> &nbsp; / &nbsp; <a href="#shortcuts">Shortcuts</a> &nbsp; / &nbsp; <a href="sync/README.md">Host a team</a> &nbsp; / &nbsp; <a href="sync/RUNNERS.md">Run on another device</a></p>
+<p align="center"><a href="https://github.com/overiit/shed-tool/releases/latest">Download</a> &nbsp; / &nbsp; <a href="docs/install.md">Installation guide</a> &nbsp; / &nbsp; <a href="docs/docker.md">Docker Compose</a> &nbsp; / &nbsp; <a href="#shortcuts">Shortcuts</a> &nbsp; / &nbsp; <a href="sync/README.md">Host a team</a> &nbsp; / &nbsp; <a href="sync/RUNNERS.md">Run on another device</a></p>
 
 ![Reviewing a change to an order ticket in a Godot project](docs/images/changes.png)
 
@@ -40,11 +40,31 @@ Use Command in place of Ctrl on macOS for search and save. Right-click a workspa
 
 ## Install
 
-**Windows** Download the versioned **Shed-vX.Y.Z-Setup-x64.exe** from [Releases](https://github.com/overiit/shed-tool/releases/latest). It installs the desktop app, CLI, agent worker, runner and sync server together for this user. If Microsoft WebView2 is missing, Setup uses the bundled Microsoft bootstrapper to download it. Open Shed from Start or run `shed desktop` in a new terminal. If you have an older standalone desktop download, use Setup and retire that shortcut. The publisher metadata is Yard (useyard.app). These builds are unsigned and Windows may warn about an unknown publisher.
+Pick a package on [GitHub Releases](https://github.com/overiit/shed-tool/releases/latest). Git is required for local projects. You can start with one computer and add a sync server later.
 
-**macOS and Linux** Extract the full archive for your CPU and run `./shed install`. The Windows portable ZIP also supports `.\shed.exe install`. This updates your user PATH or login profile unless you pass `--no-path`. Keep the five executables together when using a portable copy.
+| Goal | Download or guide | First step |
+| --- | --- | --- |
+| Windows desktop | `Shed-vVERSION-Setup-x64.exe` | Run Setup, then open Shed from Start |
+| macOS | `shed-vVERSION-macos-ARCH.tar.gz` | Choose arm64 for Apple Silicon or x64 for Intel |
+| Linux desktop | `shed-vVERSION-linux-ARCH.tar.gz` | Choose the full archive and install WebKitGTK |
+| Linux sync host | [Docker Compose](docs/docker.md) | Build from this repository and point your proxy at 127.0.0.1:4320 |
+| Sync without Docker | [Native service](sync/README.md) | Choose the package containing `-sync-` |
+| Remote agent machine | [Runner pairing](sync/RUNNERS.md) | Install the full archive on the runner |
 
-**Updates** Click the version in the status bar or open **Settings / Updates**. By default Shed checks GitHub every six hours. You can turn this off or check manually. Save your work and stop running agents, terminals and local services before choosing Install and restart. Updates install per user even from portable copies. Shed checks the size and SHA-256 digest published by GitHub over HTTPS. This trusts the GitHub repository and release workflow. The digest does not authenticate the publisher independently.
+See the [installation guide](docs/install.md) for commands, checksums, unsigned build warnings and troubleshooting. Desktop builds check for updates. Click the version in the status bar to install a newer release.
+
+### Your first project
+
+1. Open a trusted Git folder, clone a remote or start a local project.
+2. Select what to inspect on the welcome screen. **Continue to workspace** prepares a draft with a Project setup prompt attached. Preview the instructions, choose an agent and review the base branch. Nothing runs until you start the workspace. Skip setup to work manually.
+3. Review suggested actions. Save the commands you want in **Project actions**. Run a trusted command to see its logs in the docked terminal. **Stop** ends that run. **Hide** leaves it running.
+4. Save repeat instructions under **Attach files > Prompt library**. Attaching a prompt copies its text into the draft. Editing the library later leaves earlier conversations intact.
+
+| Set up a workspace | Choose what runs |
+| --- | --- |
+| [![Reusable prompt library](docs/images/prompts.png)](docs/images/prompts.png) | [![Suggested commands with individual review buttons](docs/images/actions.png)](docs/images/actions.png) |
+
+### Command line
 
 For headless use, install Git and the agent CLIs on the machine that runs them. Run `shed accounts` to check sign-in. From the project directory try these commands.
 
@@ -71,6 +91,8 @@ codex login status
 Shed also checks common provider installation folders. Choose **Sign in** in Accounts if the CLI is installed but has no session. Use a named profile for a separate account.
 
 ## Team setup
+
+For a server behind your own domain, follow the [Compose and reverse proxy walkthrough](docs/docker.md). The server stores conversations, documents and media. It can run without a game checkout or an agent account. Contributors still fetch branches through Git.
 
 The bottom-right corner shows your Shed version. Open it for **Team sync**. Each connection checks the server's supported protocol range independently. An incompatible server pauses transfers for that connection. Update the indicated side and reconnect to resume pending work. Upgrade older servers that predate version negotiation before connecting new clients. Back up the data directory before upgrades.
 
@@ -130,7 +152,7 @@ Build the standalone desktop executable with `bun run desktop:build`. It is writ
 ### Optional tools
 
 - Install Git LFS for large assets. GitHub pull requests use the authenticated GitHub CLI (`gh`). Git operations use the existing Git executable and credentials.
-- Put `godot` or `code` on PATH for direct launches. The app searches for project.godot including nested game directories. For other engines use **Project actions** to save commands or ask the selected agent for suggestions. Inspect commands before running them.
+- Use **Project actions > More > Select Godot** to choose a specific executable. Shed can also detect a project engine or use Godot from PATH. Put `code` on PATH for editor launches. The app searches for project.godot including nested game directories. For other engines use **Project actions** to save commands or ask the selected agent for suggestions. Inspect commands before running them.
 - Agent capabilities vary by CLI version, account and model. Image generation and delegation use provider features. Read-only mode, CLI sandbox settings and session status are surfaced in the app. A provider may deny commands or lack the requested tool.
 - Dictation, capture, media codecs and 3D rendering depend on the webview, hardware and OS permissions. Imported models can need separate textures. Use the original application for formats without an embedded viewer.
 
@@ -189,7 +211,7 @@ node sync/browser.mjs --compiled
 bun run verify
 ```
 
-For media fixtures, install FFmpeg and run `node tests/media.mjs`. With Godot 4 on PATH, `node tests/playtest.mjs` opens a temporary scene that exits after recording a successful launch. To opt in to a real read-only provider test, run `node tests/review.mjs --live`. This uses authenticated Claude and Codex accounts and can consume provider usage.
+For media fixtures, install FFmpeg and run `node tests/media.mjs`. With Godot 4 on PATH, `node tests/playtest.mjs` opens a temporary scene, stops it and checks for incompatible engines. Run `node tests/actions.mjs` and `node tests/prompts.mjs` to exercise the action and prompt workflows. To opt in to a real read-only provider test, run `node tests/review.mjs --live`. This uses authenticated Claude and Codex accounts and can consume provider usage.
 
 For optional live integration checks, run `node tests/live.mjs --live image` or replace `image` with `codex`, `claude`, `switch`, `codex-test` or `build`. These use your signed-in accounts and may cost money. They check image decoding, real delegation, interrupted handoff, a sandboxed Node test and a Claude Git command followed by a file write. Other shell commands can require approval and be denied by the provider. No permission bypass is enabled. On Windows, a Codex provisioning error means the local shell could not start. Check the Codex runtime before retrying. You can also review and run a command directly in the workspace terminal.
 

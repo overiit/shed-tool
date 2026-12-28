@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Plus, X } from "lucide-react";
 import { call } from "./native";
 import { Shell, type Program } from "./terminal";
+import { uuid } from "./state";
 import { confirmAction } from "./confirm";
 import { validProfile, type ProviderName } from "../sync/runner-accounts";
 import type { AccessKey } from "../sync/client";
@@ -34,7 +35,7 @@ export function Accounts({
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [login, setLogin] = useState<Program>();
+  const [login, setLogin] = useState<Program & { id: string }>();
   const [done, setDone] = useState<number>();
   useEffect(() => {
     let current = true;
@@ -70,7 +71,7 @@ export function Accounts({
   }
   function start(provider: ProviderName, profile: string, op: string) {
     setDone(undefined);
-    setLogin({ name: "auth", args: [provider, profile, op] });
+    setLogin({ id: uuid(), name: "auth", args: [provider, profile, op] });
   }
   const locked = busy || !!login;
   return (
@@ -204,6 +205,7 @@ export function Accounts({
             }}
           >
             <Shell
+              id={login.id}
               root={root}
               program={login}
               ended={(code) => {

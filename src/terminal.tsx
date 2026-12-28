@@ -3,7 +3,6 @@ import { FitAddon } from "@xterm/addon-fit";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef } from "react";
 import { call } from "./native";
-import { uuid } from "./state";
 export type Program = {
   name: "runner" | "sync" | "play" | "editor" | "auth";
   args: string[];
@@ -16,13 +15,21 @@ export type TerminalTab = {
   program?: Program;
   name?: string;
   exit?: number;
+  stopped?: boolean;
 };
+const starting = new Map<string, Promise<void>>();
+export async function stopTerminal({ root, id }: TerminalTab) {
+  await starting.get(id);
+  await call("pty", root, "stop", { id });
+}
 export function Shell({
+  id,
   root,
   command,
   program,
   ended,
 }: {
+  id: string;
   root: string;
   command?: string;
   program?: Program;
@@ -30,8 +37,7 @@ export function Shell({
 }) {
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const id = uuid(),
-      node = host.current!,
+    const node = host.current!,
       term = new Terminal({
         cursorBlink: true,
         fontSize: 13,
@@ -55,6 +61,7 @@ export function Shell({
     term.open(node);
     fit.fit();
     let stopped = false,
+      finished = false,
       ready = false,
       off: (() => void) | undefined;
     let visible = false;
@@ -78,6 +85,7 @@ export function Shell({
         if (e.id === id) {
           if (e.closed) {
             ready = false;
+            finished = true;
             term.writeln(
               "\r\nProcess exited with code " + (e.exit ?? "unknown"),
             );
@@ -89,29 +97,43 @@ export function Shell({
         off();
         return;
       }
-      await send("start", { program, cols: term.cols, rows: term.rows });
+      const { initial } = await send("start", {
+        program,
+        command,
+        cols: term.cols,
+        rows: term.rows,
+      });
       if (stopped) {
         await send("close");
         return;
       }
+      if (finished) return;
       ready = true;
       let input = Promise.resolve();
       function write(data: string) {
         input = input
           .then(async () => {
-            if (!stopped) await send("input", { data });
+            if (ready && !stopped) await send("input", { data });
           })
           .catch(fail);
       }
       term.onData(write);
-      term.onResize((size) => void send("resize", size).catch(fail));
-      term.focus();
-      if (command) write(command + "\r");
+      term.onResize((size) => {
+        if (ready) void send("resize", size).catch(fail);
+      });
+      if (node.clientWidth > 0) term.focus();
+      if (initial) write(initial);
     }
-    start().catch((e) => {
-      fail(e);
-      ended(1);
-    });
+    const pending = start()
+      .catch((e) => {
+        if (stopped) return;
+        fail(e);
+        ended(1);
+      })
+      .finally(() => {
+        if (starting.get(id) === pending) starting.delete(id);
+      });
+    starting.set(id, pending);
     return () => {
       stopped = true;
       off?.();
@@ -119,6 +141,6 @@ export function Shell({
       term.dispose();
       void send("close").catch(() => {});
     };
-  }, [root, command, program]);
+  }, [id, root, command, program]);
   return <div ref={host} className="pty" />;
 }

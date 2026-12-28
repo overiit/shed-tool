@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { type Chat, type Message } from "./state";
-import { GitBranch } from "lucide-react";
+import { GitBranch, Terminal, ChevronRight } from "lucide-react";
 type Field =
   | { label: string; min: number; max: number; value: number }
   | { label: string; type: "color" | "text"; value: string }
@@ -287,15 +287,30 @@ export function Suggestions({
             Review {prompt} on {label}
           </button>
         ))}
-      {actions.map(({ label, prompt }, i) => (
-        <button
-          key={i}
-          className="outline"
-          onClick={() => review(label, prompt)}
-        >
-          Review action: {label}
-        </button>
-      ))}
+      {!!actions.length && (
+        <section className="proposals" aria-label="Suggested project actions">
+          <header>
+            <Terminal />
+            <strong>Suggested actions</strong>
+            <small>Review before running</small>
+          </header>
+          {actions.map(({ label, prompt }, i) => (
+            <button
+              key={i}
+              aria-label={"Review action: " + label}
+              onClick={() => review(label, prompt)}
+            >
+              <span>
+                <strong>{label}</strong>
+                <code title={prompt}>{prompt}</code>
+              </span>
+              <b>
+                Review <ChevronRight />
+              </b>
+            </button>
+          ))}
+        </section>
+      )}
       {!!workspaces.length && suggestWorkspace && (
         <Workspaces
           options={workspaces}

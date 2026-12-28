@@ -7,15 +7,30 @@ use std::{
     sync::{Arc, Mutex},
 };
 use tauri::{AppHandle, Emitter};
+mod engine;
 
 struct Session {
     master: Box<dyn MasterPty + Send>,
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     killer: Option<Box<dyn ChildKiller + Send + Sync>>,
+    pid: Option<u32>,
 }
 impl Drop for Session {
     fn drop(&mut self) {
         if let Some(mut killer) = self.killer.take() {
+            #[cfg(unix)]
+            if let Some(group) = self
+                .master
+                .process_group_leader()
+                .and_then(|id| u32::try_from(id).ok())
+            {
+                if Some(group) != self.pid {
+                    crate::agents::process::stop_tree(group);
+                }
+            }
+            if let Some(pid) = self.pid {
+                crate::agents::process::stop_tree(pid);
+            }
             let _ = killer.kill();
         }
     }
@@ -25,6 +40,20 @@ pub struct Terminals(Arc<Mutex<HashMap<String, Session>>>);
 fn program(root: &Path, args: &Value) -> Result<CommandBuilder, String> {
     let service = &args["program"];
     let Some(name) = service["name"].as_str() else {
+        #[cfg(windows)]
+        if args["command"].is_string() {
+            let system = std::env::var_os("SystemRoot").ok_or("Missing Windows system path")?;
+            let mut cmd = CommandBuilder::new(Path::new(&system).join("System32").join("cmd.exe"));
+            cmd.arg("/d");
+            return Ok(cmd);
+        }
+        #[cfg(unix)]
+        if let Some(command) = args["command"].as_str() {
+            let mut cmd =
+                CommandBuilder::new(std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into()));
+            cmd.args(["-c", command]);
+            return Ok(cmd);
+        }
         return Ok(CommandBuilder::new_default_prog());
     };
     let params: Vec<String> =
@@ -47,16 +76,14 @@ fn program(root: &Path, args: &Value) -> Result<CommandBuilder, String> {
         return Ok(cmd);
     }
     if name == "play" || name == "editor" {
-        let engine = service["engine"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .unwrap_or("godot");
+        let project = params.first().ok_or("Missing project path")?;
+        let engine = engine::select(root, project, service["engine"].as_str())?;
         let mut cmd = CommandBuilder::new(engine);
         if name == "editor" {
             cmd.arg("--editor");
         }
         cmd.arg("--path");
-        cmd.arg(params.first().ok_or("Missing project path")?);
+        cmd.arg(project);
         return Ok(cmd);
     }
     if !matches!(name, "runner" | "sync") {
@@ -94,7 +121,8 @@ fn program(root: &Path, args: &Value) -> Result<CommandBuilder, String> {
 }
 impl Terminals {
     pub fn close_all(&self) {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        let old = std::mem::take(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()));
+        drop(old);
     }
 
     pub fn handle(
@@ -104,37 +132,42 @@ impl Terminals {
         op: &str,
         args: Value,
     ) -> Result<Value, String> {
+        if op == "engine" {
+            return engine::detect(root, args["path"].as_str().unwrap_or("."));
+        }
         let id = args["id"].as_str().ok_or("Missing terminal ID")?.to_owned();
-        let mut sessions = self.0.lock().map_err(|e| e.to_string())?;
         let size = PtySize {
             rows: args["rows"].as_u64().unwrap_or(22).clamp(2, 500) as u16,
             cols: args["cols"].as_u64().unwrap_or(100).clamp(2, 1000) as u16,
             pixel_height: 0,
             pixel_width: 0,
         };
-        if op == "close" {
-            let old = sessions.remove(&id);
-            drop(sessions);
+        if matches!(op, "close" | "stop") {
+            let old = self.0.lock().map_err(|e| e.to_string())?.remove(&id);
             drop(old);
             return Ok(Value::Null);
         }
         if op == "start" {
+            let mut cmd = program(root, &args)?;
+            let mut sessions = self.0.lock().map_err(|e| e.to_string())?;
+            if sessions.contains_key(&id) {
+                return Err("Terminal already running".into());
+            }
             let pair = native_pty_system()
                 .openpty(size)
                 .map_err(|e| e.to_string())?;
-            let mut cmd = program(root, &args)?;
             if args["program"]["name"] != "auth" {
                 cmd.cwd(root);
             }
             cmd.env("TERM", "xterm-256color");
             cmd.env("COLORTERM", "truecolor");
             cmd.env_remove("NO_COLOR");
-            let mut child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
-            drop(pair.slave);
             let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
             let writer = Arc::new(Mutex::new(
                 pair.master.take_writer().map_err(|e| e.to_string())?,
             ));
+            let mut child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
+            drop(pair.slave);
             let token = Arc::downgrade(&writer);
             sessions.insert(
                 id.clone(),
@@ -142,6 +175,7 @@ impl Terminals {
                     master: pair.master,
                     writer,
                     killer: Some(child.clone_killer()),
+                    pid: child.process_id(),
                 },
             );
             drop(sessions);
@@ -187,7 +221,13 @@ impl Terminals {
                 let _ = drained.recv_timeout(std::time::Duration::from_secs(2));
                 let _ = app.emit("pty", json!({"id":id,"closed":true,"exit":exit}));
             });
+            #[cfg(windows)]
+            if let Some(command) = args["command"].as_str() {
+                return Ok(json!({"initial": format!("{} & exit\r",command.trim_end())}));
+            }
+            return Ok(json!({}));
         } else {
+            let mut sessions = self.0.lock().map_err(|e| e.to_string())?;
             let session = sessions.get_mut(&id).ok_or("Terminal closed")?;
             match op {
                 "input" => {

@@ -4,7 +4,11 @@ const git = (...args: string[]) =>
 const files = git("ls-files", "--cached", "-z").split("\0").filter(Boolean);
 let errors = 0;
 for (const path of files) {
-  if (/^docs\/images\/(chat|files|changes|design)\.png$/.test(path)) {
+  if (
+    /^docs\/images\/(chat|files|changes|design|prompts|actions)\.png$/.test(
+      path,
+    )
+  ) {
     const png = execFileSync("git", ["show", ":" + path], {
       maxBuffer: 3000000,
     });

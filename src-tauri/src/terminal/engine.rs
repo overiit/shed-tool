@@ -1,0 +1,136 @@
+use crate::agents::process::{executable, inspect};
+use serde_json::{json, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::AtomicBool;
+
+fn version(text: &str) -> Option<(u32, u32)> {
+    let mut parts = text.trim().split('.');
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+}
+
+fn required(root: &Path, path: &str) -> Result<String, String> {
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let file = root
+        .join(path)
+        .join("project.godot")
+        .canonicalize()
+        .map_err(|_| "Could not find project.godot.")?;
+    if !file.starts_with(root) || !file.is_file() {
+        return Err("Select a Godot project inside this workspace.".into());
+    }
+    let text = fs::read_to_string(file).map_err(|e| e.to_string())?;
+    Ok(text
+        .lines()
+        .find(|line| line.trim_start().starts_with("config/features"))
+        .and_then(|line| line.split('"').nth(1))
+        .and_then(version)
+        .map(|(major, minor)| format!("{major}.{minor}"))
+        .unwrap_or_default())
+}
+
+fn pinned(root: &Path, required: &str) -> Option<PathBuf> {
+    if required.is_empty() {
+        return None;
+    }
+    let platform = match std::env::consts::OS {
+        "windows" => "win64.exe",
+        "linux" => "linux.x86_64",
+        "macos" => "macos.universal.app/Contents/MacOS/Godot",
+        _ => return None,
+    };
+    let path = root
+        .join(".context/tools/engine")
+        .join(format!("Godot_v{required}-stable_{platform}"));
+    path.is_file().then_some(path)
+}
+
+pub(super) fn detect(root: &Path, path: &str) -> Result<Value, String> {
+    let required = required(root, path)?;
+    let local = pinned(root, &required).or_else(|| {
+        if required.is_empty() || !root.join(".git").is_file() {
+            return None;
+        }
+        let main = crate::repo::main_checkout(root).ok()?;
+        pinned(&main, &required)
+    });
+    Ok(
+        json!({"required":required, "local":local.is_some(), "path":local.or_else(system).unwrap_or_default()}),
+    )
+}
+
+fn system() -> Option<PathBuf> {
+    executable("godot").or_else(|| {
+        let path = PathBuf::from("/Applications/Godot.app/Contents/MacOS/Godot");
+        (cfg!(target_os = "macos") && path.is_file()).then_some(path)
+    })
+}
+
+pub(super) fn select(root: &Path, path: &str, engine: Option<&str>) -> Result<PathBuf, String> {
+    let required = required(root, path)?;
+    let app = engine
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+        .or_else(system)
+        .filter(|p| p.is_absolute() && p.is_file())
+        .ok_or("Godot not found. Open Project actions and select a Godot executable.")?;
+    if let Some(min) = version(&required) {
+        let (_, actual) = inspect(Command::new(&app), &["--version"], &AtomicBool::new(false))
+            .filter(|(ok,_)| *ok).ok_or("Could not check the Godot version. Select the Godot executable in Project actions.")?;
+        if let Some((major, minor)) = version(&actual) {
+            if (major, minor) < min {
+                return Err(format!("This project requires Godot {required}. Open Project actions and select Godot {required} instead of {major}.{minor}."));
+            }
+        }
+    }
+    Ok(app)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn version_and_local_choice() {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path();
+        fs::create_dir(base.join("game")).unwrap();
+        fs::write(
+            base.join("game/project.godot"),
+            "config/features=PackedStringArray(\"4.8\", \"Forward Plus\")\n",
+        )
+        .unwrap();
+        assert_eq!(required(base, "game").unwrap(), "4.8");
+        assert!(required(base, ".").is_err());
+        assert_eq!(version("4.10.1.stable.official"), Some((4, 10)));
+        assert!(version("4.6.3.stable") < version("4.8"));
+        assert!(!detect(base, "game").unwrap()["local"].as_bool().unwrap());
+        #[cfg(windows)]
+        {
+            fs::create_dir_all(base.join(".context/tools/engine")).unwrap();
+            let local = base
+                .join(".context/tools/engine")
+                .join("Godot_v4.8-stable_win64.exe");
+            fs::write(&local, "").unwrap();
+            assert_eq!(detect(base, "game").unwrap()["path"], json!(local));
+            assert!(pinned(base, "4.7").is_none());
+            crate::repo::run(base, "init", json!({})).unwrap();
+            let sibling = base.join("sibling");
+            let child = Command::new("git")
+                .current_dir(base)
+                .args(["worktree", "add", "--orphan", "-b", "test"])
+                .arg(&sibling)
+                .output()
+                .unwrap();
+            assert!(child.status.success(), "{:?}", child.stderr);
+            fs::copy(
+                base.join("game/project.godot"),
+                sibling.join("project.godot"),
+            )
+            .unwrap();
+            let found = detect(&sibling, ".").unwrap();
+            assert_eq!(found["local"], true);
+            assert_eq!(Path::new(found["path"].as_str().unwrap()), local);
+        }
+    }
+}

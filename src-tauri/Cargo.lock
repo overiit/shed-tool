@@ -2861,6 +2861,7 @@ dependencies = [
  "base64 0.22.1",
  "flate2",
  "hex",
+ "nix",
  "open",
  "portable-pty",
  "regex",

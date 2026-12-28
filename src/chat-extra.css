@@ -27,8 +27,8 @@ button .attachPlus svg:last-child {
   transition: background 0.12s;
   border-radius: 9px;
 }
-.feed article:is(:hover, :focus-within)::before {
-  background: color-mix(in srgb, var(--hover) 48%, transparent);
+.feed article:hover::before {
+  background: color-mix(in srgb, var(--hover) 17%, transparent);
 }
 .messageTools {
   gap: 2px;
@@ -187,4 +187,74 @@ button .attachPlus svg:last-child {
 .composer .runLine.hasError,
 .composer .runLine.hasError svg {
   color: var(--error, #ee9388);
+}
+.promptFind input {
+  min-width: 0;
+}
+.promptGroups {
+  max-height: min(440px, 52vh);
+  overflow: auto;
+  margin-inline: -8px;
+}
+.promptGroups h3 {
+  color: var(--hint);
+  font-size: 12px;
+  margin: 12px 8px 6px;
+}
+.promptGroups section > div {
+  padding: 2px 6px 2px 0;
+  gap: 4px;
+  border-radius: 8px;
+}
+.promptGroups section > div:hover {
+  background: var(--hover);
+}
+.promptGroups button.grow {
+  min-width: 0;
+  text-align: left;
+  justify-content: flex-start;
+  align-items: flex-start;
+  gap: 10px;
+  line-height: 1.5;
+}
+.promptGroups button.grow svg {
+  color: var(--hint);
+  margin-top: 2px;
+  flex: none;
+}
+.promptGroups button.grow span,
+.promptGroups button.grow :is(strong, small) {
+  display: block;
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.promptFields :is(input, textarea) {
+  width: 100%;
+  display: block;
+  margin-top: 6px;
+}
+.promptFields textarea {
+  line-height: 1.55;
+  resize: vertical;
+  padding: 10px;
+  max-height: 42vh;
+}
+.promptFields small {
+  display: block;
+  line-height: 1.5;
+}
+.mediaDialog:has(.promptSnapshot) {
+  width: min(660px, 92vw);
+}
+.promptSnapshot {
+  padding: 18px;
+  white-space: pre-wrap;
+  line-height: 1.6;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  max-height: 60vh;
+  user-select: text;
+  text-align: left;
 }

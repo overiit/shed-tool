@@ -263,6 +263,8 @@ function Stories({
               more={() => N("Project picker")}
             />
             <LaunchMenu
+              playing={false}
+              running={() => false}
               items={[
                 {
                   ...entry("action", "Debug build", "build"),
@@ -276,9 +278,8 @@ function Stories({
           </div>
           <ProjectSetup
             project="Kitchen"
-            submit={N}
+            submit={(item) => N(item.name)}
             skip={() => N("Skipped")}
-            agent="Codex"
           />
         </>
       )}

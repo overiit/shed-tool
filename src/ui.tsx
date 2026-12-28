@@ -5,7 +5,7 @@ import { Blocks } from "./blocks";
 import { localFile } from "./files";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { EditorOpen } from "./code";
-import { X, FolderOpen } from "lucide-react";
+import { X, FolderOpen, BookOpenText } from "lucide-react";
 import { AttachIcon } from "./chat-actions";
 import { open } from "@tauri-apps/plugin-dialog";
 import { type Attachment, draggableFile, PreviewImage } from "./media";
@@ -144,9 +144,10 @@ export function Chips({
                 : show(a)
             }
           >
-            <PreviewImage item={a} />
+            {a.prompt ? <BookOpenText /> : <PreviewImage item={a} />}
             <span>
-              {a.name}
+              {a.prompt?.title ?? a.name}
+              {a.prompt && <small>Prompt</small>}
               {a.mark && (
                 <small>
                   {a.mark.label} {a.mark.note}

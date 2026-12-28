@@ -1,0 +1,125 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const configOnly = process.argv.includes("--config-only");
+if (!configOnly && process.platform !== "linux")
+  throw Error("Run the container test on Linux or use --config-only.");
+const name = "shed-test-" + randomUUID();
+const dir = mkdtempSync(join(tmpdir(), name));
+const file = join(dir, "owner");
+const key = randomUUID();
+const data = Buffer.from(randomUUID());
+const hash = createHash("sha256").update(data).digest("hex");
+const env = Object.fromEntries(
+  Object.entries(process.env).filter(([k]) => !/^(SHED|COMPOSE)_/.test(k)),
+);
+const docker = (args, input) =>
+  execFileSync(
+    "docker",
+    ["compose", "--project-name", name, "--file", "compose.yaml", ...args],
+    {
+      input,
+      maxBuffer: 16 * 1024 * 1024,
+      windowsHide: true,
+      stdio: ["pipe", "pipe", "inherit"],
+      env: {
+        ...env,
+        COMPOSE_DISABLE_ENV_FILE: "1",
+        SHED_OWNER_FILE: file,
+        SHED_PROJECT: name,
+        SHED_VERSION: process.env.SHED_VERSION || "0.2.123",
+        SHED_HTTP_PORT: "0",
+      },
+    },
+  );
+const compose = (...args) => docker(args).toString().trim();
+
+async function check(previous) {
+  compose("up", "-d", "--wait", "--wait-timeout", "120");
+  const container = compose("ps", "-q", "sync");
+  assert(container && previous?.container !== container);
+  const health = execFileSync(
+    "docker",
+    ["inspect", "--format", "{{.State.Health.Status}}", container],
+    { encoding: "utf8" },
+  );
+  assert.equal(health.trim(), "healthy");
+  const address = compose("port", "sync", "4320");
+  assert.match(address, /^127\.0\.0\.1:[1-9]\d*$/);
+  const request = (path, options = {}) =>
+    fetch("http://" + address + "/v1/" + path, {
+      signal: AbortSignal.timeout(10000),
+      ...options,
+    });
+  const version = await request("version");
+  assert.equal(version.status, 200);
+  const { release, protocol } = await version.json();
+  assert.match(release, /^\d+\.\d+\.\d+/);
+  assert.equal(release, process.env.SHED_VERSION || "0.2.123");
+  assert.equal(version.headers.get("X-Shed-Protocol"), String(protocol));
+  assert.equal((await request("session")).status, 401);
+  const headers = { authorization: "Bearer " + key };
+  const session = await request("session", { headers });
+  assert.equal(session.status, 200);
+  const { project, storage } = await session.json();
+  assert.equal(project.name, name);
+  assert.equal(storage, "Server disk");
+  const path = "projects/" + project.id + "/files/" + hash;
+  if (previous) assert.equal(project.id, previous.id);
+  else assert((await request(path, { headers, method: "PUT", body: data })).ok);
+  const download = await request(path, { headers });
+  assert.equal(download.status, 200);
+  assert.deepEqual(Buffer.from(await download.arrayBuffer()), data);
+  return { container, id: project.id };
+}
+
+try {
+  writeFileSync(file, key + "\n");
+  chmodSync(file, 0o444);
+  const config = JSON.parse(compose("config", "--format", "json"));
+  assert.equal(config.name, name);
+  assert.equal(
+    config.services.sync.build.args.SHED_VERSION,
+    process.env.SHED_VERSION || "0.2.123",
+  );
+  assert.equal(config.volumes.data.name, name + "_data");
+  assert.equal(config.services.sync.ports[0].host_ip, "127.0.0.1");
+  assert.equal(config.services.sync.read_only, true);
+  assert(!JSON.stringify(config).includes(key));
+  if (!configOnly) {
+    try {
+      compose("build", "sync");
+      const previous = await check();
+      compose("down");
+      const restarted = await check(previous);
+      compose("stop", "sync");
+      const tar = [
+        "run",
+        "--rm",
+        "--no-deps",
+        "-T",
+        "--entrypoint",
+        "tar",
+        "sync",
+        "-C",
+        "/data",
+      ];
+      const backup = docker([...tar, "-czf", "-", "."]);
+      assert.equal(backup.readUInt16BE(), 0x1f8b);
+      compose("down", "--volumes");
+      docker([...tar, "-xzf", "-"], backup);
+      await check(restarted);
+    } finally {
+      compose("down", "--volumes", "--rmi", "local");
+    }
+  }
+  console.log(
+    configOnly ? "Compose configuration passed" : "Docker sync restart passed",
+  );
+} finally {
+  rmSync(dir, { recursive: true, force: true });
+}

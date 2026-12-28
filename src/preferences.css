@@ -687,3 +687,93 @@
     padding: 0;
   }
 }
+
+.workspaceMain > .terminalPanel {
+  position: relative;
+  inset: auto;
+  flex: none;
+  min-height: min(140px, 30vh);
+  max-height: min(48vh, max(120px, 100vh - 385px));
+  box-shadow: none;
+  z-index: 2;
+}
+.workspaceMain > .work {
+  min-height: 0;
+}
+.workspaceMain .stopRun,
+.desktop .launch .stopRun {
+  background: #4a302a;
+  color: #ffc4b2;
+  border: 1px solid #865344;
+}
+.stopRun svg {
+  width: 13px;
+  fill: currentColor;
+}
+.workspaceMain .stopRun:hover {
+  background: #61362c;
+}
+.proposals {
+  margin: 16px 0;
+  background: var(--side);
+  border: 1px solid var(--stroke);
+  border-radius: 9px;
+  overflow: hidden;
+  text-align: left;
+}
+.proposals header,
+.proposals > button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  flex-wrap: wrap;
+}
+.proposals header {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.proposals header small {
+  margin-left: auto;
+  color: var(--muted);
+}
+.proposals > button {
+  text-align: left;
+  height: auto;
+  width: 100%;
+  border-radius: 0;
+  background: transparent;
+  border-top: 1px solid var(--line);
+}
+.proposals > button:hover {
+  background: var(--raised);
+}
+.proposals > button span {
+  flex: 1;
+  min-width: 0;
+}
+.proposals > button code {
+  display: block;
+  color: var(--hint);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 5px;
+}
+.proposals > button b {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+  border: 1px solid #826340;
+  color: var(--accent);
+  border-radius: 6px;
+  font-weight: 550;
+  font-size: 12px;
+}
+.proposals > button:hover b,
+.proposals > button:focus-visible b {
+  background: var(--accent);
+  color: var(--canvas);
+}

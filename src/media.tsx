@@ -27,6 +27,7 @@ export type Mark = {
   note?: string;
 };
 export type Attachment = {
+  prompt?: import("./prompts").SavedPrompt;
   folder?: boolean;
   mark?: Mark;
   name: string;
@@ -440,6 +441,8 @@ function Player({
       );
     default:
       if (item.folder) return <p>Folder reference / {item.source}</p>;
+      if (item.prompt)
+        return <div className="promptSnapshot">{item.prompt.body}</div>;
       if (
         /\.(md|txt|gd|tscn|tres|godot|gdshader|json|rs|ts|tsx|js|jsx|html|xml|sh|cs|py|cpp|h|c|go|toml|ya?ml|css|csv|ini|cfg|log|sql)$/i.test(
           item.name,
@@ -611,7 +614,7 @@ export function Preview({
       }}
     >
       <div className="row">
-        <strong>{item.name}</strong>
+        <strong>{item.prompt?.title ?? item.name}</strong>
         {openFile && !item.file && item.source && kind(item) === "File" && (
           <button
             onClick={() => {

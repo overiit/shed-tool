@@ -9,7 +9,8 @@ import {
   useRef,
   useEffect,
 } from "react";
-import { FolderOpen, Monitor, Search, X } from "lucide-react";
+import { BookOpenText, FolderOpen, Monitor, Search, X } from "lucide-react";
+import type { SavedPrompt } from "./prompts";
 import { AttachIcon } from "./chat-actions";
 import { Pop } from "./controls";
 import { confirmAction } from "./confirm";
@@ -41,6 +42,12 @@ export function localFile(file: File): Attachment {
     },
   };
 }
+export function promptAttachment(prompt: SavedPrompt): Attachment {
+  const name = prompt.title.replace(/[\\/:*?"<>|]/g, "-") + ".prompt.txt";
+  const item = localFile(new File([prompt.body], name, { type: "text/plain" }));
+  item.prompt = { ...prompt };
+  return item;
+}
 export function folderReference(path: string, count: number): Attachment {
   const source = path.replaceAll("\\", "/").replace(/\/+$/, "") + "/";
   return {
@@ -54,6 +61,10 @@ export function folderReference(path: string, count: number): Attachment {
 }
 function sameFile(a: Attachment, b: Attachment) {
   if (a === b) return true;
+  if (a.prompt || b.prompt)
+    return (
+      a.prompt?.title === b.prompt?.title && a.prompt?.body === b.prompt?.body
+    );
   if (
     !!a.folder !== !!b.folder ||
     a.mark?.label !== b.mark?.label ||
@@ -472,9 +483,11 @@ function Picker({
 export function FileMenu({
   add,
   branch,
+  library,
 }: {
   add: (a: Attachment[]) => void;
   branch?: string;
+  library?: () => void;
 }) {
   const input = useRef<HTMLInputElement>(null),
     [open, O] = useState(false),
@@ -512,6 +525,17 @@ export function FileMenu({
               <FolderOpen />
               From repository
             </button>
+            {library && (
+              <button
+                onClick={() => {
+                  close();
+                  library();
+                }}
+              >
+                <BookOpenText />
+                Prompt library
+              </button>
+            )}
           </>
         )}
       </Pop>

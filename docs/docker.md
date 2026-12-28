@@ -1,0 +1,77 @@
+# Host Shed sync on Linux
+
+Use one Compose project and one local data volume per team project. The server stores shared history and files. Git, agent sign-ins and any [paired runners](../sync/RUNNERS.md) live separately. These instructions use Docker Engine 28 or newer, Compose v2 or newer and a reverse proxy running on the same host.
+
+## Get the server files
+
+Use a **Shed source checkout** on your server. The game repository stays on contributors' machines. The binary downloads do not contain the Compose configuration. Install [Docker Engine with the Compose plugin](https://docs.docker.com/engine/install/), Git, OpenSSL and curl first. Use an account that can run Docker.
+
+```sh
+git clone https://github.com/overiit/shed-tool.git
+cd shed-tool
+git fetch --tags
+tag=$(git tag --list 'v0.2.*' --sort=-v:refname | head -n 1)
+git switch --detach "$tag"
+export SHED_VERSION="${tag#v}"
+docker compose version
+```
+
+Check that `compose.yaml` and `Dockerfile` are present. Stay in this directory for the commands below. The build argument `SHED_VERSION` records the release number in the server. In a new shell, set it again before rebuilding with `export SHED_VERSION=$(git describe --tags --exact-match | sed 's/^v//')`. Untagged development builds default to a version ending in `+local`.
+
+## Start the server
+
+From the repository root, create a private directory for the [Compose secret](https://docs.docker.com/compose/how-tos/use-secrets/). The file must be readable by the container's non-root user. Keep its parent directory private. Save the key in a password manager.
+
+```sh
+umask 077
+install -d -m 700 .shed-sync/docker
+test -e .shed-sync/docker/owner || openssl rand -hex 32 > .shed-sync/docker/owner
+chmod 444 .shed-sync/docker/owner
+export SHED_PROJECT="Workshop"
+docker compose up -d --build --wait
+curl -fsS http://127.0.0.1:4320/v1/version
+```
+
+Set `SHED_REPO` before first startup for an optional Git remote URL without credentials. The project name and URL initialize once. To use another key file or host port, set `SHED_OWNER_FILE` or `SHED_HTTP_PORT` in a private `.env`. To rotate the owner key, replace the file with a new random key, restore its permissions and run `docker compose up -d --force-recreate --wait`. A missing or empty file prevents startup.
+
+## Connect through HTTPS
+
+Point your domain at the host. Allow inbound TCP ports 80 and 443 for [Caddy](https://caddyserver.com/docs/quick-starts/reverse-proxy). Keep port 4320 [bound to loopback](https://docs.docker.com/engine/network/port-publishing/). Add this site to the host Caddyfile, substitute your domain and reload Caddy.
+
+```caddyfile
+sync.example.org {
+    reverse_proxy 127.0.0.1:4320
+}
+```
+
+For another proxy, pass `/v1/` unchanged, preserve `Authorization`, `Origin` and `X-Shed-*` headers, allow 64 MiB uploads and use read timeouts of at least 60 seconds. Disable caching and keep secrets out of logs.
+
+Check `curl -fsS https://sync.example.org/v1/version`. In **Team sync**, enter `https://sync.example.org`, your nickname and the owner key. Issue individual invites for teammates. All members can read the project's entire history.
+
+## Back up and upgrade
+
+The Compose volume `data` at `/data` holds SQLite, attachments and storage keys. Keep the Compose project name stable across upgrades. Never run two writers on one volume or use `docker compose down -v` on a live installation.
+
+```sh
+umask 077
+backup="$HOME/shed-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
+docker compose stop sync
+docker compose run --rm --no-deps -T --entrypoint tar sync -C /data -czf - . > "$backup"
+tar -tzf "$backup" | grep '^./shed.sqlite$'
+docker compose start sync
+```
+
+Check that the archive succeeded, encrypt it and store a copy off the host. Back up the owner key separately. For [hosted S3 or R2](../sync/README.md#optional-private-r2-or-s3-storage), also back up the bucket. The archive only includes local files.
+
+To upgrade after a backup, fetch and switch to the new release. Keep your existing owner file and Compose project directory.
+
+```sh
+git fetch --tags
+tag=$(git tag --list 'v0.2.*' --sort=-v:refname | head -n 1)
+git switch --detach "$tag"
+export SHED_VERSION="${tag#v}"
+docker compose up -d --build --wait
+curl -fsS http://127.0.0.1:4320/v1/version
+```
+
+Compare the returned release with `$SHED_VERSION` and open a shared file. For recovery, use the matching code and owner key with a fresh, empty volume. Build with `docker compose build sync`, restore with `docker compose run --rm --no-deps -T --entrypoint tar sync -C /data -xzf - < "$backup"`, then start with `docker compose up -d --wait`. Verify project identity and attachments before reconnecting teammates.

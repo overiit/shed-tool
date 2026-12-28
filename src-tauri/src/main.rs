@@ -62,8 +62,9 @@ fn main() {
         .invoke_handler(tauri::generate_handler![request])
         .build(tauri::generate_context!())
         .expect("Shed failed to start")
-        .run(|_, event| {
+        .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<terminal::Terminals>().close_all();
                 agents::shutdown();
             }
         });

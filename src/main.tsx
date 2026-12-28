@@ -27,6 +27,7 @@ import { ProfileLock } from "./profile-lock";
 import { confirmAction } from "./confirm";
 import { createRoot } from "react-dom/client";
 import { useContext, useMemo, useEffect, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauri } from "@tauri-apps/api/core";
 import {
   ArrowLeft,
@@ -49,6 +50,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  Square,
   Terminal,
   Users,
   X,
@@ -91,7 +93,12 @@ import { Composer, Feed, Discussion } from "./chat";
 import { Archive, Catalog, Universal, Inspector } from "./catalog";
 import { Team } from "./Team";
 import { Compare } from "./Compare";
-import { Shell, type TerminalTab, type Program } from "./terminal";
+import {
+  Shell,
+  stopTerminal,
+  type TerminalTab,
+  type Program,
+} from "./terminal";
 import { GitActions, GitPage } from "./Git";
 import { useExplorerSize } from "./explorer-size";
 
@@ -540,6 +547,7 @@ function Workbench({
     source?: Entry,
     attachments: Attachment[] = [],
     prompt = "",
+    setup = false,
   ) {
     if (work.draft.trim() || work.attachments.length || task) {
       if (!source && !prompt && !attachments.length) {
@@ -553,8 +561,9 @@ function Workbench({
       )
         return;
     }
+    if (setup) close();
     const c = newChat(branch);
-    c.readonly = chat.readonly;
+    c.readonly = setup || chat.readonly;
     c.delegate = chat.delegate;
     c.agent = chat.agent;
     c.choices = { ...chat.choices };
@@ -606,6 +615,7 @@ function Workbench({
     try {
       let title =
         task?.title ||
+        work.attachments[0]?.prompt?.title ||
         prompt
           .split(/[.?!\n]/)[0]
           .split(/\s+/)
@@ -961,13 +971,60 @@ function Workbench({
     selectTerm((prev) => ({ ...prev, [root]: id }));
     setTermOpen(true);
   }
-  function terminal(cmd?: string, create = false) {
+  function terminal(cmd?: string, create = false, name?: string) {
     if (cmd || !term || create) {
       const id = uuid();
-      setTerms((prev) => [...prev, { id, root, cmd }]);
+      setTerms((prev) => [...prev, { id, root, cmd, name }]);
       activate(id);
     } else setTermOpen(!termOpen);
     setModal("");
+  }
+  const playing = localTerms.find(
+    (t) => t.program?.name === "play" && t.exit == null,
+  );
+  const runningCommand = (cmd: string) =>
+    localTerms.find((t) => t.cmd === cmd && t.exit == null);
+  const stopping = useRef(new Set<string>());
+  const editorOpen = terms.some(
+    (t) => t.program?.name === "editor" && t.exit == null,
+  );
+  const closeEditor = () =>
+    confirmAction(
+      "This will force Godot to close. Unsaved scenes or scripts will be lost. Save in Godot first. Continue?",
+    );
+  useEffect(() => {
+    if (!editorOpen || !isTauri()) return;
+    let pending = false;
+    const subscription = getCurrentWindow().onCloseRequested(async (e) => {
+      if (pending) {
+        e.preventDefault();
+        return;
+      }
+      pending = true;
+      if (!(await closeEditor())) e.preventDefault();
+      pending = false;
+    });
+    return () => {
+      void subscription.then((unlisten) => unlisten());
+    };
+  }, [editorOpen]);
+  async function stop(t: TerminalTab) {
+    if (t.exit != null || stopping.current.has(t.id)) return;
+    if (t.program?.name === "editor" && !(await closeEditor())) return;
+    stopping.current.add(t.id);
+    const mark = (stopped: boolean) =>
+      setTerms((prev) =>
+        prev.map((row) => (row.id === t.id ? { ...row, stopped } : row)),
+      );
+    mark(true);
+    try {
+      await stopTerminal(t);
+    } catch (e) {
+      mark(false);
+      fail(e);
+    } finally {
+      stopping.current.delete(t.id);
+    }
   }
   function program(name: string, program: Program) {
     const id = uuid();
@@ -975,7 +1032,13 @@ function Workbench({
     activate(id);
     setModal("");
   }
-  function closeTerm(t: TerminalTab) {
+  async function closeTerm(t: TerminalTab) {
+    if (
+      t.program?.name === "editor" &&
+      t.exit == null &&
+      !(await closeEditor())
+    )
+      return;
     const others = localTerms.filter((item) => item.id !== t.id);
     setTerms((prev) => prev.filter((item) => item.id !== t.id));
     if (term?.id === t.id) {
@@ -1032,14 +1095,87 @@ function Workbench({
     ?.split("/")
     .slice(0, -1)
     .join("/");
-  const launch = (mode: string, path = "") =>
-    mode === "play" || mode === "godot"
-      ? program(mode === "play" ? "Playtest" : "Godot", {
+  const [detected, detect] = useState<{
+    path: string;
+    required: string;
+    local: boolean;
+  }>();
+  useEffect(() => {
+    let active = true;
+    detect(undefined);
+    if (godot !== undefined && !engine)
+      call<{ path: string; required: string; local: boolean }>(
+        "pty",
+        root,
+        "engine",
+        { path: godot || "." },
+      )
+        .then((info) => {
+          if (active) detect(info);
+        })
+        .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [root, godot, engine]);
+  const launching = useRef(new Set<string>());
+  const launch = async (mode: string, path = "") => {
+    if (mode !== "play" && mode !== "godot")
+      return call("assets", root, mode, { path }).catch(fail);
+    if (mode === "play" && playing) return stop(playing);
+    const job = JSON.stringify([root, mode]);
+    if (launching.current.has(job)) return;
+    launching.current.add(job);
+    try {
+      let binary = engine;
+      if (!binary) {
+        const info = await call<{
+          path: string;
+          required: string;
+          local: boolean;
+        }>("pty", root, "engine", { path: path || "." });
+        if (info.local) {
+          if (
+            !(await confirmAction(
+              "Run Godot from this project? Only continue if you trust this executable.\n" +
+                info.path,
+            ))
+          )
+            return;
+          binary = info.path;
+        }
+      }
+      if (current.current === root)
+        program(mode === "play" ? "Playtest" : "Godot", {
           name: mode === "play" ? "play" : "editor",
           args: [path || "."],
-          engine,
-        })
-      : call("assets", root, mode, { path }).catch(fail);
+          engine: binary,
+        });
+    } catch (e) {
+      fail(e);
+      setModal("Project actions");
+    } finally {
+      launching.current.delete(job);
+    }
+  };
+  const playButton = godot !== undefined && (
+    <button
+      className={playing ? "primary stopRun" : "primary"}
+      onClick={() => launch("play", godot)}
+    >
+      {playing ? (
+        <>
+          <Square />
+          Stop playtest
+        </>
+      ) : (
+        <>
+          <Play />
+          Playtest
+        </>
+      )}
+    </button>
+  );
   const peers = ws.peers.filter((x) => x.thread === chat.id);
   const collisions = ws.peers.flatMap((peer) =>
     repo.changes
@@ -1101,7 +1237,7 @@ function Workbench({
       onSettled={() => {
         if (current.current === root) void refresh();
       }}
-      ws={start ? undefined : ws}
+      ws={ws}
       root={root}
       next={start ? undefined : nextSuggestion(p.messages, c.id)}
       chat={c}
@@ -1244,6 +1380,7 @@ function Workbench({
         <Projects
           recent={recent()}
           choose={async (...args) => {
+            if (editorOpen && !(await closeEditor())) return;
             const a = transfer.current;
             const copy = a ? await snapshot(a) : undefined;
             await choose(args[0], args[1], args[2], false, copy);
@@ -1290,18 +1427,14 @@ function Workbench({
     ) : modal === "Welcome to your project" || modal === "Project setup" ? (
       <ProjectSetup
         project={leaf(ws.key)}
-        agent={providers[chat.agent]}
         skip={close}
-        submit={(prompt) => {
-          localStorage.setItem("setup." + ws.key, "done");
-          const c = addChat(p, branch);
-          c.agent = chat.agent;
-          c.choices = { ...chat.choices };
-          c.readonly = true;
-          c.draft = prompt;
-          nameChat(p, c, "Project setup", true);
-          close();
-          void send(c);
+        submit={(item) => {
+          void newWorkspace(
+            undefined,
+            [item],
+            "Review this project and suggest setup actions using the attached prompt.",
+            true,
+          );
         }}
       />
     ) : modal === "Rename chat" ? (
@@ -1640,9 +1773,13 @@ function Workbench({
           <button
             className="primary"
             disabled={!runCmd.trim()}
-            onClick={() => terminal(runCmd)}
+            onClick={() => {
+              const active = runningCommand(runCmd);
+              if (active) stop(active);
+              else terminal(runCmd, false, actionName);
+            }}
           >
-            Run in terminal
+            {runningCommand(runCmd) ? "Stop action" : "Run in terminal"}
           </button>
         </footer>
       </>
@@ -1655,10 +1792,7 @@ function Workbench({
         <div className="actionGrid">
           {godot !== undefined && (
             <>
-              <button className="primary" onClick={() => launch("play", godot)}>
-                <Play />
-                Playtest
-              </button>
+              {playButton}
               <button className="choice" onClick={() => launch("godot", godot)}>
                 Open in Godot
               </button>
@@ -1692,8 +1826,12 @@ function Workbench({
             >
               Select Godot
             </button>
-            <small title={engine}>
-              {engine ? leaf(engine) : "System default"}
+            <small title={engine || detected?.path}>
+              {engine
+                ? leaf(engine)
+                : detected?.local
+                  ? leaf(detected.path) + " (project)"
+                  : "System default"}
             </small>
             {engine && (
               <button
@@ -1858,9 +1996,11 @@ function Workbench({
                       pick={async (path) => {
                         if (
                           terms.some((t) => t.exit == null) &&
-                          !(await confirmAction(
-                            "Switching projects ends running terminals and services. Continue?",
-                          ))
+                          !(await (editorOpen
+                            ? closeEditor()
+                            : confirmAction(
+                                "Switching projects ends running terminals and services. Continue?",
+                              )))
                         )
                           return;
                         try {
@@ -2109,20 +2249,18 @@ function Workbench({
                       </button>
                       <GitActions {...gitProps} />
                       <div className="launch row">
-                        {godot !== undefined && (
-                          <button
-                            className="primary"
-                            onClick={() => launch("play", godot)}
-                          >
-                            <Play />
-                            Playtest
-                          </button>
-                        )}
+                        {playButton}
                         <LaunchMenu
+                          playing={!!playing}
+                          running={(item) => !!runningCommand(item.body)}
                           godot={godot}
                           items={entries}
                           launch={launch}
-                          review={(e) => actions(e.title, e.body, e)}
+                          review={(e) => {
+                            const active = runningCommand(e.body);
+                            if (active) stop(active);
+                            else actions(e.title, e.body, e);
+                          }}
                           more={() => setModal("Project actions")}
                         />
                       </div>
@@ -2190,7 +2328,9 @@ function Workbench({
                             {named
                               ? "Named by " + providers[work.agent]
                               : slug(
-                                  work.draft || "workspace",
+                                  work.attachments[0]?.prompt?.title ||
+                                    work.draft ||
+                                    "workspace",
                                   repo.branches.map((b) => b.name),
                                 )}
                           </small>
@@ -2418,7 +2558,7 @@ function Workbench({
                       reverse
                       size={height}
                       min={140}
-                      max={innerHeight - 160}
+                      max={Math.max(140, innerHeight * 0.48)}
                       set={(n) => resize("terminal", n)}
                     />
                     <header className="row">
@@ -2449,7 +2589,12 @@ function Workbench({
                             >
                               {t.name || t.cmd || "Shell " + (i + 1)}
                               {t.exit != null
-                                ? " / " + (t.exit ? "Exit " + t.exit : "Done")
+                                ? " / " +
+                                  (t.stopped
+                                    ? "Stopped"
+                                    : t.exit
+                                      ? "Exit " + t.exit
+                                      : "Done")
                                 : ""}
                             </button>
                             <button
@@ -2473,9 +2618,21 @@ function Workbench({
                         <Plus />
                       </button>
                       <div className="grow" />
+                      {(session.cmd || session.program) &&
+                        session.exit == null && (
+                          <button
+                            className="stopRun"
+                            onClick={() => stop(session)}
+                            title={"Stop " + (session.name || session.cmd)}
+                          >
+                            <Square />
+                            Stop
+                          </button>
+                        )}
                       <button onClick={() => setTermOpen(false)}>Hide</button>
                     </header>
                     <Shell
+                      id={session.id}
                       root={session.root}
                       command={session.cmd}
                       program={session.program}

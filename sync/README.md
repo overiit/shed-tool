@@ -4,6 +4,8 @@ Run one optional service per trusted project. Each device owns its Git checkout,
 
 ## Host it
 
+For a Linux server behind a domain, follow the [Docker Compose guide](../docs/docker.md). The instructions below cover running the server directly.
+
 Use `bun run sync` from the repository root or build a self-contained executable for the current host with `bun run sync:compile`. Run the resulting `shed-sync` binary in a private, writable location outside a public web root. No database or object storage service is required. The server uses Bun's [SQLite integration](https://bun.sh/docs/runtime/sqlite).
 
 Example PowerShell setup for a fresh instance:
@@ -166,11 +168,11 @@ Use `node sync/browser.mjs --compiled` to run the same checks against a temporar
 
 ## Linux and macOS
 
-Select `shed-sync-linux-x64.tar.gz`, `shed-sync-linux-arm64.tar.gz`, `shed-sync-macos-x64.tar.gz` or `shed-sync-macos-arm64.tar.gz` from the release. Use arm64 on Apple Silicon. Linux packages target glibc. For other environments, build on the host with Bun. The downloads are unsigned. Verify the archive against SHA256SUMS before extracting it.
+Select the archive named `shed-vVERSION-sync-OS-ARCH.tar.gz` from [Releases](https://github.com/overiit/shed-tool/releases/latest). Choose `linux` or `macos` and `x64` or `arm64`. Use arm64 on Apple Silicon. Linux packages target glibc. For other environments, build on the host with Bun. The downloads are unsigned. Verify the archive against SHA256SUMS before extracting it.
 
 ```sh
 umask 077
-tar -xzf shed-sync-linux-x64.tar.gz
+tar -xzf shed-v*-sync-linux-x64.tar.gz
 export SHED_DATA="$HOME/.local/share/shed/workshop"
 export SHED_PROJECT="Workshop"
 ./shed-sync

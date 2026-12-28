@@ -81,7 +81,7 @@ fn packaged(local: &Path, name: &str) -> Option<PathBuf> {
         .max_by_key(|path| path.metadata().and_then(|m| m.modified()).ok())
 }
 
-fn executable(name: &str) -> Option<PathBuf> {
+pub(crate) fn executable(name: &str) -> Option<PathBuf> {
     for dir in search_dirs() {
         let path = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
         if path.is_file() {
@@ -181,7 +181,11 @@ fn probe(
     inspect(cmd, args, stop)
 }
 
-fn inspect(mut cmd: Command, args: &[&str], stop: &AtomicBool) -> Option<(bool, String)> {
+pub(crate) fn inspect(
+    mut cmd: Command,
+    args: &[&str],
+    stop: &AtomicBool,
+) -> Option<(bool, String)> {
     configure(&mut cmd);
     let mut child = cmd
         .args(args)
@@ -482,13 +486,16 @@ pub(super) fn command(
     Ok(cmd)
 }
 
-fn stop_child(child: &mut Child) {
+pub(crate) fn stop_tree(pid: u32) {
+    if pid <= 1 || pid == std::process::id() {
+        return;
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         if let Some(system) = std::env::var_os("SystemRoot") {
             let _ = Command::new(Path::new(&system).join("System32/taskkill.exe"))
-                .args(["/T", "/F", "/PID", &child.id().to_string()])
+                .args(["/T", "/F", "/PID", &pid.to_string()])
                 .creation_flags(0x08000000)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
@@ -497,9 +504,18 @@ fn stop_child(child: &mut Child) {
         }
     }
     #[cfg(unix)]
-    let _ = Command::new("/bin/kill")
-        .args(["-KILL", "--", &format!("-{}", child.id())])
-        .status();
+    if let Ok(id) = i32::try_from(pid) {
+        use nix::sys::signal::{killpg, Signal};
+        use nix::unistd::{getpgrp, Pid};
+        let group = Pid::from_raw(id);
+        if group != getpgrp() {
+            let _ = killpg(group, Signal::SIGKILL);
+        }
+    }
+}
+
+fn stop_child(child: &mut Child) {
+    stop_tree(child.id());
     let _ = child.kill();
     let _ = child.wait();
 }

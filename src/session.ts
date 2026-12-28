@@ -27,6 +27,7 @@ import {
 } from "./state";
 import type { Attachment } from "./media";
 import { localFile } from "./files";
+import { withPrompts } from "./prompts";
 
 type Job = {
   remote?: Target;
@@ -83,14 +84,12 @@ export class Workspace {
     if (!this.writeTimer)
       this.writeTimer = window.setTimeout(() => this.flush(), 150);
   };
-  flush = (strict=false) => {
+  flush = (strict = false) => {
     clearTimeout(this.writeTimer);
     this.writeTimer = 0;
-    const pending=store(this.key,this.p);
-    if(strict)return pending;
-    return pending.catch((e) =>
-      this.notify("Unable to save workspace: " + e),
-    );
+    const pending = store(this.key, this.p);
+    if (strict) return pending;
+    return pending.catch((e) => this.notify("Unable to save workspace: " + e));
   };
   private opening?: SyncClient;
   private media = new WeakMap<File, string>();
@@ -919,7 +918,10 @@ export class Workspace {
         ? "Run " + action + " on " + device!.name
         : continuing
           ? "Continue the interrupted work from the latest state. Inspect current changes before editing."
-          : input.draft.trim() || "Review the attachments.",
+          : input.draft.trim() ||
+            (input.attachments.some((a) => a.prompt)
+              ? "Use the attached prompts."
+              : "Review the attachments."),
       at,
       author: this.client?.profile.nickname || "You",
       attachments: action || continuing ? [] : input.attachments,
@@ -1015,7 +1017,7 @@ export class Workspace {
         history.push({
           role: row.role,
           author: row.author,
-          text: row.text,
+          text: withPrompts(row.text, row.attachments),
           continuation: row.role === "user" && !!row.continuation,
           state: row.state,
           tools: row.events,
@@ -1093,7 +1095,7 @@ export class Workspace {
         ...options,
         id: m.id,
         history,
-        prompt: user.text,
+        prompt: withPrompts(user.text, user.attachments),
         attachments,
       };
       const result = job.remote

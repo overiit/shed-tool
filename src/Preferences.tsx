@@ -11,6 +11,7 @@ import {
   Palette,
   Play,
   Plug,
+  Square,
   Server,
   Settings2,
   Share2,
@@ -20,6 +21,9 @@ import {
 import { Pop } from "./controls";
 import type { Entry } from "./state";
 import { searchText } from "./search";
+import { defaultSetup, projectSetup, setupPrompts } from "./prompts";
+import { promptAttachment } from "./files";
+import type { Attachment } from "./media";
 
 const sections = [
   ["Settings", Settings2, "Personal"],
@@ -114,44 +118,24 @@ export function General({ project }: { project: string }) {
     </>
   );
 }
-const plans = [
-  [
-    "Project actions",
-    "Find how to launch, build, and test this project. For each verified command suggest a line SHED_ACTION: Title | command. Do not run these commands.",
-  ],
-  [
-    "Repository health",
-    "Check the Git configuration, remotes, ignored build outputs, LFS use and missing prerequisites. Suggest setup steps for my OS.",
-  ],
-  [
-    "Project guide",
-    "Draft a concise contributor guide covering folder conventions, project-specific practices and how to verify changes.",
-  ],
-  [
-    "Asset inventory",
-    "Identify important media folders, file types and any gaps in asset licensing records.",
-  ],
-];
 export function ProjectSetup({
   project,
   submit,
   skip,
-  agent,
 }: {
   project: string;
-  submit: (value: string) => void;
+  submit: (value: Attachment) => void;
   skip: () => void;
-  agent: string;
 }) {
-  const [picked, set] = useState([0, 1]);
+  const [picked, set] = useState(defaultSetup);
   return (
     <section className="projectSetup">
       <h3>Get started with {project}</h3>
       <p>
-        Choose what {agent} should inspect. This starts a separate read-only
-        chat. You decide which suggestions to use.
+        Choose what to inspect. Review the attached prompt and pick your agent
+        before starting a new workspace.
       </p>
-      {plans.map(([title], i) => (
+      {setupPrompts.map(({ title }, i) => (
         <label className="prefLine" key={title}>
           <input
             type="checkbox"
@@ -173,16 +157,9 @@ export function ProjectSetup({
         <button
           className="primary"
           disabled={!picked.length}
-          onClick={() =>
-            submit(
-              [
-                "Review this checkout without changing anything.",
-                ...picked.map((i) => plans[i][1]),
-              ].join("\n"),
-            )
-          }
+          onClick={() => submit(promptAttachment(projectSetup(picked)))}
         >
-          Ask {agent}
+          Continue to workspace
         </button>
       </footer>
     </section>
@@ -236,12 +213,16 @@ export function ShareGuide({
   );
 }
 export function LaunchMenu({
+  playing,
+  running,
   items,
   godot,
   launch,
   review,
   more,
 }: {
+  playing: boolean;
+  running: (item: Entry) => boolean;
   items: Entry[];
   godot?: string;
   launch: (mode: string, path?: string) => unknown;
@@ -288,8 +269,17 @@ export function LaunchMenu({
                       launch("play", godot);
                     }}
                   >
-                    <Play />
-                    Playtest
+                    {playing ? (
+                      <>
+                        <Square />
+                        Stop playtest
+                      </>
+                    ) : (
+                      <>
+                        <Play />
+                        Playtest
+                      </>
+                    )}
                   </button>
                   <button
                     onClick={() => {
@@ -332,7 +322,14 @@ export function LaunchMenu({
                     review(item);
                   }}
                 >
-                  <Play />
+                  {running(item) ? (
+                    <>
+                      <Square />
+                      Stop{" "}
+                    </>
+                  ) : (
+                    <Play />
+                  )}
                   {item.title}
                   <small>{item.actionTags}</small>
                 </button>

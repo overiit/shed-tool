@@ -199,15 +199,19 @@ fn clone_repo(root: &Path, url: &str) -> Result<()> {
     Ok(())
 }
 
-fn workspace(root: &Path, args: &Value) -> Result<Value> {
-    let name = field(args, "name")?;
-    branch(root, name)?;
-    let existing = args["existing"] == true;
+pub(crate) fn main_checkout(root: &Path) -> Result<PathBuf> {
     let first = PathBuf::from(query(
         root,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )?);
-    let main = first.parent().ok_or("Missing main checkout")?;
+    Ok(first.parent().ok_or("Missing main checkout")?.to_owned())
+}
+
+fn workspace(root: &Path, args: &Value) -> Result<Value> {
+    let name = field(args, "name")?;
+    branch(root, name)?;
+    let existing = args["existing"] == true;
+    let main = main_checkout(root)?;
     let parent = main
         .parent()
         .ok_or("Cannot add a sibling workspace at filesystem root")?;

@@ -7,7 +7,7 @@ mod delegation;
 #[path = "agents/events.rs"]
 mod events;
 #[path = "agents/process.rs"]
-mod process;
+pub(crate) mod process;
 #[path = "agents/redact.rs"]
 mod redact;
 #[path = "agents/staging.rs"]

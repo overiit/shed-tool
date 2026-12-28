@@ -1,0 +1,27 @@
+services:
+  sync:
+    build:
+      context: .
+      args:
+        SHED_VERSION: "${SHED_VERSION:-local}"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    ports:
+      - "127.0.0.1:${SHED_HTTP_PORT:-4320}:4320"
+    environment:
+      SHED_PROJECT: "${SHED_PROJECT:-Shared project}"
+      SHED_REPO: "${SHED_REPO:-}"
+    secrets:
+      - owner
+    volumes:
+      - data:/data
+secrets:
+  owner:
+    file: "${SHED_OWNER_FILE:-./.shed-sync/docker/owner}"
+volumes:
+  data:

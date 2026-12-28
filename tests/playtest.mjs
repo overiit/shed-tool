@@ -43,9 +43,8 @@ script = ExtResource("1")
 
 func _ready():
     var check = FileAccess.open("res://launched.txt", FileAccess.WRITE)
-    check.store_string("ready")
+    check.store_string(str(OS.get_process_id()))
     check.close()
-    get_tree().quit()
 `,
   );
   git("add", ".");
@@ -55,10 +54,31 @@ func _ready():
   await btn("Playtest");
   const mark = join(folder, "launched.txt");
   for (let i = 0; i < 100 && !existsSync(mark); i++) await delay(150);
-  assert.equal(readFileSync(mark, "utf8"), "ready");
-  await delay(600);
+  const pid = Number(readFileSync(mark, "utf8"));
+  assert.ok(pid > 1);
+  process.kill(pid, 0);
+  await btn("Stop playtest");
+  await p
+    .getByRole("button", { name: "Playtest", exact: true })
+    .first()
+    .waitFor();
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  const project = join(folder, "project.godot");
+  writeFileSync(
+    project,
+    readFileSync(project, "utf8").replace(
+      "[application]",
+      '[application]\nconfig/features=PackedStringArray("99.8")',
+    ),
+  );
+  await btn("Playtest");
+  await p
+    .locator(".xterm-rows:visible")
+    .getByText(/requires Godot 99\.8/)
+    .first()
+    .waitFor();
   await title("Project actions");
   await p.getByText("Open in Godot").first().waitFor();
   await snap("playtest");
-  console.log("Nested Godot launch passed");
+  console.log("Nested Godot launch, stop and engine mismatch passed");
 });
