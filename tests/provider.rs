@@ -85,6 +85,23 @@ fn main() {
     }
     let text = io::read_to_string(io::stdin()).unwrap();
     if let Some((_, request)) = text.rsplit_once("Current request:\n") {
+        if request == "Write fixture handoff"
+            || request.starts_with("Write a short handoff for another contributor.")
+        {
+            let note = if request == "Write fixture handoff" {
+                "All done.\\nSHED_HANDOFF: Changed the menu | Tests passed | Check touch controls"
+            } else {
+                assert!(text.contains("totalChanges") && text.contains(".gitignore"));
+                "Test the updated kitchen controls."
+            };
+            println!(
+                r#"{{"type":"item.completed","item":{{"type":"agent_message","text":"{note}"}}}}"#
+            );
+            return println!(
+                "{}",
+                r#"{"type":"turn.completed","usage":{"input_tokens":2}}"#
+            );
+        }
         if request.starts_with("Queue fixture ") {
             let stage = request.trim_start_matches("Queue fixture ");
             assert!(["start", "steer", "queued"].contains(&stage));
@@ -124,8 +141,14 @@ fn main() {
         }
     }
     if codex && text.contains("Suggest kitchen commands") {
-        println!("{}", r#"{"type":"item.completed","item":{"type":"agent_message","text":"I found two commands.\nSHED_ACTION: Test kitchen | ping -n 40 127.0.0.1\nSHED_ACTION: Show version | git --version"}}"#);
-        return println!("{}", r#"{"type":"turn.completed","usage":{"input_tokens":2}}"#);
+        println!(
+            "{}",
+            r#"{"type":"item.completed","item":{"type":"agent_message","text":"I found two commands.\nSHED_ACTION: Test kitchen | ping -n 40 127.0.0.1\nSHED_ACTION: Show version | git --version"}}"#
+        );
+        return println!(
+            "{}",
+            r#"{"type":"turn.completed","usage":{"input_tokens":2}}"#
+        );
     }
     if codex && text.contains("Delegate lighting review") {
         let reply = if text.contains("fixture-sunrise") {

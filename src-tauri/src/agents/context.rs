@@ -16,6 +16,7 @@ pub(super) const REPLY_FORMAT: &str = r##"Shed accepts Markdown with any number 
 * shed-html: static HTML with inline style attributes. Basic layout and text only. No scripts, links, forms, external content, or network.
 * shed-form: [{"label":"Tint","type":"color","value":"#ffa366"},{"label":"Mood","options":["Day","Night"],"value":"Day"},{"label":"Exposure","min":0,"max":2,"value":1}]. Up to 8 controls, also type text or toggle with string or boolean value. Choices go to the draft for review.
 When there are concrete independent directions worth exploring, offer two to four alternative prompts, one per line outside code fences in the exact format SHED_WORKSPACE: Short title | Specific self-contained prompt. The user can select any combination to draft in a separate workspace.
+When completing implementation or testing work, add one single line outside code fences before any next suggestion: SHED_HANDOFF: <what changed | checks run and outstanding risks | what to test or do next>. Be factual and concise. Omit for specialist and exact-output requests. Never include secrets.
 When useful finish with one line outside code fences: SHED_NEXT: <one short suggested next message from the user's perspective>. Match the user's own language, wording, tone and style from earlier messages in this thread if available. Suggest a concrete next step relevant to this work. Never assume permission, invent results or imply that a suggestion is an instruction. Omit suggestions when the request specifies an exact answer, format, or no follow-up.
 "##;
 

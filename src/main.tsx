@@ -68,6 +68,15 @@ import {
   type Tree,
 } from "./native";
 import { CloseWorkspace } from "./CloseWorkspace";
+import { HardDrive } from "lucide-react";
+import { promptAttachment } from "./files";
+import {
+  WorkspaceStorage,
+  QuickSwitch,
+  Handoff,
+  parked,
+  treeArgs,
+} from "./Workspaces";
 import { WorkspaceCache } from "./workspace-cache";
 import { Workspace } from "./session";
 import {
@@ -449,10 +458,17 @@ function Workbench({
       !repo.worktrees.some((tree) => tree.branch === name) &&
       repo.branches.some((b) => !b.remote && b.name === name),
   );
-  function closed(tree: Tree) {
+  const [locked, lock] = useState(false);
+  const activeTree = (path: string) =>
+    ws.jobs.has(path) ||
+    liveTerms.current.some((t) => t.root === path && t.exit == null);
+  function closed(tree: Tree, suspended?: Tree) {
     closeWorkspace(undefined);
-    p.closedBranches = [...new Set([...(p.closedBranches ?? []), tree.branch])];
-    delete modes[tree.path];
+    if (!suspended)
+      p.closedBranches = [
+        ...new Set([...(p.closedBranches ?? []), tree.branch]),
+      ];
+    if (!suspended) delete modes[tree.path];
     if (tree.path === root) {
       void jump({ root: primary.path, page: "Chat", thread: "" }, false);
     } else {
@@ -460,14 +476,78 @@ function Workbench({
     }
     setRepo((currentRepo) => ({
       ...currentRepo,
-      worktrees: currentRepo.worktrees.filter((t) => t.path !== tree.path),
+      worktrees: currentRepo.worktrees.flatMap((t) =>
+        t.path !== tree.path ? [t] : suspended ? [suspended] : [],
+      ),
     }));
     snapshots.forget(tree.path);
     const keep = (place: Place) => place.root !== tree.path;
     history.current.past = history.current.past.filter(keep);
     history.current.future = history.current.future.filter(keep);
     save();
-    notify("Closed " + tree.branch + ". Branch and chats kept.");
+    notify(
+      suspended
+        ? "Suspended " + tree.branch
+        : "Closed " + tree.branch + ". Branch and chats kept.",
+    );
+  }
+  async function moveTree(tree: Tree, resume = false) {
+    if (locked) return;
+    if (
+      !resume &&
+      !(await confirmAction(
+        "Suspend " +
+          tree.branch +
+          "? Shed creates a checkpoint and moves this folder aside with its local changes and ignored files. Close external apps using it first. This keeps its disk space in use.",
+      ))
+    )
+      return;
+    lock(true);
+    setModal(resume ? "Resuming workspace" : "Suspending workspace");
+    try {
+      await flushDrafts();
+      const places = (p.suspendedPlaces ??= {});
+      if (!resume) {
+        places[tree.path] = {
+          ...(tree.path === root &&
+          !pages.includes(page) &&
+          page !== "New workspace"
+            ? commitPlace()
+            : {
+                root: tree.path,
+                page: "Chat",
+                thread: p.active[tree.branch] || "",
+              }),
+        };
+        await ws.flush(true);
+      }
+      if (activeTree(tree.path))
+        throw Error("Finish running agents and terminals first.");
+      const result = await git<{ text: string }>(
+        primary.path,
+        resume ? "resumeWorkspace" : "suspendWorkspace",
+        { ...treeArgs(tree), confirmed: true },
+      );
+      if (!resume) closed(tree, { ...tree, path: result.text });
+      else {
+        const place = places[result.text];
+        await jump(place ?? { root: result.text, page: "Chat", thread: "" });
+        if (place?.file) editor.restore(result.text, place.file);
+        delete places[result.text];
+        save();
+        notify("Resumed " + tree.branch);
+      }
+    } catch (error) {
+      fail(error);
+      void refresh(false);
+    } finally {
+      lock(false);
+      setModal((name) =>
+        ["Resuming workspace", "Suspending workspace"].includes(name)
+          ? ""
+          : name,
+      );
+    }
   }
   async function reopen(name: string) {
     setReopening(name);
@@ -494,8 +574,12 @@ function Workbench({
     path === home?.path ? undefined : modes[path];
   const hidden = trees.filter((t) => mode(t.path) === "hidden");
   const archived = trees.filter((t) => mode(t.path) === "archived");
+  const suspended = trees.filter((t) => t !== home && parked(t));
   const visible = trees
-    .filter((t) => !mode(t.path) || mode(t.path) === "pinned")
+    .filter(
+      (t) =>
+        !suspended.includes(t) && (!mode(t.path) || mode(t.path) === "pinned"),
+    )
     .sort(
       (a, b) =>
         Number(b === home) - Number(a === home) ||
@@ -548,6 +632,10 @@ function Workbench({
     let dest = repo;
     const tree =
       place.root !== root && trees.find((t) => t.path === place.root);
+    if (tree && suspended.includes(tree)) {
+      await moveTree(tree, true);
+      return;
+    }
     openTarget(place.root === root || tree ? "" : place.root);
     try {
       if (tree) dest = snapshots.preview(repo, tree);
@@ -1291,6 +1379,7 @@ function Workbench({
     page,
     running: !!busy,
     activeRoots: [
+      ...suspended.map((tree) => tree.path),
       ...ws.jobs.keys(),
       ...terms
         .filter(
@@ -1335,6 +1424,17 @@ function Workbench({
     open: follow,
     choose: newWorkspace,
   };
+  function shareHandoff(text?: string) {
+    if (checking) return notify("Wait for Git to refresh before sharing.");
+    ws.edit({
+      ...entry("handoff", chat.title, repo.head),
+      thread: chat.id,
+      branch,
+      handoffNote: text,
+    });
+    notify("Queued revision and chat for sync");
+    setModal("Team work");
+  }
   const entries = p.entries.filter((x) => !x.deleted);
   const isNew = page === "New workspace";
   const composer = (c: Chat, start = false) => (
@@ -1450,6 +1550,8 @@ function Workbench({
       <Commands
         close={close}
         actions={[
+          { name: "Workspace storage", run: () => panel("Workspace storage") },
+          { name: "Workspace handoff", run: () => panel("Workspace handoff") },
           { name: "Search project", key: "Ctrl P", run: () => panel("Search") },
           { name: "Find in files", key: "Ctrl Shift F", run: editor.search },
           { name: "New workspace", run: () => newWorkspace() },
@@ -1571,6 +1673,51 @@ function Workbench({
         owner={!!ws.session?.owner}
         select={setModal}
       />
+    ) : modal === "Resuming workspace" || modal === "Suspending workspace" ? (
+      <p role="status">
+        {modal === "Resuming workspace"
+          ? "Restoring the original folder, editor and conversation..."
+          : "Saving editor drafts, creating a checkpoint and moving the checkout..."}
+      </p>
+    ) : modal === "Workspace storage" ? (
+      <WorkspaceStorage
+        persist={() => ws.flush(true)}
+        repo={repo}
+        active={activeTree}
+        closed={closed}
+        lock={lock}
+      />
+    ) : modal === "Workspace handoff" ? (
+      <Handoff
+        checking={!!checking}
+        key={chat.id}
+        ws={ws}
+        chat={chat}
+        repo={repo}
+        share={shareHandoff}
+        attach={(text) => {
+          attach(
+            promptAttachment({ title: "Handoff - " + branch, body: text }),
+          );
+          setModal("");
+        }}
+      />
+    ) : modal === "Suspended workspaces" ? (
+      <div className="missingTrees">
+        <p>
+          Resume to move a workspace back to its original path with edits, files
+          and chat intact.
+        </p>
+        {suspended.map((t) => (
+          <section key={t.path}>
+            <b>{titleOf(t)}</b>
+            <code>{t.path}</code>
+            <button disabled={locked} onClick={() => moveTree(t, true)}>
+              {locked ? "Resuming..." : "Resume"}
+            </button>
+          </section>
+        ))}
+      </div>
     ) : modal === "Closed workspaces" ? (
       <div className="missingTrees">
         <p>Reopen a local branch in a new folder with its existing chats.</p>
@@ -1792,16 +1939,12 @@ function Workbench({
             !!repo.behind ||
             !ws.client
           }
-          onClick={() => {
-            ws.edit({
-              ...entry("handoff", chat.title, repo.head),
-              thread: chat.id,
-              branch,
-            });
-            notify("Queued revision and chat for sync");
-          }}
+          onClick={() => shareHandoff()}
         >
           Share pushed revision
+        </button>
+        <button className="outline" onClick={() => panel("Workspace handoff")}>
+          Workspace handoff
         </button>
         <small>
           Sharing includes earlier chat messages, replies and attachments. Push
@@ -1811,10 +1954,29 @@ function Workbench({
           .filter((x) => x.type === "handoff")
           .reverse()
           .map((e) => (
-            <button key={e.id} className="choice" onClick={() => follow(e)}>
-              {e.title} / {e.branch} / {e.body.slice(0, 8)}
-              <ArrowUpRight />
-            </button>
+            <section key={e.id}>
+              <button className="choice" onClick={() => follow(e)}>
+                {e.title} / {e.branch} / {e.body.slice(0, 8)}
+                <ArrowUpRight />
+              </button>
+              {e.handoffNote && (
+                <>
+                  <p className="handoffText">{e.handoffNote}</p>
+                  <button
+                    onClick={() =>
+                      attach(
+                        promptAttachment({
+                          title: "Handoff - " + e.branch,
+                          body: e.handoffNote!,
+                        }),
+                      )
+                    }
+                  >
+                    Attach to chat
+                  </button>
+                </>
+              )}
+            </section>
           ))}
         <button
           className="outline"
@@ -2108,6 +2270,18 @@ function Workbench({
                 })
               }
             >
+              <QuickSwitch
+                trees={visible}
+                current={root}
+                open={openWorkspace}
+                ws={ws}
+                title={titleOf}
+                changes={(path) =>
+                  path === root && !checking
+                    ? repo.changes.length
+                    : snapshots.index(path)?.repo.changes.length
+                }
+              />
               {nav && (
                 <>
                   {compact && (
@@ -2213,8 +2387,16 @@ function Workbench({
                         <Users />
                         Team work<small>{ws.peers.length}</small>
                       </button>
-                      <div className="group">Workspaces</div>
-                      {visible.map((t) => (
+                      <div className="group row">
+                        <span className="grow">Workspaces</span>
+                        <button
+                          title="Workspace storage"
+                          onClick={() => panel("Workspace storage")}
+                        >
+                          <HardDrive />
+                        </button>
+                      </div>
+                      {visible.map((t, index) => (
                         <button
                           key={t.path}
                           onContextMenu={(e) =>
@@ -2245,6 +2427,17 @@ function Workbench({
                                 name: "Open folder",
                                 run: () => call("assets", t.path, "folder"),
                               },
+                              {
+                                name: "Workspace handoff",
+                                run: async () => {
+                                  if (
+                                    t.path !== root &&
+                                    !(await openWorkspace(t.path))
+                                  )
+                                    return;
+                                  panel("Workspace handoff");
+                                },
+                              },
                               ...(t === home
                                 ? []
                                 : [
@@ -2268,6 +2461,10 @@ function Workbench({
                                     {
                                       name: "Archive workspace",
                                       run: () => organize(t.path, "archived"),
+                                    },
+                                    {
+                                      name: "Suspend workspace...",
+                                      run: () => moveTree(t),
                                     },
                                     {
                                       name: "Close workspace...",
@@ -2300,7 +2497,12 @@ function Workbench({
                             if (e.button === 1 && t !== home)
                               organize(t.path, "hidden");
                           }}
-                          title={t.branch + " / " + t.path}
+                          title={
+                            t.branch +
+                            " / " +
+                            t.path +
+                            (index < 9 ? " (Ctrl+" + (index + 1) + ")" : "")
+                          }
                           onClick={() => openWorkspace(t.path)}
                         >
                           {mode(t.path) === "pinned" ? <Pin /> : <GitBranch />}
@@ -2344,6 +2546,14 @@ function Workbench({
                               </button>
                             ))}
                         </>
+                      )}
+                      {!!suspended.length && (
+                        <button
+                          className="sidebtn missingLink"
+                          onClick={() => setModal("Suspended workspaces")}
+                        >
+                          Suspended workspaces<small>{suspended.length}</small>
+                        </button>
                       )}
                       {!!closedBranches.length && (
                         <button
@@ -2941,12 +3151,7 @@ function Workbench({
                 <CloseWorkspace
                   tree={closingTree}
                   primary={primary.path}
-                  active={() =>
-                    ws.jobs.has(closingTree.path) ||
-                    liveTerms.current.some(
-                      (t) => t.root === closingTree.path && t.exit == null,
-                    )
-                  }
+                  active={() => activeTree(closingTree.path)}
                   persist={() => ws.flush(true)}
                   cancel={() => closeWorkspace(undefined)}
                   closed={() => closed(closingTree)}
@@ -2962,7 +3167,7 @@ function Workbench({
               )}
               {overlay && (
                 <Modal
-                  locked={!!reopening}
+                  locked={!!reopening || locked}
                   title={isPreference(modal) ? "Settings" : modal}
                   close={close}
                   wide={

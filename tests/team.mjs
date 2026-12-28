@@ -85,7 +85,9 @@ try {
     await label("Title").fill("Test a shared revision");
     await btn("Save");
     await p.locator("aside").getByText("Team work").first().click();
-    await btn("Share pushed revision");
+    await btn("Workspace handoff");
+    await label("Handoff note").fill("Test the kitchen with two controllers.");
+    await btn("Share handoff");
     await delay(1800);
   });
   await desktop("receiver", async (a) => {
@@ -101,6 +103,9 @@ try {
     await p.locator("aside").getByText("Tasks").first().click();
     await p.getByText("Test a shared revision").waitFor();
     await p.locator("aside").getByText("Team work").first().click();
+    await p
+      .getByText("Test the kitchen with two controllers.", { exact: true })
+      .waitFor();
     const share = p
       .locator("dialog button")
       .filter({ hasText: sha.slice(0, 8) })

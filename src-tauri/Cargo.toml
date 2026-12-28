@@ -25,6 +25,7 @@ tempfile = "3"
 portable-pty = "0.9"
 regex = "1"
 open = "5"
+trash2 = "5.8.0"
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.28", features = ["signal", "process"] }

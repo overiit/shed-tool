@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 const MAX_CALLS: usize = 3;
 const MARKER: &str = "SHED_DELEGATE ";
-const CHILD:&str="You are a specialist called by another provider in Shed. Work only on the assigned task. Your reply goes back to the lead for review. Do not start further agents. If you need clarification, ask the lead. Return concise findings, workspace-relative paths and verification. Do not include SHED_NEXT or SHED_WORKSPACE suggestions.\n";
+const CHILD:&str="You are a specialist called by another provider in Shed. Work only on the assigned task. Your reply goes back to the lead for review. Do not start further agents. If you need clarification, ask the lead. Return concise findings, workspace-relative paths and verification. Do not include SHED_HANDOFF, SHED_NEXT or SHED_WORKSPACE suggestions.\n";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

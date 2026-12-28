@@ -1,0 +1,112 @@
+.workspaceSwitch {
+  position: fixed;
+  inset: 42% auto auto 50%;
+  transform: translate(-50%, -50%);
+  z-index: 500;
+  width: min(440px, 94vw);
+  max-height: 76vh;
+  overflow: auto;
+  padding: 10px;
+  background: var(--panel, #202020);
+  border: 1px solid var(--line);
+  box-shadow: 0 12px 58px #0008;
+  border-radius: 10px;
+}
+.workspaceSwitch > small {
+  display: block;
+  padding: 6px 9px 10px;
+}
+.workspaceSwitch button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  gap: 12px;
+  padding: 11px;
+}
+.workspaceSwitch button[aria-selected="true"] {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--accent);
+}
+.workspaceSwitch strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.workspaceSwitch kbd {
+  font: inherit;
+  font-size: 11px;
+  opacity: 0.7;
+}
+.workspaceDisk,
+.workspaceNote {
+  display: grid;
+  min-width: 0;
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+.workspaceDisk section {
+  display: grid;
+  gap: 6px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.workspaceDisk meter {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--accent);
+}
+.workspaceDisk label.row input[type="checkbox"] {
+  width: 15px;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+}
+.workspaceDisk .row,
+.workspaceNote .row {
+  flex-wrap: wrap;
+}
+.workspaceDisk .grow,
+.workspaceNote .grow {
+  min-width: 0;
+}
+.workspaceNote textarea {
+  resize: vertical;
+  min-height: 145px;
+  width: 100%;
+  line-height: 1.55;
+  padding: 12px;
+}
+.workspaceDisk p,
+.workspaceNote p,
+.handoffText {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.workspaceDisk footer {
+  position: sticky;
+  bottom: 0;
+  background: var(--panel, #202020);
+  padding-block: 8px;
+}
+
+.workspaceDisk meter::-webkit-meter-bar {
+  border: none;
+  background: var(--line);
+}
+.workspaceDisk meter::-webkit-meter-optimum-value {
+  background: var(--accent);
+}
+.workspaceDisk meter::-moz-meter-bar {
+  background: var(--accent);
+}
+.workspaceDisk > section label {
+  margin: 0;
+}
+
+.cacheList {
+  max-height: 36vh;
+  overflow: auto;
+  display: grid;
+  gap: 6px;
+  padding-right: 4px;
+}

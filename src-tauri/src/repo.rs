@@ -12,6 +12,8 @@ mod maintenance;
 mod runner;
 #[path = "repo/status.rs"]
 mod status;
+#[path = "repo/storage.rs"]
+mod storage;
 pub use maintenance::with_agent;
 #[cfg(test)]
 #[path = "repo/tests.rs"]
@@ -613,8 +615,10 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
         "diff" => return diff(root, &args),
         "worktree" => return workspace(root, &args),
         "runnerSnapshot" | "runnerApply" => return runner::run(root, op, &args),
-        "checkWorkspace" | "removeWorkspace" | "pruneWorkspace" | "switchBranch"
-        | "deleteBranch" => maintenance::run(root, op, &args)?,
+        "workspaceUsage" => return storage::usage(root),
+        "recycleCache" => return storage::recycle(root, &args),
+        "suspendWorkspace" | "resumeWorkspace" | "checkWorkspace" | "removeWorkspace"
+        | "pruneWorkspace" | "switchBranch" | "deleteBranch" => maintenance::run(root, op, &args)?,
         "commit" => commit(root, &args)?,
         "fetch" => query(root, &["fetch", "--prune"])?,
         "pull" => {

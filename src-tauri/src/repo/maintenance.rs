@@ -297,7 +297,8 @@ pub(super) fn run(root: &Path, op: &str, args: &Value) -> Result<String> {
             query(root, &["checkout", "--no-overwrite-ignore", name, "--"])?;
             Ok(format!("Switched to {name}"))
         }
-        "checkWorkspace" | "removeWorkspace" | "pruneWorkspace" => {
+        "suspendWorkspace" | "resumeWorkspace" | "checkWorkspace" | "removeWorkspace"
+        | "pruneWorkspace" => {
             let tree = occupied.ok_or("Workspace no longer exists")?;
             let path = field(tree, "path")?;
             let target = Path::new(path);
@@ -328,6 +329,39 @@ pub(super) fn run(root: &Path, op: &str, args: &Value) -> Result<String> {
                     || !target.join(".git").is_file()
                 {
                     return Err("Cannot remove a linked or enclosing folder.".into());
+                }
+                if matches!(op, "suspendWorkspace" | "resumeWorkspace") {
+                    if status::operation(target)?.is_some() {
+                        return Err("Finish the pending Git operation first.".into());
+                    }
+                    let filename = target
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .ok_or("Missing workspace name")?;
+                    let suffix = ".shed-suspended";
+                    let next = if op == "suspendWorkspace" {
+                        if filename.ends_with(suffix) {
+                            return Err("Workspace already suspended".into());
+                        }
+                        format!("{filename}{suffix}")
+                    } else {
+                        let original = filename
+                            .strip_suffix(suffix)
+                            .ok_or("Workspace is not suspended")?;
+                        if matches!(original, "" | "." | "..") {
+                            return Err("Invalid workspace name".into());
+                        }
+                        original.to_owned()
+                    };
+                    let dest = target.with_file_name(next);
+                    if dest.try_exists().map_err(err)? || dest.symlink_metadata().is_ok() {
+                        return Err("Destination occupied. Move the other folder first.".into());
+                    }
+                    if op == "suspendWorkspace" {
+                        checkpoint::create(target, &format!("Suspended {name}"))?;
+                    }
+                    bytes(git(root).args(["worktree", "move", "--", path]).arg(&dest))?;
+                    return query(&dest, &["rev-parse", "--show-toplevel"]);
                 }
                 clean(target, true)?;
                 Some(guard)

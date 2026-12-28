@@ -17,6 +17,8 @@ export type QueuedPrompt = Pick<
   member?: string;
 };
 export type Chat = {
+  handoff?: string;
+  note?: string;
   queue?: QueuedPrompt[];
   queuePaused?: boolean;
   id: string;
@@ -68,6 +70,7 @@ export type Message = {
   state?: "working" | "done" | "interrupted" | "failed";
 };
 export type Entry = {
+  handoffNote?: string;
   awaitingEcho?: boolean;
   revision?: string;
   baseRevision?: string;
@@ -97,6 +100,8 @@ export type Place = {
 };
 export type WorkspaceMode = "pinned" | "hidden" | "archived";
 export type Project = {
+  recentTrees?: string[];
+  suspendedPlaces?: Record<string, Place>;
   closedBranches?: string[];
   workspaceModes?: Record<string, WorkspaceMode>;
   taskView?: "board" | "list";

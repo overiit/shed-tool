@@ -28,6 +28,8 @@ In this demo an expired order kept firing a signal on every frame. We asked Code
 
 | Keys | Action |
 | --- | --- |
+| Ctrl+Tab | Hold Ctrl and tap Tab to cycle through recent workspaces. Shift reverses direction, Escape cancels. |
+| Ctrl+1 through Ctrl+9 | Jump to a visible workspace by sidebar position. Command also works on macOS. |
 | F1 | Find commands, settings and workspace actions |
 | Ctrl+P or Ctrl+K | Search the project, chats, tasks and commits |
 | Ctrl+F | Find in the current file or page |
@@ -40,7 +42,19 @@ Use Command in place of Ctrl on macOS for search and save. Right-click a workspa
 
 Right-click a secondary workspace to **Pin** it below the primary checkout, **Hide** it under Hidden workspaces, or **Archive** it for later. Middle-click also hides it. Click a hidden workspace to reopen it, or use **Archived workspaces > Restore**. These choices only affect your local sidebar. Files, branches, uncommitted changes and chats stay intact.
 
+### Pausing work and managing storage
+
+Right-click a secondary workspace and choose **Suspend workspace** to save editor drafts, create a checkpoint and move the checkout to a sibling folder ending in `.shed-suspended`. The branch stays checked out. Staged edits, untracked files and ignored imports stay on disk. Stop agents, terminals and external tools first. Use **Suspended workspaces > Resume** to restore the original folder, tabs and conversation. Shed refuses to overwrite an occupied folder. Git may prevent moving a checkout with submodules.
+
+Use the disk icon next to **Workspaces** or press F1 and choose **Workspace storage**. Folder sizes exclude Git history and links. Dependency and build totals use common directory names. Recycle individual ignored caches such as Godot imports and shaders after closing the engine. Files stay in system trash until you empty it. For larger cleanups, select idle workspaces and review the list before confirming.
+
 To free disk space, right-click a secondary workspace and choose **Close workspace**. Review the folder path before confirming. Shed checks again before removing it. Commit or move local edits first, including untracked files. Move ignored files such as local settings or engine caches outside the checkout. Finish running agents and terminals and save editor drafts. Use **Closed workspaces > Reopen** to check out the local branch again with its chats. Reopening uses the current branch tip and may create a different folder. Keep the local branch until you are done with it.
+
+### Leaving a handoff
+
+Right-click a workspace and choose **Workspace handoff**. Shed asks agents for a summary after implementation or testing. Review the note, edit it locally or generate a new one with the selected agent in read-only mode. The request includes local Git status, up to 100 changed paths and the last five commit subjects. **Add to chat** attaches the note for review before sending. You can also attach another chat's handoff from the same branch.
+
+After pushing, **Share handoff** sends the note, revision, conversation and attachments to your connected team. Review the chat for sensitive material first. Teammates can open the shared revision from **Team work** after you disconnect.
 
 ## Install
 

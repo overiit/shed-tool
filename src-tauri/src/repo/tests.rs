@@ -603,3 +603,47 @@ fn stash_cherry_pick_and_rebase() {
     let paths = run(&root, "changedPaths", json!({"rev":"HEAD"})).unwrap();
     assert_eq!(paths, json!(["level"]));
 }
+#[test]
+fn suspend_roundtrip() {
+    let (_temp, root) = repo();
+    save(&root, ".gitignore", ".godot/");
+    save(&root, "dish", "original");
+    let tree = run(&root, "worktree", json!({"name":"soup"})).unwrap();
+    let side = Path::new(tree["path"].as_str().unwrap());
+    fs::write(side.join("dish"), "staged").unwrap();
+    query(side, &["add", "dish"]).unwrap();
+    fs::write(side.join("dish"), "working").unwrap();
+    fs::write(side.join("note"), "untracked").unwrap();
+    fs::create_dir_all(side.join(".godot/imported")).unwrap();
+    fs::write(side.join(".godot/imported/art"), "ignored").unwrap();
+    let usage = run(side, "workspaceUsage", json!({})).unwrap();
+    assert_eq!(usage["caches"][0]["size"], 7);
+    for path in [".godot/imported", "../.godot/imported", "dish"] {
+        assert!(run(
+            side,
+            "recycleCache",
+            json!({"confirmed":true,"path":path,"size":77})
+        )
+        .is_err());
+    }
+    query(side, &["add", "-f", ".godot/imported/art"]).unwrap();
+    assert!(run(side, "workspaceUsage", json!({})).unwrap()["caches"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    query(side, &["restore", "--staged", ".godot/imported/art"]).unwrap();
+    let mut args =
+        json!({"name":"soup","path":side,"rev":revision(side,"HEAD").unwrap(),"confirmed":true});
+    let parked = run(&root, "suspendWorkspace", args.clone()).unwrap();
+    assert!(!side.exists());
+    args["path"] = parked["text"].clone();
+    fs::create_dir(side).unwrap();
+    assert!(run(&root, "resumeWorkspace", args.clone()).is_err());
+    fs::remove_dir(side).unwrap();
+    run(&root, "resumeWorkspace", args).unwrap();
+    assert_eq!(load(side, "note"), "untracked");
+    assert_eq!(load(side, "dish"), "working");
+    assert_eq!(load(side, ".godot/imported/art"), "ignored");
+    assert_eq!(query(side, &["show", ":dish"]).unwrap(), "staged");
+    assert_eq!(checkpoint::list(side).unwrap().len(), 1);
+}

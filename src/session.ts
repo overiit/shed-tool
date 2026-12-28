@@ -399,6 +399,7 @@ export class Workspace {
         updated: v.updated,
         deleted: !conflict && !!v.deleted,
         stage: v.stage,
+        handoffNote: v.handoffNote,
         actionGroup: v.actionGroup,
         actionTags: v.actionTags,
         branch: v.branch,
@@ -1142,6 +1143,21 @@ export class Workspace {
       }
       if (result.error) throw Error(String(result.error));
       m.state = result.cancelled ? "interrupted" : "done";
+      const handoff = m.text.match(/^SHED_HANDOFF:[ \t]*([^\r\n]{1,4000})$/m);
+      if (
+        handoff &&
+        m.state === "done" &&
+        !job.remote?.action &&
+        (m.text.slice(0, handoff.index).match(/^[ \t]*(?:```|~~~)/gm)?.length ??
+          0) %
+          2 ===
+          0
+      ) {
+        const thread = this.p.chats.find((x) => x.id === m.thread);
+        if (thread) thread.handoff = handoff[1].split(" | ").join("\n\n");
+        if (m.text.replace(handoff[0], "").trim())
+          m.text = m.text.replace(handoff[0], "").trim();
+      }
     } catch (e) {
       if (job.stop) return;
       m.state = "failed";
