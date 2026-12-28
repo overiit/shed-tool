@@ -66,6 +66,8 @@ Ignored outputs such as build directories stay on the runner and are removed wit
 
 If the desktop exits during a job, reconnect to the same server and open the interrupted message. Choose **Cancel runner job** to stop a job still running, or **Retrieve runner result** to collect a completed reply, previews and patch for review. This does not apply the patch automatically.
 
+Previous tool summaries accompany remote chats. Raw earlier command output stays on the client. If a stopped job left edits, the runner prints its retained checkout path. Inspect it using `git worktree list` and commit or copy any needed changes before removing the checkout with `git worktree remove PATH`.
+
 ## Verification
 
 Build the debug worker with `cargo build --manifest-path src-tauri/Cargo.toml --bin shed-agent`.

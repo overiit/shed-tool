@@ -134,6 +134,7 @@ const workerGit = async (
       ),
     ) as Snapshot;
   } catch (e) {
+    if (e instanceof Error && e.message === "Git timed out") throw e;
     const stdout = (e as { stdout?: string }).stdout;
     let message = "Git operation failed on runner.";
     try {
@@ -358,7 +359,7 @@ async function runJob(
     const deadline = Date.now() + 45000;
     for (let n = 0; ; n++) {
       try {
-        return await runnerCall(config, "finish", { id, result });
+        return await runnerCall(config, "finish", { id, result }, parent);
       } catch (e) {
         if (
           Date.now() >= deadline ||
@@ -388,11 +389,15 @@ async function runJob(
     });
     try {
       await prepareGit("cat-file", "-e", work.head + "^{commit}");
-    } catch {
+    } catch (e) {
+      signal.throwIfAborted();
+      if (e instanceof Error && e.message === "Git timed out") throw e;
       try {
         await prepareGit("fetch", "--no-tags", "origin");
         await prepareGit("cat-file", "-e", work.head + "^{commit}");
-      } catch {
+      } catch (e) {
+        signal.throwIfAborted();
+        if (e instanceof Error && e.message === "Git timed out") throw e;
         throw Error(
           "Commit unavailable on runner. Push the branch or update its checkout first.",
         );
@@ -456,9 +461,12 @@ async function runJob(
     console.error(msg);
     if (!signal.aborted) await finish({ error: msg }).catch(() => {});
     else
-      await runnerCall(config, "finish", { id, result: { error: msg } }).catch(
-        () => {},
-      );
+      await runnerCall(
+        config,
+        "finish",
+        { id, result: { error: msg } },
+        AbortSignal.timeout(5000),
+      ).catch(() => {});
     if (retain)
       try {
         retain =

@@ -73,7 +73,10 @@ export async function runRemote(
   const { config, device, action } = target;
   const id = input.id;
   const note = (text: string) => emit({ id, type: "runner", text });
-  const cancelled = () => runnerCall(config, "cancel", { id }).catch(() => {});
+  const cancelled = async () => {
+    const result = await runnerCall(config, "cancel", { id }).catch(() => null);
+    if (result?.state === "cancelled") delete message.runnerOrigin;
+  };
   note("Preparing workspace for " + device.name);
   const snapshot = await git<Snapshot>(root, "runnerSnapshot", {
     checkpoint: message.checkpoint,
