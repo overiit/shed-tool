@@ -833,6 +833,170 @@ try {
     ),
     1,
   );
+  let releaseTask;
+  const taskGate = new Promise((resolve) => {
+    releaseTask = resolve;
+  });
+  await second.route(
+    "**/files/" + media,
+    async (route) => {
+      await taskGate;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  const sendTask = (id) =>
+    first.evaluate(
+      ([id, hash]) =>
+        window.ws.client.publish(
+          "entry",
+          {
+            id,
+            type: "task",
+            title: "Review",
+            body: "",
+            stage: "To do",
+            files: [
+              { hash, name: "clip.webm", mark: { label: "Frame", time: 5 } },
+            ],
+            updated: Date.now(),
+            revision: crypto.randomUUID(),
+          },
+          { branch: "project" },
+        ),
+      [id, media],
+    );
+  await sendTask("moving");
+  await second.waitForFunction(() =>
+    window.ws.pendingMedia().some((d) => d.id === "moving"),
+  );
+  await second.evaluate(() => {
+    const w = window.ws;
+    const doc = w.p.entries.find((e) => e.id === "moving");
+    const file = new File(["design notes"], "notes.txt");
+    w.edit({
+      ...doc,
+      stage: "Review",
+      attachments: [{ name: file.name, file, url: URL.createObjectURL(file) }],
+    });
+    window.taskDraft = { ...doc };
+  });
+  await first.waitForFunction(() =>
+    window.ws.p.entries.some(
+      (e) =>
+        e.id === "moving" && e.stage === "Review" && e.attachments.length === 2,
+    ),
+  );
+  releaseTask();
+  await second.waitForFunction(
+    () =>
+      window.ws.p.entries.find((e) => e.id === "moving").attachments.length ===
+      2,
+  );
+  await second.evaluate(() =>
+    window.ws.edit({ ...window.taskDraft, body: "Saved after download" }),
+  );
+  await first.waitForFunction(() =>
+    window.ws.p.entries.some(
+      (e) =>
+        e.id === "moving" &&
+        e.body === "Saved after download" &&
+        e.attachments.length === 2,
+    ),
+  );
+  assert.deepEqual(
+    await first.evaluate(() =>
+      window.ws.p.entries
+        .find((e) => e.id === "moving")
+        .attachments.map((a) => [a.name, a.mark?.time || 0]),
+    ),
+    [
+      ["clip.webm", 5],
+      ["notes.txt", 0],
+    ],
+  );
+  await second.evaluate(() => {
+    const w = window.ws;
+    const row = w.p.entries.find((e) => e.id === "moving");
+    w.edit(
+      { ...row, body: "Intentional removal" },
+      new Set([row.attachments[0]]),
+    );
+  });
+  await first.waitForFunction(() =>
+    window.ws.p.entries.some(
+      (e) =>
+        e.id === "moving" &&
+        e.body === "Intentional removal" &&
+        e.attachments.length === 1 &&
+        e.attachments[0].name === "notes.txt",
+    ),
+  );
+  await second.route(
+    "**/files/" + media,
+    async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, status: 404, body: "{}" });
+    },
+    { times: 1 },
+  );
+  await sendTask("failed-task");
+  await second.waitForFunction(() =>
+    window.ws.pendingMedia().some((d) => d.id === "failed-task" && d.failed),
+  );
+  for (const stage of ["Review", "Done"]) {
+    await second.evaluate((stage) => {
+      const w = window.ws;
+      if (stage === "Done")
+        w.pendingMedia()
+          .find((d) => d.id === "failed-task")
+          .skip();
+      w.edit({ ...w.p.entries.find((e) => e.id === "failed-task"), stage });
+    }, stage);
+    await first.waitForFunction(
+      (stage) =>
+        window.ws.p.entries.some(
+          (e) =>
+            e.id === "failed-task" &&
+            e.stage === stage &&
+            e.attachments[0]?.mark?.time === 5,
+        ),
+      stage,
+    );
+  }
+  const cancelCount = await second.evaluate(async () => {
+    const w = window.ws;
+    let count = 0,
+      finish;
+    const complete = new Promise((resolve) => {
+      finish = resolve;
+    });
+    window.__TAURI_INTERNALS__ = {
+      invoke: async () => {
+        const cancelled = ++count === 22;
+        if (cancelled) finish();
+        return { cancelled };
+      },
+    };
+    w.jobs.set("cancel-test", {
+      started: true,
+      message: { id: "waiting-for-registration" },
+      complete,
+    });
+    try {
+      await Promise.race([
+        w.stop("cancel-test"),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(Error("Timed out stopping agent")), 5000),
+        ),
+      ]);
+      return count;
+    } finally {
+      w.jobs.delete("cancel-test");
+      delete window.__TAURI_INTERNALS__;
+    }
+  });
+  assert.equal(cancelCount, 22);
   await button(alice, "Revoke").click();
   await button(alice, "Confirm revoke").click();
   await bob.getByText("Invalid or revoked key.", { exact: true }).waitFor();

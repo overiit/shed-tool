@@ -40,8 +40,19 @@ type Upload = {
 };
 type RemoteRow = {
   attachments: Attachment[];
-  incoming?: { projectId?: string; files: Upload[] };
+  incoming?: {
+    projectId?: string;
+    files: Upload[];
+    received?: number[];
+    skipped?: boolean;
+  };
 };
+type Downloaded = Attachment & { sharedIndex?: number };
+const sharedPosition = (a: Downloaded) =>
+  a.sharedIndex ?? Number.MAX_SAFE_INTEGER;
+const pendingFiles = ({ incoming }: RemoteRow) =>
+  incoming?.files.filter((_, index) => !incoming.received?.includes(index)) ??
+  [];
 type SharedMessage = Message &
   RemoteRow & { sharedProject?: string; sharedId?: string; senderKey?: string };
 const collaborative = (row: Entry) =>
@@ -340,11 +351,12 @@ export class Workspace {
     this.p.messages.some(
       (m: SharedMessage) => m.thread === thread && !!m.incoming,
     );
+  missingCount = (row: Entry) => pendingFiles(row).length;
   pendingMedia = () =>
     [...this.p.messages, ...this.p.entries].flatMap((item) => {
       const row: RemoteRow = item;
       const batch = row.incoming;
-      if (!batch) return [];
+      if (!batch || batch.skipped) return [];
       const failed = this.failedMedia.has(row);
       const client = this.client;
       const connected = !!client && batch.projectId === client.config.projectId;
@@ -370,7 +382,8 @@ export class Workspace {
           skip: () => {
             if (row.incoming !== batch) return;
             this.failedMedia.delete(row);
-            delete row.incoming;
+            if ("role" in item) delete row.incoming;
+            else row.incoming = { ...batch, skipped: true };
             this.save();
           },
         },
@@ -378,11 +391,13 @@ export class Workspace {
     });
   private restoreMedia(client: SyncClient, row: RemoteRow) {
     const batch = row.incoming;
-    if (!batch || batch.projectId !== client.config.projectId) return;
-    const files: Attachment[] = [];
-    let remaining = batch.files.length;
+    if (!batch || batch.skipped || batch.projectId !== client.config.projectId)
+      return;
+    const received = (batch.received ??= []);
     const current = () => this.client === client && row.incoming === batch;
     batch.files.forEach(async (f, index) => {
+      if (received.includes(index)) return;
+      let attachment: Downloaded;
       if (f.hash) {
         try {
           const data = await client.retrieve(f.hash);
@@ -393,7 +408,7 @@ export class Workspace {
               : data.type;
           const file = new File([data], f.name, { type });
           this.media.set(file, f.hash);
-          files[index] = { ...localFile(file), source: f.source, mark: f.mark };
+          attachment = { ...localFile(file), source: f.source, mark: f.mark };
         } catch {
           if (current() && !this.failedMedia.has(row)) {
             this.failedMedia.add(row);
@@ -405,15 +420,19 @@ export class Workspace {
           return;
         }
       } else
-        files[index] = {
+        attachment = {
           name: f.name,
           url: "",
           folder: true,
           source: f.source,
         };
       if (!current()) return;
-      row.attachments = files.filter(Boolean);
-      if (!--remaining) {
+      attachment.sharedIndex = index;
+      row.attachments = [...row.attachments, attachment].sort(
+        (a, b) => sharedPosition(a) - sharedPosition(b),
+      );
+      received.push(index);
+      if (received.length === batch.files.length) {
         delete row.incoming;
         this.failedMedia.delete(row);
       }
@@ -467,9 +486,17 @@ export class Workspace {
         senderKey: undefined,
         incoming: undefined,
       });
-      const attachments = item.attachments.slice();
+      const attachments: ({ local: Attachment } | { remote: Upload })[] =
+        item.attachments.map((local) => ({ local }));
+      const batch = (item as RemoteRow).incoming;
+      if (batch && batch.projectId === client.config.projectId) {
+        batch.files.forEach((f, i) => {
+          if (!batch.received?.includes(i))
+            attachments.splice(i, 0, { remote: f });
+        });
+      }
       for (const file of delta?.extra || [])
-        attachments.push({ name: file.name, file, url: "" });
+        attachments.push({ local: { name: file.name, file, url: "" } });
       return async (historical = false) => {
         if (this.client !== client)
           throw Error("Server changed before sync finished.");
@@ -486,7 +513,9 @@ export class Workspace {
           0,
           attachments.length > 128 ? 127 : 128,
         ))
-          files.push(await this.upload(client, a));
+          files.push(
+            "local" in a ? await this.upload(client, a.local) : a.remote,
+          );
         if (attachments.length > 128) files.push({ unavailable: true });
         if (files.some((f) => "unavailable" in f))
           this.notify("Sharing without unavailable or oversized attachments.");
@@ -542,9 +571,11 @@ export class Workspace {
     for (const row of rows) this.edit({ ...row });
     return rows.length;
   };
-  edit = (row: Entry) => {
+  edit = (row: Entry & RemoteRow, removed?: ReadonlySet<Attachment>) => {
     if (collaborative(row)) {
-      const prior = this.p.entries.find((e) => e.id === row.id);
+      const prior: (Entry & RemoteRow) | undefined = this.p.entries.find(
+        (e) => e.id === row.id,
+      );
       if (
         prior &&
         (row.revision !== prior.revision || row.updated !== prior.updated)
@@ -554,10 +585,17 @@ export class Workspace {
         row.deleted = false;
         row.baseRevision = undefined;
         this.notify("A newer version exists. Saved your changes as a copy.");
-      } else
+      } else {
+        if (prior) {
+          row.incoming = prior.incoming;
+          row.attachments = Array.from(
+            new Set([...prior.attachments, ...row.attachments]),
+          ).filter((a) => !removed?.has(a));
+        }
         row.baseRevision = prior?.localOnly
           ? prior.baseRevision
           : prior?.revision;
+      }
       row.revision = uuid();
       row.sharedProject =
         this.client?.config.projectId ??
@@ -597,7 +635,7 @@ export class Workspace {
     const job = this.jobs.get(root);
     if (!job) return;
     job.stop = true;
-    for (let n = 0; job.started && n < 20 && this.jobs.get(root) === job; n++) {
+    while (job.started && this.jobs.get(root) === job) {
       if (
         (await call("agent", root, "cancel", { id: job.message.id })).cancelled
       )

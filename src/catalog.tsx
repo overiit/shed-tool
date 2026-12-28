@@ -36,18 +36,29 @@ function Editor({
   start: (x: Entry) => void;
   ws: Workspace;
   row: Entry;
-  save: (e: Entry) => void;
+  save: (e: Entry, removed: ReadonlySet<Attachment>) => void;
   preview: Props["preview"];
 }) {
   const [draft, D] = useState({ ...row });
+  const [removed, remove] = useState(new Set<Attachment>());
   const stale =
     draft.revision !== row.revision || draft.updated !== row.updated;
+  const items = Array.from(
+    new Set([...(stale ? [] : row.attachments), ...draft.attachments]),
+  ).filter((a) => !removed.has(a));
+  const pending = ws.missingCount(stale ? draft : row);
+  const overLimit = items.length + pending > 128;
+  const submit = (archive = false) => {
+    const updated = { ...draft, attachments: items, deleted: archive };
+    save(updated, removed);
+    return updated;
+  };
   return (
     <form
       className="editor"
       onSubmit={(e) => {
         e.preventDefault();
-        if (draft.title.trim()) save(draft);
+        if (draft.title.trim() && !overLimit) submit();
       }}
     >
       {stale && (
@@ -84,15 +95,21 @@ function Editor({
           }))
         }
       />
+      {pending > 0 && (
+        <small>
+          {pending} shared attachments are unavailable locally. Saving keeps
+          them on the server.
+        </small>
+      )}
+      {overLimit && (
+        <p role="alert">
+          Remove extra files to stay within the 128 attachment limit.
+        </p>
+      )}
       <Chips
-        items={draft.attachments}
+        items={items}
         show={preview}
-        remove={(i) =>
-          D({
-            ...draft,
-            attachments: draft.attachments.filter((_, n) => n !== i),
-          })
-        }
+        remove={(i) => remove(new Set(removed).add(items[i]))}
       />
       <footer className="row">
         <small className="grow">Type / to add a block</small>
@@ -101,7 +118,7 @@ function Editor({
             type="button"
             onClick={async () => {
               if (await confirmAction("Archive " + row.title + "?"))
-                save({ ...draft, deleted: true });
+                submit(true);
             }}
           >
             Archive
@@ -111,16 +128,15 @@ function Editor({
           <button
             type="button"
             className="outline"
-            disabled={stale || !draft.title.trim()}
+            disabled={stale || overLimit || !draft.title.trim()}
             onClick={() => {
-              save(draft);
-              start(draft);
+              start(submit());
             }}
           >
             {draft.thread ? "Continue work" : "Start in new workspace"}
           </button>
         )}
-        <button disabled={!draft.title.trim()} className="primary">
+        <button disabled={overLimit || !draft.title.trim()} className="primary">
           {stale ? "Save as copy" : "Save"}
         </button>
       </footer>
@@ -296,8 +312,8 @@ export function Catalog({
             row={edit}
             ws={ws}
             preview={preview}
-            save={(e) => {
-              ws.edit(e);
+            save={(e, removed) => {
+              ws.edit(e, removed);
               S(e.id);
               E(undefined);
             }}
