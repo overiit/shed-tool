@@ -327,11 +327,13 @@ export function Inspector({
       scanned: number;
       limited: boolean;
     }>(),
-    [edit, E] = useState(false);
+    [edit, E] = useState<Entry>();
   const path = item.source;
-  const doc = ws.p.entries.find(
+  const [selectedLicense, selectLicense] = useState<string>();
+  const records = ws.p.entries.filter(
     (e) => !e.deleted && e.type === "license" && e.path === path,
   );
+  const doc = records.find((e) => e.id === selectedLicense) || records[0];
   useEffect(() => {
     let active = true;
     if (path && !item.file)
@@ -376,19 +378,37 @@ export function Inspector({
         <small>Finding dependencies...</small>
       )}
       <h3>Asset license</h3>
+      {records.length > 1 && (
+        <>
+          <small>Multiple records. Review each before using this asset.</small>
+          <select
+            aria-label="License record"
+            value={doc.id}
+            onChange={(e) => selectLicense(e.target.value)}
+          >
+            {records.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.title} / {new Date(e.updated).toLocaleString()}
+              </option>
+            ))}
+          </select>
+        </>
+      )}
       <div className="prose">{doc?.body || "Unverified"}</div>
-      <button onClick={() => E(true)}>Document license</button>
+      <button onClick={() => E({ ...(doc || entry("license", item.name)) })}>
+        Document license
+      </button>
       {edit && (
-        <Modal title="Asset license" close={() => E(false)}>
+        <Modal title="Asset license" close={() => E(undefined)}>
           <form
             onSubmit={(e) => {
               e.preventDefault();
               ws.edit({
-                ...(doc || entry("license", item.name)),
+                ...edit,
                 path,
                 body: String(new FormData(e.currentTarget).get("body")),
               });
-              E(false);
+              E(undefined);
             }}
           >
             <strong>{path}</strong>
@@ -396,11 +416,26 @@ export function Inspector({
               name="body"
               rows={10}
               defaultValue={
-                doc?.body ||
+                edit.body ||
                 "Creator: \nSource: \nLicense and version: \nAttribution: \nCommercial use: unverified\nEvidence: "
               }
             />
-            <button className="primary">Save record</button>
+            <div className="row">
+              <button className="primary">Save record</button>
+              {doc && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (await confirmAction("Archive this license record?")) {
+                      ws.edit({ ...edit, deleted: true });
+                      E(undefined);
+                    }
+                  }}
+                >
+                  Archive
+                </button>
+              )}
+            </div>
           </form>
         </Modal>
       )}

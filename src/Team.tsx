@@ -453,7 +453,9 @@ export function Team({
             )}
             {client && workspace && local.length > 0 && (
               <details>
-                <summary>Share local tasks and docs ({local.length})</summary>
+                <summary>
+                  Share local tasks, docs and licenses ({local.length})
+                </summary>
                 <p style={muted}>
                   Only selected items and their attachments will be added to
                   this project. All members can read them.

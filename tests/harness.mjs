@@ -143,7 +143,8 @@ export async function desktop(name, run, liveReview = false) {
     const label = (name) => p.getByLabel(name, { exact: true }).first();
     console.log("Window", p.url());
     if (name === "desktop") await snap("welcome");
-    await p.getByRole("checkbox").first().check();
+    if (name === "review") await label("Commercial license").fill("test-key");
+    else await p.getByRole("checkbox").first().check();
     await btn("Continue");
     await label("Project folder").fill(repo);
     await btn("Open project");

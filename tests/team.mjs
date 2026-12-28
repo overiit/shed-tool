@@ -64,7 +64,18 @@ try {
         .innerText()
         .then((s) => s.includes("SHED_CONTROLS"))),
     );
+    await btn("Assets");
+    await title("Expand to full page");
+    await btn("Document license");
+    await p.locator("dialog textarea[name=body]").fill("Shared license note");
+    await btn("Save record");
+    await title("Close assets");
     await connect(a, "Alice");
+    await p
+      .getByText("Share local tasks, docs and licenses", { exact: false })
+      .click();
+    await p.getByLabel(/dish.png \(license/).check();
+    await btn("Share selected");
     await label("Member label").fill("Playtester");
     await btn("Create invitation");
     invitation = await p.locator("dialog code:visible").last().innerText();
@@ -83,6 +94,10 @@ try {
     await title("Refresh");
     await connect(a, "Bob", invitation);
     await p.keyboard.press("Escape");
+    await btn("Assets");
+    await title("Expand to full page");
+    await p.getByText("Shared license note", { exact: true }).waitFor();
+    await title("Close assets");
     await p.locator("aside").getByText("Tasks").first().click();
     await p.getByText("Test a shared revision").waitFor();
     await p.locator("aside").getByText("Team work").first().click();
