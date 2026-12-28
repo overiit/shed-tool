@@ -1,0 +1,1 @@
+{"compilerOptions":{"target":"ESNext","lib":["ESNext","DOM","DOM.Iterable"],"module":"Preserve","jsx":"react-jsx","types":["bun"],"moduleResolution":"bundler","allowImportingTsExtensions":true,"verbatimModuleSyntax":true,"noEmit":true,"strict":true,"skipLibCheck":true,"noUnusedLocals":true,"noUnusedParameters":true},"include":["src","tools","tests","sync"]}

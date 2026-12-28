@@ -1,0 +1,41 @@
+{
+  "name": "shed",
+  "type": "module",
+  "private": true,
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/bun": "latest",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.188.0",
+    "playwright": "^1.66.1",
+    "prettier": "^3.10.3",
+    "typescript": "^7.1.2"
+  },
+  "dependencies": {
+    "@fontsource-variable/geist": "^6.0.0",
+    "@fontsource-variable/geist-mono": "^6.0.0",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@tiptap/core": "^3.35.3",
+    "@tiptap/extension-table": "3.35.3",
+    "@tiptap/markdown": "^3.35.3",
+    "@tiptap/pm": "^3.35.3",
+    "@tiptap/starter-kit": "^3.35.3",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "idb-keyval": "^6.3.0",
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.188.0"
+  },
+  "scripts": {
+    "build": "bun tools/build.ts",
+    "start": "bun run build && cargo run --manifest-path src-tauri/Cargo.toml",
+    "check": "tsc && cargo check --manifest-path src-tauri/Cargo.toml",
+    "verify": "bun tools/verify.ts",
+    "sync": "bun sync/server.ts",
+    "sync:compile": "bun build --compile sync/server.ts --outfile dist/shed-sync"
+  }
+}
