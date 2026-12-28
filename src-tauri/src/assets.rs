@@ -126,7 +126,10 @@ fn version(root: &Path, path: &str) -> Option<String> {
 
 pub fn run(app: &AppHandle, root: &Path, op: &str, args: Value) -> Result<Value, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
-    if matches!(op, "readText" | "saveText" | "createText" | "searchText") {
+    if matches!(
+        op,
+        "readText" | "saveText" | "createText" | "searchText" | "searchStamp"
+    ) {
         return editor::run(&root, op, args);
     }
     if op == "versions" {

@@ -1,0 +1,21 @@
+[package]
+name = "shed-maintenance"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "shed-maintenance"
+path = "maintenance.rs"
+
+[features]
+smoke = []
+
+[dependencies]
+tempfile = "=3.27.0"
+winreg = { version = "=0.56.0", features = ["transactions"] }
+
+[profile.release]
+opt-level = "s"
+strip = true
+lto = true

@@ -23,7 +23,7 @@ try {
   const [line] = await once(server.stdout, "data");
   const url = line.toString().trim().split(" at ")[1];
   const connect = async ({ p, btn, label }, nickname, invite) => {
-    await p.locator("aside .bottom button").first().click();
+    await p.getByTitle("Team sync", { exact: true }).click();
     await label("Server address").fill(url);
     const method = invite ? "Invitation code" : "API key";
     await btn(method);

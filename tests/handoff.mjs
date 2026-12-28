@@ -87,6 +87,27 @@ await desktop(
     assert.match(log("args", 1), /--subagents/);
     await first.getByTitle("Reply to message").click();
     await p.getByPlaceholder("Reply to teammates only").fill(team);
+    const pane = p.locator(".discussionPane");
+    const composer = p.locator(".composer");
+    async function previewThreadFile() {
+      await pane.getByTitle("team-only.png", { exact: true }).click();
+      const dialog = p.getByRole("dialog", { name: "File preview" });
+      await dialog
+        .locator("img")
+        .first()
+        .evaluate((el) => el.decode());
+      await dialog.getByTitle("Close", { exact: true }).click();
+      assert.equal(await composer.locator(".draftFile").count(), 0);
+    }
+    await pane
+      .locator("input[type=file]")
+      .first()
+      .setInputFiles({
+        name: "team-only.png",
+        mimeType: "image/png",
+        buffer: readFileSync(join(repo, "dish.png")),
+      });
+    await previewThreadFile();
     await title("Close thread");
     await first.getByTitle("Reply to message").click();
     assert.equal(
@@ -98,6 +119,16 @@ await desktop(
       .getByRole("button", { name: "Reply", exact: true })
       .click();
     await p.locator(".threadMsg").filter({ hasText: team }).waitFor();
+    await previewThreadFile();
+    await pane
+      .getByRole("button", { name: "Attach to chat", exact: true })
+      .click();
+    await pane
+      .getByRole("button", { name: "Attach selected", exact: true })
+      .click();
+    for (const file of ["thread.md", "team-only.png"]) {
+      await composer.getByTitle("Remove " + file).click();
+    }
     await title("Close thread");
     await choose("Claude Code");
     const second = await response("Warm lighting selected.", [
@@ -152,6 +183,7 @@ await desktop(
     for (const n of [2, 3, 4]) {
       assert(prompt(n).includes(question));
       assert(!prompt(n).includes(team));
+      assert(!prompt(n).includes("team-only.png"));
       assert(prompt(n).includes("Kitchen geometry inspected."));
     }
     git("config", "core.excludesFile", join(tmp, "ignore"));

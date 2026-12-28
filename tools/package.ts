@@ -1,4 +1,5 @@
 import { mkdir, copyFile, chmod } from "node:fs/promises";
+import config from "../src-tauri/tauri.conf.json";
 const ext = process.platform === "win32" ? ".exe" : "";
 const dir = "out/package";
 await mkdir(dir, { recursive: true });
@@ -24,6 +25,16 @@ for (const [source, name] of [
     "bun",
     "build",
     "--compile",
+    ...(ext
+      ? [
+          "--windows-title=Shed",
+          "--windows-description=" + name,
+          "--windows-icon=src-tauri/icons/icon.ico",
+          "--windows-publisher=" + config.bundle.publisher,
+          "--windows-version=" + config.version + ".0",
+          "--windows-copyright=" + config.bundle.copyright,
+        ]
+      : []),
     source,
     "--outfile",
     dir + "/" + name + ext,

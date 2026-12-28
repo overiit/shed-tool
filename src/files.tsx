@@ -15,6 +15,7 @@ import { Pop } from "./controls";
 import { confirmAction } from "./confirm";
 import {
   kind,
+  dropped,
   draggableFile,
   Gallery,
   PreviewImage,
@@ -30,11 +31,113 @@ export const RepoFiles = createContext<{
   include: (branch: string, items: Attachment[]) => void;
   removeImports: (items: Set<Attachment>) => void;
 }>({ branch: "", items: () => [], include: () => {}, removeImports: () => {} });
-export const localFile = (file: File): Attachment => ({
-  name: file.name,
-  file,
-  url: URL.createObjectURL(file),
-});
+export function localFile(file: File): Attachment {
+  let url: string | undefined;
+  return {
+    name: file.name,
+    file,
+    get url() {
+      return (url ??= URL.createObjectURL(file));
+    },
+  };
+}
+export function folderReference(path: string, count: number): Attachment {
+  const source = path.replaceAll("\\", "/").replace(/\/+$/, "") + "/";
+  return {
+    name: source.split("/").at(-2) + "/",
+    source,
+    url:
+      "data:text/plain;charset=utf-8," +
+      encodeURIComponent(source + "\n" + count + " indexed files"),
+    folder: true,
+  };
+}
+function sameFile(a: Attachment, b: Attachment) {
+  if (a === b) return true;
+  if (
+    !!a.folder !== !!b.folder ||
+    a.mark?.label !== b.mark?.label ||
+    a.mark?.x !== b.mark?.x ||
+    a.mark?.y !== b.mark?.y ||
+    a.mark?.time !== b.mark?.time ||
+    a.mark?.part !== b.mark?.part ||
+    a.mark?.note !== b.mark?.note
+  )
+    return false;
+  if (a.file || b.file) {
+    if (!a.file || !b.file) return false;
+    return (
+      a.file === b.file ||
+      (a.source === b.source &&
+        a.file.name === b.file.name &&
+        a.file.size === b.file.size &&
+        a.file.lastModified === b.file.lastModified &&
+        a.file.type === b.file.type &&
+        a.file.webkitRelativePath === b.file.webkitRelativePath)
+    );
+  }
+  if (a.source || b.source) {
+    if (a.source?.replaceAll("\\", "/") !== b.source?.replaceAll("\\", "/"))
+      return false;
+    return !!a.folder || a.url === b.url;
+  }
+  return !!a.url && a.url === b.url && a.name === b.name;
+}
+export function addFiles(target: Attachment[], ...items: Attachment[]) {
+  const before = target.length;
+  for (const item of items)
+    if (!target.some((existing) => sameFile(existing, item))) target.push(item);
+  return target.length - before;
+}
+let activeDrop: HTMLElement | undefined;
+function clearDrop() {
+  activeDrop?.classList.remove("fileOver");
+  activeDrop = undefined;
+  window.removeEventListener("blur", clearDrop);
+  window.removeEventListener("dragend", clearDrop, true);
+  window.removeEventListener("drop", clearDrop, true);
+}
+export function fileDrop(add: (items: Attachment[]) => void) {
+  const accepts = (e: React.DragEvent<HTMLElement>) =>
+    e.dataTransfer.types.some(
+      (type) => type === "Files" || type === "application/x-shed-file",
+    ) &&
+    (e.target as HTMLElement).closest("dialog") ===
+      e.currentTarget.closest("dialog");
+  return {
+    onDragOver: (e: React.DragEvent<HTMLElement>) => {
+      if (!accepts(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = "copy";
+      if (activeDrop === e.currentTarget) return;
+      clearDrop();
+      activeDrop = e.currentTarget;
+      window.addEventListener("blur", clearDrop);
+      window.addEventListener("dragend", clearDrop, true);
+      window.addEventListener("drop", clearDrop, true);
+      e.currentTarget.classList.add("fileOver");
+    },
+    onDragLeave: (e: React.DragEvent<HTMLElement>) => {
+      if (
+        activeDrop === e.currentTarget &&
+        (!(e.relatedTarget instanceof Node) ||
+          !e.currentTarget.contains(e.relatedTarget))
+      )
+        clearDrop();
+    },
+    onDrop: (e: React.DragEvent<HTMLElement>) => {
+      if (!accepts(e)) return;
+      const batch: Attachment[] = [];
+      dropped(
+        e,
+        (a) => batch.push(a),
+        (files) => batch.push(...Array.from(files, localFile)),
+      );
+      if (batch.length) add(batch);
+    },
+  };
+}
 export function matchesFile(a: Attachment, query: string, meta?: Details) {
   if (!query.trim()) return true;
   const path = (a.source || a.name).toLowerCase(),
@@ -492,7 +595,7 @@ export function Prompt({
   }
   function pick(i: number) {
     if (!range || !entries[i]) return;
-    const { path, name, file, count, imported = 0 } = entries[i],
+    const { path, file, count, imported = 0 } = entries[i],
       v = String(props.value || ""),
       token =
         "@" +
@@ -518,16 +621,7 @@ export function Prompt({
       return;
     }
     if (!file && count !== imported)
-      items.unshift({
-        name: name + "/",
-        source: path + "/",
-        url:
-          "data:text/plain;charset=utf-8," +
-          encodeURIComponent(
-            path + "/\n" + ((count || 0) - imported) + " indexed files",
-          ),
-        folder: true,
-      });
+      items.unshift(folderReference(path, (count || 0) - imported));
     selectFiles(items, v.slice(0, range.start) + token + v.slice(range.end));
     const pos = range.start + token.length;
     R(undefined);

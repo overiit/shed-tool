@@ -88,6 +88,7 @@ export type Entry = {
   deleted?: boolean;
 };
 export type Place = {
+  file?: import("./Editor").EditorLocation;
   root: string;
   page: string;
   thread: string;
@@ -95,6 +96,7 @@ export type Place = {
   shelf?: "page" | "panel" | null;
 };
 export type Project = {
+  taskView?: "board" | "list";
   replies: Record<string, { text: string; attachments: Attachment[] }>;
   cursorProject?: string;
   deferredEntries?: Record<string, Entry>;

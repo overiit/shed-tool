@@ -7,13 +7,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { get, set, del } from "idb-keyval";
+import { get, set, del, getMany, setMany } from "idb-keyval";
 import { EditorView } from "@codemirror/view";
 import { openSearchPanel } from "@codemirror/search";
 import {
   CaseSensitive,
   ChevronRight,
   FilePlus,
+  FoldVertical,
   FileText,
   FolderOpen,
   PanelLeft,
@@ -24,27 +25,30 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { EditorOpen, CodePreview, parseReference } from "./code";
 import {
-  type Attachment,
-  Gallery,
-  FileIcon,
-  kind,
-  draggableFile,
-} from "./media";
+  EditorOpen,
+  CodePreview,
+  parseReference,
+  type CodeMemory,
+} from "./code";
+import { type Attachment, Gallery, kind, draggableFile } from "./media";
 import { call, type Repo, leaf } from "./native";
-import { folderIndex, Folders, collator } from "./folders";
+import { FileTree, type TreeMemory } from "./file-tree";
 import { matchesFile, RepoFiles } from "./files";
 import { FilePrefs, visibleFile } from "./search";
 import { assetId, useMetadata } from "./asset-meta";
 import { confirmAction } from "./confirm";
 export { EditorOpen };
 
-type Hit = {
+export type EditorLocation = {
   path: string;
   line?: number;
   column?: number;
   size?: number;
+};
+type Capture = { current: (() => EditorLocation | undefined) | null };
+type Hit = EditorLocation & {
+  offset?: number;
   text?: string;
 };
 type Target = Hit & { root: string; search?: boolean };
@@ -54,16 +58,134 @@ type Results = {
   limited: boolean;
   skipped: number;
   scanned: number;
+  stamp: string | null;
 };
+type ExplorerMemory = {
+  content: boolean;
+  query: string;
+  filter: string;
+  folder: string;
+  scope: string;
+  regex: boolean;
+  sensitive: boolean;
+  tree: TreeMemory;
+  editors: Map<string, CodeMemory>;
+};
+const workspaces = new Map<string, ExplorerMemory>();
+const recent = new Map<string, Results>();
+const searchScroll = new WeakMap<Results, number>();
+function remember(root: string): ExplorerMemory {
+  const saved = workspaces.get(root);
+  if (saved) return saved;
+  if (workspaces.size >= 12) workspaces.delete(workspaces.keys().next().value!);
+  const state = {
+    content: false,
+    query: "",
+    filter: "",
+    folder: "",
+    scope: "",
+    regex: false,
+    sensitive: false,
+    tree: { top: 0 },
+    editors: new Map<string, CodeMemory>(),
+  };
+  workspaces.set(root, state);
+  return state;
+}
+function useSearch(
+  root: string,
+  paths: string[],
+  query: string,
+  folder: string,
+  sensitive: boolean,
+  regex: boolean,
+  active: boolean,
+) {
+  const key = JSON.stringify([root, query, folder, sensitive, regex]);
+  const [generation, update] = useState(0);
+  const [problem, fail] = useState("");
+  const [, draw] = useState(0);
+  const cached = recent.get(key);
+  const stamp = useMemo(() => JSON.stringify(paths), [paths]);
+  useEffect(() => {
+    fail("");
+    if (!active || !query) return;
+    let live = true;
+    const run = () => {
+      const previous = recent.get(key);
+      call<Results | { unchanged: true }>(
+        "assets",
+        root,
+        previous ? "searchStamp" : "searchText",
+        {
+          paths,
+          query,
+          folder: folder ? folder + "/" : "",
+          sensitive,
+          regex,
+          stamp: previous?.stamp,
+        },
+      )
+        .then((result) => {
+          if (!live) return;
+          fail("");
+          if ("unchanged" in result) return;
+          if (recent.size >= 10) recent.delete(recent.keys().next().value!);
+          recent.set(key, result);
+          draw((n) => n + 1);
+        })
+        .catch((e) => {
+          if (live && String(e) !== "Search superseded") fail(String(e));
+        });
+    };
+    const timer = setTimeout(run, recent.has(key) ? 0 : 150);
+    window.addEventListener("focus", run);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+      window.removeEventListener("focus", run);
+    };
+  }, [active, key, stamp, generation]);
+  return { results: cached, problem, recheck: () => update((n) => n + 1) };
+}
+function snippet(hit: Hit) {
+  const start = hit.offset ?? 0,
+    end = start + (hit.size || 0),
+    text = hit.text || "";
+  return (
+    <>
+      {text.slice(0, start)}
+      <mark>{text.slice(start, end)}</mark>
+      {text.slice(end)}
+    </>
+  );
+}
 type Buffer = { text: string; original: string };
 const drafts = new Map<string, Buffer>();
+const writing = new Map<string, Promise<void>>();
+const savePositions = new Set<() => void>();
+const draftKey = (root: string, path: string) =>
+  "editor:" + JSON.stringify([root, path]);
+export async function flushDrafts() {
+  for (const save of savePositions) save();
+  await Promise.all(writing.values());
+  if (drafts.size) await setMany([...drafts]);
+}
 const normalize = (text: string) => text.replace(/\r\n?/g, "\n");
 function endings(text: string, original: string) {
   const separators = original.match(/\r\n?|\n/g) || [];
   let i = 0;
   return text.replace(/\n/g, () => separators[i++] || separators[0] || "\n");
 }
-export function useEditorNavigation(root: string, go: () => void) {
+export function useEditorNavigation(
+  root: string,
+  go: (to?: EditorLocation) => void,
+) {
+  const captureRef = useRef<Capture["current"]>(null);
+  const capture = useCallback(() => captureRef.current?.(), []);
+  const restore = useCallback((root: string, to?: EditorLocation) => {
+    if (to) select({ ...to, root });
+  }, []);
   const [target, select] = useState<Target>();
   const latest = useRef(go);
   latest.current = go;
@@ -76,8 +198,9 @@ export function useEditorNavigation(root: string, go: () => void) {
         .startsWith(normalized.toLowerCase())
         ? ref.path.slice(normalized.length)
         : ref.path.replace(/^\.\//, "");
-      select({ root, path: relative, line: line || ref.line });
-      latest.current();
+      const location = { path: relative, line: line || ref.line };
+      select({ root, ...location });
+      latest.current(location);
     },
     [root],
   );
@@ -102,15 +225,28 @@ export function useEditorNavigation(root: string, go: () => void) {
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
   }, [search]);
-  return { open, target: target?.root === root ? target : undefined, search };
+  return {
+    open,
+    target: target?.root === root ? target : undefined,
+    search,
+    capture,
+    captureRef,
+    restore,
+  };
 }
 function Source({
+  activeView,
+  refreshing,
+  editors,
   root,
   hit,
   dirty,
   copy,
   refresh,
 }: {
+  activeView: { current: EditorView | undefined };
+  refreshing: boolean;
+  editors: Map<string, CodeMemory>;
   refresh: () => void;
   root: string;
   hit: Hit;
@@ -118,7 +254,7 @@ function Source({
   copy: (text: string) => void;
 }) {
   const path = hit.path,
-    key = "editor:" + JSON.stringify([root, path]);
+    key = draftKey(root, path);
   const [buffer, load] = useState<Buffer>(),
     [generation, reset] = useState(0),
     [saving, busy] = useState(false),
@@ -126,38 +262,91 @@ function Source({
     [line, position] = useState("");
   const ref = useRef<EditorView | undefined>(undefined),
     current = useRef<Buffer | undefined>(undefined);
+  const consumed = useRef<Hit | undefined>(undefined);
+  const previous = useRef<ReturnType<typeof viewPosition>>(undefined);
+  function viewPosition() {
+    const view = ref.current;
+    if (!view) return;
+    const point = (at: number) => {
+      const row = view.state.doc.lineAt(at);
+      return { line: row.number, column: at - row.from };
+    };
+    const { anchor, head } = view.state.selection.main;
+    return {
+      focused: view.hasFocus,
+      anchor: point(anchor),
+      head: point(head),
+      top: view.scrollDOM.scrollTop,
+      left: view.scrollDOM.scrollLeft,
+    };
+  }
+  function replaceView() {
+    previous.current = viewPosition();
+    editors.delete(path);
+    reset((n) => n + 1);
+  }
   const savingNow = useRef(false);
+  const firstView = useRef(!editors.has(path));
+  const memory = useMemo(() => {
+    const state = editors.get(path) ?? {};
+    editors.set(path, state);
+    return state;
+  }, [generation, path, editors]);
   const changed = !!buffer && buffer.text !== normalize(buffer.original);
   const update = useRef(dirty);
   update.current = dirty;
+  const recheck = useRef<() => void>(() => {});
+  const wasBusy = useRef(refreshing);
   useEffect(() => {
     let active = true;
-    async function read() {
-      const prior =
-        drafts.get(key) || (await get<Buffer>(key).catch(() => undefined));
-      if (active && prior) {
-        load(prior);
-        current.current = prior;
-        update.current(true);
+    let version = 0;
+    async function read(ticket: number) {
+      await writing.get(key);
+      if (!active || ticket !== version) return;
+      if (!current.current) {
+        const prior =
+          drafts.get(key) || (await get<Buffer>(key).catch(() => undefined));
+        if (!active || ticket !== version) return;
+        if (prior) {
+          load(prior);
+          current.current = prior;
+          update.current(true);
+        }
       }
       const original = await call<string>("assets", root, "readText", { path });
-      if (!active) return;
-      if (prior) {
-        if (prior.original !== original)
+      if (!active || version !== ticket || savingNow.current) return;
+      const existing = current.current;
+      if (existing && existing.original !== original) {
+        if (existing.text !== normalize(existing.original)) {
           fail("The disk copy changed. Save your draft as a copy or reload.");
-      } else {
-        const next = { text: normalize(original), original };
-        load(next);
-        current.current = next;
+          return;
+        }
+        replaceView();
       }
+      fail("");
+      if (existing?.original === original) return;
+      const next = { text: normalize(original), original };
+      load(next);
+      current.current = next;
     }
-    read().catch((e) => {
-      if (active) fail(String(e));
-    });
+    const check = () => {
+      const ticket = ++version;
+      read(ticket).catch((e) => {
+        if (active && version === ticket) fail(String(e));
+      });
+    };
+    check();
+    recheck.current = check;
+    window.addEventListener("focus", check);
     return () => {
       active = false;
+      window.removeEventListener("focus", check);
     };
   }, [key]);
+  useEffect(() => {
+    if (wasBusy.current && !refreshing) recheck.current();
+    wasBusy.current = refreshing;
+  }, [refreshing]);
   useEffect(() => {
     if (!buffer) return;
     const flush = () => {
@@ -189,7 +378,12 @@ function Source({
     }
     dirty(pending);
   }
-  async function save() {
+  function save() {
+    if (writing.has(key)) return;
+    const running = write().finally(() => writing.delete(key));
+    writing.set(key, running);
+  }
+  async function write() {
     const snapshot = current.current;
     if (
       !snapshot ||
@@ -218,7 +412,7 @@ function Source({
         drafts.delete(key);
         await del(key);
       }
-      dirty(pending);
+      dirty(drafts.has(key));
       refresh();
     } catch (e) {
       fail(String(e));
@@ -244,7 +438,7 @@ function Source({
       load(next);
       dirty(false);
       fail("");
-      reset(generation + 1);
+      replaceView();
     } catch (e) {
       fail(String(e));
     }
@@ -252,7 +446,75 @@ function Source({
   const loaded = !!buffer;
   useLayoutEffect(() => {
     const view = ref.current;
-    if (!view || !hit.line) return;
+    if (!view) return;
+    const storage = "shed.position." + key;
+    if (firstView.current && !hit.line)
+      try {
+        const saved = JSON.parse(localStorage.getItem(storage) || "null");
+        if (
+          saved &&
+          saved.length === view.state.doc.length &&
+          Number.isInteger(saved.anchor) &&
+          Number.isInteger(saved.head)
+        ) {
+          view.dispatch({
+            selection: { anchor: saved.anchor, head: saved.head },
+            effects: EditorView.scrollIntoView(saved.head, { y: "center" }),
+          });
+        }
+      } catch {}
+    firstView.current = false;
+    const persist = () => {
+      if (editors.get(path) !== memory) return;
+      const { anchor, head } = view.state.selection.main;
+      try {
+        localStorage.setItem(
+          storage,
+          JSON.stringify({ anchor, head, length: view.state.doc.length }),
+        );
+      } catch {}
+    };
+    const moved = () => {
+      const at = view.state.selection.main.head,
+        row = view.state.doc.lineAt(at);
+      position("Ln " + row.number + ", Col " + (1 + at - row.from));
+      persist();
+    };
+    savePositions.add(persist);
+    view.dom.addEventListener("keyup", moved);
+    view.dom.addEventListener("mouseup", moved);
+    window.addEventListener("pagehide", persist);
+    return () => {
+      persist();
+      savePositions.delete(persist);
+      window.removeEventListener("pagehide", persist);
+      view.dom.removeEventListener("keyup", moved);
+      view.dom.removeEventListener("mouseup", moved);
+    };
+  }, [generation, loaded]);
+  useLayoutEffect(() => {
+    const view = ref.current;
+    if (!view) return;
+    const saved = previous.current;
+    previous.current = undefined;
+    if (!hit.line || consumed.current === hit) {
+      if (!saved) return;
+      const doc = view.state.doc;
+      const offset = (point: typeof saved.anchor) => {
+        const row = doc.line(Math.min(point.line, doc.lines));
+        return Math.min(row.to, row.from + point.column);
+      };
+      view.dispatch({
+        selection: { anchor: offset(saved.anchor), head: offset(saved.head) },
+      });
+      if (saved.focused && document.activeElement === document.body)
+        view.focus();
+      const frame = requestAnimationFrame(() =>
+        view.scrollDOM.scrollTo(saved.left, saved.top),
+      );
+      return () => cancelAnimationFrame(frame);
+    }
+    consumed.current = hit;
     const row = view.state.doc.line(
       Math.min(view.state.doc.lines, Math.max(hit.line, 1)),
     );
@@ -260,7 +522,7 @@ function Source({
     view.dispatch({
       selection: {
         anchor: from,
-        head: Math.min(row.to, from + (hit.size || 0)),
+        head: Math.min(view.state.doc.length, from + (hit.size || 0)),
       },
       effects: EditorView.scrollIntoView(from, { y: "center" }),
     });
@@ -297,9 +559,11 @@ function Source({
             ? "Saving..."
             : changed
               ? "Unsaved draft"
-              : buffer
-                ? "Saved on disk"
-                : ""}
+              : error
+                ? "Disk check needed"
+                : buffer
+                  ? "Saved on disk"
+                  : ""}
         </small>
         <button
           title="Find in file (Ctrl+F)"
@@ -331,18 +595,15 @@ function Source({
       {buffer ? (
         <CodePreview
           key={generation}
+          memory={memory}
+          jump={!!hit.line}
           path={path}
           text={buffer.text}
           change={change}
           save={save}
           onReady={(v) => {
+            activeView.current = v;
             ref.current = v;
-            if (v)
-              v.dom.addEventListener("keyup", () => {
-                const at = v.state.selection.main.head,
-                  row = v.state.doc.lineAt(at);
-                position("Ln " + row.number + ", Col " + (1 + at - row.from));
-              });
           }}
         />
       ) : (
@@ -357,34 +618,93 @@ function Source({
   );
 }
 type Props = {
+  onVisit?: (to: EditorLocation) => void;
+  captureRef?: Capture;
+  refreshing?: boolean;
   repo: Repo;
   files: Attachment[];
   target?: Target;
   attach: (a: Attachment) => void;
   refresh: () => void;
 };
-export function Editor({ repo, files, target, attach, refresh }: Props) {
+export function Editor({
+  onVisit,
+  repo,
+  files,
+  target,
+  attach,
+  refresh,
+  captureRef,
+  refreshing = false,
+}: Props) {
   const root = repo.root,
     storage = "shed.editor." + root;
-  const [tabs, store] = useState<string[]>(() => {
+  const memory = useMemo(() => remember(root), [root]);
+  const [{ tabs, hit }, store] = useState<{ tabs: string[]; hit: Hit }>(() => {
     try {
-      return JSON.parse(sessionStorage.getItem(storage) || "[]");
-    } catch {
-      return [];
-    }
+      const state = JSON.parse(
+        localStorage.getItem(storage) ||
+          sessionStorage.getItem(storage) ||
+          "[]",
+      );
+      const tabs = Array.isArray(state) ? state : state.tabs;
+      if (Array.isArray(tabs) && tabs.every((t) => typeof t === "string"))
+        return {
+          tabs,
+          hit: {
+            path: tabs.includes(state.active) ? state.active : tabs[0] || "",
+          },
+        };
+    } catch {}
+    return { tabs: [], hit: { path: "" } };
   });
-  const [hit, select] = useState<Hit>({ path: tabs[0] || "" }),
-    [dirty, mark] = useState(new Set<string>()),
-    [folder, pick] = useState(""),
-    [content, mode] = useState(false),
-    [query, filter] = useState(""),
-    [regex, toggleRegex] = useState(false),
-    [sensitive, toggleCase] = useState(false),
-    [results, show] = useState<Results>(),
+  const [dirty, mark] = useState(
+      () => new Set(tabs.filter((t) => drafts.has(draftKey(root, t)))),
+    ),
+    [folder, pick] = useState(memory.folder),
+    [scope, setScope] = useState(memory.scope),
+    [content, mode] = useState(memory.content),
+    [filename, filterName] = useState(memory.filter),
+    [needle, filterText] = useState(memory.query),
+    [regex, toggleRegex] = useState(memory.regex),
+    [sensitive, toggleCase] = useState(memory.sensitive),
     [error, fail] = useState(""),
     [visible, expand] = useState(true),
-    [limit, more] = useState(120),
+    [treeKey, rebuild] = useState(0),
     [create, begin] = useState<{ path: string; text: string }>();
+  const touched = useRef(new Set<string>());
+  useEffect(() => {
+    let active = true;
+    if (tabs.length)
+      getMany<Buffer>(tabs.map((t) => draftKey(root, t)))
+        .then((values) => {
+          if (active)
+            mark((old) => {
+              const next = new Set(old);
+              tabs.forEach((tab, i) => {
+                if (values[i] && !touched.current.has(tab)) next.add(tab);
+              });
+              return next;
+            });
+        })
+        .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [root]);
+  const query = content ? needle : filename,
+    filter = content ? filterText : filterName;
+  useLayoutEffect(() => {
+    Object.assign(memory, {
+      folder,
+      scope,
+      content,
+      query: needle,
+      filter: filename,
+      regex,
+      sensitive,
+    });
+  }, [memory, folder, scope, content, needle, filename, regex, sensitive]);
   const input = useRef<HTMLInputElement>(null),
     pane = useRef<HTMLElement>(null);
   const prefs = useContext(FilePrefs),
@@ -397,105 +717,141 @@ export function Editor({ repo, files, target, attach, refresh }: Props) {
     [files],
   );
   const all = useMemo(
-    () =>
-      [...indexed.values()]
-        .filter((a) => visibleFile(a.source!, prefs))
-        .sort((a, b) => collator.compare(a.name, b.name)),
+    () => [...indexed.values()].filter((a) => visibleFile(a.source!, prefs)),
     [indexed, prefs],
   );
-  const index = useMemo(() => folderIndex(all), [all]);
+  const paths = useMemo(() => all.map((a) => a.source!), [all]);
+  const { results, problem, recheck } = useSearch(
+    root,
+    paths,
+    needle,
+    scope,
+    sensitive,
+    regex,
+    content,
+  );
+  const searchList = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (results && searchList.current)
+      searchList.current.scrollTop = searchScroll.get(results) ?? 0;
+  }, [results, content, visible]);
   const path = hit.path,
     file = indexed.get(path);
+  const activeView = useRef<EditorView | undefined>(undefined),
+    busyBefore = useRef(refreshing);
+  useEffect(() => {
+    if (busyBefore.current && !refreshing) recheck();
+    busyBefore.current = refreshing;
+  }, [refreshing]);
+  useLayoutEffect(() => {
+    if (!captureRef) return;
+    captureRef.current = () => {
+      if (!path) return;
+      const state = activeView.current?.state;
+      if (!state) return { path };
+      const { from, to } = state.selection.main,
+        row = state.doc.lineAt(from);
+      return {
+        path,
+        line: row.number,
+        column: from - row.from,
+        size: to - from,
+      };
+    };
+    return () => {
+      captureRef.current = null;
+    };
+  }, [captureRef, path]);
   const matches = useMemo(
     () =>
-      content
-        ? []
-        : all.filter(
-            (f) =>
-              (!folder || f.source!.startsWith(folder + "/")) &&
-              matchesFile(f, query, data.get(assetId(f))),
-          ),
-    [all, query, folder, data, content],
+      !filename
+        ? all
+        : all.filter((f) => matchesFile(f, filename, data.get(assetId(f)))),
+    [all, filename, data],
   );
-  function visit(next: Hit) {
-    select(next);
-    store((old) => (old.includes(next.path) ? old : [...old, next.path]));
+  function search(folder: string) {
+    mode(true);
+    setScope(folder);
+    expand(true);
+    requestAnimationFrame(() => input.current?.select());
+  }
+  function newFile(path: string) {
+    if ((pane.current?.offsetWidth || 900) <= 680) expand(false);
+    begin({ path, text: "" });
+  }
+  function visit(next: Hit, explicit = true) {
+    if (explicit)
+      onVisit?.({
+        path: next.path,
+        line: next.line,
+        column: next.column,
+        size: next.size,
+      });
+    store((old) => ({
+      hit: { ...next },
+      tabs: old.tabs.includes(next.path) ? old.tabs : [...old.tabs, next.path],
+    }));
     if ((pane.current?.offsetWidth || 900) < 680) expand(false);
   }
   useEffect(() => {
     try {
-      sessionStorage.setItem(
-        storage,
-        JSON.stringify(
-          [path, ...tabs.filter((t) => t !== path)].filter(Boolean),
-        ),
-      );
+      localStorage.setItem(storage, JSON.stringify({ tabs, active: path }));
+      sessionStorage.removeItem(storage);
     } catch {}
   }, [path, tabs, storage]);
   useEffect(() => {
     if (!target || visited.has(target)) return;
     visited.add(target);
     if (target.search) {
-      mode(true);
-      pick("");
-      filter(target.text || "");
-      expand(true);
-      requestAnimationFrame(() => input.current?.focus());
+      search("");
+      if (target.text) filterText(target.text);
     } else if (!target.path || target.path.endsWith("/")) {
       mode(false);
-      filter("");
-      pick(target.path.replace(/\/$/, ""));
+      filterName("");
+      const path = target.path.replace(/\/$/, "");
+      pick(path);
+      const expanded = memory.tree.expanded ?? new Set<string>();
+      path.split("/").forEach((_, i) =>
+        expanded.add(
+          path
+            .split("/")
+            .slice(0, i + 1)
+            .join("/"),
+        ),
+      );
+      memory.tree.expanded = expanded;
+      rebuild((n) => n + 1);
       expand(true);
-    } else visit(target);
+    } else visit(target, false);
   }, [target]);
-  useEffect(() => {
-    more(120);
-    fail("");
-    show(undefined);
-    if (!content || !query) return;
-    let active = true;
-    const timer = setTimeout(
-      () =>
-        call<Results>("assets", root, "searchText", {
-          query,
-          folder: folder ? folder + "/" : "",
-          sensitive,
-          regex,
-        })
-          .then((r) => {
-            if (active)
-              show({
-                ...r,
-                hits: r.hits.filter((h) => visibleFile(h.path, prefs)),
-              });
-          })
-          .catch((e) => {
-            if (active) fail(String(e));
-          }),
-      300,
-    );
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [content, root, folder, query, sensitive, regex, prefs]);
   async function close(tab: string) {
-    const id = "editor:" + JSON.stringify([root, tab]);
+    const id = draftKey(root, tab);
+    await writing.get(id);
+    const pending = await get(id).catch(() => true);
     if (
-      (dirty.has(tab) || drafts.has(id) || (await get(id).catch(() => true))) &&
+      (pending || drafts.has(id)) &&
       !(await confirmAction("Discard unsaved edits to " + tab + "?"))
     )
       return;
+    touched.current.add(tab);
+    memory.editors.delete(tab);
+    try {
+      localStorage.removeItem("shed.position." + id);
+    } catch {}
     drafts.delete(id);
-    await del(id).catch(() => {});
-    const rest = tabs.filter((x) => x !== tab);
-    store(rest);
+    del(id).catch(() => fail("Unable to clear the saved draft."));
+    store((old) => {
+      const remaining = old.tabs.filter((t) => t !== tab);
+      return {
+        tabs: remaining,
+        hit: old.hit.path === tab ? { path: remaining.at(-1) || "" } : old.hit,
+      };
+    });
     mark((old) => {
       const s = new Set(old);
       s.delete(tab);
       return s;
     });
-    if (path === tab) select({ path: rest.at(-1) || "" });
   }
   useEffect(() => {
     if (!file || kind(file) !== "File") {
@@ -515,10 +871,6 @@ export function Editor({ repo, files, target, attach, refresh }: Props) {
       return () => window.removeEventListener("keydown", find);
     }
   }, [file]);
-  const changed = useMemo(
-    () => new Set(repo.changes.map((c) => c.path)),
-    [repo.changes],
-  );
   return (
     <section
       className={"fileEditor grow" + (visible ? " withFiles" : "")}
@@ -534,21 +886,41 @@ export function Editor({ repo, files, target, attach, refresh }: Props) {
             <button
               aria-pressed={content}
               title="Find in files (Ctrl+Shift+F)"
-              onClick={() => {
-                mode(true);
-                input.current?.focus();
-              }}
+              onClick={() => search(scope)}
             >
               <Search />
               Search
             </button>
             <div className="grow" />
+            {content && results && (
+              <button
+                title={
+                  "Refresh search / " +
+                  results.scanned +
+                  " scanned, " +
+                  results.skipped +
+                  " skipped"
+                }
+                onClick={recheck}
+              >
+                <RotateCcw />
+              </button>
+            )}
+            {!content && !filename && (
+              <button
+                title="Collapse all folders"
+                onClick={() => {
+                  memory.tree = { top: 0, expanded: new Set(), reveal: path };
+                  pick("");
+                  rebuild((n) => n + 1);
+                }}
+              >
+                <FoldVertical />
+              </button>
+            )}
             <button
               title="New file"
-              onClick={() => {
-                if ((pane.current?.offsetWidth || 900) < 680) expand(false);
-                begin({ path: folder ? folder + "/" : "", text: "" });
-              }}
+              onClick={() => newFile(folder ? folder + "/" : "")}
             >
               <FilePlus />
             </button>
@@ -588,70 +960,74 @@ export function Editor({ repo, files, target, attach, refresh }: Props) {
               </button>
             )}
           </label>
-          {!content && <Folders index={index} active={folder} choose={pick} />}
-          {content && folder && (
-            <button onClick={() => pick("")}>
-              {folder}
+          {content && scope && (
+            <button className="folderScope" onClick={() => setScope("")}>
+              In {scope}
               <X />
             </button>
           )}
-          {error && <p role="alert">{error}</p>}
-          <div className="sourceList" key={query + folder + content}>
-            {content ? (
-              <>
-                {!query ? (
-                  <p>Search saved text across this workspace.</p>
-                ) : results ? (
-                  <p>
+          {error && !create && <p role="alert">{error}</p>}
+          {content ? (
+            <div
+              className="sourceList"
+              key={query + scope}
+              ref={searchList}
+              onScroll={(e) => {
+                if (results)
+                  searchScroll.set(results, e.currentTarget.scrollTop);
+              }}
+            >
+              {problem ? (
+                <p role="alert">{problem}</p>
+              ) : !query ? (
+                <p>Search saved text across this workspace.</p>
+              ) : results ? (
+                <div className="searchSummary">
+                  <small>
                     {results.hits.length}
                     {results.limited ? "+" : ""} matching{" "}
-                    {results.hits.length === 1 ? "line" : "lines"} in{" "}
-                    {results.scanned} scanned{" "}
-                    {results.scanned === 1 ? "file" : "files"}.{" "}
-                    {results.skipped} skipped.
-                  </p>
-                ) : (
-                  !error && <p>Searching...</p>
-                )}
-                {results?.hits.map((row) => (
+                    {results.hits.length === 1 ? "line" : "lines"}
+                  </small>
+                </div>
+              ) : (
+                <p>Searching...</p>
+              )}
+              {results?.hits.map((row, i) => {
+                const item = indexed.get(row.path);
+                if (!item) return null;
+                const header = results.hits[i - 1]?.path !== row.path;
+                return (
                   <button
                     key={row.path + ":" + row.line}
+                    {...draggableFile(item)}
+                    title={row.path + ":" + row.line}
+                    aria-pressed={row.path === path && row.line === hit.line}
                     onClick={() => visit(row)}
                   >
+                    {header && <strong>{row.path}</strong>}
                     <span>
-                      {row.path}:{row.line}
-                      <small>{row.text}</small>
+                      <small>{row.line}</small>
+                      {snippet(row)}
                     </span>
                   </button>
-                ))}
-              </>
-            ) : (
-              <>
-                {matches.slice(0, limit).map((a) => (
-                  <button
-                    key={a.source}
-                    {...draggableFile(a)}
-                    title={a.source}
-                    aria-pressed={a.source === path}
-                    onClick={() => visit({ path: a.source! })}
-                  >
-                    <FileIcon item={a} />
-                    <span>
-                      {a.name}
-                      <small>{a.source}</small>
-                    </span>
-                    {changed.has(a.source!) && <i title="Changed" />}
-                  </button>
-                ))}
-                {!matches.length && <p>No files match.</p>}
-                {matches.length > limit && (
-                  <button onClick={() => more(limit + 120)}>
-                    Show more files
-                  </button>
-                )}
-              </>
-            )}
-          </div>
+                );
+              })}
+            </div>
+          ) : (
+            <FileTree
+              key={filename + ":" + treeKey}
+              memory={memory.tree}
+              query={filename}
+              files={matches}
+              repo={repo}
+              path={path}
+              select={pick}
+              visit={(path) => visit({ path })}
+              attach={attach}
+              search={search}
+              create={newFile}
+            />
+          )}
         </aside>
       )}
       <main>
@@ -689,9 +1065,10 @@ export function Editor({ repo, files, target, attach, refresh }: Props) {
               try {
                 await call("assets", root, "createText", create);
                 refresh();
+                recheck();
                 begin(undefined);
                 fail("");
-                visit({ path: create.path });
+                visit({ path: create.path }, false);
               } catch (e) {
                 fail(String(e));
               }
@@ -753,18 +1130,26 @@ export function Editor({ repo, files, target, attach, refresh }: Props) {
             ) : (
               <Source
                 key={path}
-                refresh={refresh}
+                activeView={activeView}
+                refreshing={refreshing}
+                editors={memory.editors}
+                refresh={() => {
+                  refresh();
+                  recheck();
+                }}
                 root={root}
                 hit={hit}
                 copy={(text) => begin({ path, text })}
-                dirty={(value) =>
+                dirty={(value) => {
+                  touched.current.add(path);
                   mark((old) => {
+                    if (old.has(path) === value) return old;
                     const s = new Set(old);
                     if (value) s.add(path);
                     else s.delete(path);
                     return s;
-                  })
-                }
+                  });
+                }}
               />
             )}
           </>

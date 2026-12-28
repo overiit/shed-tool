@@ -1,7 +1,7 @@
 import { version } from "../src-tauri/tauri.conf.json";
 import { BUILD } from "./release";
 
-export const APP_VERSION = version + "+" + BUILD;
+export const APP_VERSION = BUILD === "local" ? version + "+local" : BUILD;
 export const PROTOCOL = 1;
 export const MIN_PROTOCOL = 1;
 export type VersionInfo = {

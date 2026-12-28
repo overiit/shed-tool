@@ -40,7 +40,11 @@ Use Command in place of Ctrl on macOS for search and save. Right-click a workspa
 
 ## Install
 
-Extract the complete archive for your platform. From that folder run `.\shed.exe install` on Windows or `./shed install` on macOS and Linux. Close old instances before upgrading. The command installs all five executables for the current user, updates the user PATH or login profile and accepts `--no-path` to skip that update. Open a new login shell and run `shed desktop`. To use a portable copy, run the launcher from the extracted directory instead. Keep its siblings together. These builds are unsigned.
+**Windows** Download the versioned **Shed-vX.Y.Z-Setup-x64.exe** from [Releases](https://github.com/overiit/shed-tool/releases/latest). It installs the desktop app, CLI, agent worker, runner and sync server together for this user. Open Shed from Start or run `shed desktop` in a new terminal. If you have an older standalone desktop download, use Setup and retire that shortcut. The publisher metadata is Yard (useyard.app). These builds are unsigned and Windows may warn about an unknown publisher.
+
+**macOS and Linux** Extract the full archive for your CPU and run `./shed install`. The Windows portable ZIP also supports `.\shed.exe install`. This updates your user PATH or login profile unless you pass `--no-path`. Keep the five executables together when using a portable copy.
+
+**Updates** Click the version in the status bar or open **Settings / Updates**. By default Shed checks GitHub every six hours. You can turn this off or check manually. Save your work and stop running agents, terminals and local services before choosing Install and restart. Updates install per user even from portable copies. Shed checks the size and SHA-256 digest published by GitHub over HTTPS. This trusts the GitHub repository and release workflow. The digest does not authenticate the publisher independently.
 
 For headless use, install Git and the agent CLIs on the machine that runs them. Run `shed accounts` to check sign-in. From the project directory try these commands.
 
@@ -133,6 +137,8 @@ Build the standalone desktop executable with `bun run desktop:build`. It is writ
 ## Workspace guide
 
 - **Ctrl+P** or **Ctrl+K** searches workspaces, recent commits, chat, docs, tasks and indexed files. Star a query to save it. **Alt+Left** and **Alt+Right** move through navigation history. **Ctrl+backtick** toggles the terminal.
+- **Files** shows folders and files together. Drag either to the composer. Ctrl+Shift+F searches saved content. Results return immediately when you switch views and refresh if files changed. Ctrl+click a Godot resource to follow it inside its project.
+- **Tasks** and **Project docs** belong to the whole project. Choose a workspace in the sidebar to return to its chat. In Board view, drag a task or focus it and use Shift+Left or Shift+Right to move it between stages.
 - **Assets** opens a resizable panel. Expand it without losing filters or selection. Explore [dependencies and license records](docs/asset-licensing.md). Use @ to reference project files and folders.
 - Reply on a message for team discussion. Only the main composer starts a provider turn. Select replies and attach the thread to deliberately provide that context. Synced project docs are included in agent prompts.
 - **Checkpoints** capture changes before writable agent runs. They are local Git records, not backups of ignored files, external tools or remote effects. Check the preview and keep independent backups. After an interruption inspect the current files before continuing.
@@ -195,6 +201,6 @@ The other desktop tests create disposable repositories, WebView2 profiles and fi
 
 Push to `main` in a GitHub repository with Actions enabled to run [Release Shed](.github/workflows/release.yml). Each push builds its tip commit. You can also run the workflow manually on main. The publish job needs permission to write repository contents. It uses the repository's built-in token. No personal token, storage credentials or model accounts are needed.
 
-All five platform jobs must pass before publishing. The workflow uploads five full packages, a standalone Windows desktop executable, five standalone server downloads and SHA256SUMS. Tags include the run number and the first 12 characters of the commit. If uploading fails, rerun the failed job to complete the draft. Repeating an already published run leaves it alone. A build that finishes after main advances will not claim Latest.
+All five platform jobs must pass before publishing. The workflow uploads five full packages, a per-user Windows installer, five standalone server downloads and SHA256SUMS. Tags and filenames use the release version, with the workflow run number as the patch number. If uploading fails, rerun the failed job to complete the draft. Repeating an already published run leaves it alone. A build that finishes after main advances will not claim Latest.
 
 `node tests/release.mjs` exercises the publishing script with fake files and a local CLI stub. It makes no GitHub requests.

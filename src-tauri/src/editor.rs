@@ -1,5 +1,6 @@
-use regex::RegexBuilder;
-use serde_json::{json, Value};
+#[path = "editor_search.rs"]
+mod editor_search;
+use serde_json::Value;
 use std::{
     fs,
     io::{Read, Write},
@@ -37,77 +38,32 @@ fn resolve(root: &Path, path: &str, create: bool) -> Result<PathBuf> {
     Ok(target)
 }
 
+fn read_utf8(path: &Path) -> std::io::Result<Option<String>> {
+    let file = fs::File::open(path)?;
+    let mut body = Vec::new();
+    file.take((LIMIT + 1) as u64).read_to_end(&mut body)?;
+    if body.len() > LIMIT {
+        return Err(std::io::Error::other("File exceeds 2 MiB."));
+    }
+    Ok(if body.contains(&0) {
+        None
+    } else {
+        String::from_utf8(body).ok()
+    })
+}
 fn read(path: &Path) -> Result<String> {
     let meta = path.metadata().map_err(|e| e.to_string())?;
     if !meta.is_file() || meta.len() > LIMIT as u64 {
         return Err("Choose a text file up to 2 MiB.".into());
     }
-    let mut body = String::new();
-    fs::File::open(path)
+    read_utf8(path)
         .map_err(|e| e.to_string())?
-        .take((LIMIT + 1) as u64)
-        .read_to_string(&mut body)
-        .map_err(|_| "Not readable UTF-8 text.")?;
-    if body.contains('\0') || body.len() > LIMIT {
-        return Err("This file is binary or exceeds 2 MiB.".into());
-    }
-    Ok(body)
+        .ok_or_else(|| "This file is binary or not UTF-8.".to_owned())
 }
 
-fn search(root: &Path, args: &Value) -> Result<Value> {
-    let query = args["query"]
-        .as_str()
-        .filter(|s| !s.is_empty() && s.len() <= 1024)
-        .ok_or("Search for 1 to 1024 bytes.")?;
-    let pattern = if args["regex"] == true {
-        query.to_owned()
-    } else {
-        regex::escape(query)
-    };
-    let re = RegexBuilder::new(&pattern)
-        .case_insensitive(args["sensitive"] != true)
-        .size_limit(1024 * 1024)
-        .build()
-        .map_err(|e| e.to_string())?;
-    let files = crate::repo::run(root, "files", json!({}))?;
-    let prefix = args["folder"].as_str().unwrap_or("");
-    let mut hits = vec![];
-    let mut skipped = 0;
-    let mut scanned = 0;
-    let mut limited = false;
-    'files: for path in files
-        .as_array()
-        .ok_or("Missing index")?
-        .iter()
-        .filter_map(Value::as_str)
-        .filter(|p| p.starts_with(prefix))
-    {
-        let Ok(text) = resolve(root, path, false).and_then(|p| read(&p)) else {
-            skipped += 1;
-            continue;
-        };
-        scanned += 1;
-        for (i, line) in text.lines().enumerate() {
-            if let Some(hit) = re.find(line) {
-                if hits.len() >= 500 {
-                    limited = true;
-                    break 'files;
-                }
-                let start = line[..hit.start()]
-                    .char_indices()
-                    .rev()
-                    .nth(59)
-                    .map_or(0, |(i, _)| i);
-                let snippet: String = line[start..].chars().take(240).collect();
-                hits.push(json!({"path":path,"line":i+1,"text":snippet,"column":line[..hit.start()].encode_utf16().count(),"size":hit.as_str().encode_utf16().count()}));
-            }
-        }
-    }
-    Ok(json!({"hits":hits,"limited":limited,"scanned":scanned,"skipped":skipped}))
-}
 pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
-    if op == "searchText" {
-        return search(root, &args);
+    if matches!(op, "searchText" | "searchStamp") {
+        return editor_search::search(root, &args, op == "searchStamp");
     }
     let path = args["path"].as_str().ok_or("Select a file.")?;
     let create = op == "createText";
@@ -153,6 +109,7 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     #[test]
     fn editor_safe_save_and_search() {
         let dir = tempfile::tempdir().unwrap();
@@ -189,5 +146,102 @@ mod tests {
             assert!(run(root, "createText", json!({"path":path,"text":""})).is_err());
         }
         assert!(run(root, "readText", json!({"path":"image.bin"})).is_err());
+    }
+
+    #[test]
+    fn search_cache_and_invalidation() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = &dir.path().canonicalize().unwrap();
+        fs::create_dir(root.join("scripts")).unwrap();
+        let paths = (0..60)
+            .map(|i| format!("scripts/item-{i}.gd"))
+            .collect::<Vec<_>>();
+        for path in &paths {
+            fs::write(root.join(path), "var item = 1\n").unwrap();
+        }
+        let mut args = json!({"query":"item","paths":paths});
+        let first = run(root, "searchText", args.clone()).unwrap();
+        assert_eq!(first["hits"].as_array().unwrap().len(), 60);
+        assert_eq!(first["reused"], 0);
+        args["stamp"] = first["stamp"].clone();
+        assert_eq!(
+            run(root, "searchStamp", args.clone()).unwrap()["unchanged"],
+            true
+        );
+        args["query"] = json!("ITEM");
+        assert_eq!(run(root, "searchText", args.clone()).unwrap()["reused"], 60);
+        args["query"] = json!("item");
+        fs::write(root.join(&paths[0]), "var lamp = 12\n").unwrap();
+        fs::remove_file(root.join(&paths[1])).unwrap();
+        let changed = run(root, "searchStamp", args.clone()).unwrap();
+        assert_eq!(changed["hits"].as_array().unwrap().len(), 58);
+        assert_eq!(changed["reused"], 58);
+        args["paths"] = json!(["../escape", ".git/config", "scripts/item-2.gd"]);
+        let safe = run(root, "searchText", args).unwrap();
+        assert_eq!(safe["hits"].as_array().unwrap().len(), 1);
+    }
+    #[test]
+    #[cfg(windows)]
+    fn temporarily_locked_text_is_retried() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = &dir.path().canonicalize().unwrap();
+        let file = root.join("locked.gd");
+        fs::write(&file, b"var lemon = 3").unwrap();
+        fs::write(root.join("binary"), [1, 0, 1]).unwrap();
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(file)
+            .unwrap();
+        let mut args = json!({"query":"lemon","paths":["locked.gd","binary"]});
+        let first = run(root, "searchText", args.clone()).unwrap();
+        assert_eq!(first["scanned"], 0);
+        args["stamp"] = first["stamp"].clone();
+        drop(lock);
+        let second = run(root, "searchStamp", args).unwrap();
+        assert_eq!(second["hits"].as_array().unwrap().len(), 1);
+        assert_eq!(second["reused"], 1);
+    }
+    #[test]
+    #[ignore]
+    fn benchmark_search() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = &dir.path().canonicalize().unwrap();
+        let assets = 2000;
+        let mut paths = Vec::new();
+        for folder in 0..100 {
+            let parent = format!("game/group{folder}");
+            fs::create_dir_all(root.join(&parent)).unwrap();
+            for id in 0..40 {
+                let path = format!("{parent}/item{id}.gd");
+                if id % 2 == 0 {
+                    fs::write(root.join(&path), "var counter = 5\n".repeat(256)).unwrap();
+                } else {
+                    fs::write(root.join(&path), [0; 8192]).unwrap();
+                }
+                paths.push(path);
+            }
+        }
+        let mut args = json!({"query":"missing","paths":paths});
+        let start = std::time::Instant::now();
+        let first = run(root, "searchText", args.clone()).unwrap();
+        assert_eq!(first["scanned"], assets);
+        let cold = start.elapsed();
+        args["stamp"] = first["stamp"].clone();
+        let start = std::time::Instant::now();
+        assert_eq!(
+            run(root, "searchStamp", args.clone()).unwrap()["unchanged"],
+            true
+        );
+        let check = start.elapsed();
+        let start = std::time::Instant::now();
+        args["query"] = json!("counter");
+        let rerun = run(root, "searchText", args).unwrap();
+        assert_eq!(rerun["hits"].as_array().unwrap().len(), 500);
+        eprintln!(
+            "4k files: cold {cold:?}, stamp {check:?}, hot {:?}",
+            start.elapsed()
+        );
     }
 }

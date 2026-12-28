@@ -1,6 +1,6 @@
 {
   "productName": "Shed",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "tools.shed.desktop",
   "build": {
     "beforeBuildCommand": "bun run build",
@@ -44,6 +44,8 @@
     }
   },
   "bundle": {
+    "publisher": "Yard (useyard.app)",
+    "copyright": "Copyright 2026 Yard (useyard.app)",
     "active": false,
     "icon": [
       "icons/icon.ico",

@@ -3,6 +3,7 @@ mod agents;
 mod assets;
 mod repo;
 mod terminal;
+mod update;
 use serde_json::Value;
 use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, Manager};
@@ -16,6 +17,7 @@ async fn request(
     args: Value,
 ) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || match service.as_str() {
+        "updates" => update::run(&app, &op, args).map_err(|e| e.to_string()),
         "git" => repo::run(&root, &op, args),
         "assets" => assets::run(&app, &root, &op, args),
         "pty" => app
@@ -46,7 +48,7 @@ fn main() {
         .setup(|app| {
             #[cfg(windows)]
             {
-                use tauri::Manager;
+                update::cleanup(app.handle());
                 if let Some(window) = app.get_webview_window("main") {
                     window.set_decorations(false)?;
                 }

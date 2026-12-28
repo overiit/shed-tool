@@ -1,5 +1,10 @@
 import { createContext, useContext, useLayoutEffect, useRef } from "react";
-import { EditorState, Prec } from "@codemirror/state";
+import {
+  EditorState,
+  Prec,
+  StateEffect,
+  type Extension,
+} from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { basicSetup } from "codemirror";
 import { StreamLanguage } from "@codemirror/language";
@@ -15,7 +20,11 @@ import { cpp, csharp, shader } from "@codemirror/legacy-modes/mode/clike";
 import { search } from "@codemirror/search";
 import { indentWithTab } from "@codemirror/commands";
 
-export type OpenFile = (path: string, line?: number) => void;
+export type OpenFile = (
+  path: string,
+  line?: number,
+  resourceFrom?: string,
+) => void;
 export const EditorOpen = createContext<OpenFile | undefined>(undefined);
 
 const gd = StreamLanguage.define({
@@ -129,7 +138,7 @@ function follow(line: string, at: number, source: string, open: OpenFile) {
   );
   for (const match of paths) {
     if (at < match.index! || at > match.index! + match[0].length) continue;
-    const raw = match[2] || match[0];
+    const raw = (match[2] || match[0]).replace(/^\*(?=res:\/\/)/, "");
     const ref = parseReference(raw);
     if (!/\.[\w-]+$/.test(ref.path)) continue;
     const parts = ref.path.startsWith(".")
@@ -141,12 +150,22 @@ function follow(line: string, at: number, source: string, open: OpenFile) {
         parts.pop();
       } else if (segment && segment !== ".") parts.push(segment);
     }
-    open(parts.join("/"), ref.line);
+    open(
+      parts.join("/"),
+      ref.line,
+      raw.startsWith("res://") ? source : undefined,
+    );
     return true;
   }
   return false;
 }
+export type CodeMemory = {
+  state?: EditorState;
+  scroll?: { top: number; left: number };
+};
 type CodeProps = {
+  memory?: CodeMemory;
+  jump?: boolean;
   path: string;
   text: string;
   onReady?: (v: EditorView | undefined) => void;
@@ -163,54 +182,85 @@ export function CodePreview(props: CodeProps) {
   const visit = useRef(open);
   visit.current = open;
   useLayoutEffect(() => {
+    const memory = props.memory;
+    const extensions: Extension = [
+      basicSetup,
+      oneDark,
+      language(path),
+      search({ top: true }),
+      EditorState.readOnly.of(!edit),
+      EditorView.editable.of(edit),
+      EditorView.contentAttributes.of({
+        "aria-label": (edit ? "Edit " : "Preview ") + path,
+        tabindex: "0",
+        spellcheck: "false",
+      }),
+      EditorView.domEventHandlers({
+        mousedown(e, v) {
+          if (!(e.ctrlKey || e.metaKey) || !visit.current) return false;
+          const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
+          if (pos === null) return false;
+          const line = v.state.doc.lineAt(pos);
+          return follow(line.text, pos - line.from, path, visit.current);
+        },
+      }),
+      edit
+        ? [
+            Prec.high(
+              keymap.of([
+                {
+                  key: "Mod-s",
+                  run: () => {
+                    latest.current.save?.();
+                    return true;
+                  },
+                },
+                indentWithTab,
+              ]),
+            ),
+            EditorView.updateListener.of((u) => {
+              if (u.docChanged) latest.current.change?.(u.state.doc.toString());
+            }),
+          ]
+        : [],
+    ];
+    const prior =
+      memory?.state?.doc.toString() === text ? memory.state : undefined;
     const view = new EditorView({
       parent: host.current!,
-      doc: text,
-      extensions: [
-        basicSetup,
-        oneDark,
-        language(path),
-        search({ top: true }),
-        EditorState.readOnly.of(!edit),
-        EditorView.editable.of(edit),
-        EditorView.contentAttributes.of({
-          "aria-label": (edit ? "Edit " : "Preview ") + path,
-          tabindex: "0",
-          spellcheck: "false",
-        }),
-        EditorView.domEventHandlers({
-          mousedown(e, v) {
-            if (!(e.ctrlKey || e.metaKey) || !visit.current) return false;
-            const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
-            if (pos === null) return false;
-            const line = v.state.doc.lineAt(pos);
-            return follow(line.text, pos - line.from, path, visit.current);
-          },
-        }),
-        edit
-          ? [
-              Prec.high(
-                keymap.of([
-                  {
-                    key: "Mod-s",
-                    run: () => {
-                      latest.current.save?.();
-                      return true;
-                    },
-                  },
-                  indentWithTab,
-                ]),
-              ),
-              EditorView.updateListener.of((u) => {
-                if (u.docChanged)
-                  latest.current.change?.(u.state.doc.toString());
-              }),
-            ]
-          : [],
-      ],
+      state: prior
+        ? prior.update({ effects: StateEffect.reconfigure.of(extensions) })
+            .state
+        : EditorState.create({ doc: text, extensions }),
     });
+    const scroll = memory?.scroll;
+    const track = () => {
+      if (memory)
+        memory.scroll = {
+          top: view.scrollDOM.scrollTop,
+          left: view.scrollDOM.scrollLeft,
+        };
+    };
+    const restore =
+      prior && scroll && !props.jump
+        ? requestAnimationFrame(() =>
+            view.scrollDOM.scrollTo(scroll.left, scroll.top),
+          )
+        : 0;
+    if (memory) {
+      memory.state = undefined;
+      memory.scroll = undefined;
+      view.scrollDOM.addEventListener("scroll", track);
+    }
     latest.current.onReady?.(view);
     return () => {
+      cancelAnimationFrame(restore);
+      if (memory) {
+        view.scrollDOM.removeEventListener("scroll", track);
+        memory.state = view.state.update({
+          effects: StateEffect.reconfigure.of(basicSetup),
+        }).state;
+      }
       latest.current.onReady?.(undefined);
       view.destroy();
     };

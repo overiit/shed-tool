@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
+  Download,
   Archive,
   Boxes,
   Database,
@@ -23,6 +24,7 @@ import { searchText } from "./search";
 const sections = [
   ["Settings", Settings2, "Personal"],
   ["AI accounts", Plug],
+  ["Updates", Download],
   ["Change license", ShieldCheck],
   ["Project setup", LayoutGrid, "Project"],
   ["Files and assets", Folder],

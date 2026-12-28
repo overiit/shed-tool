@@ -23,8 +23,8 @@ import {
   ChevronsDown,
 } from "lucide-react";
 import { chipsForThread } from "./context";
-import { type Attachment, Gallery, dropped } from "./media";
-import { FileMenu, Prompt, localFile } from "./files";
+import { type Attachment, Gallery } from "./media";
+import { FileMenu, Prompt, localFile, addFiles, fileDrop } from "./files";
 import { AgentControl, Voice } from "./controls";
 import { Chips } from "./ui";
 import { type Chat, type Message, type QueuedPrompt, providers } from "./state";
@@ -171,17 +171,14 @@ export function Composer({
     ref.current?.focus();
   };
   const add = (...items: Attachment[]) => {
-    chat.attachments.push(...items);
+    const added = addFiles(chat.attachments, ...items);
+    if (items.length && !added) ws?.notify("Already attached");
     refresh();
     ref.current?.focus();
   };
   const files = (f: FileList) => add(...Array.from(f, localFile));
   return (
-    <div
-      className="composer"
-      onDragOver={(e) => e.preventDefault()}
-      onDrop={(e) => dropped(e, (a) => add(a), files)}
-    >
+    <div className="composer" {...fileDrop((items) => add(...items))}>
       {current ? (
         <RunStatus key={current.id} message={current} />
       ) : last && last.state === "failed" ? (
@@ -443,12 +440,6 @@ export function Feed({
         pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
         B(pinned.current);
       }}
-      onDragOver={(e) => e.preventDefault()}
-      onDrop={(e) =>
-        dropped(e, attach, (files) =>
-          Array.from(files, localFile).forEach(attach),
-        )
-      }
     >
       <div className="measure">
         {!rows.length && (
@@ -684,13 +675,15 @@ export function Discussion({
   chat,
   parent,
   close,
-  attach,
+  preview,
+  attachBatch,
 }: {
   ws: Workspace;
   chat: Chat;
   parent: Message;
   close: () => void;
-  attach: (a: Attachment) => void;
+  preview: (a: Attachment) => void;
+  attachBatch: (items: Attachment[]) => void;
 }) {
   const draft = ws.p.replies[parent.id];
   const [files, F] = useState<Attachment[]>(draft?.attachments ?? []),
@@ -707,6 +700,11 @@ export function Discussion({
     ws.save();
   }, [ws, parent.id, text, files]);
   const rows = [parent, ...ws.p.messages.filter((x) => x.parent === parent.id)];
+  const addReplyFiles = (items: Attachment[]) =>
+    F((before) => {
+      const next = before.slice();
+      return addFiles(next, ...items) ? next : before;
+    });
   return (
     <>
       <header className="row">
@@ -715,7 +713,7 @@ export function Discussion({
           <X />
         </button>
       </header>
-      <div className="threadFeed grow">
+      <div className="threadFeed grow" {...fileDrop(addReplyFiles)}>
         {rows.map((row) => (
           <div key={row.id} className="threadMsg">
             {sharing && (
@@ -733,7 +731,7 @@ export function Discussion({
             )}
             <strong>{row.author}</strong>
             <p>{row.text}</p>
-            <Chips items={row.attachments} show={attach} />
+            <Chips items={row.attachments} show={preview} />
           </div>
         ))}
       </div>
@@ -744,10 +742,12 @@ export function Discussion({
             className="primary"
             disabled={skip.length === rows.length}
             onClick={() => {
-              chipsForThread(
-                chat,
-                rows.filter((r) => !skip.includes(r.id)),
-              ).forEach(attach);
+              attachBatch(
+                chipsForThread(
+                  chat,
+                  rows.filter((r) => !skip.includes(r.id)),
+                ),
+              );
               S(false);
             }}
           >
@@ -759,7 +759,7 @@ export function Discussion({
         <>
           <Chips
             items={files}
-            show={attach}
+            show={preview}
             remove={(i) => F(files.filter((_, idx) => idx !== i))}
           />
           {text.endsWith("@") && (
@@ -775,18 +775,19 @@ export function Discussion({
             </div>
           )}
           <textarea
+            {...fileDrop(addReplyFiles)}
             placeholder="Reply to teammates only"
             onPaste={(e) => {
               if (e.clipboardData.files.length) {
                 e.preventDefault();
-                F([...files, ...Array.from(e.clipboardData.files, localFile)]);
+                addReplyFiles(Array.from(e.clipboardData.files, localFile));
               }
             }}
             value={text}
             onChange={(e) => T(e.target.value)}
           />
           <div className="row">
-            <FileMenu branch={chat.branch} add={(a) => F([...files, ...a])} />
+            <FileMenu branch={chat.branch} add={addReplyFiles} />
             <button onClick={() => S(true)}>
               <AttachIcon />
               Attach to chat

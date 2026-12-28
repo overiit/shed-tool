@@ -6,7 +6,7 @@ import {
   RightClick,
   Switcher,
 } from "./Navigation";
-import { Editor, EditorOpen, useEditorNavigation } from "./Editor";
+import { flushDrafts, Editor, EditorOpen, useEditorNavigation } from "./Editor";
 import { APP_VERSION, describeVersion } from "../sync/version";
 import {
   General,
@@ -82,9 +82,9 @@ import {
 import { Design } from "./Design";
 import { Modal, License, Projects, Resize } from "./ui";
 import { Assets, Extensions } from "./panels";
-import { Capture } from "./Capture";
+import { Installing, Updates, useUpdates } from "./Updates";
 import { Routes, Preview, type Attachment } from "./media";
-import { localFile, RepoFiles } from "./files";
+import { addFiles, fileDrop, localFile, RepoFiles } from "./files";
 import { preferences, FilePrefs, FileSettings, visibleFile } from "./search";
 import { Pop } from "./controls";
 import { Composer, Feed, Discussion } from "./chat";
@@ -125,7 +125,18 @@ function App() {
     clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setNote(""), 5800);
   };
-  async function choose(
+  const updates = useUpdates();
+  const opening = useRef(false);
+  async function choose(...args: Parameters<typeof openProject>) {
+    if (opening.current) throw Error("Another project is opening");
+    opening.current = true;
+    try {
+      await openProject(...args);
+    } finally {
+      opening.current = false;
+    }
+  }
+  async function openProject(
     path: string,
     op: string,
     url?: string,
@@ -187,7 +198,7 @@ function App() {
     if (!resume) ws.p.place = undefined;
     if (transfer) {
       const chat = addChat(ws.p, branchOf(repo));
-      chat.attachments.push(transfer);
+      addFiles(chat.attachments, transfer);
       ws.save();
       notify(transfer.name + " attached to " + leaf(key));
     }
@@ -235,9 +246,26 @@ function App() {
         </section>
       ) : (
         <Menus key={ready.opened} fail={(e) => notify(String(e))}>
-          <Workbench initial={ready.repo} ws={ready.ws} choose={choose} />
+          <Workbench
+            updates={updates}
+            prepare={async () => {
+              const workspaces = [...cache.current.values()];
+              if (workspaces.some((w) => w.jobs.size))
+                throw Error("Finish running agents before updating.");
+              await Promise.all([
+                flushDrafts(),
+                ...workspaces.map((w) => w.flush(true)),
+              ]);
+              if (workspaces.some((w) => w.jobs.size))
+                throw Error("An agent started. Try again when it finishes.");
+            }}
+            initial={ready.repo}
+            ws={ready.ws}
+            choose={choose}
+          />
         </Menus>
       )}
+      <Installing state={updates} />
       {note && (
         <button className="toast" role="status" onClick={() => setNote("")}>
           {note}
@@ -247,10 +275,14 @@ function App() {
   );
 }
 function Workbench({
+  updates,
+  prepare,
   initial,
   ws,
   choose,
 }: {
+  updates: ReturnType<typeof useUpdates>;
+  prepare: () => Promise<void>;
   initial: Repo;
   ws: Workspace;
   choose: (
@@ -308,6 +340,8 @@ function Workbench({
     [find, setFind] = useState(false),
     [opening, openTarget] = useState(""),
     navigation = useRef(0);
+  const liveTerms = useRef(terms);
+  liveTerms.current = terms;
   const root = repo.root,
     branch = branchOf(repo),
     chat = chatFor(p, branch),
@@ -340,6 +374,7 @@ function Workbench({
       }),
     );
   }, [ws.key, branch, page]);
+  const [, updateHistory] = useState(0);
   const [previous, setPrevious] = useState(0);
   const commitPlace = (): Place => ({
     root,
@@ -347,7 +382,9 @@ function Workbench({
     thread: chat.id,
     item,
     shelf,
+    file: page === "Files" ? editor.capture() : undefined,
   });
+
   const fail = (e: unknown) => notify(String(e));
   const show = setPreview;
   function review(path: string, rev?: string) {
@@ -355,11 +392,20 @@ function Workbench({
     setModal("Compare versions");
   }
   function attach(a: Attachment) {
+    attachBatch([a]);
+  }
+  function attachBatch(items: Attachment[]) {
     const c = page === "New workspace" ? work : chat;
-    c.attachments.push(a);
+    const count = addFiles(c.attachments, ...items);
+    if (!count) return notify("Already attached");
     save();
     setPreview(undefined);
-    notify(a.name + " attached");
+    notify(
+      (items.length === 1
+        ? items[0].name
+        : count + " attached of " + items.length + " files") +
+        (items.length === 1 ? " attached" : ""),
+    );
   }
   function draft(text: string) {
     chat.draft = [chat.draft, text].filter(Boolean).join("\n");
@@ -367,11 +413,18 @@ function Workbench({
     setModal("");
     go("Chat");
   }
-  const editor = useEditorNavigation(root, () => {
+  function visitFile(file?: Place["file"]) {
     setPreview(undefined);
     setModal("");
-    void go("Files");
-  });
+    void jump({
+      root,
+      page: "Files",
+      thread: chat.id,
+      file,
+      shelf: shelf === "page" ? "panel" : shelf,
+    });
+  }
+  const editor = useEditorNavigation(root, visitFile);
   const indexStamp = useRef("");
   async function refresh(force = true) {
     const counter = ++version.current;
@@ -409,10 +462,23 @@ function Workbench({
       setModal("Team work");
       return;
     }
-    if (remember) {
-      history.current.past.push(commitPlace());
+    const here = commitPlace();
+    if (
+      remember &&
+      (here.root !== place.root ||
+        here.page !== place.page ||
+        (place.thread && here.thread !== place.thread) ||
+        here.item !== place.item ||
+        (place.file &&
+          (place.file.path !== here.file?.path ||
+            (place.file.line && place.file.line !== here.file?.line))) ||
+        (here.shelf ?? null) !== (place.shelf ?? null))
+    ) {
+      history.current.past.push(here);
       history.current.future = [];
     }
+    if (!remember && place.page === "Files" && place.file)
+      editor.restore(place.root, place.file);
     if (wanted) {
       wanted.closed = false;
       p.active[target] = wanted.id;
@@ -430,20 +496,39 @@ function Workbench({
     setPage(place.page === "Assets" ? "Chat" : place.page);
     setItem(place.item);
     setShelf(place.page === "Assets" ? "panel" : (place.shelf ?? null));
-    setPrevious((x) => x + 1);
+    if (place.page === "Files" && place.root === root)
+      updateHistory((n) => n + 1);
+    else setPrevious((x) => x + 1);
     save();
     return dest.root;
   }
   function go(name: string, id?: string) {
+    if (name === "Assets" && !pages.includes(page) && !isNew)
+      return jump({ ...commitPlace(), shelf: "panel" });
     return jump({ root, page: name, thread: chat.id, item: id });
   }
-  function back(forward = false) {
-    const h = history.current,
-      target = (forward ? h.future : h.past).pop();
-    if (target) {
-      (forward ? h.past : h.future).push(commitPlace());
-      void jump(target, false);
+  async function back(forward = false) {
+    const h = history.current;
+    const source = forward ? h.future : h.past;
+    const here = commitPlace();
+    while (source.length) {
+      const target = source.at(-1)!;
+      const ticket = navigation.current + 1;
+      try {
+        const result = await jump(target, false);
+        if (navigation.current !== ticket) return;
+        source.pop();
+        if (result) {
+          (forward ? h.past : h.future).push(here);
+          break;
+        }
+      } catch (e) {
+        if (navigation.current !== ticket) return;
+        source.pop();
+        fail(e);
+      }
     }
+    updateHistory((n) => n + 1);
   }
   function openWorkspace(path: string) {
     return jump({ root: path, page: "Chat", thread: "" }).catch((e) => {
@@ -451,11 +536,23 @@ function Workbench({
       void refresh();
     });
   }
-  function newWorkspace(
+  async function newWorkspace(
     source?: Entry,
     attachments: Attachment[] = [],
     prompt = "",
   ) {
+    if (work.draft.trim() || work.attachments.length || task) {
+      if (!source && !prompt && !attachments.length) {
+        await go("New workspace");
+        return;
+      }
+      if (
+        !(await confirmAction(
+          "Replace the current workspace draft and its attachments?",
+        ))
+      )
+        return;
+    }
     const c = newChat(branch);
     c.readonly = chat.readonly;
     c.delegate = chat.delegate;
@@ -476,7 +573,7 @@ function Workbench({
     c.readonly = chat.readonly;
     c.delegate = chat.delegate;
     c.choices = { ...chat.choices };
-    if (a) c.attachments.push(a);
+    if (a) addFiles(c.attachments, a);
     goChat(c);
   }
   function goChat(c: Chat) {
@@ -1034,7 +1131,8 @@ function Workbench({
         chat={chat}
         parent={thread}
         close={() => setThread(undefined)}
-        attach={attach}
+        preview={show}
+        attachBatch={attachBatch}
       />
     </section>
   );
@@ -1175,6 +1273,17 @@ function Workbench({
           show(a);
         }}
         compare={review}
+      />
+    ) : modal === "Updates" ? (
+      <Updates
+        state={updates}
+        prepare={async () => {
+          if (ws.jobs.size || liveTerms.current.some((t) => t.exit == null))
+            throw Error(
+              "Finish running agents and close terminals before updating.",
+            );
+          return prepare();
+        }}
       />
     ) : modal === "Settings" ? (
       <General project={ws.key} />
@@ -1475,19 +1584,6 @@ function Workbench({
         ))}
         <button onClick={() => setModal("Team sync")}>Manage sync</button>
       </>
-    ) : modal === "Capture feedback" ? (
-      <Capture
-        log={(title, a) => {
-          ws.edit({
-            ...entry("task", title),
-            stage: lanes[0],
-            attachments: a ? [a] : [],
-          });
-          notify("Saved to Tasks");
-        }}
-        attach={attach}
-        inbox={() => go("Tasks")}
-      />
     ) : modal === "Review action" ? (
       <>
         <input
@@ -1525,7 +1621,7 @@ function Workbench({
         <p>
           Review this command. It runs locally in {root} with your permissions.
         </p>
-        <div className="row">
+        <footer className="row">
           <button
             disabled={!actionName.trim() || !runCmd.trim()}
             onClick={() => {
@@ -1548,7 +1644,7 @@ function Workbench({
           >
             Run in terminal
           </button>
-        </div>
+        </footer>
       </>
     ) : modal === "Project actions" ? (
       <div className="actionLibrary">
@@ -1686,7 +1782,20 @@ function Workbench({
   const pending =
     busy && jobHere && busy.message.author !== providers[chat.agent];
   return (
-    <EditorOpen.Provider value={editor.open}>
+    <EditorOpen.Provider
+      value={(path, line, source) => {
+        if (source) {
+          const dirs = source.split("/").slice(0, -1);
+          while (dirs.length) {
+            const prefix = dirs.join("/") + "/";
+            if (paths.includes(prefix + "project.godot"))
+              return editor.open(prefix + path, line);
+            dirs.pop();
+          }
+        }
+        editor.open(path, line);
+      }}
+    >
       <FilePrefs.Provider value={prefs}>
         <RepoFiles.Provider
           value={{
@@ -1712,6 +1821,7 @@ function Workbench({
             }}
           >
             <div
+              {...fileDrop(attachBatch)}
               className={"shell desktop" + (!nav ? " hiddenSide" : "")}
               style={{ "--rail": width + "px" } as React.CSSProperties}
               onPointerMove={(e) =>
@@ -1910,21 +2020,33 @@ function Workbench({
                         </button>
                       )}
                     </div>
-                    <div className="bottom">
+                    <div className="navFoot">
                       <button
-                        className="sidebtn"
                         onClick={() => setModal("Team sync")}
+                        title="Team sync"
                       >
                         <Users />
-                        {ws.status}
+                        <span>
+                          {ws.status === "Local" ? "Local only" : ws.status}
+                          <small>
+                            {ws.status === "Local"
+                              ? "Set up team sync"
+                              : "Manage team sync"}
+                          </small>
+                        </span>
                       </button>
-                      <button
-                        className="sidebtn"
-                        onClick={() => setModal("Settings")}
-                      >
-                        <Settings />
-                        Settings
-                      </button>
+                      <div>
+                        <button onClick={() => setModal("Settings")}>
+                          <Settings />
+                          Settings
+                        </button>
+                        <button
+                          onClick={() => setModal("Commands")}
+                          title="Command menu (F1)"
+                        >
+                          F1
+                        </button>
+                      </div>
                     </div>
                     {!compact && (
                       <Resize
@@ -1961,9 +2083,7 @@ function Workbench({
                   </button>
                   {pages.includes(page) ? (
                     <>
-                      <strong>
-                        {page === "Docs" ? "Project docs" : "Tasks"}
-                      </strong>
+                      <strong>{leaf(ws.key)}</strong>
                       <div className="grow" />
                       <button
                         className="outline"
@@ -2009,35 +2129,33 @@ function Workbench({
                     </>
                   )}
                 </header>
-                {!isNew && (
+                {!isNew && !pages.includes(page) && (
                   <div className="treeNav row">
-                    {(pages.includes(page) ? ["Chat"] : sections).map(
-                      (s, i) => {
-                        const Icon = [
-                          MessageSquare,
-                          Files,
-                          FileCode2,
-                          Images,
-                          History,
-                        ][i];
-                        return (
-                          <button
-                            key={s}
-                            aria-pressed={shelf ? s === "Assets" : page === s}
-                            onClick={() => {
-                              if (s === "Assets" && shelf) setShelf(null);
-                              else go(s);
-                            }}
-                          >
-                            <Icon />
-                            {s}
-                            {s === "Changes" && (
-                              <small>{repo.changes.length}</small>
-                            )}
-                          </button>
-                        );
-                      },
-                    )}
+                    {sections.map((s, i) => {
+                      const Icon = [
+                        MessageSquare,
+                        Files,
+                        FileCode2,
+                        Images,
+                        History,
+                      ][i];
+                      return (
+                        <button
+                          key={s}
+                          aria-pressed={shelf ? s === "Assets" : page === s}
+                          onClick={() => {
+                            if (s === "Assets" && shelf) setShelf(null);
+                            else go(s);
+                          }}
+                        >
+                          <Icon />
+                          {s}
+                          {s === "Changes" && (
+                            <small>{repo.changes.length}</small>
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
                 {isNew ? (
@@ -2229,6 +2347,9 @@ function Workbench({
                       )}
                       {page === "Files" && shelf !== "page" && (
                         <Editor
+                          onVisit={visitFile}
+                          captureRef={editor.captureRef}
+                          refreshing={!!busy}
                           key={root}
                           repo={repo}
                           files={files}
@@ -2242,7 +2363,6 @@ function Workbench({
                           key={page}
                           {...docsProps}
                           task={page === "Tasks"}
-                          capture={() => setModal("Capture feedback")}
                           focus={item}
                         />
                       )}
@@ -2397,9 +2517,11 @@ function Workbench({
                   </button>
                   <button
                     title={describeVersion(ws.session?.version)}
-                    onClick={() => setModal("Team sync")}
+                    onClick={() => setModal("Updates")}
                   >
-                    v{APP_VERSION}
+                    {updates.release?.available
+                      ? "Update available"
+                      : "v" + APP_VERSION}
                   </button>
                 </footer>
               </main>
@@ -2439,7 +2561,6 @@ function Workbench({
                       "Search",
                       "Team work",
                       "Compare versions",
-                      "Capture feedback",
                       "Team sync",
                     ].includes(modal)
                   }

@@ -1,23 +1,14 @@
-import { RepoFiles, matchesFile } from "./files";
+import { TaskBoard } from "./TaskBoard";
+import { RepoFiles, matchesFile, localFile, addFiles, fileDrop } from "./files";
 import { useMetadata, assetId, labels } from "./asset-meta";
 import { kind, PreviewImage } from "./media";
-import { useContext, useMemo } from "react";
-import { useEffect, useState } from "react";
+import { useContext, useMemo, useEffect, useState, useRef } from "react";
 import { confirmAction } from "./confirm";
-import {
-  Paperclip,
-  Plus,
-  Clipboard,
-  Search,
-  Star,
-  GitBranch,
-  BookOpen,
-} from "lucide-react";
+import { List, Plus, Columns3, Search, Star, X, BookOpen } from "lucide-react";
 import { Blocks } from "./blocks";
 import { Modal, Chips } from "./ui";
 import { entry, lanes, type Entry, type Place } from "./state";
 import { call, git, type Commit, type Repo } from "./native";
-import { localFile } from "./files";
 import { searchText } from "./search";
 import type { Attachment } from "./media";
 import type { Workspace } from "./session";
@@ -72,6 +63,14 @@ function Editor({
     [...removed].some(
       (a) => original.attachments.includes(a) || row.attachments.includes(a),
     );
+  const addAttachments = (files: Attachment[]) =>
+    D((current) => {
+      const attachments = current.attachments.filter((a) => !removed.has(a));
+      return addFiles(attachments, ...files)
+        ? { ...current, attachments }
+        : current;
+    });
+  const drops = fileDrop(addAttachments);
   const submit = (archive = false) => {
     const updated = { ...draft, attachments: items, deleted: archive };
     save(updated, removed);
@@ -85,6 +84,9 @@ function Editor({
     >
       <form
         className="editor"
+        onDragOver={drops.onDragOver}
+        onDragLeave={drops.onDragLeave}
+        onDropCapture={drops.onDrop}
         onSubmit={(e) => {
           e.preventDefault();
           if (draft.title.trim() && !overLimit) submit();
@@ -124,12 +126,7 @@ function Editor({
             label="Description"
             value={draft.body}
             change={(body) => D((d) => ({ ...d, body }))}
-            files={(files) =>
-              D((d) => ({
-                ...d,
-                attachments: [...d.attachments, ...files.map(localFile)],
-              }))
-            }
+            files={(files) => addAttachments(files.map(localFile))}
           />
           {pending > 0 && (
             <small>
@@ -237,12 +234,16 @@ export function Catalog({
   attach,
   task,
   focus,
-  capture,
-}: { task: boolean; focus?: string; capture: () => void } & Props) {
+}: { task: boolean; focus?: string } & Props) {
   const [q, Q] = useState(""),
     [edit, E] = useState<Entry>(),
-    [list, L] = useState(false),
     [selected, S] = useState(focus);
+  const list = ws.p.taskView === "list";
+  const search = useRef<HTMLInputElement>(null);
+  function changeView(view: "board" | "list") {
+    ws.p.taskView = view;
+    ws.save();
+  }
   const rows = ws.p.entries
     .filter(
       (e) =>
@@ -259,13 +260,14 @@ export function Catalog({
           q,
           {
             title: e.title,
-            stage: e.stage,
+            stage: e.stage ?? (task ? lanes[0] : undefined),
             branch: e.branch,
             file: e.attachments.map((a) => a.name).join(" "),
           },
         ),
     )
     .sort((a, b) => b.updated - a.updated);
+  const finished = rows.filter((row) => row.stage === "Done").length;
   const current = rows.find((x) => x.id === selected) || rows[0];
   useEffect(() => {
     S(focus);
@@ -275,92 +277,95 @@ export function Catalog({
     E({ ...entry(task ? "task" : "doc", ""), stage });
   }
   return (
-    <section className="catalog flexcol grow">
+    <section className={"catalog flexcol grow" + (task ? " taskPage" : "")}>
       <header className="row">
         <h2>{task ? "Tasks" : "Project docs"}</h2>
+        {task && !!rows.length && (
+          <small className="taskProgress">
+            <progress value={finished} max={rows.length} />
+            {finished} of {rows.length} done
+          </small>
+        )}
         <div className="grow" />
         {task && (
-          <>
-            <button onClick={organize}>Organize in chat</button>
-            <button onClick={() => L(!list)}>{list ? "Board" : "List"}</button>
-            <button onClick={capture}>
-              <Clipboard />
-              Capture
+          <div className="row taskSwitch" role="group" aria-label="Task view">
+            <button aria-pressed={!list} onClick={() => changeView("board")}>
+              <Columns3 />
+              Board
             </button>
-          </>
+            <button aria-pressed={list} onClick={() => changeView("list")}>
+              <List />
+              List
+            </button>
+          </div>
         )}
         <button className="primary" onClick={() => create()}>
           <Plus />
           {task ? "New task" : "New doc"}
         </button>
       </header>
-      <label className="searchWell row">
-        <Search />
-        <input
-          placeholder={
-            task
-              ? "Find a task, stage:review, branch:main"
-              : "Search documents, title:guide, file:png"
-          }
-          value={q}
-          onChange={(e) => Q(e.target.value)}
+      <div className="row catalogFilters">
+        <div className="searchWell row grow">
+          <Search />
+          <input
+            ref={search}
+            aria-label={task ? "Find a task" : "Search documents"}
+            placeholder={
+              task
+                ? "Find a task, stage:review, branch:main"
+                : "Search documents, title:guide, file:png"
+            }
+            value={q}
+            onChange={(e) => Q(e.target.value)}
+          />
+          {q && (
+            <button title="Clear search" onClick={() => Q("")}>
+              <X />
+            </button>
+          )}
+        </div>
+        {task && (
+          <button
+            className="outline"
+            disabled={!rows.length || finished === rows.length}
+            onClick={organize}
+          >
+            Organize in chat
+          </button>
+        )}
+      </div>
+      {!rows.length && q.trim() ? (
+        <div className="catalogBlank">
+          <strong>
+            {task ? "No matching tasks" : "No matching documents"}
+          </strong>
+          <button className="outline" onClick={() => Q("")}>
+            Clear search
+          </button>
+        </div>
+      ) : task ? (
+        <TaskBoard
+          focusSearch={() => search.current?.focus()}
+          ws={ws}
+          rows={rows}
+          filtered={!!q.trim()}
+          list={list}
+          create={create}
+          edit={E}
+          start={(row) => (row.thread ? open(row) : choose(row))}
         />
-      </label>
-      {task ? (
-        <div className={"grow board " + (list ? "listBoard" : "")}>
-          {lanes.map((lane) => {
-            const subset = rows.filter((e) => (e.stage || lanes[0]) === lane);
-            return (
-              <section
-                key={lane}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  const row = rows.find(
-                    (r) =>
-                      r.id ===
-                      e.dataTransfer.getData("application/x-shed-task"),
-                  );
-                  if (row) ws.edit({ ...row, stage: lane });
-                }}
-              >
-                <header className="row">
-                  <strong>{lane}</strong>
-                  <small>{subset.length}</small>
-                  <div className="grow" />
-                  <button title={"Add to " + lane} onClick={() => create(lane)}>
-                    <Plus />
-                  </button>
-                </header>
-                {subset.map((row) => (
-                  <button
-                    draggable
-                    key={row.id}
-                    className="boardItem"
-                    onClick={() => E(row)}
-                    onDragStart={(e) =>
-                      e.dataTransfer.setData("application/x-shed-task", row.id)
-                    }
-                  >
-                    <strong>{row.title}</strong>
-                    {row.body && <span>{row.body.slice(0, 100)}</span>}
-                    <small>
-                      {row.branch && (
-                        <>
-                          <GitBranch /> {row.branch}
-                        </>
-                      )}
-                      {row.attachments.length > 0 && (
-                        <>
-                          <Paperclip /> {row.attachments.length}
-                        </>
-                      )}
-                    </small>
-                  </button>
-                ))}
-              </section>
-            );
-          })}
+      ) : !current ? (
+        <div className="catalogBlank">
+          <BookOpen />
+          <strong>Project docs</strong>
+          <p>
+            Write down design decisions, rules and lessons for your team. Agents
+            use these documents as context in every chat.
+          </p>
+          <button className="outline" onClick={() => create()}>
+            <Plus />
+            Create your first document
+          </button>
         </div>
       ) : (
         <div className="docsGrid grow">
@@ -376,33 +381,24 @@ export function Catalog({
               </button>
             ))}
           </nav>
-          {current ? (
-            <article>
-              <div className="row">
-                <button onClick={() => E(current)}>Edit</button>
-                <button
-                  onClick={() => {
-                    attach(
-                      localFile(
-                        new File([current.body], current.title + ".md"),
-                      ),
-                    );
-                    current.attachments.forEach(attach);
-                  }}
-                >
-                  Attach to chat
-                </button>
-              </div>
-              <h1>{current.title}</h1>
-              <Blocks value={current.body} label="Document" />
-              <Chips items={current.attachments} show={preview} />
-            </article>
-          ) : (
-            <p>
-              Add shared design decisions, rules and lessons here. Active
-              documents are included in each agent request.
-            </p>
-          )}
+          <article>
+            <div className="row">
+              <button onClick={() => E(current)}>Edit</button>
+              <button
+                onClick={() => {
+                  attach(
+                    localFile(new File([current.body], current.title + ".md")),
+                  );
+                  current.attachments.forEach(attach);
+                }}
+              >
+                Attach to chat
+              </button>
+            </div>
+            <h1>{current.title}</h1>
+            <Blocks value={current.body} label="Document" />
+            <Chips items={current.attachments} show={preview} />
+          </article>
         </div>
       )}
       {edit && (

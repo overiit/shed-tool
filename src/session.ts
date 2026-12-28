@@ -83,10 +83,12 @@ export class Workspace {
     if (!this.writeTimer)
       this.writeTimer = window.setTimeout(() => this.flush(), 150);
   };
-  flush = () => {
+  flush = (strict=false) => {
     clearTimeout(this.writeTimer);
     this.writeTimer = 0;
-    return store(this.key, this.p).catch((e) =>
+    const pending=store(this.key,this.p);
+    if(strict)return pending;
+    return pending.catch((e) =>
       this.notify("Unable to save workspace: " + e),
     );
   };

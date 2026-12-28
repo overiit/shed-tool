@@ -14,17 +14,21 @@ const bash =
     : "bash";
 const dir = mkdtempSync(join(tmpdir(), "shed-release-"));
 const files = [
-  "Shed-windows-x64.exe",
-  "shed-windows-x64.zip",
+  "Shed-v0.2.52-Setup-x64.exe",
+  "shed-v0.2.52-windows-x64.zip",
   ...["linux", "macos"].flatMap((os) =>
-    ["arm64", "x64"].map((arch) => "shed-" + os + "-" + arch + ".tar.gz"),
+    ["arm64", "x64"].map(
+      (arch) => "shed-v0.2.52-" + os + "-" + arch + ".tar.gz",
+    ),
   ),
-  "shed-sync-windows-x64.exe",
+  "shed-v0.2.52-sync-windows-x64.exe",
   ...["linux", "macos"].flatMap((os) =>
-    ["arm64", "x64"].map((arch) => "shed-sync-" + os + "-" + arch + ".tar.gz"),
+    ["arm64", "x64"].map(
+      (arch) => "shed-v0.2.52-sync-" + os + "-" + arch + ".tar.gz",
+    ),
   ),
 ];
-function publish(state, head = "123456789abc0000") {
+function publish(state, head = "v0.2.9") {
   execFileSync(
     bash,
     [
@@ -50,6 +54,7 @@ function jq { [[ "$STATE" == "public" ]]; }
         GH_REPO: "test/shed",
         GITHUB_SHA: "123456789abc0000",
         GITHUB_RUN_NUMBER: "52",
+        SHED_VERSION: "0.2.52",
         STATE: state,
         HEAD: head,
       },
@@ -62,12 +67,9 @@ try {
   for (const f of files) writeFileSync(join(dir, f), f);
   for (const state of ["absent", "draft", "public"]) {
     writeFileSync(join(dir, "calls"), "");
-    const calls = publish(state, state === "draft" ? "different" : undefined);
+    const calls = publish(state, state === "draft" ? "v0.2.100" : undefined);
     if (state === "public") assert.match(calls.trim(), /^release view [^\n]+$/);
-    assert.equal(
-      calls.includes("release create build-52-123456789abc"),
-      state === "absent",
-    );
+    assert.equal(calls.includes("release create v0.2.52"), state === "absent");
     assert.equal(calls.includes("release upload"), state !== "public");
     assert.equal(calls.includes("--draft=false"), state !== "public");
     if (state !== "public") {
@@ -78,7 +80,7 @@ try {
   }
   execFileSync(bash, ["-c", "sha256sum --check SHA256SUMS"], { cwd: dir });
   console.log(
-    "Release packaging, retry, stale head and publish dry run passed",
+    "Release packaging, retry, older version and publish dry run passed",
   );
 } finally {
   rmSync(dir, { recursive: true, force: true });

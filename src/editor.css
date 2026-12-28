@@ -37,7 +37,7 @@
   background: var(--side);
 }
 .fileEditor aside > header {
-  margin: 0 -10px 10px;
+  margin: 0 -10px 8px;
 }
 .fileEditor header,
 .fileEditor aside .row,
@@ -54,6 +54,7 @@
 }
 .fileEditor .searchWell {
   flex: none;
+  height: 30px;
   padding-inline: 6px;
 }
 .fileEditor .searchWell input,
@@ -62,29 +63,107 @@
   flex: 1;
   font-size: 13px;
 }
-.fileEditor .folderTree,
+.worktreeTree,
 .sourceList,
 .sourceTabs {
   overflow: auto;
 }
-.fileEditor .folderTree {
-  max-height: 34%;
-  flex: none;
-  padding: 9px 0;
-  border-bottom: 1px solid var(--line);
+.worktreeTree,
+.sourceList {
+  min-height: 0;
+  flex: 1;
+  margin: 7px -10px -8px;
+  overflow-anchor: none;
+  scrollbar-gutter: stable;
 }
-.fileEditor .folderTree button,
-.sourceList button {
+.worktreeTree {
+  outline: none;
+}
+.worktreeTree > div {
+  position: relative;
+}
+.worktreeTree [role="treeitem"] {
+  position: absolute;
+  inset-inline: 0;
+  display: flex;
+  align-items: center;
+  gap: 0;
+}
+.worktreeTree [role="treeitem"]:hover {
+  background: var(--hover);
+}
+.worktreeTree [role="treeitem"][aria-selected="true"] {
+  background: var(--selected);
+}
+.worktreeTree:focus-visible [data-current="true"] {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.fileEditor .treeLabel {
   width: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 0 6px 0 0;
+  border-radius: 0;
+  font-size: 12.5px;
+  height: 100%;
+  gap: 5px;
   text-align: left;
   justify-content: flex-start;
-  min-width: 0;
 }
-.sourceList button {
-  padding: 7px;
-  gap: 9px;
+.worktreeTree .treeLabel:hover {
+  background: none;
 }
-.fileEditor aside span,
+.fileEditor .treeLabel svg,
+.fileEditor .treeLabel i {
+  color: var(--hint);
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.fileEditor .treeLabel i {
+  background: none;
+  margin: 0;
+}
+.fileEditor .treeLabel .treeFolder {
+  color: #d9b685;
+}
+.fileEditor .treeLabel .lucide-file-code-2 {
+  color: #8eafc9;
+}
+.fileEditor .treeLabel .lucide-file-json {
+  color: #c3b39c;
+}
+.fileEditor .treeLabel .lucide-box {
+  color: #9fbaad;
+}
+.fileEditor .treeLabel small {
+  margin-left: auto;
+  font:
+    500 11px "Geist Mono",
+    monospace;
+  color: var(--accent);
+  padding-right: 4px;
+}
+.fileEditor button.attachTree {
+  display: none;
+  min-height: 0;
+  padding: 0;
+  height: 22px;
+  width: 22px;
+  margin-right: 4px;
+  flex: none;
+}
+.worktreeTree [role="treeitem"]:hover .attachTree,
+.worktreeTree [role="treeitem"]:focus-within .attachTree {
+  display: inline-flex;
+}
+.worktreeTree [role="treeitem"]:hover small {
+  display: none;
+}
+.fileEditor .treeLabel span,
+.sourceList button span,
+.sourceList strong,
 .sourcePath span,
 .sourceList small,
 .sourceTabs button:first-child {
@@ -94,7 +173,7 @@
   text-overflow: ellipsis;
   display: block;
 }
-.fileEditor aside span {
+.fileEditor .treeLabel span {
   flex: 1;
 }
 .fileEditor small,
@@ -109,13 +188,51 @@
   background: var(--selected);
   color: var(--accent);
 }
-.sourceList {
-  padding: 8px 0;
-  flex: 1;
+.sourceList button {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 0;
+  text-align: left;
+  padding: 4px 10px;
+}
+.fileEditor .sourceList strong {
+  font-weight: 550;
+  margin: 3px 0 5px;
+}
+.fileEditor .sourceList button span {
+  font:
+    12px/1.45 "Geist Mono",
+    monospace;
+  white-space: pre;
 }
 .sourceList small {
-  margin-top: 3px;
+  display: inline;
+  margin-right: 8px;
   font-size: 11px;
+}
+.sourceList mark {
+  background: var(--selected);
+  color: var(--accent);
+}
+.sourceList [aria-pressed="true"] mark {
+  background: var(--accent);
+  color: var(--side);
+}
+.fileEditor .searchSummary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-inline: 12px;
+}
+.fileEditor .searchSummary button {
+  width: auto;
+}
+.fileEditor .folderScope {
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: left;
 }
 .fileEditor p,
 .sourceStatus {

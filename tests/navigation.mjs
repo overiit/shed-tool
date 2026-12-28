@@ -21,6 +21,13 @@ await desktop("navigation", async ({ p, btn, label, title, snap }) => {
   await label("Find a file").waitFor();
   await key("Control+Shift+f");
   await label("Search file contents").waitFor();
+  await key("Control+Shift+f");
+  await title("Back");
+  await btn("Chat");
+  await btn("Files");
+  await btn("Assets");
+  await title("Close assets");
+  await p.locator(".fileEditor").waitFor();
   await btn("Chat");
   await btn("Assets");
   await p.locator(".shelfTile").first().click({ button: "right" });

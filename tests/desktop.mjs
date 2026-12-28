@@ -118,7 +118,7 @@ await desktop("desktop", async ({ p, btn, title, label, snap, git, repo }) => {
   await title("Save search");
   await snap("search");
   await p.keyboard.press("Escape");
-  await btn("Chat");
+  await p.locator("aside .branchrow").getByText("Lighting pass").click();
   await p.locator(".composer textarea").evaluate((el) => {
     const data = new DataTransfer();
     data.items.add(

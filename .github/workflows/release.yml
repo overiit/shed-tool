@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+env:
+  SHED_VERSION: 0.2.${{ github.run_number }}
+  SHED_PUBLISHER: Yard (useyard.app)
+
 jobs:
   build:
     if: github.ref == 'refs/heads/main'
@@ -54,21 +58,33 @@ jobs:
         run: node tests/release.mjs
       - name: Check packaged server and persistence
         run: node tests/server-smoke.mjs out/package/shed-sync${{ runner.os == 'Windows' && '.exe' || '' }}
+      - name: Test editor and task board in WebView2
+        if: runner.os == 'Windows'
+        env:
+          SHED_EXE: out/package/shed-desktop.exe
+        run: |
+          node tests/editor-native.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node tests/board.mjs
       - name: Archive Windows applications
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory release | Out-Null
-          Copy-Item out/package/shed-desktop.exe release/Shed-windows-x64.exe
-          Copy-Item out/package/shed-sync.exe release/shed-sync-windows-x64.exe
-          Compress-Archive -Path out/package/* -DestinationPath release/shed-windows-x64.zip
+          bun installer/build.ts --version $env:SHED_VERSION --publisher "$env:SHED_PUBLISHER"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          bun installer/test.ts --version $env:SHED_VERSION --publisher "$env:SHED_PUBLISHER"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item out/Shed-Setup-x64.exe "release/Shed-v$env:SHED_VERSION-Setup-x64.exe"
+          Copy-Item out/package/shed-sync.exe release/shed-v$env:SHED_VERSION-sync-windows-x64.exe
+          Compress-Archive -Path out/package/* -DestinationPath release/shed-v$env:SHED_VERSION-windows-x64.zip
       - name: Archive Unix applications with executable permissions
         if: runner.os != 'Windows'
         shell: bash
         run: |
           mkdir release
-          tar -czf release/shed-sync-${{ matrix.platform }}.tar.gz -C out/package shed-sync
-          tar -czf release/shed-${{ matrix.platform }}.tar.gz -C out/package .
+          tar -czf release/shed-v$SHED_VERSION-sync-${{ matrix.platform }}.tar.gz -C out/package shed-sync
+          tar -czf release/shed-v$SHED_VERSION-${{ matrix.platform }}.tar.gz -C out/package .
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: release-${{ matrix.platform }}
@@ -99,16 +115,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          files=(Shed-windows-x64.exe shed-sync-windows-x64.exe shed-windows-x64.zip shed-{linux,macos}-{arm64,x64}.tar.gz shed-sync-{linux,macos}-{arm64,x64}.tar.gz)
+          files=(Shed-v$SHED_VERSION-Setup-x64.exe shed-v$SHED_VERSION-sync-windows-x64.exe shed-v$SHED_VERSION-windows-x64.zip shed-v$SHED_VERSION-{linux,macos}-{arm64,x64}.tar.gz shed-v$SHED_VERSION-sync-{linux,macos}-{arm64,x64}.tar.gz)
           for asset in "${files[@]}"; do test -s "$asset"; done
           sha256sum "${files[@]}" > SHA256SUMS
-          tag="build-$GITHUB_RUN_NUMBER-${GITHUB_SHA:0:12}"
+          tag="v$SHED_VERSION"
           if gh release view "$tag" --json isDraft > release.json; then
             if jq -e '.isDraft == false' release.json; then exit 0; fi
           else
-            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Shed build $GITHUB_RUN_NUMBER" --generate-notes
+            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Shed $tag" --notes "Windows users should download Shed-$tag-Setup-x64.exe to install all components." --generate-notes
           fi
           gh release upload "$tag" "${files[@]}" SHA256SUMS --clobber
+          published=$(gh api "repos/$GH_REPO/releases" --paginate --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name')
+          newest=$(printf '%s\n' "$published" "$tag" | grep -Ex 'v[0-9]+[.][0-9]+[.][0-9]+' | sort -V | tail -1)
           latest=false
-          if [[ "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" == "$GITHUB_SHA" ]]; then latest=true; fi
+          if [[ "$newest" == "$tag" ]]; then latest=true; fi
           gh release edit "$tag" --draft=false --latest="$latest"
