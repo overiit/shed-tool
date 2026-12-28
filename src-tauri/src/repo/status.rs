@@ -84,12 +84,12 @@ pub(super) fn remote(root: &Path, branch: &str) -> Result<String> {
     .into())
 }
 
-fn trees(root: &Path) -> Result<Vec<Value>> {
+pub(super) fn trees(root: &Path) -> Result<Vec<Value>> {
     let raw = query(root, &["worktree", "list", "--porcelain", "-z"])?;
     let mut result = vec![];
     for row in raw.split("\0\0").filter(|row| !row.is_empty()) {
         let find = |prefix: &str| row.split('\0').find_map(|s| s.strip_prefix(prefix));
-        result.push(json!({"path":find("worktree ").unwrap_or(""),"branch":find("branch refs/heads/").unwrap_or(""),"head":find("HEAD ").unwrap_or(""),"bare":find("bare").is_some(),"locked":find("locked").is_some()}));
+        result.push(json!({"path":find("worktree ").unwrap_or(""),"branch":find("branch refs/heads/").unwrap_or(""),"head":find("HEAD ").unwrap_or(""),"bare":find("bare").is_some(),"locked":find("locked").is_some(),"prunable":find("prunable").is_some()}));
     }
     Ok(result)
 }

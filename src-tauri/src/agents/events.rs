@@ -1,6 +1,6 @@
 use super::context::{attachment_path, display};
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
@@ -13,7 +13,9 @@ pub(super) struct Stream<'a> {
     text: String,
     media: Vec<String>,
     usage: Value,
-    delta: HashSet<u64>,
+    message: String,
+    delta: HashMap<String, BTreeMap<u64, String>>,
+    remaining: usize,
     tools: HashMap<String, (String, Option<String>)>,
     final_error: Option<String>,
     warning: Option<String>,
@@ -24,43 +26,8 @@ fn field<'a>(v: &'a Value, k: &str) -> &'a str {
     v[k].as_str().unwrap_or_default()
 }
 pub(super) fn small(text: &str) -> String {
-    let lower = text.to_ascii_lowercase().replace(['"', '\''], "");
-    if [
-        "authorization:",
-        "bearer ",
-        "api_key",
-        "api-key",
-        "apikey",
-        "access_token",
-        "auth_token",
-        "password=",
-        "secret=",
-        "sk-proj-",
-        "sk-ant-",
-        "ghp_",
-        "github_pat_",
-        "xoxb-",
-        "refresh_token",
-        "id_token",
-        "authorization=",
-        "token=",
-        "token:",
-        "password:",
-        "secret:",
-        "cookie:",
-        "private key-----",
-    ]
-    .iter()
-    .any(|token| lower.contains(token))
-        || lower
-            .split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '-' | '_'))
-            .any(|part| part.starts_with("sk-") && part.len() > 12)
-    {
-        return "Potential credential hidden".to_string();
-    }
-    text.chars().take(500).collect()
+    super::redact::clean(text, 500)
 }
-
 impl<'a> Stream<'a> {
     pub fn new(id: &'a str, root: &'a Path, read_only: bool, emit: &'a dyn Fn(Value)) -> Self {
         Self {
@@ -72,15 +39,52 @@ impl<'a> Stream<'a> {
             text: String::new(),
             media: vec![],
             usage: Value::Null,
-            delta: HashSet::new(),
+            message: String::new(),
+            delta: HashMap::new(),
+            remaining: 512 * 1024,
             tools: HashMap::new(),
             final_error: None,
             warning: None,
             done: false,
         }
     }
-    fn activity(&self, kind: &str, text: &str, status: &str) {
-        (self.emit)(json!({"type":kind,"id":self.id,"text":small(text),"status":status}));
+    fn activity(&mut self, kind: &str, text: &str, status: &str) {
+        let detail = if kind == "subagent" && text.len() > 500 {
+            text
+        } else {
+            ""
+        };
+        self.report(kind, text, status, detail);
+    }
+    fn report(&mut self, kind: &str, text: &str, status: &str, detail: &str) {
+        let mut event = json!({"type":kind,"id":self.id,"text":small(text),"status":small(status)});
+        if self.remaining >= 64 && !detail.is_empty() {
+            let result = super::redact::clean(detail, self.remaining.min(16 * 1024));
+            self.remaining -= result.len();
+            event["detail"] = Value::String(result);
+        }
+        (self.emit)(event);
+    }
+    fn result(&mut self, kind: &str, text: &str, status: &str, content: &Value) {
+        if let Some(output) = content.as_str() {
+            return self.report(kind, text, status, output);
+        }
+        let mut output = String::new();
+        for part in content
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|item| item["type"] == "text")
+        {
+            let body = field(part, "text");
+            let remaining = 24 * 1024 - output.len();
+            output.push_str(&body[..body.floor_char_boundary(remaining.min(body.len()))]);
+            if output.len() >= 24 * 1024 {
+                break;
+            }
+            output.push('\n');
+        }
+        self.report(kind, text, status, &output);
     }
     fn append(&mut self, text: &str, paragraph: bool) {
         if text.is_empty() {
@@ -147,12 +151,22 @@ impl<'a> Stream<'a> {
                     }
                 }
             }
-            "mcp_tool_call" => self.activity(
+            "mcp_tool_call" => self.result(
                 "tool",
                 &format!("{} / {}", field(item, "server"), field(item, "tool")),
                 status,
+                &item["result"]["content"],
             ),
-            "command_execution" => self.activity("tool", field(item, "command"), status),
+            "command_execution" => self.report(
+                "tool",
+                field(item, "command"),
+                status,
+                if done {
+                    field(item, "aggregated_output")
+                } else {
+                    ""
+                },
+            ),
             "image_generation" | "image_generation_call" => {
                 self.activity("tool", "Generate image", status);
                 if done {
@@ -172,16 +186,27 @@ impl<'a> Stream<'a> {
     fn claude_item(&mut self, v: &Value) {
         let sub = v["parent_tool_use_id"].is_string();
         let kind = if sub { "subagent" } else { "tool" };
-        for (i, item) in v["message"]["content"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
+        for item in v["message"]["content"].as_array().into_iter().flatten() {
             match field(item, "type") {
                 "text" if sub => self.activity("subagent", field(item, "text"), "message"),
-                "text" if !self.delta.contains(&(i as u64)) => {
-                    self.append(field(item, "text"), true)
+                "text" => {
+                    let text = field(item, "text");
+                    let id = v["message"]["id"].as_str().unwrap_or(&self.message);
+                    let previous = self.delta.get(id).or_else(|| {
+                        if self.message.is_empty() {
+                            self.delta.get("")
+                        } else {
+                            None
+                        }
+                    });
+                    let seen = previous
+                        .into_iter()
+                        .flat_map(|blocks| blocks.values())
+                        .filter(|s| text.starts_with(s.as_str()))
+                        .map(String::len)
+                        .max()
+                        .unwrap_or(0);
+                    self.append(&text[seen..], seen == 0)
                 }
                 "tool_use" => {
                     let tool = field(item, "name");
@@ -214,7 +239,7 @@ impl<'a> Stream<'a> {
                         .remove(id)
                         .unwrap_or_else(|| (id.to_string(), None));
                     let failed = item["is_error"] == true;
-                    self.activity(
+                    self.result(
                         if matches!(name.as_str(), "Agent" | "Task") {
                             "subagent"
                         } else {
@@ -222,6 +247,7 @@ impl<'a> Stream<'a> {
                         },
                         &name,
                         if failed { "failed" } else { "completed" },
+                        &item["content"],
                     );
                     if let Some(path) = path.filter(|_| !failed) {
                         self.link(&path)
@@ -248,12 +274,21 @@ impl<'a> Stream<'a> {
             "stream_event" if !v["parent_tool_use_id"].is_string() => {
                 let e = &v["event"];
                 if field(e, "type") == "message_start" {
-                    self.delta.clear()
+                    self.message = field(&e["message"], "id").to_string();
+                    self.delta.remove(&self.message);
                 }
                 if field(&e["delta"], "type") == "text_delta" {
                     let i = e["index"].as_u64().unwrap_or(0);
-                    let first = self.delta.insert(i);
-                    self.append(field(&e["delta"], "text"), first)
+                    let block = self
+                        .delta
+                        .entry(self.message.clone())
+                        .or_default()
+                        .entry(i)
+                        .or_default();
+                    let fragment = field(&e["delta"], "text");
+                    let first = block.is_empty();
+                    block.push_str(fragment);
+                    self.append(fragment, first)
                 }
             }
             "assistant" | "user" => self.claude_item(&v),

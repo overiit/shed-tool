@@ -1,6 +1,7 @@
 mod context;
 mod events;
 mod process;
+mod redact;
 #[cfg(test)]
 mod tests;
 

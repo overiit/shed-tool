@@ -130,6 +130,18 @@ pub fn run(app: &AppHandle, root: &Path, op: &str, args: Value) -> Result<Value,
         }
         return Ok(json!(readable));
     }
+    if op == "web" {
+        let url = tauri::Url::parse(path).map_err(|e| e.to_string())?;
+        if url.scheme() != "https"
+            || url.host_str().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+        {
+            return Err("Only public HTTPS links can be opened".into());
+        }
+        open::that_detached(url.as_str()).map_err(|e| e.to_string())?;
+        return Ok(Value::Null);
+    }
     let target = inside(&root, path)?;
     match op {
         "media" => {
@@ -176,6 +188,16 @@ pub fn run(app: &AppHandle, root: &Path, op: &str, args: Value) -> Result<Value,
                 }
                 cmd.arg("--path");
             }
+            #[cfg(windows)]
+            let target = {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000);
+                let name = target.to_string_lossy();
+                match name.strip_prefix(r"\\?\") {
+                    Some(p) if p.as_bytes().get(1) == Some(&b':') => PathBuf::from(p),
+                    _ => target,
+                }
+            };
             cmd.arg(&target)
                 .current_dir(&target)
                 .spawn()

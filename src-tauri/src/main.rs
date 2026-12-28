@@ -21,9 +21,18 @@ async fn request(
         "pty" => app
             .state::<terminal::Terminals>()
             .handle(app.clone(), &root, &op, args),
-        "agent" => agents::run(&root, &op, args, move |ev| {
-            let _ = app.emit("agent", ev);
-        }),
+        "agent" => {
+            let execute = || {
+                agents::run(&root, &op, args, move |ev| {
+                    let _ = app.emit("agent", ev);
+                })
+            };
+            if op == "run" {
+                repo::with_agent(&root, execute)
+            } else {
+                execute()
+            }
+        }
         _ => Err("Unknown service".into()),
     })
     .await

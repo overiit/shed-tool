@@ -5,7 +5,9 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 mod checkpoint;
+mod maintenance;
 mod status;
+pub use maintenance::with_agent;
 #[cfg(test)]
 mod tests;
 
@@ -588,6 +590,9 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
         "changedPaths" => return changed_paths(root, &args),
         "diff" => return diff(root, &args),
         "worktree" => return workspace(root, &args),
+        "removeWorkspace" | "pruneWorkspace" | "switchBranch" | "deleteBranch" => {
+            maintenance::run(root, op, &args)?
+        }
         "commit" => commit(root, &args)?,
         "fetch" => query(root, &["fetch", "--prune"])?,
         "pull" => query(root, &["pull", "--ff-only"])?,

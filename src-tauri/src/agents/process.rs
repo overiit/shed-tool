@@ -181,7 +181,7 @@ pub(super) fn command(
     ctx: &Context,
 ) -> Result<Command, String> {
     configure(&mut cmd);
-    cmd.current_dir(root);
+    cmd.current_dir(display(root));
     let supported = |flag: &str| !req.missing_flags.iter().any(|x| x == flag);
     let require = |flags: &[&str]| {
         if let Some(flag) = flags.iter().find(|f| !supported(f)) {

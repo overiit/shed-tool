@@ -143,7 +143,23 @@ pub(super) fn create(root: &Path, message: &str) -> Result<Value> {
     let (index_tree, metadata) = index_info(root)?;
     let staged = snapshot_commit(root, &index_tree, head.as_deref(), &metadata)?;
     let dir = tempfile::tempdir().map_err(err)?;
-    bytes(temp_git(root, &dir).args(["read-tree", &index_tree]))?;
+    let index = PathBuf::from(query(
+        root,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    )?);
+    if metadata == "Staged files" && index.is_file() {
+        let mut source = std::fs::File::open(index).map_err(err)?;
+        let modified = source.metadata().and_then(|m| m.modified()).map_err(err)?;
+        let mut copy = std::fs::File::create_new(dir.path().join("index")).map_err(err)?;
+        io::copy(&mut source, &mut copy).map_err(err)?;
+        copy.set_modified(modified).map_err(err)?;
+        drop(copy);
+        if text(temp_git(root, &dir).arg("write-tree"))? != index_tree {
+            return Err("The index changed while saving. Try again.".into());
+        }
+    } else {
+        bytes(temp_git(root, &dir).args(["read-tree", &index_tree]))?;
+    }
     bytes(temp_git(root, &dir).args(["add", "-A", "--", "."]))?;
     let tree = text(temp_git(root, &dir).arg("write-tree"))?;
     let message = message.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -192,8 +208,16 @@ pub(super) fn restore(root: &Path, args: &Value) -> Result<Value> {
     let staged = revision(root, &format!("{snapshot}^"))?;
     let metadata = pending(root, &staged)?;
     let prior = revision(root, &format!("{staged}^")).ok();
-    if prior != revision(root, "HEAD").ok() {
-        return Err("HEAD changed since the checkpoint. Switch back to the original revision before restoring.".into());
+    let head = revision(root, "HEAD").ok();
+    let moved = prior != head;
+    if moved
+        && (head.is_none()
+            || args["onto"].as_str() != head.as_deref()
+            || metadata.operation.is_some()
+            || !metadata.entries.is_empty()
+            || !query(root, &["ls-files", "-u", "-z"])?.is_empty())
+    {
+        return Err("The revision changed. Review the saved files under Checkpoints and confirm restoring onto the current commit.".into());
     }
     let selected = if args.get("paths").is_some() {
         paths(args)?
@@ -236,7 +260,9 @@ pub(super) fn restore(root: &Path, args: &Value) -> Result<Value> {
             "--",
             ".",
         ]))?;
-        query(root, &["read-tree", "--reset", &staged])?;
+        if !moved {
+            query(root, &["read-tree", "--reset", &staged])?;
+        }
     } else {
         let current_stage = format!("{current}^");
         let tracked = |rev: &str, path: &str| {
@@ -253,7 +279,7 @@ pub(super) fn restore(root: &Path, args: &Value) -> Result<Value> {
             if work {
                 work_paths.push(path);
             }
-            if index {
+            if index && !moved {
                 stage_paths.push(path);
             }
         }

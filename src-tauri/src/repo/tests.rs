@@ -33,6 +33,103 @@ fn load(root: &Path, path: &str) -> String {
 }
 
 #[test]
+fn restore_across_commit() {
+    let (_temp, root) = repo();
+    save(&root, "map", "base");
+    fs::write(root.join("map"), "before").unwrap();
+    let cp = run(&root, "checkpoint", json!({})).unwrap();
+    save(&root, "map", "after");
+    let head = revision(&root, "HEAD").unwrap();
+    let args = json!({"id":cp["id"],"paths":["map"],"onto":head});
+    let restored = run(&root, "restore", args).unwrap();
+    assert_eq!(load(&root, "map"), "before");
+    assert_eq!(query(&root, &["show", ":map"]).unwrap(), "after");
+    assert_eq!(revision(&root, "HEAD").unwrap(), head);
+    run(&root, "restore", json!({"id":restored["backup"]})).unwrap();
+    assert_eq!(load(&root, "map"), "after");
+}
+
+#[test]
+fn guarded_maintenance() {
+    let (_temp, root) = repo();
+    save(&root, ".gitignore", "cache");
+    let record = run(&root, "worktree", json!({"name":"side"})).unwrap();
+    let side = Path::new(record["path"].as_str().unwrap());
+    let rev = revision(&root, "HEAD").unwrap();
+    let args = json!({"confirmed":true,"rev":rev,"name":"side","path":side});
+    assert!(run(side, "removeWorkspace", args.clone()).is_err());
+    assert!(run(&root, "deleteBranch", args.clone()).is_err());
+    assert!(run(
+        &root,
+        "removeWorkspace",
+        json!({"confirmed":true,"name":"main","path":root,"rev":rev})
+    )
+    .is_err());
+    with_agent(side, || {
+        assert!(run(&root, "removeWorkspace", args.clone()).is_err());
+        Ok(Value::Null)
+    })
+    .unwrap();
+    let mut busy = args.clone();
+    busy["activeRoots"] = json!([side]);
+    assert!(run(&root, "removeWorkspace", busy).is_err());
+    query(&root, &["worktree", "lock", side.to_str().unwrap()]).unwrap();
+    assert!(run(&root, "removeWorkspace", args.clone()).is_err());
+    query(&root, &["worktree", "unlock", side.to_str().unwrap()]).unwrap();
+    for path in ["cache", "notes"] {
+        fs::write(side.join(path), "keep").unwrap();
+        assert!(run(&root, "removeWorkspace", args.clone()).is_err());
+        assert_eq!(load(side, path), "keep");
+        fs::remove_file(side.join(path)).unwrap();
+    }
+    let cp = run(side, "checkpoint", json!({})).unwrap();
+    run(&root, "removeWorkspace", args.clone()).unwrap();
+    assert!(!side.exists());
+    assert_eq!(checkpoint::list(&root).unwrap()[0]["id"], cp["id"]);
+    run(&root, "deleteBranch", args).unwrap();
+}
+
+#[test]
+fn retain_unmerged_and_ignored() {
+    let (_temp, root) = repo();
+    save(&root, ".gitignore", "cache");
+    let test = run(&root, "worktree", json!({"name":"test"})).unwrap();
+    let side = Path::new(test["path"].as_str().unwrap());
+    fs::write(side.join("cache"), "published").unwrap();
+    query(side, &["add", "-f", "cache"]).unwrap();
+    query(side, &["commit", "-m", "publish"]).unwrap();
+    let rev = revision(side, "HEAD").unwrap();
+    let args = json!({"name":"test","rev":rev,"confirmed":true,"path":side,"from":"other"});
+    run(&root, "removeWorkspace", args.clone()).unwrap();
+    assert!(run(&root, "deleteBranch", args.clone()).is_err());
+    let other = run(&root, "worktree", json!({"name":"other"})).unwrap();
+    let path = Path::new(other["path"].as_str().unwrap());
+    fs::write(path.join("cache"), "private").unwrap();
+    assert!(run(path, "switchBranch", args).is_err());
+    assert_eq!(load(path, "cache"), "private");
+}
+
+#[test]
+fn switch_and_prune_missing() {
+    let (temp, root) = repo();
+    save(&root, "map", "base");
+    let rev = revision(&root, "HEAD").unwrap();
+    query(&root, &["branch", "backup"]).unwrap();
+    let row = run(&root, "worktree", json!({"name":"test"})).unwrap();
+    let path = Path::new(row["path"].as_str().unwrap());
+    let args = json!({"confirmed":true,"name":"backup","path":path,"rev":rev,"from":"test"});
+    run(path, "switchBranch", args.clone()).unwrap();
+    assert_eq!(
+        query(path, &["branch", "--show-current"]).unwrap(),
+        "backup"
+    );
+    assert!(run(&root, "pruneWorkspace", args.clone()).is_err());
+    fs::rename(path, temp.path().join("offline")).unwrap();
+    run(&root, "pruneWorkspace", args).unwrap();
+    assert_eq!(status::trees(&root).unwrap().len(), 1);
+}
+
+#[test]
 fn unborn_and_ignored() {
     let (_temp, root) = repo();
     let before = run(&root, "checkpoint", json!({})).unwrap();
