@@ -9,7 +9,8 @@ import {
   useRef,
   useEffect,
 } from "react";
-import { Paperclip, FolderOpen, Monitor, Search, X } from "lucide-react";
+import { FolderOpen, Monitor, Search, X } from "lucide-react";
+import { AttachIcon } from "./chat-actions";
 import { Pop } from "./controls";
 import { confirmAction } from "./confirm";
 import {
@@ -387,7 +388,7 @@ export function FileMenu({
           e.target.value = "";
         }}
       />
-      <Pop title="Attach files" label={<Paperclip />}>
+      <Pop title="Attach files" label={<AttachIcon />}>
         {(close) => (
           <>
             <button

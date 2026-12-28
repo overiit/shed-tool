@@ -1,4 +1,5 @@
 import { Pop } from "./controls";
+import { CodePreview, EditorOpen } from "./code";
 import { GitBranch, MessageSquare, FolderPlus } from "lucide-react";
 import { createContext, useContext } from "react";
 import { useRef, useEffect, useState } from "react";
@@ -10,10 +11,10 @@ import {
   Film,
   AudioLines,
   Download,
-  Paperclip,
   Maximize2,
   X,
 } from "lucide-react";
+import { AttachIcon } from "./chat-actions";
 import { Model, ModelTile } from "./model";
 import { readAttachment } from "./native";
 import { usePreview } from "./media-version";
@@ -99,7 +100,7 @@ function TextPreview({ item }: { item: Attachment }) {
     });
     return () => control.abort();
   }, [item.url]);
-  return <pre className="fileContents">{text}</pre>;
+  return <CodePreview text={text} path={item.source || item.name} />;
 }
 export const Routes = createContext<(a: Attachment, target: string) => void>(
   () => {},
@@ -501,6 +502,7 @@ function DownloadFile({ item }: { item: Attachment }) {
 }
 
 export function Gallery({ items, attach, open }: Props) {
+  const openFile = useContext(EditorOpen);
   const [index, select] = useState(0);
   const item = items[index] ?? items[0];
   const preview = usePreview(item);
@@ -541,13 +543,31 @@ export function Gallery({ items, attach, open }: Props) {
       )}
       <figcaption {...draggableFile(item)} className="row">
         <FileIcon item={item} />
-        <span title={item.source ?? item.name}>
+        <span
+          title={item.source ?? item.name}
+          onClick={(e) => {
+            if (item.source && !item.file && (e.ctrlKey || e.metaKey))
+              openFile?.(item.source);
+          }}
+        >
           {item.name}
           {item.source?.startsWith("Take")
             ? " / " + item.source.split(" / ")[0]
             : ""}
         </span>
         <div className="grow" />
+        {openFile &&
+          open &&
+          !item.file &&
+          item.source &&
+          kind(item) === "File" && (
+            <button
+              title="Open in Files"
+              onClick={() => openFile(item.source!)}
+            >
+              Edit
+            </button>
+          )}
         {open && (
           <button title="Expand preview" onClick={() => open(item)}>
             <Maximize2 />
@@ -556,7 +576,7 @@ export function Gallery({ items, attach, open }: Props) {
         {attach && (
           <span className="row routePair">
             <button title="Attach to next message" onClick={() => attach(item)}>
-              <Paperclip />
+              <AttachIcon />
             </button>
             <Destination item={item} />
           </span>
@@ -577,6 +597,7 @@ export function Preview({
   item: Attachment;
   close: () => void;
 }) {
+  const openFile = useContext(EditorOpen);
   return (
     <dialog
       className="mediaDialog"
@@ -591,6 +612,16 @@ export function Preview({
     >
       <div className="row">
         <strong>{item.name}</strong>
+        {openFile && !item.file && item.source && kind(item) === "File" && (
+          <button
+            onClick={() => {
+              close();
+              openFile(item.source!);
+            }}
+          >
+            Open in Files
+          </button>
+        )}
         <div className="grow" />
         <button title="Close" onClick={close}>
           <X />

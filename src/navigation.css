@@ -1,0 +1,279 @@
+.boot {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  min-height: 180px;
+  color: var(--hint);
+  font-size: 13px;
+}
+#root > .boot {
+  height: 92dvh;
+}
+.boot strong {
+  font-size: 22px;
+  color: var(--ink);
+  letter-spacing: -0.7px;
+}
+.boot div {
+  height: 2px;
+  width: 160px;
+  background: var(--stroke);
+  overflow: hidden;
+  margin-top: 8px;
+}
+.boot div:after {
+  content: "";
+  display: block;
+  width: 45%;
+  height: 100%;
+  background: var(--accent);
+  animation: shedProgress 1.15s ease-in-out infinite alternate;
+}
+@keyframes shedProgress {
+  to {
+    transform: translateX(125%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .boot div:after {
+    animation: none;
+    width: 100%;
+  }
+}
+.workspaceMain {
+  position: relative;
+}
+.opening {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--bg);
+  z-index: 9;
+}
+.switcher strong {
+  flex: 1;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.shedPop:has(.projectMenu) {
+  width: min(360px, 92vw);
+}
+.projectMenu label,
+.commands label.row {
+  display: flex;
+  align-items: center;
+  padding: 6px 9px;
+  border-bottom: 1px solid var(--line);
+  margin: 0;
+}
+.projectMenu label input,
+.commands label input {
+  background: none;
+  border: none;
+  outline: none;
+  flex: 1;
+  min-width: 0;
+}
+.projectMenu button span {
+  display: grid;
+  text-align: left;
+  min-width: 0;
+  gap: 4px;
+}
+.shedPop .projectMenu button {
+  height: auto;
+  min-height: 38px;
+  gap: 9px;
+  padding: 10px;
+}
+.projectMenu button:last-child {
+  border-top: 1px solid var(--line);
+  margin-top: 5px;
+}
+.projectMenu span small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+  display: block;
+}
+.shedPop.contextActions {
+  inset: auto;
+  position: fixed;
+  width: 245px;
+  margin: 0;
+  max-height: 90dvh;
+  overflow: auto;
+}
+.contextActions button,
+.commands button {
+  justify-content: space-between;
+  width: 100%;
+  min-height: 33px;
+  padding: 7px 10px;
+}
+.contextActions button:focus-visible {
+  background: var(--hover);
+  outline: 1px solid var(--stroke);
+}
+.contextActions small {
+  color: var(--muted);
+  display: block;
+  text-align: center;
+  padding: 9px 3px 4px;
+  font-size: 11px;
+  border-top: 1px solid var(--line);
+}
+.commands > div {
+  max-height: 52vh;
+  overflow: auto;
+  padding: 6px;
+}
+.commands button[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--accent);
+}
+.findBar {
+  position: absolute;
+  top: 56px;
+  right: 14px;
+  max-width: 95%;
+  padding: 5px 7px;
+  background: var(--raised);
+  border: 1px solid var(--stroke);
+  border-radius: 8px;
+  z-index: 8;
+  box-shadow: var(--shadow);
+}
+.findBar input {
+  width: min(24vw, 240px);
+}
+.statusBar button:last-child {
+  max-width: 160px;
+  overflow: hidden;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.desktop .statusBar {
+  overflow-x: auto;
+}
+.surfaceDialog:has(.lab) {
+  width: min(1240px, 96vw);
+}
+.dialogbody .labTools {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  position: sticky;
+  top: -25px;
+  z-index: 3;
+  background: var(--surface);
+  padding: 10px 0;
+}
+.dialogbody .labTools label.row {
+  display: flex;
+  align-items: center;
+  min-width: 130px;
+  flex: 1;
+  gap: 6px;
+  flex-direction: row;
+  margin: 0;
+}
+.labTools label input {
+  width: 100%;
+  min-width: 0;
+}
+.dialogbody .labTools select {
+  width: auto;
+  max-width: 180px;
+}
+.labCanvas {
+  padding: 16px;
+  margin: 15px auto;
+  overflow: auto;
+  container-type: inline-size;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.labCanvas .design {
+  width: 100%;
+  min-width: 0;
+}
+.labCanvas .row {
+  flex-wrap: wrap;
+}
+.labCanvas h2 {
+  margin: 26px 0 12px;
+  font-size: 16px;
+}
+.labCanvas h1 {
+  font-size: 20px;
+}
+.labCards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 8px;
+}
+.labCards .boardItem {
+  margin-top: 8px;
+}
+.labDiff,
+.lab .terminalPanel pre {
+  padding: 16px;
+  background: var(--canvas);
+  line-height: 1.75;
+}
+.labDiff del {
+  color: #eb988d;
+  text-decoration: none;
+}
+.labDiff ins {
+  color: #9edba8;
+  text-decoration: none;
+}
+.labCanvas output {
+  position: sticky;
+  bottom: 0;
+  display: block;
+  padding: 10px;
+  background: var(--selected);
+  color: var(--ink);
+  border-radius: 6px;
+  max-height: 85px;
+  overflow: auto;
+}
+.lab .terminalPanel {
+  position: relative;
+  inset: auto;
+  width: auto;
+}
+.lab .choice small {
+  display: block;
+  color: var(--hint);
+  margin-top: 3px;
+}
+.lab .projectSetup {
+  padding: 16px;
+  border: 1px solid var(--line);
+  margin: 16px 0;
+}
+.lab .brandGlyph {
+  width: 19px;
+}
+.lab .activity {
+  max-width: 100%;
+}
+@media (max-width: 680px) {
+  .statusBar button:last-child {
+    max-width: 86px;
+  }
+  .workspaceMain .treeNav {
+    overflow: auto;
+    scrollbar-width: none;
+  }
+}

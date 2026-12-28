@@ -1,4 +1,5 @@
 import { runRemote, type Target } from "../src/runner-client";
+import { serverHeaders, VERSION } from "../sync/version";
 import { Workspace } from "../src/session";
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
@@ -133,6 +134,8 @@ function Fixture() {
 createRoot(document.getElementById("root")!).render(<Fixture />);
 
 Object.assign(window, {
+  serverHeaders,
+  VERSION,
   async recover(delivered = false) {
     const message = {
       id: "runner-test",

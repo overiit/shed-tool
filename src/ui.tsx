@@ -3,8 +3,10 @@ import { Composer } from "./chat";
 import { newChat, lanes } from "./state";
 import { Blocks } from "./blocks";
 import { localFile } from "./files";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { X, Paperclip, FolderOpen } from "lucide-react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { EditorOpen } from "./code";
+import { X, FolderOpen } from "lucide-react";
+import { AttachIcon } from "./chat-actions";
 import { open } from "@tauri-apps/plugin-dialog";
 import { type Attachment, draggableFile, PreviewImage } from "./media";
 import { leaf } from "./native";
@@ -126,6 +128,7 @@ export function Chips({
   remove?: (i: number) => void;
   show: (a: Attachment) => void;
 }) {
+  const openFile = useContext(EditorOpen);
   if (!items.length) return null;
   return (
     <div className="attachments">
@@ -135,7 +138,11 @@ export function Chips({
             type="button"
             {...draggableFile(a)}
             title={a.source || a.name}
-            onClick={() => show(a)}
+            onClick={(e) =>
+              openFile && a.source && !a.file && (e.ctrlKey || e.metaKey)
+                ? openFile(a.source)
+                : show(a)
+            }
           >
             <PreviewImage item={a} />
             <span>
@@ -329,7 +336,7 @@ export function Projects({
     </div>
   );
 }
-export function Design() {
+export function Specimens({ section }: { section: string }) {
   const [choice, C] = useState("Active"),
     [sample] = useState(() => newChat("design")),
     [busy, B] = useState(false),
@@ -343,122 +350,152 @@ export function Design() {
   const refresh = () => render((n) => n + 1);
   return (
     <div className="design">
-      <h1>Shed interface</h1>
-      <p>Graphite surfaces, amber actions and blue conversation links.</p>
-      <div className="row">
-        {[
-          "side",
-          "bg",
-          "surface",
-          "raised",
-          "stroke",
-          "text",
-          "accent",
-          "discussion",
-        ].map((name) => (
-          <div key={name}>
-            <div
-              style={{
-                background: "var(--" + name + ")",
-                width: 65,
-                height: 56,
-                border: "1px solid var(--stroke)",
-              }}
-            />
-            {name}
+      {(section === "All" || section === "Foundations") && (
+        <>
+          {" "}
+          <h1>Shed interface</h1>
+          <p>Graphite surfaces, amber actions and blue conversation links.</p>
+          <div className="row">
+            {[
+              "side",
+              "bg",
+              "surface",
+              "raised",
+              "stroke",
+              "text",
+              "accent",
+              "discussion",
+            ].map((name) => (
+              <div key={name}>
+                <div
+                  style={{
+                    background: "var(--" + name + ")",
+                    width: 65,
+                    height: 56,
+                    border: "1px solid var(--stroke)",
+                  }}
+                />
+                {name}
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
-      <h2>Controls</h2>
-      {["", "outline", "primary"].map((cls) => (
-        <div className="row" key={cls}>
-          {["Default", "Hover", "Focus", "Pressed", "Disabled", "Loading"].map(
-            (s) => (
-              <button
-                className={cls + " sample" + s}
-                key={s}
-                disabled={s === "Disabled" || s === "Loading"}
-                aria-pressed={s === "Pressed"}
-              >
+        </>
+      )}
+      {(section === "All" || section === "Controls") && (
+        <>
+          {" "}
+          <h2>Controls</h2>
+          {["", "outline", "primary"].map((cls) => (
+            <div className="row" key={cls}>
+              {[
+                "Default",
+                "Hover",
+                "Focus",
+                "Pressed",
+                "Disabled",
+                "Loading",
+              ].map((s) => (
+                <button
+                  className={cls + " sample" + s}
+                  key={s}
+                  disabled={s === "Disabled" || s === "Loading"}
+                  aria-pressed={s === "Pressed"}
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+          ))}
+          <div className="seg row">
+            {["Active", "Inactive"].map((s) => (
+              <button key={s} aria-pressed={choice === s} onClick={() => C(s)}>
                 {s}
               </button>
-            ),
-          )}
-        </div>
-      ))}
-      <div className="seg row">
-        {["Active", "Inactive"].map((s) => (
-          <button key={s} aria-pressed={choice === s} onClick={() => C(s)}>
-            {s}
-          </button>
-        ))}
-      </div>
-      <input placeholder="Search files" />
-      <input aria-invalid defaultValue="Invalid input" />
-      <p role="alert">Choose an existing folder.</p>
-      <h2>Chat</h2>
-      <p>
-        Local preview. Send switches the composer to its running state without
-        starting an agent.
-      </p>
-      <Composer
-        chat={sample}
-        branch="design"
-        refresh={refresh}
-        busy={busy}
-        stop={() => B(false)}
-        send={() => B(true)}
-        preview={() => M(true)}
-      />
-      <button
-        className="outline"
-        onClick={() => {
-          sample.attachments.push(
-            localFile(new File(["Test scene"], "kitchen.tscn")),
-          );
-          refresh();
-        }}
-      >
-        <Paperclip />
-        Sample attachment
-      </button>
-      <h2>Tasks and documents</h2>
-      <div className="row">
-        {lanes.map((lane) => (
+            ))}
+          </div>
+          <input placeholder="Search files" />
+          <input aria-invalid defaultValue="Invalid input" />
+          <p role="alert">Choose an existing folder.</p>
+        </>
+      )}
+      {(section === "All" || section === "Composer") && (
+        <>
+          {" "}
+          <h2>Chat</h2>
+          <p>
+            Local preview. Send switches the composer to its running state
+            without starting an agent.
+          </p>
+          <Composer
+            chat={sample}
+            branch="design"
+            refresh={refresh}
+            busy={busy}
+            stop={() => B(false)}
+            send={() => B(true)}
+            preview={() => M(true)}
+          />
           <button
-            key={lane}
-            aria-pressed={status === lane}
-            onClick={() => S(lane)}
+            className="outline"
+            onClick={() => {
+              sample.attachments.push(
+                localFile(new File(["Test scene"], "kitchen.tscn")),
+              );
+              refresh();
+            }}
           >
-            {lane}
+            <AttachIcon />
+            Sample attachment
           </button>
-        ))}
-      </div>
-      <Blocks
-        value={doc}
-        label="Edit sample"
-        change={D}
-        files={(files) => {
-          sample.attachments.push(...files.map(localFile));
-          refresh();
-        }}
-      />
-      <h2>Layout and dialogs</h2>
-      <div
-        style={{
-          position: "relative",
-          background: "var(--raised)",
-          padding: 14,
-          width,
-          maxWidth: "100%",
-        }}
-      >
-        Panel / {width}px
-        <Resize name="Preview width" size={width} set={W} />
-      </div>
-      <button className="outline" onClick={() => M(true)}>
-        Open sample dialog
-      </button>
+        </>
+      )}
+      {(section === "All" || section === "Tasks and documents") && (
+        <>
+          {" "}
+          <h2>Tasks and documents</h2>
+          <div className="row">
+            {lanes.map((lane) => (
+              <button
+                key={lane}
+                aria-pressed={status === lane}
+                onClick={() => S(lane)}
+              >
+                {lane}
+              </button>
+            ))}
+          </div>
+          <Blocks
+            value={doc}
+            label="Edit sample"
+            change={D}
+            files={(files) => {
+              sample.attachments.push(...files.map(localFile));
+              refresh();
+            }}
+          />
+        </>
+      )}
+      {(section === "All" || section === "Layout and dialogs") && (
+        <>
+          {" "}
+          <h2>Layout and dialogs</h2>
+          <div
+            style={{
+              position: "relative",
+              background: "var(--raised)",
+              padding: 14,
+              width,
+              maxWidth: "100%",
+            }}
+          >
+            Panel / {width}px
+            <Resize name="Preview width" size={width} set={W} />
+          </div>
+          <button className="outline" onClick={() => M(true)}>
+            Open sample dialog
+          </button>
+        </>
+      )}
       {modal && (
         <Modal title="Review work" close={() => M(false)}>
           <p>{status}</p>

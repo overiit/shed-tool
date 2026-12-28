@@ -1,6 +1,42 @@
-# Shed
+<p align="center"><img src="src/shed.svg" alt="" width="68"></p>
+<h1 align="center">Shed</h1>
+<p align="center">A local Git workspace for working on your own, with a teammate, or with an agent.</p>
+<p align="center"><a href="https://github.com/overiit/shed-tool/releases/latest">Download</a> &nbsp; / &nbsp; <a href="#install">Install</a> &nbsp; / &nbsp; <a href="#shortcuts">Shortcuts</a> &nbsp; / &nbsp; <a href="sync/README.md">Host a team</a> &nbsp; / &nbsp; <a href="sync/RUNNERS.md">Run on another device</a></p>
 
-Shed is a source-available desktop workbench for one Git project at a time. A workspace is a Git worktree with its own branch, chat tabs and terminal. A task can start as a title. Starting work from it links the task to a workspace and conversation.
+![Reviewing a change to an order ticket in a Godot project](docs/images/changes.png)
+
+Open a repository, make an isolated copy of a branch, and see exactly what changed. Shed keeps the conversation, terminal sessions, files and Git status together for each workspace. You can edit and commit without an AI account, GitHub or a sync server.
+
+**Windows, macOS and Linux** / [Source available](LICENSE.md) / [Build locally](#build-locally)
+
+## One bug, three views
+
+In this demo an expired order kept firing a signal on every frame. We asked Codex to fix it in a small Godot checkout. The diff above shows the three lines it added. Here's the same change in chat and in the editor.
+
+| Ask and review | Edit directly |
+| --- | --- |
+| [![Completed Codex turn with progress and final answer](docs/images/chat.png)](docs/images/chat.png) | [![GDScript in the worktree editor](docs/images/files.png)](docs/images/files.png) |
+| Inspect tool calls, send another instruction or restore a checkpoint. | Find references, change a file and save it to this checkout. |
+
+- **Workspaces.** Try a change on a separate Git worktree. Switch back to the main checkout without moving your edits.
+- **Chat.** Add files, folders and feedback. Queue a follow-up or steer the current task. Codex and Claude Code use their own signed-in CLIs.
+- **Files.** Edit UTF-8 files up to 2 MiB. Search the worktree, preview highlighted GDScript or HTML source and follow supported file references with Ctrl+click. HTML source opens without executing the page.
+- **Assets.** Compare images, preview audio and video, inspect models, and organize files with tags and attributes.
+- **Teams.** Share selected work through a self-hosted sync server. Pair optional runners for work on other machines.
+
+## Shortcuts
+
+| Keys | Action |
+| --- | --- |
+| F1 | Find commands, settings and workspace actions |
+| Ctrl+P or Ctrl+K | Search the project, chats, tasks and commits |
+| Ctrl+F | Find in the current file or page |
+| Ctrl+Shift+F | Search file contents across the worktree, up to 500 matching lines |
+| Ctrl+S | Save the current file |
+| Enter during a run | Queue a follow-up with the current attachments |
+| Shift + right-click | Use the system menu instead of Shed's context menu |
+
+Use Command in place of Ctrl on macOS for search and save. Right-click a workspace, an asset or a message for actions in context.
 
 ## Install
 
@@ -19,7 +55,20 @@ shed sync --data /path/to/private-data --port 4320
 
 Git commands pass through to Git. A new workspace lives beside the checkout. Change directories to work in it. The CLI writes structured agent progress and makes a checkpoint before write requests. See `shed --help` for model, effort and subagent options.
 
+### CLI detection on Windows
+
+If your provider is missing, open **Settings / AI accounts**. Install only the CLI you plan to use. Restart Shed and open a fresh terminal after installation.
+
+```powershell
+winget install -e --id OpenAI.Codex --scope user
+codex login status
+```
+
+Shed also checks common provider installation folders. Choose **Sign in** in Accounts if the CLI is installed but has no session. Use a named profile for a separate account.
+
 ## Team setup
+
+The bottom-right corner shows your Shed version. Open it for **Team sync**. Each connection checks the server's supported protocol range independently. An incompatible server pauses transfers for that connection. Update the indicated side and reconnect to resume pending work. Upgrade older servers that predate version negotiation before connecting new clients. Back up the data directory before upgrades.
 
 Local work needs no services. To host a project, choose **Settings > Host sync**, start the service and save the first-boot key privately. The server stays up while its terminal tab is hidden. For a permanent service use the CLI with the same data directory (`~/.shed/servers/PORT` by default in the app). Configure an HTTPS proxy for remote connections. Connect using **Team sync**. The private local object store works immediately. A server owner can configure a hosted bucket and migrate existing media in either direction. See [storage and setup](sync/README.md).
 
@@ -48,6 +97,10 @@ Enable subagents in the composer to let the lead ask the other signed-in provide
 Sign in separately on each runner. The [runner guide](sync/RUNNERS.md) explains how to map a team identity to a profile on that device. The client never sends provider credentials through team sync.
 
 ## Chat and playtesting
+
+Use **Queue** to send a follow-up when the current request finishes. Each message keeps its own files and model settings. **Steer** interrupts the active CLI and starts a new request with the conversation and new context. Partial local edits remain in the checkout. For a stopped remote job, inspect the retained runner checkout before continuing.
+
+The composer shows the active provider, elapsed time and latest activity. Expand the progress log to see intermediate messages and tool results. The final reply is separate.
 
 Use the plus button in Terminal for independent shells. Hide preserves colors and scrollback until you close the session or leave the project. Open an activity row to see reported output, status and expandable data. Provider CLIs sometimes buffer output until a command finishes. Run a project action in the terminal for live output.
 
@@ -91,6 +144,17 @@ Build the standalone desktop executable with `bun run desktop:build`. It is writ
 Open only projects you trust. Git hooks, project commands, terminals and local CLI tools can run programs as you. Your provider may transmit workspace content to its own service. Review attachments, generated commands and shared project knowledge. Do not put credentials in team chats.
 
 Local workspace data, including drafts, cached media and sync credentials, is stored in this app's webview profile. Clearing the profile removes that data. Use a private device account. Server members can read shared data. Keep API keys separate from Git and use HTTPS outside loopback. A sync server has no authority to start a desktop agent.
+
+## Design system
+
+Open **Settings / Design system** to explore the component index, test states and compare layouts at different widths. The sample composer runs locally without sending prompts.
+
+<details>
+<summary>Preview the component catalog</summary>
+
+![Settings with the component search, state previews and token palette](docs/images/design.png)
+
+</details>
 
 ## Verification
 

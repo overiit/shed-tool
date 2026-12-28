@@ -1,0 +1,321 @@
+import {
+  createContext,
+  useState,
+  useRef,
+  useEffect,
+  useLayoutEffect,
+  type ReactNode,
+  type MouseEvent,
+} from "react";
+import {
+  FolderOpen,
+  Check,
+  Plus,
+  Search,
+  X,
+  ChevronUp,
+  ChevronDown,
+  Command,
+} from "lucide-react";
+import { leaf } from "./native";
+import { Pop } from "./controls";
+import { searchText } from "./search";
+export type Action = { name: string; run: () => unknown; key?: string };
+export function Loading({ label }: { label: string }) {
+  return (
+    <div className="boot" role="status">
+      <img src="/shed.svg" width={54} alt="" />
+      <strong>Shed</strong>
+      <span>{label}</span>
+      <div />
+    </div>
+  );
+}
+export function Switcher({
+  project,
+  items,
+  pick,
+  more,
+}: {
+  project: string;
+  items: string[];
+  pick: (path: string) => void;
+  more: () => void;
+}) {
+  const [query, Q] = useState("");
+  return (
+    <Pop
+      title="Switch project"
+      cls="switcher"
+      label={
+        <>
+          <FolderOpen />
+          <strong>{leaf(project)}</strong>
+        </>
+      }
+    >
+      {(close) => (
+        <div className="projectMenu">
+          <label className="row">
+            <Search />
+            <input
+              placeholder="Find recent projects"
+              value={query}
+              onChange={(e) => Q(e.target.value)}
+            />
+          </label>
+          {items
+            .filter((x) => searchText(x, query))
+            .slice(0, 7)
+            .map((path) => (
+              <button
+                key={path}
+                title={path}
+                onClick={() => {
+                  close();
+                  Q("");
+                  pick(path);
+                }}
+              >
+                <FolderOpen />
+                <span className="grow">
+                  {leaf(path)}
+                  <small>{path}</small>
+                </span>
+                {project === path && <Check />}
+              </button>
+            ))}
+          <button
+            onClick={() => {
+              close();
+              Q("");
+              more();
+            }}
+          >
+            <Plus />
+            More projects<small>Open, clone or create</small>
+          </button>
+        </div>
+      )}
+    </Pop>
+  );
+}
+type MenuEvent = MouseEvent | globalThis.MouseEvent;
+export const RightClick = createContext<
+  (event: MenuEvent, actions: Action[]) => void
+>(() => {});
+export function Menus({
+  children,
+  fail,
+}: {
+  children: ReactNode;
+  fail: (e: unknown) => void;
+}) {
+  const [menu, set] = useState<{ x: number; y: number; items: Action[] }>();
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!menu) return;
+    const el = ref.current!;
+    el.showPopover();
+    el.style.left =
+      Math.max(6, Math.min(menu.x, innerWidth - el.offsetWidth - 8)) + "px";
+    el.style.top =
+      Math.max(6, Math.min(menu.y, innerHeight - el.offsetHeight - 8)) + "px";
+    el.querySelector("button")?.focus();
+    return () => {
+      if (el.matches(":popover-open")) el.hidePopover();
+    };
+  }, [menu]);
+  return (
+    <RightClick.Provider
+      value={(e, items) => {
+        if (
+          e.shiftKey ||
+          e.defaultPrevented ||
+          !items.length ||
+          (e.target as HTMLElement).closest(
+            "a,input,textarea,video,audio,[contenteditable=true],pre,.xterm",
+          ) ||
+          window.getSelection()?.toString()
+        )
+          return;
+        e.preventDefault();
+        const img = (e.target as HTMLElement).closest("img");
+        if (img)
+          items = [...items, { name: "Copy image", run: () => copyImage(img) }];
+        set({ x: e.clientX, y: e.clientY, items });
+      }}
+    >
+      {children}
+      <div
+        ref={ref}
+        popover="auto"
+        role="menu"
+        className="shedPop contextActions"
+        onKeyDown={(e) => {
+          const btns = Array.from(e.currentTarget.querySelectorAll("button"));
+          if (["ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) {
+            e.preventDefault();
+            const index = btns.indexOf(
+              document.activeElement as HTMLButtonElement,
+            );
+            btns[
+              e.key === "Home"
+                ? 0
+                : e.key === "End"
+                  ? btns.length - 1
+                  : (index + (e.key === "ArrowUp" ? -1 : 1) + btns.length) %
+                    btns.length
+            ]?.focus();
+          }
+        }}
+      >
+        {menu?.items.map((a) => (
+          <button
+            role="menuitem"
+            key={a.name}
+            onClick={() => {
+              set(undefined);
+              Promise.resolve().then(a.run).catch(fail);
+            }}
+          >
+            {a.name}
+            {a.key && <kbd>{a.key}</kbd>}
+          </button>
+        ))}
+        <small>Shift + right-click for system menu</small>
+      </div>
+    </RightClick.Provider>
+  );
+}
+function copyImage(img: HTMLImageElement) {
+  const canvas = document.createElement("canvas");
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  canvas.getContext("2d")?.drawImage(img, 0, 0);
+  const png = new Promise<Blob>((resolve, reject) =>
+    canvas.toBlob((blob) =>
+      blob ? resolve(blob) : reject(Error("Image copy failed")),
+    ),
+  );
+  return navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+}
+export function Commands({
+  actions,
+  close,
+}: {
+  actions: Action[];
+  close: () => void;
+}) {
+  const [q, Q] = useState(""),
+    [index, I] = useState(0);
+  const items = actions.filter((a) =>
+    searchText(a.name + " " + (a.key || ""), q),
+  );
+  const active = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    active.current?.scrollIntoView({ block: "nearest" });
+  }, [index]);
+  function select(a: Action) {
+    close();
+    a.run();
+  }
+  return (
+    <div className="commands">
+      <label className="row">
+        <Command />
+        <input
+          autoFocus
+          placeholder="Find a command"
+          value={q}
+          onChange={(e) => {
+            Q(e.target.value);
+            I(0);
+          }}
+          onKeyDown={(e) => {
+            if (!items.length) return;
+            if (e.key === "Enter") select(items[index]);
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault();
+              I(
+                (index + (e.key === "ArrowUp" ? -1 : 1) + items.length) %
+                  items.length,
+              );
+            }
+          }}
+        />
+      </label>
+      <div>
+        {items.map((a, i) => (
+          <button
+            key={a.name}
+            ref={i === index ? active : null}
+            aria-pressed={i === index}
+            onClick={() => select(a)}
+          >
+            {a.name}
+            {a.key && <kbd>{a.key}</kbd>}
+          </button>
+        ))}
+        {!items.length && <p>No commands found</p>}
+      </div>
+    </div>
+  );
+}
+export function FindBar({ close }: { close: () => void }) {
+  const [query, Q] = useState(""),
+    [found, F] = useState(true);
+  const input = useRef<HTMLInputElement>(null);
+  function find(next: string, back = false) {
+    const el = input.current!;
+    const start = el.selectionStart,
+      end = el.selectionEnd;
+    const ok =
+      !next ||
+      (
+        window as unknown as Window & {
+          find: (
+            q: string,
+            match: boolean,
+            back: boolean,
+            wrap: boolean,
+          ) => boolean;
+        }
+      ).find(next, false, back, true);
+    el.focus({ preventScroll: true });
+    el.setSelectionRange(start, end);
+    F(ok);
+  }
+  return (
+    <div
+      className="findBar row"
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Escape") close();
+        if (e.key === "Enter") find(query, e.shiftKey);
+      }}
+    >
+      <Search />
+      <input
+        autoFocus
+        ref={input}
+        aria-label="Find on page"
+        value={query}
+        onChange={(e) => {
+          Q(e.target.value);
+          find(e.target.value);
+        }}
+      />
+      {!found && <small>No match</small>}
+      <button title="Previous match" onClick={() => find(query, true)}>
+        <ChevronUp />
+      </button>
+      <button title="Next match" onClick={() => find(query)}>
+        <ChevronDown />
+      </button>
+      <button title="Close find" onClick={close}>
+        <X />
+      </button>
+    </div>
+  );
+}

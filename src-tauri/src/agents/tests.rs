@@ -569,3 +569,25 @@ fn user_cli_options_are_checked_and_titles_stay_offline() {
         .iter()
         .any(|arg| arg == "--fallback-model"));
 }
+
+#[test]
+fn progress_updates_are_not_part_of_the_final_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let events = Mutex::new(Vec::new());
+    let emit = |v| events.lock().unwrap().push(v);
+    let mut stream = Stream::new("progress", dir.path(), false, &emit);
+    for text in ["Starting a check.", "Another update.", "The build passed."] {
+        stream.event(json!({"type":"item.completed","item":{"type":"agent_message","text":text}}));
+    }
+    stream.event(json!({"type":"turn.completed","usage":{}}));
+    assert_eq!(stream.finish(false)["text"], "The build passed.");
+    let updates = events.into_inner().unwrap();
+    assert_eq!(
+        updates
+            .iter()
+            .filter(|e| e["type"] == "update")
+            .map(|e| e["text"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["Starting a check.", "Another update."]
+    );
+}

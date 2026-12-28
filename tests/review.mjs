@@ -16,7 +16,7 @@ await desktop(
     const row = p.locator(".feed article").nth(1);
     await row
       .locator(".answer")
-      .or(row.getByText("failed", { exact: true }))
+      .or(row.getByText("Request failed", { exact: true }))
       .waitFor({ timeout: 110000 });
     await snap("live-review");
     assert.match(await row.locator(".prose").innerText(), /SPEED\D{0,8}10/i);
@@ -31,7 +31,7 @@ await desktop(
     const next = p.locator(".feed article").nth(3);
     await next
       .locator(".answer")
-      .or(next.getByText("failed", { exact: true }))
+      .or(next.getByText("Request failed", { exact: true }))
       .waitFor({ timeout: 110000 });
     await snap("live-switch");
     assert.match(
@@ -49,7 +49,7 @@ await desktop(
     const back = p.locator(".feed article").nth(5);
     await back
       .locator(".answer")
-      .or(back.getByText("failed", { exact: true }))
+      .or(back.getByText("Request failed", { exact: true }))
       .waitFor({ timeout: 110000 });
     await snap("live-return");
     assert.match(

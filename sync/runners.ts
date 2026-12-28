@@ -1,6 +1,7 @@
 import { type Database } from "bun:sqlite";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import { isText, isId, type Project } from "./protocol";
+import { VERSION, compatible } from "./version";
 
 type Member = { id: string; owner: number };
 type Route = {
@@ -30,6 +31,7 @@ type Job = {
   result: string;
   updated: number;
 };
+type RunnerVersion = { release: string; protocol: number };
 const digest = (token: string) =>
   createHash("sha256").update(token).digest("hex");
 const issue = () => randomBytes(32).toString("base64url");
@@ -44,6 +46,7 @@ export class RunnerRoutes {
     this.db = db;
     db.exec(`
  CREATE TABLE IF NOT EXISTS runner_codes(digest TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS runner_versions(device TEXT PRIMARY KEY, release TEXT NOT NULL, protocol INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS runners(id TEXT PRIMARY KEY, digest TEXT UNIQUE NOT NULL, name TEXT NOT NULL, platform TEXT NOT NULL, actions TEXT NOT NULL, seen INTEGER NOT NULL, approved INTEGER NOT NULL DEFAULT 0, access TEXT NOT NULL DEFAULT '');
  CREATE TABLE IF NOT EXISTS runner_jobs(id TEXT PRIMARY KEY, device TEXT NOT NULL, sender TEXT NOT NULL, state TEXT NOT NULL, payload TEXT NOT NULL, result TEXT NOT NULL DEFAULT '{}', updated INTEGER NOT NULL);
  CREATE INDEX IF NOT EXISTS runner_state ON runner_jobs(device,state);
@@ -52,6 +55,14 @@ export class RunnerRoutes {
   }
   async handle({ path, req, authorized, out, error, body, project }: Route) {
     const db = this.db;
+    const stamp = (id: string) =>
+      db
+        .query("INSERT OR REPLACE INTO runner_versions VALUES(?,?,?)")
+        .run(
+          id,
+          req.headers.get("X-Shed-Version"),
+          Number(req.headers.get("X-Shed-Protocol")),
+        );
     const action = path.slice("runners/".length);
     const post = req.method === "POST";
     const runner = () => {
@@ -95,6 +106,7 @@ export class RunnerRoutes {
           db.query(
             "INSERT INTO runners(id,digest,name,platform,actions,seen) VALUES(?,?,?,?,?,?)",
           ).run(id, digest(key), name, platform, JSON.stringify(actions), now);
+          stamp(id);
           return true;
         })
         .immediate();
@@ -123,6 +135,7 @@ export class RunnerRoutes {
       const data = await body(req, action === "finish" ? maxBody : 262144);
       const d = runner();
       if (!d) return error("Runner key revoked.", 401);
+      if (action === "next") stamp(d.id);
       db.query(
         "UPDATE runner_jobs SET state='cancelled',payload='',updated=? WHERE device=? AND state IN ('queued','running') AND sender NOT IN (SELECT id FROM keys WHERE owner=1 OR id=?)",
       ).run(Date.now(), d.id, d.access);
@@ -254,8 +267,8 @@ export class RunnerRoutes {
       expire();
       return out(
         db
-          .query<Device, []>(
-            "SELECT id,name,platform,actions,approved,seen,access FROM runners ORDER BY name",
+          .query<Device & RunnerVersion, []>(
+            "SELECT id,name,platform,actions,approved,seen,access,release,protocol FROM runners LEFT JOIN runner_versions ON device=id ORDER BY name",
           )
           .all()
           .filter((d) => canUse(d, member))
@@ -263,7 +276,8 @@ export class RunnerRoutes {
             ...d,
             actions: JSON.parse(d.actions),
             approved: !!d.approved,
-            online: now - d.seen <= 15000,
+            compatible: compatible(VERSION, d.protocol),
+            online: now - d.seen <= 15000 && compatible(VERSION, d.protocol),
           })),
       );
     }
@@ -274,6 +288,13 @@ export class RunnerRoutes {
       const d = isId(data.device) && device(data.device);
       if (!d || !d.approved || !canUse(d, sender))
         return error("Runner not approved for this key.", 403);
+      const version = db
+        .query<RunnerVersion, [string]>(
+          "SELECT release,protocol FROM runner_versions WHERE device=?",
+        )
+        .get(d.id);
+      if (!version || !compatible(VERSION, version.protocol))
+        return error("Update this runner before submitting work.", 426);
       if (Date.now() - d.seen > 15000) return error("Runner offline.", 409);
       if (
         !isId(data.id) ||
@@ -368,6 +389,7 @@ export class RunnerRoutes {
       return out({ approved: true });
     }
     if (action === "revoke") {
+      db.query("DELETE FROM runner_versions WHERE device=?").run(data.id);
       db.query("DELETE FROM runners WHERE id=?").run(data.id);
       db.query(
         "UPDATE runner_jobs SET state='cancelled',payload='',result='{}' WHERE device=? AND state IN ('queued','running')",

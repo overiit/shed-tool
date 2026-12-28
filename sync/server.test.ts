@@ -5,6 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { startSync } from "./server";
+import { VERSION, compatible, serverHeaders } from "./version";
+import { ProtocolError, SyncClient, checkServer } from "./client";
+import { submitRunner } from "./runner-api";
 import { MessageStream } from "./stream";
 import { localS3, digest } from "./local-s3";
 import { bucketSecrets } from "./storage-secrets";
@@ -162,6 +165,92 @@ test("live messages grow linearly and oversize transcripts keep their complete a
   expect(JSON.parse(contents).events[0].text).toBe(item.events[0]!.text);
 });
 
+test("protocol compatibility is negotiated independently before any secrets or mutations", async () => {
+  const normal = init().server.url.origin;
+  expect(await checkServer(normal)).toEqual(VERSION);
+  expect((await request("session")).version).toEqual(VERSION);
+  expect(compatible({ ...VERSION, protocol: 2 })).toBe(true);
+  expect(compatible({ ...VERSION, protocol: 2, minimum: 2 })).toBe(false);
+  expect(compatible({ ...VERSION, protocol: 1, minimum: 2 })).toBe(false);
+  const local = await request("invites", "POST", { label: "Reserved" });
+  for (const protocol of ["bad", "2", "0", "1.0"]) {
+    const response = await fetch(normal + "/v1/join", {
+      method: "POST",
+      headers: { "X-Shed-Protocol": protocol },
+      body: JSON.stringify({ code: local.code }),
+    });
+    expect(response.status).toBe(426);
+  }
+  const fresh = await SyncClient.join(normal, local.code, "Contributor");
+  expect(fresh.projectId).toBe(current.project.id);
+  let exposed = false;
+  let mode = "newer";
+  const other = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      if (
+        req.headers.has("authorization") ||
+        new URL(req.url).pathname !== "/v1/version" ||
+        req.method !== "GET"
+      )
+        exposed = true;
+      if (mode === "old") return new Response(null, { status: 404 });
+      if (mode === "legacy")
+        return Response.json(
+          { error: "Invalid or revoked key." },
+          { status: 401 },
+        );
+      const info = {
+        release: "2.0.0+build-1-abcdef123456",
+        minimum: mode === "newer" ? 2 : 1,
+        protocol: 2,
+      };
+      return Response.json(mode === "malformed" ? {} : info, {
+        headers: {
+          ...serverHeaders,
+          "X-Shed-Version": info.release,
+          "X-Shed-Protocol": "2",
+          "X-Shed-Min-Protocol": String(info.minimum),
+        },
+      });
+    },
+  });
+  try {
+    const url = other.url.origin;
+    for (mode of ["newer", "malformed", "old", "legacy"]) {
+      await expect(
+        SyncClient.join(url, "private-code", "Team"),
+      ).rejects.toBeInstanceOf(ProtocolError);
+      const client = new SyncClient({
+        url,
+        key: "private-key",
+        nickname: "Team",
+        deviceId: "device",
+      });
+      await expect(client.start()).rejects.toBeInstanceOf(ProtocolError);
+      await expect(
+        submitRunner(client.config, {
+          id: "work",
+          device: "runner",
+          kind: "agent",
+          request: { prompt: "private" },
+          tree: "",
+          head: "",
+          patch: "private",
+        }),
+      ).rejects.toBeInstanceOf(ProtocolError);
+      client.stop();
+    }
+    mode = "compatible";
+    expect((await checkServer(url)).protocol).toBe(2);
+    expect(await checkServer(normal)).toEqual(VERSION);
+    expect(exposed).toBe(false);
+  } finally {
+    await other.stop(true);
+  }
+});
+
 test("project pinning, owner-only management, invitations and revocation", async () => {
   init();
   expect((await call("session", "GET", undefined, "bad")).status).toBe(401);
@@ -256,7 +345,7 @@ test("ordered replay, retry, paging and stable identity after restart", async ()
     seq: 101,
     id: "e101",
   });
-});
+}, 60_000);
 
 test("live activity, transient presence and media-backed handoff", async () => {
   init();

@@ -1,3 +1,4 @@
+import { RightClick } from "./Navigation";
 import {
   useMemo,
   useContext,
@@ -14,9 +15,9 @@ import { SuggestTags, EditTags } from "./asset-labels";
 import { useMetadata, assetId as id } from "./asset-meta";
 import { usePreview } from "./media-version";
 import { matchesFile } from "./files";
+import { AttachIcon } from "./chat-actions";
 import {
   ExternalLink,
-  Paperclip,
   Play,
   Plus,
   Folder,
@@ -73,6 +74,7 @@ export function Assets({
   play: (s: string) => void;
   importFiles: (a: Attachment[]) => void;
 }) {
+  const menu = useContext(RightClick);
   const prefs = useContext(FilePrefs),
     [selected, select] = useState<string[]>([]);
   const [query, Q] = useState(initialSearch),
@@ -219,7 +221,37 @@ export function Assets({
   }, []);
   const renderTile = useCallback(
     (a: Attachment, i: number) => (
-      <div className="tileWrap" key={id(a) + i}>
+      <div
+        className="tileWrap"
+        key={id(a) + i}
+        onContextMenu={(e) =>
+          menu(e, [
+            { name: "Preview", run: () => V(a) },
+            { name: "Attach to chat", run: () => handler.current(a) },
+            {
+              name: pinned.has(id(a)) ? "Remove favorite" : "Add favorite",
+              run: () => pin(a),
+            },
+            {
+              name: selection.has(id(a)) ? "Deselect" : "Select",
+              run: () => toggle(a),
+            },
+            {
+              name: "Copy path",
+              run: () => navigator.clipboard.writeText(a.source || a.name),
+            },
+            ...(a.source
+              ? [
+                  {
+                    name: "Show in folder",
+                    run: () => launchFile(a, "folder"),
+                  },
+                  { name: "Open externally", run: () => launchFile(a, "view") },
+                ]
+              : []),
+          ])
+        }
+      >
         <button
           {...draggableFile(a, selection.has(id(a)) ? picked : [a])}
           className="shelfTile"
@@ -255,7 +287,7 @@ export function Assets({
           title={"Attach " + a.name}
           onClick={() => handler.current(a)}
         >
-          <Paperclip />
+          <AttachIcon />
         </button>
         <input
           aria-label={"Select " + a.name}
@@ -265,7 +297,7 @@ export function Assets({
         />
       </div>
     ),
-    [pinned, toggle, selection, entry, list, picked, compact],
+    [menu, launchFile, pinned, toggle, selection, entry, list, picked, compact],
   );
   function pin(a: Attachment) {
     const next = pins.includes(id(a))
@@ -398,7 +430,7 @@ export function Assets({
               select([]);
             }}
           >
-            <Paperclip />
+            <AttachIcon />
             Attach {picked.length}
           </button>
           <SuggestTags files={picked} />
@@ -496,7 +528,7 @@ export function Assets({
                       className="primary"
                       onClick={() => attach(entry.asset!)}
                     >
-                      <Paperclip />
+                      <AttachIcon />
                       Attach to chat
                     </button>
                     <Destination item={entry.asset} primary />

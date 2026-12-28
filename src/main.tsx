@@ -1,4 +1,14 @@
 import {
+  Commands,
+  FindBar,
+  Loading,
+  Menus,
+  RightClick,
+  Switcher,
+} from "./Navigation";
+import { Editor, EditorOpen, useEditorNavigation } from "./Editor";
+import { APP_VERSION, describeVersion } from "../sync/version";
+import {
   General,
   Preferences,
   ProjectSetup,
@@ -16,18 +26,16 @@ import { UsageSummary } from "./usage";
 import { ProfileLock } from "./profile-lock";
 import { confirmAction } from "./confirm";
 import { createRoot } from "react-dom/client";
-import { useMemo, useEffect, useRef, useState } from "react";
+import { useContext, useMemo, useEffect, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import {
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
   BookOpen,
-  Camera,
+  FileCode2,
   ChevronRight,
-  ChevronsUpDown,
   Files,
-  FolderOpen,
   GitBranch,
   History,
   Images,
@@ -71,7 +79,8 @@ import {
   keyFor,
   lanes,
 } from "./state";
-import { Modal, License, Projects, Design, Resize } from "./ui";
+import { Design } from "./Design";
+import { Modal, License, Projects, Resize } from "./ui";
 import { Assets, Extensions } from "./panels";
 import { Capture } from "./Capture";
 import { Routes, Preview, type Attachment } from "./media";
@@ -89,7 +98,7 @@ import { useExplorerSize } from "./explorer-size";
 const branchOf = (r: Repo) => r.branch || "detached-" + r.head.slice(0, 8);
 const recent = () =>
   JSON.parse(localStorage.getItem("projects") || "[]") as string[];
-const sections = ["Chat", "Changes", "Assets", "Checkpoints"];
+const sections = ["Chat", "Changes", "Files", "Assets", "Checkpoints"];
 const gitPages = ["Changes", "Branches", "Checkpoints"];
 async function snapshot(a: Attachment) {
   if (a.folder) throw Error("Select files to transfer between projects.");
@@ -100,6 +109,7 @@ async function snapshot(a: Attachment) {
   };
 }
 function App() {
+  const [restoring, restore] = useState(!!localStorage.getItem("last"));
   const [licensed, setLicensed] = useState(!!localStorage.getItem("shed.mode")),
     [ready, setReady] = useState<{
       ws: Workspace;
@@ -139,6 +149,7 @@ function App() {
       const project = ws.p;
       const groups = [
         ...project.chats,
+        ...project.chats.flatMap((c) => c.queue ?? []),
         ...project.messages,
         ...project.entries,
         ...Object.values(project.replies),
@@ -195,7 +206,9 @@ function App() {
   useEffect(() => {
     const last = localStorage.getItem("last");
     if (licensed && last)
-      choose(last, "open", undefined, true).catch((e) => notify(String(e)));
+      choose(last, "open", undefined, true)
+        .catch((e) => notify(String(e)))
+        .finally(() => restore(false));
     const flush = () => cache.current.forEach((w) => w.flush());
     const error = (ev: PromiseRejectionEvent) => notify(String(ev.reason));
     window.addEventListener("pagehide", flush);
@@ -209,6 +222,10 @@ function App() {
     <>
       {!licensed ? (
         <License done={() => setLicensed(true)} />
+      ) : restoring ? (
+        <Loading
+          label={"Opening " + leaf(localStorage.getItem("last") || "project")}
+        />
       ) : !ready ? (
         <section className="welcome">
           <img src="/shed.svg" width="48" />
@@ -217,12 +234,9 @@ function App() {
           <Projects recent={recent()} choose={choose} />
         </section>
       ) : (
-        <Workbench
-          key={ready.opened}
-          initial={ready.repo}
-          ws={ready.ws}
-          choose={choose}
-        />
+        <Menus key={ready.opened} fail={(e) => notify(String(e))}>
+          <Workbench initial={ready.repo} ws={ready.ws} choose={choose} />
+        </Menus>
       )}
       {note && (
         <button className="toast" role="status" onClick={() => setNote("")}>
@@ -290,6 +304,10 @@ function Workbench({
     [named, setNamed] = useState(false),
     [runCmd, setRunCmd] = useState(""),
     [actionName, setActionName] = useState("");
+  const menu = useContext(RightClick),
+    [find, setFind] = useState(false),
+    [opening, openTarget] = useState(""),
+    navigation = useRef(0);
   const root = repo.root,
     branch = branchOf(repo),
     chat = chatFor(p, branch),
@@ -349,6 +367,11 @@ function Workbench({
     setModal("");
     go("Chat");
   }
+  const editor = useEditorNavigation(root, () => {
+    setPreview(undefined);
+    setModal("");
+    void go("Files");
+  });
   const indexStamp = useRef("");
   async function refresh(force = true) {
     const counter = ++version.current;
@@ -368,8 +391,16 @@ function Workbench({
     }
   }
   async function jump(place: Place, remember = true) {
-    const dest =
-      place.root === root ? repo : await git<Repo>(place.root, "open");
+    const ticket = ++navigation.current;
+    let dest = repo;
+    openTarget(place.root === root ? "" : place.root);
+    try {
+      if (place.root !== root) dest = await git<Repo>(place.root, "open");
+    } finally {
+      if (ticket === navigation.current) openTarget("");
+    }
+    if (ticket !== navigation.current) return;
+    setFind(false);
 
     const target = branchOf(dest);
     const wanted = p.chats.find((x) => x.id === place.thread);
@@ -743,13 +774,35 @@ function Workbench({
         document.querySelector("dialog[open],:popover-open,.refMenu,.slashList")
       )
         return;
+      if (e.defaultPrevented) return;
+      if (e.key === "F1") {
+        e.preventDefault();
+        setModal("Commands");
+        return;
+      }
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.shiftKey &&
+        e.key.toLowerCase() === "f" &&
+        page !== "Files"
+      ) {
+        e.preventDefault();
+        setFind(true);
+        document.querySelector<HTMLInputElement>(".findBar input")?.select();
+        return;
+      }
       if (e.key === "Escape") {
+        if (find) {
+          setFind(false);
+          return;
+        }
+
         if (shelf === "page") explorer.resize(() => setShelf("panel"));
         else if (shelf) setShelf(null);
         else if (thread) setThread(undefined);
         else if (termOpen) setTermOpen(false);
         else if (compact && nav) setNav(false);
-        else if (page !== "Chat") back();
+        else if (page !== "Chat" && page !== "Files") back();
       }
       if (e.altKey && ["ArrowRight", "ArrowLeft"].includes(e.key)) {
         e.preventDefault();
@@ -948,6 +1001,11 @@ function Workbench({
   const isNew = page === "New workspace";
   const composer = (c: Chat, start = false) => (
     <Composer
+      onSettled={() => {
+        if (current.current === root) void refresh();
+      }}
+      ws={start ? undefined : ws}
+      root={root}
       next={start ? undefined : nextSuggestion(p.messages, c.id)}
       chat={c}
       refresh={save}
@@ -1049,7 +1107,32 @@ function Workbench({
   );
 
   const overlay =
-    modal === "Projects" ? (
+    modal === "Commands" ? (
+      <Commands
+        close={close}
+        actions={[
+          { name: "Search project", key: "Ctrl P", run: () => panel("Search") },
+          { name: "Find in files", key: "Ctrl Shift F", run: editor.search },
+          { name: "New workspace", run: () => newWorkspace() },
+          { name: "New chat", run: () => startChat() },
+          { name: "Terminal", key: "Ctrl `", run: () => terminal() },
+          { name: "Open workspace folder", run: () => launch("folder") },
+          ...[...sections, ...pages, "Branches"].map((name) => ({
+            name: name === "Docs" ? "Project docs" : name,
+            run: () => go(name),
+          })),
+          ...[
+            "Settings",
+            "AI accounts",
+            "Project actions",
+            "Share project",
+            "Runners",
+            "Team sync",
+            "Projects",
+          ].map((name) => ({ name, run: () => panel(name) })),
+        ]}
+      />
+    ) : modal === "Projects" ? (
       <>
         {" "}
         {terms.some((t) => t.exit == null) && (
@@ -1171,17 +1254,40 @@ function Workbench({
           ["codex", "claude"].map((id, i) => (
             <div key={id}>
               <h3>{providers[i]}</h3>
-              <p>
-                {accounts[id]?.version || "CLI unavailable"} /{" "}
-                {accounts[id]?.loggedIn ? "Signed in" : "Sign in using the CLI"}
-              </p>
+              {accounts[id]?.version ? (
+                <p>
+                  {accounts[id].version} /{" "}
+                  {accounts[id]?.loggedIn
+                    ? "Signed in"
+                    : "Sign in above to start a chat"}
+                </p>
+              ) : (
+                <div role="alert">
+                  <strong>Cannot start {providers[i]}</strong>
+                  <p>
+                    Install the command line tool, then reopen Shed. The desktop
+                    app alone may not include a command on your PATH.
+                  </p>
+                  <code>
+                    {navigator.platform.startsWith("Win")
+                      ? id === "codex"
+                        ? "winget install -e --id OpenAI.Codex --scope user"
+                        : "winget install -e --id Anthropic.ClaudeCode --scope user"
+                      : id === "codex"
+                        ? "npm install -g @openai/codex"
+                        : "npm install -g @anthropic-ai/claude-code"}
+                  </code>
+                  <button onClick={refreshAccounts}>Check again</button>
+                </div>
+              )}
               {accounts[id]?.missingFlags?.length > 0 && (
                 <p role="alert">
                   Update the CLI for these options:{" "}
                   {accounts[id].missingFlags.join(", ")}
                 </p>
               )}
-              {!accounts[id]?.loggedIn &&
+              {accounts[id]?.version &&
+                !accounts[id]?.loggedIn &&
                 accounts[id]?.profile === "default" && (
                   <code>
                     {id === "codex" ? "codex login" : "claude auth login"}
@@ -1580,685 +1686,799 @@ function Workbench({
   const pending =
     busy && jobHere && busy.message.author !== providers[chat.agent];
   return (
-    <FilePrefs.Provider value={prefs}>
-      <RepoFiles.Provider
-        value={{
-          branch,
-          scope: key,
-          draft,
-          publishTags: (title: string, body: string) =>
-            ws.edit(entry("doc", title, body)),
-          items: () => files,
-          include,
-          removeImports,
-        }}
-      >
-        <Routes.Provider
-          value={(a, target) => {
-            setPreview(undefined);
-            if (target === "worktree") newWorkspace(undefined, [a]);
-            else if (target === "chat") startChat(a);
-            else {
-              transfer.current = a;
-              setModal("Projects");
-            }
+    <EditorOpen.Provider value={editor.open}>
+      <FilePrefs.Provider value={prefs}>
+        <RepoFiles.Provider
+          value={{
+            branch,
+            scope: key,
+            draft,
+            publishTags: (title: string, body: string) =>
+              ws.edit(entry("doc", title, body)),
+            items: () => files,
+            include,
+            removeImports,
           }}
         >
-          <div
-            className={"shell desktop" + (!nav ? " hiddenSide" : "")}
-            style={{ "--rail": width + "px" } as React.CSSProperties}
-            onPointerMove={(e) =>
-              (pointer.current = {
-                x: e.clientX / innerWidth,
-                y: e.clientY / innerHeight,
-              })
-            }
+          <Routes.Provider
+            value={(a, target) => {
+              setPreview(undefined);
+              if (target === "worktree") newWorkspace(undefined, [a]);
+              else if (target === "chat") startChat(a);
+              else {
+                transfer.current = a;
+                setModal("Projects");
+              }
+            }}
           >
-            {nav && (
-              <>
-                {compact && (
-                  <button className="navScrim" onClick={() => setNav(false)} />
-                )}
-                <aside className="flexcol">
-                  <div className="brand row">
-                    <img src="/shed.svg" width="31" />
-                    Shed
-                    <div className="grow" />
+            <div
+              className={"shell desktop" + (!nav ? " hiddenSide" : "")}
+              style={{ "--rail": width + "px" } as React.CSSProperties}
+              onPointerMove={(e) =>
+                (pointer.current = {
+                  x: e.clientX / innerWidth,
+                  y: e.clientY / innerHeight,
+                })
+              }
+            >
+              {nav && (
+                <>
+                  {compact && (
                     <button
-                      title="Collapse sidebar"
+                      className="navScrim"
                       onClick={() => setNav(false)}
-                    >
-                      <PanelLeft />
-                    </button>
-                  </div>
-                  <button
-                    className="switcher"
-                    onClick={() => panel("Projects")}
-                  >
-                    <FolderOpen />
-                    <strong>{leaf(ws.key)}</strong>
-                    <ChevronsUpDown />
-                  </button>
-                  <div className="navscroll grow">
-                    <button
-                      className="sidebtn newTree primary"
-                      onClick={() => newWorkspace()}
-                    >
-                      <Plus />
-                      New workspace
-                    </button>
-                    <button className="sidebtn" onClick={() => panel("Search")}>
-                      <Search />
-                      Search<small>Ctrl P</small>
-                    </button>
-                    <div className="group">Project</div>
-                    {pages.map((name, i) => (
-                      <button
-                        key={name}
-                        className={"sidebtn " + (name === page ? "active" : "")}
-                        onClick={() => go(name)}
-                      >
-                        {i ? <BookOpen /> : <LayoutList />}
-                        {i ? "Project docs" : "Tasks"}
-                        {!i && (
-                          <small>
-                            {
-                              entries.filter(
-                                (x) => x.type === "task" && x.stage !== "Done",
-                              ).length
-                            }
-                          </small>
-                        )}
-                      </button>
-                    ))}
-                    <button
-                      className="sidebtn"
-                      onClick={() => panel("Team work")}
-                    >
-                      <Users />
-                      Team work<small>{ws.peers.length}</small>
-                    </button>
-                    <div className="group">Workspaces</div>
-                    {repo.worktrees
-                      .filter((t) => !t.bare && !t.prunable)
-                      .map((t) => (
-                        <button
-                          key={t.path}
-                          className={
-                            "branchrow " +
-                            (t.path === root && !isNew && !pages.includes(page)
-                              ? "here"
-                              : "")
-                          }
-                          title={t.branch + " / " + t.path}
-                          onClick={() => openWorkspace(t.path)}
-                        >
-                          <GitBranch />
-                          <strong>
-                            {p.titles[t.branch] ||
-                              t.branch ||
-                              t.head.slice(0, 8)}
-                          </strong>
-                          <small>
-                            {ws.jobs.has(t.path)
-                              ? "Working"
-                              : t === primary
-                                ? "Primary"
-                                : ""}
-                          </small>
-                        </button>
-                      ))}
-                    {repo.worktrees.some((t) => t.prunable) && (
-                      <button
-                        className="sidebtn missingLink"
-                        onClick={() => setModal("Missing workspaces")}
-                      >
-                        Missing workspaces
-                        <small>
-                          {repo.worktrees.filter((t) => t.prunable).length}
-                        </small>
-                      </button>
-                    )}
-                  </div>
-                  <div className="bottom">
-                    <button
-                      className="sidebtn"
-                      onClick={() => setModal("Team sync")}
-                    >
-                      <Users />
-                      {ws.status}
-                    </button>
-                    <button
-                      className="sidebtn"
-                      onClick={() => setModal("Settings")}
-                    >
-                      <Settings />
-                      Settings
-                    </button>
-                  </div>
-                  {!compact && (
-                    <Resize
-                      name="Navigation width"
-                      min={200}
-                      max={430}
-                      size={width}
-                      set={(n) => resize("nav", n)}
                     />
                   )}
-                </aside>
-              </>
-            )}
-            <main className="workspaceMain flexcol">
-              <header className="top row">
-                {!nav && (
-                  <button title="Show sidebar" onClick={() => setNav(true)}>
-                    <PanelLeft />
-                  </button>
-                )}
-                <button
-                  title="Back"
-                  disabled={!history.current.past.length}
-                  onClick={() => back()}
-                >
-                  <ArrowLeft />
-                </button>
-                <button
-                  title="Forward"
-                  disabled={!history.current.future.length}
-                  onClick={() => back(true)}
-                >
-                  <ArrowRight />
-                </button>
-                {pages.includes(page) ? (
-                  <>
-                    <strong>
-                      {page === "Docs" ? "Project docs" : "Tasks"}
-                    </strong>
-                    <div className="grow" />
-                    <button
-                      className="outline"
-                      onClick={() => setModal("Share project")}
-                    >
-                      <Users />
-                      Share
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      title="Branch information"
-                      className="title"
-                      onClick={() => go("Branches")}
-                    >
-                      <GitBranch />
-                      <strong>{branch}</strong>
-                    </button>
-                    <div className="grow" />
-                    <button title="Refresh" onClick={() => refresh()}>
-                      <RefreshCw />
-                    </button>
-                    <button
-                      title="Capture feedback"
-                      onClick={() => setModal("Capture feedback")}
-                    >
-                      <Camera />
-                      <span>Capture</span>
-                    </button>
-                    <GitActions {...gitProps} />
-                    <div className="launch row">
-                      {godot !== undefined && (
-                        <button
-                          className="primary"
-                          onClick={() => launch("play", godot)}
-                        >
-                          <Play />
-                          Playtest
-                        </button>
-                      )}
-                      <LaunchMenu
-                        godot={godot}
-                        items={entries}
-                        launch={launch}
-                        review={(e) => actions(e.title, e.body, e)}
-                        more={() => setModal("Project actions")}
-                      />
-                    </div>
-                  </>
-                )}
-              </header>
-              {!isNew && (
-                <div className="treeNav row">
-                  {(pages.includes(page) ? ["Chat"] : sections).map((s, i) => {
-                    const Icon = [MessageSquare, Files, Images, History][i];
-                    return (
+                  <aside className="flexcol">
+                    <div className="brand row">
+                      <img src="/shed.svg" width="31" />
+                      Shed
+                      <div className="grow" />
                       <button
-                        key={s}
-                        aria-pressed={shelf ? s === "Assets" : page === s}
-                        onClick={() => {
-                          if (s === "Assets" && shelf) setShelf(null);
-                          else go(s);
-                        }}
+                        title="Collapse sidebar"
+                        onClick={() => setNav(false)}
                       >
-                        <Icon />
-                        {s}
-                        {s === "Changes" && (
-                          <small>{repo.changes.length}</small>
-                        )}
+                        <PanelLeft />
                       </button>
-                    );
-                  })}
-                </div>
-              )}
-              {isNew ? (
-                <div className="startScroll newTreePage">
-                  <section>
-                    <div className="row">
-                      <GitBranch />
-                      New workspace
                     </div>
-                    <h1>What would you like to work on?</h1>
-                    <div className="kickoff">
-                      {composer(work, true)}
-                      <div className="row branchPath">
-                        Start from
-                        <select
-                          aria-label="Start from"
-                          value={base}
-                          onChange={(e) => setBase(e.target.value)}
-                        >
-                          {Array.from(
-                            new Set([
-                              repo.branch || repo.head,
-                              ...repo.branches.map((b) => b.name),
-                            ]),
-                          ).map((b) => (
-                            <option key={b} value={b}>
-                              {b || "First commit required"}
-                            </option>
-                          ))}
-                        </select>
-                        <small>
-                          {named
-                            ? "Named by " + providers[work.agent]
-                            : slug(
-                                work.draft || "workspace",
-                                repo.branches.map((b) => b.name),
-                              )}
-                        </small>
-                      </div>
-                      <label className="row">
-                        <input
-                          type="checkbox"
-                          checked={named}
-                          onChange={(e) => setNamed(e.target.checked)}
-                        />
-                        Name with {providers[work.agent]} using prompt text
-                      </label>
-                      <div className="row wrap">
-                        <button
-                          className="primary"
-                          disabled={
-                            creating ||
-                            (!work.draft.trim() && !work.attachments.length)
-                          }
-                          onClick={() => create()}
-                        >
-                          {creating ? "Creating..." : "Start in new workspace"}
-                        </button>
-                        <button
-                          className="outline"
-                          disabled={creating}
-                          onClick={() => create(true)}
-                        >
-                          Create empty workspace
-                        </button>
-                      </div>
-                    </div>
-                  </section>
-                </div>
-              ) : (
-                <>
-                  {page === "Chat" && shelf !== "page" && (
-                    <div className="chatTabs row">
-                      <div className="row grow">
-                        {p.chats
-                          .filter((c) => c.branch === branch && !c.closed)
-                          .map((c) => (
-                            <div
-                              className="row tabPair"
-                              key={c.id}
-                              onMouseDown={(e) => {
-                                if (e.button === 1) e.preventDefault();
-                              }}
-                              onAuxClick={(e) => {
-                                if (e.button === 1) {
-                                  e.preventDefault();
-                                  closeChat(c);
-                                }
-                              }}
-                            >
-                              <button
-                                aria-pressed={chat === c}
-                                onClick={() => goChat(c)}
-                              >
-                                {c.title}
-                              </button>
-                              <button
-                                className="tabClose"
-                                title="Close chat"
-                                onClick={() => closeChat(c)}
-                              >
-                                <X />
-                              </button>
-                            </div>
-                          ))}
-                      </div>
-                      <button title="New chat" onClick={() => startChat()}>
+                    <Switcher
+                      project={ws.key}
+                      items={recent()}
+                      more={() => panel("Projects")}
+                      pick={async (path) => {
+                        if (
+                          terms.some((t) => t.exit == null) &&
+                          !(await confirmAction(
+                            "Switching projects ends running terminals and services. Continue?",
+                          ))
+                        )
+                          return;
+                        try {
+                          await choose(path, "open");
+                        } catch (e) {
+                          fail(e);
+                        }
+                      }}
+                    />
+                    <div
+                      className="navscroll grow"
+                      onContextMenu={(e) =>
+                        menu(e, [
+                          { name: "New workspace", run: () => newWorkspace() },
+                          {
+                            name: "Switch project",
+                            run: () => panel("Projects"),
+                          },
+                          {
+                            name: "Project settings",
+                            run: () => panel("Settings"),
+                          },
+                          {
+                            name: "Share project",
+                            run: () => panel("Share project"),
+                          },
+                        ])
+                      }
+                    >
+                      <button
+                        className="sidebtn newTree primary"
+                        onClick={() => newWorkspace()}
+                      >
                         <Plus />
-                        New chat
+                        New workspace
                       </button>
-                      <Pop title="Chat options" label={null}>
-                        {(dismiss) => (
-                          <>
-                            <button
-                              onClick={() => {
-                                dismiss();
-                                setRename(chat.title);
-                                setModal("Rename chat");
-                              }}
-                            >
-                              Rename chat
-                            </button>
-                            <button
-                              onClick={() => {
-                                dismiss();
-                                chat.closed = true;
-                                startChat();
-                              }}
-                            >
-                              Clear and start fresh
-                            </button>
-                            {p.chats
-                              .filter((c) => c.branch === branch && c.closed)
-                              .map((c) => (
-                                <button
-                                  key={c.id}
-                                  onClick={() => {
-                                    dismiss();
-                                    goChat(c);
-                                  }}
-                                >
-                                  Reopen {c.title}
-                                </button>
-                              ))}
-                          </>
-                        )}
-                      </Pop>
-                    </div>
-                  )}
-                  {collisions.length > 0 && (
-                    <div className="collision">
-                      {collisions.slice(0, 2).join(", ")}
-                    </div>
-                  )}
-                  <div className="work row grow">
-                    {page === "Chat" && shelf !== "page" && (
-                      <section className="conversation channel flexcol grow">
-                        <Feed
-                          suggestWorkspace={(prompt) =>
-                            newWorkspace(undefined, [], prompt)
+                      <button
+                        className="sidebtn"
+                        onClick={() => panel("Search")}
+                      >
+                        <Search />
+                        Search<small>Ctrl P</small>
+                      </button>
+                      <div className="group">Project</div>
+                      {pages.map((name, i) => (
+                        <button
+                          key={name}
+                          className={
+                            "sidebtn " + (name === page ? "active" : "")
                           }
-                          actions={actions}
-                          key={chat.id}
-                          ws={ws}
-                          chat={chat}
-                          root={root}
-                          attach={attach}
-                          preview={show}
-                          discuss={(m) => {
-                            setThread(m);
-                            setShelf(null);
-                          }}
-                          undo={async (id) => {
-                            if (
-                              await confirmAction(
-                                "Restore files from before this response? Later work will be backed up.",
-                              )
-                            ) {
-                              await git(root, "restore", { id });
-                              refresh();
+                          onClick={() => go(name)}
+                        >
+                          {i ? <BookOpen /> : <LayoutList />}
+                          {i ? "Project docs" : "Tasks"}
+                          {!i && (
+                            <small>
+                              {
+                                entries.filter(
+                                  (x) =>
+                                    x.type === "task" && x.stage !== "Done",
+                                ).length
+                              }
+                            </small>
+                          )}
+                        </button>
+                      ))}
+                      <button
+                        className="sidebtn"
+                        onClick={() => panel("Team work")}
+                      >
+                        <Users />
+                        Team work<small>{ws.peers.length}</small>
+                      </button>
+                      <div className="group">Workspaces</div>
+                      {repo.worktrees
+                        .filter((t) => !t.bare && !t.prunable)
+                        .map((t) => (
+                          <button
+                            key={t.path}
+                            onContextMenu={(e) =>
+                              menu(e, [
+                                {
+                                  name: "Open workspace",
+                                  run: () => openWorkspace(t.path),
+                                },
+                                {
+                                  name: "Explore files",
+                                  run: () =>
+                                    jump({
+                                      root: t.path,
+                                      page: "Files",
+                                      thread: "",
+                                    }),
+                                },
+                                {
+                                  name: "Review changes",
+                                  run: () =>
+                                    jump({
+                                      root: t.path,
+                                      page: "Changes",
+                                      thread: "",
+                                    }),
+                                },
+                                {
+                                  name: "Open folder",
+                                  run: () => call("assets", t.path, "folder"),
+                                },
+                                {
+                                  name: "Copy branch",
+                                  run: () =>
+                                    navigator.clipboard.writeText(
+                                      t.branch || t.head,
+                                    ),
+                                },
+                                {
+                                  name: "Copy folder path",
+                                  run: () =>
+                                    navigator.clipboard.writeText(t.path),
+                                },
+                              ])
                             }
-                          }}
-                          review={() => go("Changes")}
-                          repeat={() => send(chat, root, true)}
-                        />
-                      </section>
-                    )}
-                    {pages.includes(page) && (
-                      <Catalog
-                        key={page}
-                        {...docsProps}
-                        task={page === "Tasks"}
-                        capture={() => setModal("Capture feedback")}
-                        focus={item}
-                      />
-                    )}
-                    {gitPages.includes(page) && (
-                      <GitPage key={item} {...gitProps} />
-                    )}
-                    {assetPanel}
-                    {notePanel}
-                  </div>
-                  <section className="chatDock channel">
-                    <div className="compose measure">
-                      {peers
-                        .filter((x) => x.typing)
-                        .map((x) => (
-                          <small key={x.deviceId}>
-                            {x.nickname} is typing: {x.typing}
-                          </small>
+                            className={
+                              "branchrow " +
+                              (t.path === (opening || root) &&
+                              !isNew &&
+                              !pages.includes(page)
+                                ? "here"
+                                : "")
+                            }
+                            title={t.branch + " / " + t.path}
+                            onClick={() => openWorkspace(t.path)}
+                          >
+                            <GitBranch />
+                            <strong>
+                              {p.titles[t.branch] ||
+                                t.branch ||
+                                t.head.slice(0, 8)}
+                            </strong>
+                            <small>
+                              {ws.jobs.has(t.path)
+                                ? "Working"
+                                : t === primary
+                                  ? "Primary"
+                                  : ""}
+                            </small>
+                          </button>
                         ))}
-                      {pending && (
-                        <button className="outline" onClick={handOver}>
-                          Stop and continue with {providers[chat.agent]}
+                      {repo.worktrees.some((t) => t.prunable) && (
+                        <button
+                          className="sidebtn missingLink"
+                          onClick={() => setModal("Missing workspaces")}
+                        >
+                          Missing workspaces
+                          <small>
+                            {repo.worktrees.filter((t) => t.prunable).length}
+                          </small>
                         </button>
                       )}
-                      {page !== "Chat" && (
-                        <small>
-                          {chat.title} / {branch}
-                        </small>
-                      )}
-                      <RunnerTarget
-                        ws={ws}
-                        root={root}
-                        chat={chat}
-                        open={() => setModal("Runners")}
-                      />
-                      {composer(chat)}
                     </div>
-                  </section>
+                    <div className="bottom">
+                      <button
+                        className="sidebtn"
+                        onClick={() => setModal("Team sync")}
+                      >
+                        <Users />
+                        {ws.status}
+                      </button>
+                      <button
+                        className="sidebtn"
+                        onClick={() => setModal("Settings")}
+                      >
+                        <Settings />
+                        Settings
+                      </button>
+                    </div>
+                    {!compact && (
+                      <Resize
+                        name="Navigation width"
+                        min={200}
+                        max={430}
+                        size={width}
+                        set={(n) => resize("nav", n)}
+                      />
+                    )}
+                  </aside>
                 </>
               )}
-              {terms.map((session) => (
-                <section
-                  key={session.id}
-                  style={{
-                    height,
-                    display: termOpen && term === session ? undefined : "none",
-                  }}
-                  className="terminalPanel"
-                >
-                  <Resize
-                    name="Terminal height"
-                    vertical
-                    reverse
-                    size={height}
-                    min={140}
-                    max={innerHeight - 160}
-                    set={(n) => resize("terminal", n)}
-                  />
-                  <header className="row">
-                    <div
-                      className="terminalTabs"
-                      role="tablist"
-                      aria-label="Terminals"
-                    >
-                      {localTerms.map((t, i) => (
-                        <div
-                          className="terminalPair"
-                          key={t.id}
-                          onMouseDown={(e) => {
-                            if (e.button === 1) e.preventDefault();
-                          }}
-                          onAuxClick={(e) => {
-                            if (e.button === 1) {
-                              e.preventDefault();
-                              closeTerm(t);
-                            }
-                          }}
-                        >
+              <main className="workspaceMain flexcol">
+                <header className="top row">
+                  {!nav && (
+                    <button title="Show sidebar" onClick={() => setNav(true)}>
+                      <PanelLeft />
+                    </button>
+                  )}
+                  <button
+                    title="Back"
+                    disabled={!history.current.past.length}
+                    onClick={() => back()}
+                  >
+                    <ArrowLeft />
+                  </button>
+                  <button
+                    title="Forward"
+                    disabled={!history.current.future.length}
+                    onClick={() => back(true)}
+                  >
+                    <ArrowRight />
+                  </button>
+                  {pages.includes(page) ? (
+                    <>
+                      <strong>
+                        {page === "Docs" ? "Project docs" : "Tasks"}
+                      </strong>
+                      <div className="grow" />
+                      <button
+                        className="outline"
+                        onClick={() => setModal("Share project")}
+                      >
+                        <Users />
+                        Share
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        title="Branch information"
+                        className="title"
+                        onClick={() => go("Branches")}
+                      >
+                        <GitBranch />
+                        <strong>{branch}</strong>
+                      </button>
+                      <div className="grow" />
+                      <button title="Refresh" onClick={() => refresh()}>
+                        <RefreshCw />
+                      </button>
+                      <GitActions {...gitProps} />
+                      <div className="launch row">
+                        {godot !== undefined && (
                           <button
-                            role="tab"
-                            aria-selected={t === term}
-                            title={t.name || t.cmd || branch}
-                            onClick={() => activate(t.id)}
+                            className="primary"
+                            onClick={() => launch("play", godot)}
                           >
-                            {t.name || t.cmd || "Shell " + (i + 1)}
-                            {t.exit != null
-                              ? " / " + (t.exit ? "Exit " + t.exit : "Done")
-                              : ""}
+                            <Play />
+                            Playtest
+                          </button>
+                        )}
+                        <LaunchMenu
+                          godot={godot}
+                          items={entries}
+                          launch={launch}
+                          review={(e) => actions(e.title, e.body, e)}
+                          more={() => setModal("Project actions")}
+                        />
+                      </div>
+                    </>
+                  )}
+                </header>
+                {!isNew && (
+                  <div className="treeNav row">
+                    {(pages.includes(page) ? ["Chat"] : sections).map(
+                      (s, i) => {
+                        const Icon = [
+                          MessageSquare,
+                          Files,
+                          FileCode2,
+                          Images,
+                          History,
+                        ][i];
+                        return (
+                          <button
+                            key={s}
+                            aria-pressed={shelf ? s === "Assets" : page === s}
+                            onClick={() => {
+                              if (s === "Assets" && shelf) setShelf(null);
+                              else go(s);
+                            }}
+                          >
+                            <Icon />
+                            {s}
+                            {s === "Changes" && (
+                              <small>{repo.changes.length}</small>
+                            )}
+                          </button>
+                        );
+                      },
+                    )}
+                  </div>
+                )}
+                {isNew ? (
+                  <div className="startScroll newTreePage">
+                    <section>
+                      <div className="row">
+                        <GitBranch />
+                        New workspace
+                      </div>
+                      <h1>What would you like to work on?</h1>
+                      <div className="kickoff">
+                        {composer(work, true)}
+                        <div className="row branchPath">
+                          Start from
+                          <select
+                            aria-label="Start from"
+                            value={base}
+                            onChange={(e) => setBase(e.target.value)}
+                          >
+                            {Array.from(
+                              new Set([
+                                repo.branch || repo.head,
+                                ...repo.branches.map((b) => b.name),
+                              ]),
+                            ).map((b) => (
+                              <option key={b} value={b}>
+                                {b || "First commit required"}
+                              </option>
+                            ))}
+                          </select>
+                          <small>
+                            {named
+                              ? "Named by " + providers[work.agent]
+                              : slug(
+                                  work.draft || "workspace",
+                                  repo.branches.map((b) => b.name),
+                                )}
+                          </small>
+                        </div>
+                        <label className="row">
+                          <input
+                            type="checkbox"
+                            checked={named}
+                            onChange={(e) => setNamed(e.target.checked)}
+                          />
+                          Name with {providers[work.agent]} using prompt text
+                        </label>
+                        <div className="row wrap">
+                          <button
+                            className="primary"
+                            disabled={
+                              creating ||
+                              (!work.draft.trim() && !work.attachments.length)
+                            }
+                            onClick={() => create()}
+                          >
+                            {creating
+                              ? "Creating..."
+                              : "Start in new workspace"}
                           </button>
                           <button
-                            className="endTab"
-                            title="End session"
-                            aria-label={
-                              "Close " + (t.name || t.cmd || "Shell " + (i + 1))
-                            }
-                            onClick={() => closeTerm(t)}
+                            className="outline"
+                            disabled={creating}
+                            onClick={() => create(true)}
                           >
-                            <X />
+                            Create empty workspace
                           </button>
                         </div>
-                      ))}
+                      </div>
+                    </section>
+                  </div>
+                ) : (
+                  <>
+                    {page === "Chat" && shelf !== "page" && (
+                      <div className="chatTabs row">
+                        <div className="row grow">
+                          {p.chats
+                            .filter((c) => c.branch === branch && !c.closed)
+                            .map((c) => (
+                              <div
+                                className="row tabPair"
+                                key={c.id}
+                                onMouseDown={(e) => {
+                                  if (e.button === 1) e.preventDefault();
+                                }}
+                                onAuxClick={(e) => {
+                                  if (e.button === 1) {
+                                    e.preventDefault();
+                                    closeChat(c);
+                                  }
+                                }}
+                              >
+                                <button
+                                  aria-pressed={chat === c}
+                                  onClick={() => goChat(c)}
+                                >
+                                  {c.title}
+                                </button>
+                                <button
+                                  className="tabClose"
+                                  title="Close chat"
+                                  onClick={() => closeChat(c)}
+                                >
+                                  <X />
+                                </button>
+                              </div>
+                            ))}
+                        </div>
+                        <button title="New chat" onClick={() => startChat()}>
+                          <Plus />
+                          New chat
+                        </button>
+                        <Pop title="Chat options" label={null}>
+                          {(dismiss) => (
+                            <>
+                              <button
+                                onClick={() => {
+                                  dismiss();
+                                  setRename(chat.title);
+                                  setModal("Rename chat");
+                                }}
+                              >
+                                Rename chat
+                              </button>
+                              <button
+                                onClick={() => {
+                                  dismiss();
+                                  chat.closed = true;
+                                  startChat();
+                                }}
+                              >
+                                Clear and start fresh
+                              </button>
+                              {p.chats
+                                .filter((c) => c.branch === branch && c.closed)
+                                .map((c) => (
+                                  <button
+                                    key={c.id}
+                                    onClick={() => {
+                                      dismiss();
+                                      goChat(c);
+                                    }}
+                                  >
+                                    Reopen {c.title}
+                                  </button>
+                                ))}
+                            </>
+                          )}
+                        </Pop>
+                      </div>
+                    )}
+                    {collisions.length > 0 && (
+                      <div className="collision">
+                        {collisions.slice(0, 2).join(", ")}
+                      </div>
+                    )}
+                    <div className="work row grow">
+                      {page === "Chat" && shelf !== "page" && (
+                        <section className="conversation channel flexcol grow">
+                          <Feed
+                            suggestWorkspace={(prompt) =>
+                              newWorkspace(undefined, [], prompt)
+                            }
+                            actions={actions}
+                            key={chat.id}
+                            ws={ws}
+                            chat={chat}
+                            root={root}
+                            attach={attach}
+                            preview={show}
+                            discuss={(m) => {
+                              setThread(m);
+                              setShelf(null);
+                            }}
+                            undo={async (id) => {
+                              if (
+                                await confirmAction(
+                                  "Restore files from before this response? Later work will be backed up.",
+                                )
+                              ) {
+                                await git(root, "restore", { id });
+                                refresh();
+                              }
+                            }}
+                            review={() => go("Changes")}
+                            repeat={() => send(chat, root, true)}
+                          />
+                        </section>
+                      )}
+                      {page === "Files" && shelf !== "page" && (
+                        <Editor
+                          key={root}
+                          repo={repo}
+                          files={files}
+                          target={editor.target}
+                          attach={attach}
+                          refresh={refresh}
+                        />
+                      )}
+                      {pages.includes(page) && (
+                        <Catalog
+                          key={page}
+                          {...docsProps}
+                          task={page === "Tasks"}
+                          capture={() => setModal("Capture feedback")}
+                          focus={item}
+                        />
+                      )}
+                      {gitPages.includes(page) && (
+                        <GitPage key={item} {...gitProps} />
+                      )}
+                      {assetPanel}
+                      {notePanel}
                     </div>
-                    <button
-                      title="New terminal"
-                      onClick={() => terminal(undefined, true)}
-                    >
-                      <Plus />
-                    </button>
-                    <div className="grow" />
-                    <button onClick={() => setTermOpen(false)}>Hide</button>
-                  </header>
-                  <Shell
-                    root={session.root}
-                    command={session.cmd}
-                    program={session.program}
-                    ended={(exit) =>
-                      setTerms((prev) =>
-                        prev.map((t) =>
-                          t.id === session.id ? { ...t, exit } : t,
-                        ),
-                      )
-                    }
-                  />
-                </section>
-              ))}
-              <footer className="row statusBar">
-                <button onClick={() => go("Branches")}>
-                  <GitBranch />
-                  {branch}
-                </button>
-                <button onClick={() => go("Changes")}>
-                  {repo.changes.length}{" "}
-                  {repo.changes.length === 1 ? "change" : "changes"}
-                </button>
-                <button title="Terminal" onClick={() => terminal()}>
-                  <Terminal />
-                  Terminal{" "}
-                  {localTerms.length > 0 && <small>{localTerms.length}</small>}
-                </button>
-                <div className="grow" />
-                <button onClick={() => setModal("AI accounts")}>
-                  {providers[chat.agent]} / Usage
-                </button>
-              </footer>
-            </main>
-            {closing && (
-              <Modal title="Close chat?" close={() => askClose(undefined)}>
-                <p>
-                  Close {closing.title}? You can reopen it from Chat options.
-                  Active work will continue.
-                </p>
-                <label className="row">
-                  <input
-                    type="checkbox"
-                    checked={skipAsk}
-                    onChange={(e) => skip(e.target.checked)}
-                  />
-                  Always close chats without asking
-                </label>
-                <footer className="row">
-                  <div className="grow" />
-                  <button onClick={() => askClose(undefined)}>Cancel</button>
-                  <button
-                    className="primary"
-                    onClick={() => closeChat(closing, true)}
+                    <section className="chatDock channel">
+                      <div className="compose measure">
+                        {peers
+                          .filter((x) => x.typing)
+                          .map((x) => (
+                            <small key={x.deviceId}>
+                              {x.nickname} is typing: {x.typing}
+                            </small>
+                          ))}
+                        {pending && (
+                          <button className="outline" onClick={handOver}>
+                            Stop and continue with {providers[chat.agent]}
+                          </button>
+                        )}
+                        {page !== "Chat" && (
+                          <small>
+                            {chat.title} / {branch}
+                          </small>
+                        )}
+                        <RunnerTarget
+                          ws={ws}
+                          root={root}
+                          chat={chat}
+                          open={() => setModal("Runners")}
+                        />
+                        {composer(chat)}
+                      </div>
+                    </section>
+                  </>
+                )}
+                {terms.map((session) => (
+                  <section
+                    key={session.id}
+                    style={{
+                      height,
+                      display:
+                        termOpen && term === session ? undefined : "none",
+                    }}
+                    className="terminalPanel"
                   >
-                    Close chat
+                    <Resize
+                      name="Terminal height"
+                      vertical
+                      reverse
+                      size={height}
+                      min={140}
+                      max={innerHeight - 160}
+                      set={(n) => resize("terminal", n)}
+                    />
+                    <header className="row">
+                      <div
+                        className="terminalTabs"
+                        role="tablist"
+                        aria-label="Terminals"
+                      >
+                        {localTerms.map((t, i) => (
+                          <div
+                            className="terminalPair"
+                            key={t.id}
+                            onMouseDown={(e) => {
+                              if (e.button === 1) e.preventDefault();
+                            }}
+                            onAuxClick={(e) => {
+                              if (e.button === 1) {
+                                e.preventDefault();
+                                closeTerm(t);
+                              }
+                            }}
+                          >
+                            <button
+                              role="tab"
+                              aria-selected={t === term}
+                              title={t.name || t.cmd || branch}
+                              onClick={() => activate(t.id)}
+                            >
+                              {t.name || t.cmd || "Shell " + (i + 1)}
+                              {t.exit != null
+                                ? " / " + (t.exit ? "Exit " + t.exit : "Done")
+                                : ""}
+                            </button>
+                            <button
+                              className="endTab"
+                              title="End session"
+                              aria-label={
+                                "Close " +
+                                (t.name || t.cmd || "Shell " + (i + 1))
+                              }
+                              onClick={() => closeTerm(t)}
+                            >
+                              <X />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                      <button
+                        title="New terminal"
+                        onClick={() => terminal(undefined, true)}
+                      >
+                        <Plus />
+                      </button>
+                      <div className="grow" />
+                      <button onClick={() => setTermOpen(false)}>Hide</button>
+                    </header>
+                    <Shell
+                      root={session.root}
+                      command={session.cmd}
+                      program={session.program}
+                      ended={(exit) =>
+                        setTerms((prev) =>
+                          prev.map((t) =>
+                            t.id === session.id ? { ...t, exit } : t,
+                          ),
+                        )
+                      }
+                    />
+                  </section>
+                ))}
+                {opening && (
+                  <div className="opening">
+                    <Loading label={"Opening " + leaf(opening)} />
+                  </div>
+                )}
+                {find && <FindBar close={() => setFind(false)} />}
+                <footer className="row statusBar">
+                  <button onClick={() => go("Branches")}>
+                    <GitBranch />
+                    {branch}
+                  </button>
+                  <button onClick={() => go("Changes")}>
+                    {repo.changes.length}{" "}
+                    {repo.changes.length === 1 ? "change" : "changes"}
+                  </button>
+                  <button title="Terminal" onClick={() => terminal()}>
+                    <Terminal />
+                    Terminal{" "}
+                    {localTerms.length > 0 && (
+                      <small>{localTerms.length}</small>
+                    )}
+                  </button>
+                  <div className="grow" />
+                  <button onClick={() => setModal("AI accounts")}>
+                    {providers[chat.agent]} / Usage
+                  </button>
+                  <button
+                    title={describeVersion(ws.session?.version)}
+                    onClick={() => setModal("Team sync")}
+                  >
+                    v{APP_VERSION}
                   </button>
                 </footer>
-              </Modal>
-            )}
-            {overlay && (
-              <Modal
-                title={isPreference(modal) ? "Settings" : modal}
-                close={close}
-                wide={
-                  isPreference(modal) ||
-                  [
-                    "Search",
-                    "Team work",
-                    "Compare versions",
-                    "Capture feedback",
-                    "Team sync",
-                  ].includes(modal)
-                }
-              >
-                {isPreference(modal) ? (
-                  <Preferences page={modal} select={setModal}>
-                    {overlay}
-                  </Preferences>
-                ) : (
-                  overlay
-                )}
-              </Modal>
-            )}
-            {preview && (
-              <Preview
-                item={preview}
-                attach={attach}
-                close={() => setPreview(undefined)}
-              />
-            )}
-            {peers
-              .filter((peer) => peer.x !== undefined && peer.y !== undefined)
-              .map((peer) => (
-                <span
-                  className="teamCursor"
-                  key={peer.keyId + "/" + peer.deviceId}
-                  style={{
-                    left: peer.x! * 100 + "%",
-                    top: peer.y! * 100 + "%",
-                  }}
+              </main>
+              {closing && (
+                <Modal title="Close chat?" close={() => askClose(undefined)}>
+                  <p>
+                    Close {closing.title}? You can reopen it from Chat options.
+                    Active work will continue.
+                  </p>
+                  <label className="row">
+                    <input
+                      type="checkbox"
+                      checked={skipAsk}
+                      onChange={(e) => skip(e.target.checked)}
+                    />
+                    Always close chats without asking
+                  </label>
+                  <footer className="row">
+                    <div className="grow" />
+                    <button onClick={() => askClose(undefined)}>Cancel</button>
+                    <button
+                      className="primary"
+                      onClick={() => closeChat(closing, true)}
+                    >
+                      Close chat
+                    </button>
+                  </footer>
+                </Modal>
+              )}
+              {overlay && (
+                <Modal
+                  title={isPreference(modal) ? "Settings" : modal}
+                  close={close}
+                  wide={
+                    isPreference(modal) ||
+                    [
+                      "Search",
+                      "Team work",
+                      "Compare versions",
+                      "Capture feedback",
+                      "Team sync",
+                    ].includes(modal)
+                  }
                 >
-                  {peer.nickname}
-                </span>
-              ))}
-          </div>
-        </Routes.Provider>
-      </RepoFiles.Provider>
-    </FilePrefs.Provider>
+                  {isPreference(modal) ? (
+                    <Preferences page={modal} select={setModal}>
+                      {overlay}
+                    </Preferences>
+                  ) : (
+                    overlay
+                  )}
+                </Modal>
+              )}
+              {preview && (
+                <Preview
+                  item={preview}
+                  attach={attach}
+                  close={() => setPreview(undefined)}
+                />
+              )}
+              {peers
+                .filter((peer) => peer.x !== undefined && peer.y !== undefined)
+                .map((peer) => (
+                  <span
+                    className="teamCursor"
+                    key={peer.keyId + "/" + peer.deviceId}
+                    style={{
+                      left: peer.x! * 100 + "%",
+                      top: peer.y! * 100 + "%",
+                    }}
+                  >
+                    {peer.nickname}
+                  </span>
+                ))}
+            </div>
+          </Routes.Provider>
+        </RepoFiles.Provider>
+      </FilePrefs.Provider>
+    </EditorOpen.Provider>
   );
 }
 function Start() {
@@ -2289,7 +2509,7 @@ function Start() {
           <button onClick={() => location.reload()}>Retry</button>
         </>
       ) : (
-        "Checking for interrupted work..."
+        <Loading label="Checking for interrupted work" />
       )}
     </section>
   );

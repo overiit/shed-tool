@@ -84,6 +84,45 @@ fn main() {
         other => panic!("Unexpected invocation: {other}"),
     }
     let text = io::read_to_string(io::stdin()).unwrap();
+    if let Some((_, request)) = text.rsplit_once("Current request:\n") {
+        if request.starts_with("Queue fixture ") {
+            let stage = request.trim_start_matches("Queue fixture ");
+            assert!(["start", "steer", "queued"].contains(&stage));
+            fs::write(tmp.join(format!("queue-{stage}")), &text).unwrap();
+            if stage == "start" {
+                println!(
+                    "{}",
+                    r#"{"type":"item.started","item":{"id":"fixture","type":"command_execution","command":"inspect serving counts"}}"#
+                );
+                println!(
+                    "{}",
+                    r#"{"type":"item.completed","item":{"type":"agent_message","text":"Planning first pass."}}"#
+                );
+                io::stdout().flush().unwrap();
+                thread::sleep(Duration::from_secs(60));
+                panic!("Expected steering")
+            }
+            if stage == "queued" {
+                println!(
+                    "{}",
+                    r#"{"type":"item.completed","item":{"type":"agent_message","text":"Checking context."}}"#
+                );
+                println!(
+                    "{}",
+                    r#"{"type":"item.completed","item":{"type":"agent_message","text":"Queued turn complete.\n\n```js\nconst test = true;\n```"}}"#
+                );
+            } else {
+                println!(
+                    "{}",
+                    r#"{"type":"item.completed","item":{"type":"agent_message","text":"Steering complete."}}"#
+                );
+            }
+            return println!(
+                "{}",
+                r#"{"type":"turn.completed","usage":{"input_tokens":2}}"#
+            );
+        }
+    }
     if codex && text.contains("Delegate lighting review") {
         let reply = if text.contains("fixture-sunrise") {
             r#"{"type":"item.completed","item":{"type":"agent_message","text":"Review came back."}}"#

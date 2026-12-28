@@ -193,7 +193,7 @@ await desktop(
       !(await p.locator("body").textContent()).includes("should-not-display"),
     );
     const failed = p.locator("article").filter({ hasText: "Partial preview." });
-    await failed.getByText("failed", { exact: true }).waitFor();
+    await failed.getByText("Request failed", { exact: true }).waitFor();
     await failed
       .getByAltText("recovered.png")
       .evaluate((image) => image.decode());

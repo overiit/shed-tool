@@ -46,10 +46,13 @@ const css = await Promise.all(
     "src/response.css",
     "src/preferences.css",
     "src/assets.css",
+    "src/navigation.css",
+    "src/chat-extra.css",
+    "src/editor.css",
   ].map((path) => Bun.file(path).text()),
 );
 await Bun.write("dist/style.css", css.join("\n"));
 await Bun.write(
   "dist/index.html",
-  '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Shed</title><link rel="stylesheet" href="/style.css"></head><body><div id="root"></div><script type="module" src="/main.js"></script></body></html>',
+  '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Shed</title><link rel="stylesheet" href="/style.css"></head><body><div id="root"><div class="boot"><img src="/shed.svg" width="54" alt=""><strong>Shed</strong><span>Starting workspace</span><div></div></div></div><script type="module" src="/main.js"></script></body></html>',
 );

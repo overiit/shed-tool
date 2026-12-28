@@ -38,7 +38,8 @@ await desktop("workbench", async ({ p, btn, title, snap }) => {
   await btn("Create empty workspace");
   await p.locator(".top strong").getByText("test-branch").first().waitFor();
   await p.locator(".switcher").click();
-  await p.locator("dialog button.choice").first().click();
+  await p.locator(".projectMenu button").first().click();
+
   await p.locator(".top strong").getByText("main").first().waitFor();
   console.log(
     "Settings, chat tabs, task editor, search and reopening primary workspace passed",

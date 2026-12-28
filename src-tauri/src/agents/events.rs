@@ -91,6 +91,7 @@ pub(super) struct Stream<'a> {
     emit: &'a dyn Fn(Value),
     thread: String,
     text: String,
+    final_start: usize,
     media: Vec<String>,
     usage: Value,
     message: String,
@@ -120,6 +121,7 @@ impl<'a> Stream<'a> {
             emit,
             thread: String::new(),
             text: String::new(),
+            final_start: 0,
             media: vec![],
             usage: Value::Null,
             message: String::new(),
@@ -185,6 +187,15 @@ impl<'a> Stream<'a> {
         let mut fragment = String::new();
         if paragraph && !self.text.is_empty() && !self.text.ends_with('\n') {
             fragment.push_str("\n\n")
+        }
+        if paragraph && !self.text.is_empty() {
+            let previous = self.text[self.final_start..].trim();
+            if !previous.is_empty() {
+                (self.emit)(
+                    json!({"id":self.id,"type":"update","text":hide_home(super::redact::clean(previous,16000))}),
+                );
+            }
+            self.final_start = self.text.len() + fragment.len();
         }
         fragment.push_str(text);
         self.text.push_str(&fragment);
@@ -542,7 +553,12 @@ impl<'a> Stream<'a> {
                 self.generated(&home.join("generated_images"))
             }
         }
-        json!({"id":self.id,"text":text,"usage":self.usage,"media":self.media,"cancelled":cancelled})
+        let answer = if self.done && !cancelled {
+            &text[self.final_start..]
+        } else {
+            &text
+        };
+        json!({"id":self.id,"text":answer,"usage":self.usage,"media":self.media,"cancelled":cancelled})
     }
 }
 

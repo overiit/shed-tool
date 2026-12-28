@@ -140,10 +140,16 @@ function Call({ e, working }: { e: EventLine; working: boolean }) {
 }
 export function Activity({ message }: { message: Message }) {
   const [expanded, toggle] = useState(false);
-  const rows = mergeActivity(message.events);
+  const rows = mergeActivity(message.events.filter((e) => e.type !== "update"));
   const active = message.state === "working";
   const actions = rows.filter((e) => !e.usage);
   const latest = actions.at(-1);
+  const failures = actions.filter(
+    (e) =>
+      e.type === "error" ||
+      ["failed", "error"].includes(e.status || "") ||
+      !!e.exitCode,
+  ).length;
   if (!rows.length && !active) return null;
   return (
     <details
@@ -164,6 +170,12 @@ export function Activity({ message }: { message: Message }) {
               : "Usage"}
         </span>
         {active && <small>Live</small>}
+        {!!failures && (
+          <small className="actionFailures">
+            <CircleAlert />
+            {failures} failed
+          </small>
+        )}
       </summary>
       {expanded &&
         rows.map((e, i) =>

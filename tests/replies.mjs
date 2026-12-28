@@ -69,8 +69,12 @@ try {
     await p.locator("section > output").textContent(),
     "Mac / Build",
   );
+  const headers = await p.evaluate(() => window.serverHeaders);
+  const version = await p.evaluate(() => window.VERSION);
+  await p.route("**/v1/version", (r) => r.fulfill({ headers, json: version }));
   await p.route("**/v1/runners/status", (r) =>
     r.fulfill({
+      headers,
       json: {
         state: "failed",
         events: [],
@@ -79,7 +83,9 @@ try {
     }),
   );
   assert.deepEqual(await p.evaluate(() => window.recover()), ["failed", 1, 1]);
-  await p.route("**/v1/runners/submit", (r) => r.fulfill({ json: {} }));
+  await p.route("**/v1/runners/submit", (r) =>
+    r.fulfill({ headers, json: {} }),
+  );
   assert.deepEqual(await p.evaluate(() => window.recover(true)), [
     "failed",
     0,

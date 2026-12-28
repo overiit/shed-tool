@@ -17,6 +17,7 @@ import {
   type Entry,
   type EventLine,
   type Chat,
+  type QueuedPrompt,
   upsert,
   nameChat,
   newChat,
@@ -751,6 +752,60 @@ export class Workspace {
     }
     await job.complete;
   };
+  enqueue(root: string, chat: Chat) {
+    if (this.jobs.get(root)?.message.thread !== chat.id)
+      throw Error("Open the running chat to queue a follow-up.");
+    if (!chat.draft.trim() && !chat.attachments.length)
+      throw Error("Write a message or attach a file first.");
+    const item: QueuedPrompt = {
+      id: uuid(),
+      root,
+      draft: chat.draft,
+      branch: chat.branch,
+      attachments: chat.attachments,
+      agent: chat.agent,
+      choices: structuredClone(chat.choices),
+      delegate: chat.delegate,
+      readonly: chat.readonly,
+      target: this.targets.get(root)?.id,
+      server: this.client?.config.url,
+      project: this.client?.config.projectId,
+      member: this.session?.keyId,
+    };
+    (chat.queue ??= []).push(item);
+    chat.draft = "";
+    chat.attachments = [];
+    this.save();
+    return item;
+  }
+  private checkTarget(root: string, chat: Chat, item: QueuedPrompt) {
+    if (
+      item.root !== root ||
+      item.branch !== chat.branch ||
+      item.target !== this.targets.get(root)?.id ||
+      (item.target != null &&
+        (item.server !== this.client?.config.url ||
+          item.project !== this.client?.config.projectId ||
+          item.member !== this.session?.keyId))
+    )
+      throw Error(
+        "The workspace, server or device changed. Move the queued message back to the composer and review it first.",
+      );
+  }
+  async runQueued(root: string, chat: Chat, item: QueuedPrompt, steer = false) {
+    const pending = () =>
+      chat.queue?.includes(item) && !chat.closed && this.p.chats.includes(chat);
+    if (!pending()) return;
+    this.checkTarget(root, chat, item);
+    const job = this.jobs.get(root);
+    if (job) {
+      if (!steer || job.message.thread !== chat.id || job.stop)
+        throw Error("Another request is running.");
+      await this.stop(root);
+    }
+    if (!pending()) return;
+    await this.send(root, chat, false, undefined, undefined, item);
+  }
   canRecover(m: Message) {
     const origin = m.runnerOrigin;
     return (
@@ -822,7 +877,10 @@ export class Workspace {
     continuing = false,
     action?: string,
     once?: Device,
+    queued?: QueuedPrompt,
   ) {
+    if (queued) this.checkTarget(root, c, queued);
+    const input = queued ?? c;
     const device = once ?? this.targets.get(root);
     if (action && !device?.actions.includes(action))
       throw Error("Select an approved runner action.");
@@ -834,7 +892,12 @@ export class Workspace {
       );
     if (this.jobs.has(root))
       throw Error("An agent is already using this workspace");
-    if (!action && !continuing && !c.draft.trim() && !c.attachments.length)
+    if (
+      !action &&
+      !continuing &&
+      !input.draft.trim() &&
+      !input.attachments.length
+    )
       return;
     const prior = this.p.messages.filter(
       (m) => m.thread === c.id && m.role !== "comment",
@@ -842,8 +905,8 @@ export class Workspace {
     const at = Date.now(),
       thread = c.id,
       branch = c.branch,
-      agent = c.agent,
-      choice = c.choices[agent];
+      agent = input.agent,
+      choice = input.choices[agent];
     const user: Message = {
       id: uuid(),
       thread,
@@ -854,13 +917,16 @@ export class Workspace {
         ? "Run " + action + " on " + device!.name
         : continuing
           ? "Continue the interrupted work from the latest state. Inspect current changes before editing."
-          : c.draft.trim() || "Review the attachments.",
+          : input.draft.trim() || "Review the attachments.",
       at,
       author: this.client?.profile.nickname || "You",
-      attachments: action || continuing ? [] : c.attachments,
+      attachments: action || continuing ? [] : input.attachments,
       events: [],
     };
-    if (!continuing && !action) {
+    if (queued) {
+      c.queue = c.queue?.filter((item) => item !== queued);
+      c.queuePaused = false;
+    } else if (!continuing && !action) {
       c.draft = "";
       c.attachments = [];
     }
@@ -901,11 +967,24 @@ export class Workspace {
     job.complete = this.run(root, job, user, action ? [] : prior, {
       provider: agent ? "claude" : "codex",
       ...choice,
-      specialist: c.choices[1 - agent],
-      subagents: c.delegate,
-      readOnly: action ? false : c.readonly,
+      specialist: input.choices[1 - agent],
+      subagents: input.delegate,
+      readOnly: action ? false : input.readonly,
     });
     await job.complete;
+    const pending = c.queue?.[0];
+    if (!pending) return;
+    if (job.stop || m.state !== "done" || c.closed || c.branch !== branch) {
+      c.queuePaused = true;
+      this.save();
+      return;
+    }
+    if (!c.queuePaused)
+      await this.runQueued(root, c, pending).catch((e) => {
+        c.queuePaused = true;
+        this.notify(String(e));
+        this.save();
+      });
   }
   private async run(
     root: string,
@@ -992,7 +1071,10 @@ export class Workspace {
       const event = (e: EventLine) => {
         if (e.id !== m.id) return;
         if (e.type === "text") m.text += e.text;
-        else m.events.push(e);
+        else {
+          if (e.type === "update") m.text = "";
+          m.events.push(e);
+        }
         if (Date.now() - last > 1200) {
           last = Date.now();
           this.publish(m);

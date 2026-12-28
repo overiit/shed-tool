@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { confirmAction } from "./confirm";
 import { Storage } from "./Storage";
+import { describeVersion, compatible } from "../sync/version";
 import type { Workspace } from "./session";
 import type { FailedItem } from "../sync/outbox";
 import { Clipboard, KeyRound, Link2, RefreshCw, Users } from "lucide-react";
 import {
   SyncClient,
+  checkServer,
   type AccessKey,
   type Config,
   type Presence,
@@ -32,6 +34,34 @@ type Grant = {
 const muted = { color: "var(--muted)", fontSize: 12, lineHeight: 1.55 };
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
+function VersionCheck({ address }: { address: string }) {
+  const [result, setResult] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="row wrap">
+      <small className="grow" style={muted} aria-live="polite">
+        {result || describeVersion()}
+      </small>
+      <button
+        type="button"
+        className="outline"
+        disabled={busy || !address.trim()}
+        onClick={async () => {
+          setBusy(true);
+          try {
+            setResult(describeVersion(await checkServer(address)));
+          } catch (error) {
+            setResult(errorText(error));
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        {busy ? "Checking..." : "Check compatibility"}
+      </button>
+    </div>
+  );
+}
 function SharingOptions({
   value,
   change,
@@ -426,6 +456,17 @@ export function Team({
             <p style={muted}>
               {config.url} {session?.owner ? "(owner)" : ""}
             </p>
+            {session?.version ? (
+              <small style={muted}>{describeVersion(session.version)}</small>
+            ) : (
+              <VersionCheck key={config.url} address={config.url} />
+            )}
+            {session?.version && !compatible(session.version) && (
+              <p role="alert">
+                Sync is paused. Queued work will retry when this server and app
+                are compatible.
+              </p>
+            )}
             <p style={muted}>
               {pending} pending uploads or messages
               {receiving > 0 ? " / " + receiving + " downloading" : ""}
@@ -589,6 +630,7 @@ export function Team({
               onChange={(e) => setAddress(e.target.value)}
             />
           </label>
+          <VersionCheck key={address} address={address} />
           <div className="row">
             <button
               type="button"

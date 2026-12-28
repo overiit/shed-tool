@@ -187,11 +187,18 @@ export function Runner({
             <strong className="grow">{device.name}</strong>
             <small>
               {device.platform} /{" "}
-              {!device.approved
-                ? "Waiting for approval"
-                : device.online
-                  ? "Online"
-                  : "Offline"}
+              {device.release && (
+                <span title={"Protocol " + device.protocol}>
+                  v{device.release} /{" "}
+                </span>
+              )}
+              {device.compatible === false
+                ? "Update runner"
+                : !device.approved
+                  ? "Waiting for approval"
+                  : device.online
+                    ? "Online"
+                    : "Offline"}
             </small>
           </div>
           <div className="row wrap">

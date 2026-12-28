@@ -1,0 +1,279 @@
+.fileEditor {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  align-self: stretch;
+  container-type: inline-size;
+  background: var(--bg);
+}
+.fileEditor > aside,
+.fileEditor > main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.fileEditor > aside {
+  flex: 0 0 clamp(235px, 26%, 360px);
+  border-right: 1px solid var(--line);
+  padding: 0 10px 10px;
+  background: var(--side);
+}
+.fileEditor > main {
+  flex: 1;
+  background: var(--canvas);
+}
+.fileEditor header,
+.sourcePath,
+.sourceTools,
+.fileEditor form {
+  min-height: 40px;
+  flex: none;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  background: var(--side);
+}
+.fileEditor aside > header {
+  margin: 0 -10px 10px;
+}
+.fileEditor header,
+.fileEditor aside .row,
+.sourceTools,
+.sourceTabs,
+.sourceTabs > div {
+  gap: 3px;
+}
+.fileEditor button {
+  font-size: 12px;
+  gap: 6px;
+  min-height: 27px;
+  padding: 4px 6px;
+}
+.fileEditor .searchWell {
+  flex: none;
+  padding-inline: 6px;
+}
+.fileEditor .searchWell input,
+.fileEditor form input {
+  min-width: 0;
+  flex: 1;
+  font-size: 13px;
+}
+.fileEditor .folderTree,
+.sourceList,
+.sourceTabs {
+  overflow: auto;
+}
+.fileEditor .folderTree {
+  max-height: 34%;
+  flex: none;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+.fileEditor .folderTree button,
+.sourceList button {
+  width: 100%;
+  text-align: left;
+  justify-content: flex-start;
+  min-width: 0;
+}
+.sourceList button {
+  padding: 7px;
+  gap: 9px;
+}
+.fileEditor aside span,
+.sourcePath span,
+.sourceList small,
+.sourceTabs button:first-child {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+}
+.fileEditor aside span {
+  flex: 1;
+}
+.fileEditor small,
+.sourcePath,
+.fileEditor p,
+.emptyEditor {
+  color: var(--hint);
+  font-size: 12px;
+}
+.fileEditor [aria-pressed="true"],
+.sourceTabs [data-active="true"] {
+  background: var(--selected);
+  color: var(--accent);
+}
+.sourceList {
+  padding: 8px 0;
+  flex: 1;
+}
+.sourceList small {
+  margin-top: 3px;
+  font-size: 11px;
+}
+.fileEditor p,
+.sourceStatus {
+  margin: 0;
+  padding: 10px;
+  overflow-wrap: anywhere;
+}
+.fileEditor p[role="alert"] {
+  color: var(--accent);
+}
+.sourceTabs > div {
+  flex: none;
+  border-radius: 5px;
+}
+.sourceTabs button:first-child {
+  max-width: 175px;
+}
+.sourceTabs svg {
+  width: 13px;
+  height: 13px;
+}
+.fileEditor i {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  margin-right: 4px;
+}
+.sourcePath,
+.sourceTools {
+  min-height: 33px;
+  padding: 3px 10px;
+}
+.sourceTools {
+  flex-wrap: wrap;
+  background: transparent;
+}
+.sourceTools .primary {
+  padding-inline: 10px;
+}
+.sourceStatus {
+  text-align: right;
+  white-space: pre;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+}
+.emptyEditor {
+  margin: auto;
+  display: grid;
+  place-items: center;
+  gap: 10px;
+}
+.emptyEditor strong {
+  color: var(--text);
+  font-size: 14px;
+}
+.fileEditor main > .gallery {
+  margin: auto;
+  max-width: 92%;
+  overflow: auto;
+}
+.sourceEditor {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.sourceEditor .cm-editor {
+  height: 100%;
+}
+.codePreview.fileContents {
+  display: block;
+  padding: 0;
+  overflow: hidden;
+  max-height: none;
+  margin: 0;
+  min-width: 0;
+  text-align: left;
+  white-space: normal;
+}
+.codePreview .cm-editor {
+  max-height: min(50vh, 460px);
+}
+.pickerPreview .codePreview .cm-editor {
+  max-height: min(350px, 38vh);
+}
+.mediaDialog .codePreview .cm-editor {
+  max-height: 70vh;
+}
+.codePreview .cm-content {
+  user-select: text;
+  cursor: text;
+}
+.cm-editor .cm-scroller {
+  font:
+    13px/1.65 "Geist Mono",
+    Consolas,
+    monospace;
+  text-align: left;
+  overflow: auto;
+}
+.cm-editor .cm-line {
+  padding: 0 12px;
+}
+.cm-editor.cm-focused {
+  outline: none;
+}
+.cm-editor.cm-editor,
+.cm-editor.cm-editor .cm-gutters {
+  background: var(--canvas);
+  color: var(--text);
+}
+.cm-editor .cm-gutters .cm-gutter {
+  color: var(--hint);
+}
+.cm-editor .cm-panels.cm-panels-top {
+  background: var(--side);
+  border-bottom: 1px solid var(--line);
+}
+.cm-editor .cm-panel.cm-search {
+  font-size: 12px;
+  line-height: 1.5;
+}
+.cm-editor .cm-panel.cm-search input[type="checkbox"] {
+  width: auto;
+  margin: 2px 6px;
+}
+.cm-editor .cm-panel.cm-search button {
+  min-height: 24px;
+}
+.cm-editor .cm-panel.cm-search button[name="close"] {
+  top: 1px;
+}
+.cm-editor .cm-panel.cm-search .cm-button {
+  border: 1px solid var(--line);
+  color: var(--text);
+  background: var(--raised);
+  font-size: 12px;
+}
+.cm-editor .cm-panel.cm-search .cm-textfield {
+  border: 1px solid var(--line);
+  color: var(--text);
+  background: var(--canvas);
+  padding: 4px 8px;
+  max-width: 55%;
+}
+.cm-editor .cm-panel.cm-search .cm-textfield:focus {
+  border-color: var(--accent);
+}
+@container (max-width:680px) {
+  .fileEditor > aside {
+    flex: 1;
+  }
+  .fileEditor.withFiles > main {
+    display: none;
+  }
+  .sourceTools small {
+    font-size: 11px;
+  }
+}

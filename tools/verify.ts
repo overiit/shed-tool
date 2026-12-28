@@ -4,6 +4,19 @@ const git = (...args: string[]) =>
 const files = git("ls-files", "--cached", "-z").split("\0").filter(Boolean);
 let errors = 0;
 for (const path of files) {
+  if (/^docs\/images\/(chat|files|changes|design)\.png$/.test(path)) {
+    const png = execFileSync("git", ["show", ":" + path], {
+      maxBuffer: 3000000,
+    });
+    if (
+      png.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a" ||
+      png.subarray(-8).toString("hex") !== "49454e44ae426082"
+    ) {
+      errors++;
+      console.error("Invalid screenshot", path);
+    }
+    continue;
+  }
   const text = git("show", ":" + path);
   if (
     /(^|\/)(\.env|\.context|node_modules|target|screens|dist)(\/|$)|\.(pem|exe|sqlite|db|png|html)$/i.test(

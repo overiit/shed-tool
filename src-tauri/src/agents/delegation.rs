@@ -124,7 +124,7 @@ fn collect(root: &Path, output: &Value, media: &mut Vec<Value>) -> Vec<String> {
 
 fn forward(mut event: Value, label: &str, emit: &dyn Fn(Value)) {
     let text = event["text"].as_str().unwrap_or_default();
-    if event["type"] == "text" {
+    if event["type"] == "text" || event["type"] == "update" {
         return;
     }
     if event["type"] == "usage" {

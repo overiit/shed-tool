@@ -1,6 +1,10 @@
 import { ReviewTags } from "./asset-labels";
+import { AttachIcon, CopyAction } from "./chat-actions";
+import { localFile } from "./files";
+import { CodePreview } from "./code";
 import { confirmAction } from "./confirm";
-import { memo, Fragment, type ReactNode } from "react";
+import { memo, Fragment, useContext, type ReactNode } from "react";
+import { EditorOpen, parseReference } from "./code";
 import { marked, type Token } from "marked";
 import { asset, call } from "./native";
 import { splitResponse } from "./suggestions";
@@ -15,6 +19,7 @@ export const ResponseText = memo(function ResponseText({
   text: string;
 } & Tools) {
   const { root, preview } = tools;
+  const openFile = useContext(EditorOpen);
   const opened = new Set<string>();
   let count = 0;
   function linked(token: Token) {
@@ -86,7 +91,19 @@ export const ResponseText = memo(function ResponseText({
       case "del":
         return <del>{children(t.tokens)}</del>;
       case "codespan":
-        return <code>{t.text}</code>;
+        return (
+          <code
+            title={openFile ? "Ctrl+click to open in Files" : undefined}
+            onClick={(event) => {
+              if (openFile && (event.ctrlKey || event.metaKey)) {
+                const ref = parseReference(t.text);
+                openFile(ref.path, ref.line);
+              }
+            }}
+          >
+            {t.text}
+          </code>
+        );
       case "code":
         if (t.lang === "shed-tags" && count++ < 12)
           return <ReviewTags text={t.text} />;
@@ -98,11 +115,52 @@ export const ResponseText = memo(function ResponseText({
             <ReplyBlock kind={t.lang.slice(5)} text={t.text} tools={tools} />
           );
         }
-        return (
-          <pre>
-            <code>{t.text}</code>
-          </pre>
-        );
+        {
+          const language = (t.lang || "text").split(/\s/)[0].toLowerCase();
+          const ext =
+            (
+              {
+                javascript: "js",
+                typescript: "ts",
+                python: "py",
+                rust: "rs",
+                csharp: "cs",
+                gdscript: "gd",
+              } as Record<string, string>
+            )[language] || language;
+          const path =
+            "snippet." + (/^[a-z0-9]{1,14}$/.test(ext) ? ext : "txt");
+          return (
+            <div className="replyCode">
+              <div className="row">
+                <small className="grow">{language}</small>
+                {tools.attach && (
+                  <button
+                    title="Attach code to composer"
+                    onClick={() =>
+                      tools.attach?.(
+                        localFile(
+                          new File([t.text], path, { type: "text/plain" }),
+                        ),
+                      )
+                    }
+                  >
+                    <AttachIcon />
+                  </button>
+                )}
+                <CopyAction text={t.text} label="Copy code" />
+              </div>
+              {["text", "txt", "plain", "plaintext"].includes(ext) ||
+              t.text.length > 200000 ? (
+                <pre>
+                  <code>{t.text}</code>
+                </pre>
+              ) : (
+                <CodePreview path={path} text={t.text} />
+              )}
+            </div>
+          );
+        }
       case "blockquote":
         return <blockquote>{children(t.tokens)}</blockquote>;
       case "text":
@@ -141,7 +199,24 @@ export const ResponseText = memo(function ResponseText({
           <button
             className="textRef"
             title={t.href}
-            onClick={() => follow(t.href)}
+            onClick={(event) => {
+              if (
+                openFile &&
+                (event.ctrlKey || event.metaKey) &&
+                !/^https?:/i.test(t.href)
+              ) {
+                let raw = t.href;
+                try {
+                  raw = decodeURIComponent(raw);
+                } catch {}
+                const ref = parseReference(raw);
+                openFile(ref.path, ref.line);
+              } else
+                follow(t.href).catch(() => {
+                  const ref = parseReference(t.href);
+                  if (!/^https?:/i.test(t.href)) openFile?.(ref.path, ref.line);
+                });
+            }}
           >
             {t.text || t.href}
           </button>

@@ -5,6 +5,8 @@ use std::{
     process::Command,
 };
 use tauri::{AppHandle, Manager};
+#[path = "editor.rs"]
+mod editor;
 
 fn inside(root: &Path, path: &str) -> Result<PathBuf, String> {
     let target = root.join(path).canonicalize().map_err(|e| e.to_string())?;
@@ -124,6 +126,9 @@ fn version(root: &Path, path: &str) -> Option<String> {
 
 pub fn run(app: &AppHandle, root: &Path, op: &str, args: Value) -> Result<Value, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
+    if matches!(op, "readText" | "saveText" | "createText" | "searchText") {
+        return editor::run(&root, op, args);
+    }
     if op == "versions" {
         let paths = args["paths"]
             .as_array()

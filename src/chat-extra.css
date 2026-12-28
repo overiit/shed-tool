@@ -1,0 +1,190 @@
+.attachPlus {
+  display: inline-grid;
+  position: relative;
+  overflow: visible;
+}
+button .attachPlus svg:last-child {
+  position: absolute;
+  inline-size: 12px;
+  block-size: 12px;
+  right: -4px;
+  bottom: -3px;
+  stroke-width: 3px;
+  background: var(--raised, var(--bg));
+  color: var(--accent);
+  border-radius: 50%;
+}
+.feed article {
+  position: relative;
+  isolation: isolate;
+}
+.feed article::before {
+  content: "";
+  z-index: -1;
+  position: absolute;
+  inset: 3px -9px;
+  pointer-events: none;
+  transition: background 0.12s;
+  border-radius: 9px;
+}
+.feed article:is(:hover, :focus-within)::before {
+  background: color-mix(in srgb, var(--hover) 48%, transparent);
+}
+.messageTools {
+  gap: 2px;
+  color: var(--muted);
+  transition: opacity 0.12s;
+}
+.messageTools button,
+.replyCode button {
+  min-height: 26px;
+  padding: 4px 7px;
+  font-size: 12px;
+}
+.messageTools svg,
+.replyCode svg {
+  width: 15px;
+  height: 15px;
+}
+@media (hover: hover) {
+  article:not(:hover, :focus-within) .messageTools:not(:has(.hasReplies)) {
+    opacity: 0;
+  }
+}
+.progressNotes {
+  margin: 9px 0;
+  user-select: text;
+}
+.progressNotes p {
+  margin: 9px 2px;
+  border-left: 2px solid var(--stroke, var(--line));
+  padding-left: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.finalAnswer {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-weight: 550;
+  margin-top: 14px;
+}
+.finalAnswer::after {
+  content: "";
+  height: 1px;
+  flex: 1;
+  background: var(--line);
+}
+.turnFailure,
+.activity summary small.actionFailures {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--error, #ee9388);
+}
+.turnFailure {
+  margin-top: 9px;
+  font-weight: 550;
+}
+.actionFailures svg {
+  width: 14px;
+  height: 14px;
+}
+.messageQueue {
+  max-height: min(20vh, 170px);
+  overflow: auto;
+  padding: 0 3px 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.queuedMessage {
+  margin-top: 5px;
+  padding: 3px 7px;
+  border-radius: 7px;
+  background: var(--bg);
+}
+.queuedMessage > .row {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+.queuedMessage span.grow {
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.queuedMessage button {
+  font-size: 12px;
+}
+.queuedMessage button svg {
+  width: 14px;
+  height: 14px;
+}
+.replyCode {
+  margin: 10px 0;
+  overflow: hidden;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+}
+.replyCode > .row {
+  padding: 4px 8px 4px 12px;
+  color: var(--muted);
+  background: var(--side);
+}
+.answer .replyCode pre {
+  border: none;
+  margin: 0;
+  border-radius: 0;
+  overflow: auto;
+  max-height: 40vh;
+}
+.replyCode .codePreview {
+  max-height: 40vh;
+  overflow: auto;
+  white-space: normal;
+}
+@media (max-width: 780px) {
+  .queuedMessage > .row > small {
+    display: none;
+  }
+  .messageTools button {
+    padding: 3px 4px;
+  }
+}
+.composer .runLine {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 24px;
+  margin: 0 0 7px;
+  padding: 2px 5px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+}
+.composer .runLine strong {
+  color: var(--text);
+  font-weight: 550;
+  white-space: nowrap;
+}
+.composer .runLine time {
+  font-variant-numeric: tabular-nums;
+}
+.composer .runLine span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.composer .runLine svg {
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
+  flex: none;
+}
+.composer .runLine.hasError,
+.composer .runLine.hasError svg {
+  color: var(--error, #ee9388);
+}

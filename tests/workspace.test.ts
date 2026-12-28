@@ -1,3 +1,4 @@
+import { Workspace } from "../src/session";
 import { totals } from "../src/usage";
 import { MessageStream } from "../sync/stream";
 import { test, expect } from "bun:test";
@@ -133,4 +134,39 @@ test("home redaction handles WSL, Git Bash and separate command arguments", () =
     events: [{ id: "1", type: "tool", text }],
   });
   expect(result.payload.events[0].text).toBe("cp ~ src/x && cp ~/x ~/y");
+});
+
+test("a delayed steering confirmation cannot stop a dispatched request", async () => {
+  const p = blank();
+  const c = addChat(p, "main");
+  const ws = new Workspace(
+    "root",
+    p,
+    () => {},
+    () => {},
+  );
+  const item = {
+    ...c,
+    id: "queued",
+    root: "root",
+    draft: "test",
+    member: "before",
+  };
+  c.queue = [];
+  let sent = 0;
+  ws.send = async () => {
+    sent++;
+  };
+  await ws.runQueued("root", c, item, true);
+  expect(sent).toBe(0);
+  c.queue = [item];
+  await ws.runQueued("root", c, item);
+  expect(sent).toBe(1);
+  item.draft = "review";
+  const remote = { ...item, target: "previous-runner" };
+  c.queue = [remote];
+  await expect(ws.runQueued("root", c, remote)).rejects.toThrow(
+    "workspace, server or device changed",
+  );
+  expect(sent).toBe(1);
 });

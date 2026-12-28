@@ -1,18 +1,24 @@
 import { confirmAction as confirmRun } from "./confirm";
-import { Activity } from "./Activity";
-import { ResponseText } from "./response";
+import { Activity, activityLabel } from "./Activity";
+import { ResponseText, responseText } from "./response";
+import { AttachIcon, CopyAction } from "./chat-actions";
 import { Suggestions } from "./suggestions";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { RightClick } from "./Navigation";
 import {
   ArrowUp,
   Square,
   Network,
   MessageSquare,
   RotateCcw,
-  FilePlus,
+  ListPlus,
+  CornerUpRight,
+  Pencil,
+  Play,
+  CircleAlert,
+  LoaderCircle,
   Eye,
   X,
-  Paperclip,
   ImagePlus,
   ChevronsDown,
 } from "lucide-react";
@@ -21,9 +27,59 @@ import { type Attachment, Gallery, dropped } from "./media";
 import { FileMenu, Prompt, localFile } from "./files";
 import { AgentControl, Voice } from "./controls";
 import { Chips } from "./ui";
-import { type Chat, type Message, providers } from "./state";
+import { type Chat, type Message, type QueuedPrompt, providers } from "./state";
 import type { Workspace } from "./session";
+function RunStatus({ message }: { message: Message }) {
+  const [now, setNow] = useState(Date.now);
+  const live = message.state === "working";
+  useEffect(() => {
+    if (!live) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [live]);
+  const elapsed = Math.max(0, Math.floor((now - message.at) / 1000));
+  const event = message.events.findLast((e) => !e.usage && e.type !== "update");
+  const failed =
+    !live ||
+    event?.type === "error" ||
+    !!event?.exitCode ||
+    event?.status === "failed";
+  const label = !live
+    ? message.text.trim().split("\n").at(-1) || "Request failed"
+    : event
+      ? activityLabel(event).label
+      : message.text
+        ? "Responding"
+        : "Starting";
+  return (
+    <button
+      type="button"
+      className={"runLine" + (failed ? " hasError" : "")}
+      aria-label={live ? "Current agent activity" : "Show failed response"}
+      title={label}
+      onClick={() =>
+        document
+          .getElementById("msg-" + message.id)
+          ?.scrollIntoView({ block: "nearest" })
+      }
+    >
+      {failed ? <CircleAlert /> : <LoaderCircle className="toolSpin" />}
+      <strong>{message.author}</strong>
+      <time>
+        {live
+          ? Math.floor(elapsed / 60) +
+            ":" +
+            String(elapsed % 60).padStart(2, "0")
+          : "Failed"}
+      </time>
+      <span>{label}</span>
+    </button>
+  );
+}
 export function Composer({
+  onSettled,
+  ws,
+  root,
   chat,
   refresh,
   send,
@@ -35,6 +91,9 @@ export function Composer({
   branch,
   start = false,
 }: {
+  onSettled?: () => void;
+  ws?: Workspace;
+  root?: string;
   chat: Chat;
   refresh: () => void;
   send: () => void;
@@ -47,6 +106,60 @@ export function Composer({
   start?: boolean;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
+  const job = ws && root ? ws.jobs.get(root) : undefined;
+  const current = job?.message.thread === chat.id ? job.message : undefined;
+  const last =
+    !current &&
+    !start &&
+    ws?.p.messages.findLast(
+      (row) => row.thread === chat.id && row.role === "assistant",
+    );
+  const canQueue =
+    !!busy && !!job && !job.stop && job.message.thread === chat.id;
+  const hasDraft = !!chat.draft.trim() || !!chat.attachments.length;
+  const schedule = async (steer = false, item?: QueuedPrompt) => {
+    if (!ws || !root) return;
+    if (
+      steer &&
+      job?.remote &&
+      !(await confirmRun(
+        "Stop the runner and start this message? Partial remote changes stay on the runner.",
+      ))
+    )
+      return;
+    try {
+      if (steer && job !== ws.jobs.get(root)) {
+        ws.notify(
+          "The running request changed. Check the queue before steering again.",
+        );
+        return;
+      }
+      const request = item ?? ws.enqueue(root, chat);
+      if (steer || item) {
+        try {
+          await ws.runQueued(root, chat, request, steer);
+        } finally {
+          onSettled?.();
+        }
+      }
+    } catch (error) {
+      ws.notify(String(error));
+    }
+  };
+  const take = (item: QueuedPrompt, edit = false) => {
+    chat.queue = chat.queue?.filter((entry) => entry !== item);
+    if (edit) {
+      chat.draft = item.draft;
+      chat.attachments = item.attachments;
+      chat.agent = item.agent;
+      chat.choices = item.choices;
+      chat.delegate = item.delegate;
+      chat.readonly = item.readonly;
+      ref.current?.focus();
+    }
+    if (!chat.queue?.length) chat.queuePaused = false;
+    refresh();
+  };
   const suggestion =
     !busy && !start && !chat.draft && !chat.attachments.length
       ? next
@@ -69,6 +182,65 @@ export function Composer({
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => dropped(e, (a) => add(a), files)}
     >
+      {current ? (
+        <RunStatus key={current.id} message={current} />
+      ) : last && last.state === "failed" ? (
+        <RunStatus key={last.id} message={last} />
+      ) : null}
+      {!!chat.queue?.length && ws && root && !start && (
+        <section aria-label="Queued messages" className="messageQueue">
+          <small>
+            {chat.queue.length} queued
+            {chat.queuePaused || !busy ? " / Paused" : " / After this response"}
+          </small>
+          {chat.queue.map((item, i) => (
+            <div key={item.id} className="queuedMessage">
+              <div className="row">
+                <small>{providers[item.agent]}</small>
+                <span className="grow" title={item.draft}>
+                  {item.draft || "Review attachments"}
+                </span>
+                {!busy && i === 0 && (
+                  <button
+                    title="Resume queue"
+                    onClick={() => schedule(false, item)}
+                  >
+                    <Play />
+                    Resume
+                  </button>
+                )}
+                {canQueue && (
+                  <button
+                    title="Stop and send this next"
+                    onClick={() => schedule(true, item)}
+                  >
+                    <CornerUpRight />
+                    Steer
+                  </button>
+                )}
+                <button
+                  disabled={hasDraft}
+                  title={
+                    hasDraft
+                      ? "Clear your draft to edit this message"
+                      : "Edit queued message"
+                  }
+                  onClick={() => take(item, true)}
+                >
+                  <Pencil />
+                </button>
+                <button
+                  title="Remove queued message"
+                  onClick={() => take(item)}
+                >
+                  <X />
+                </button>
+              </div>
+              <Chips items={item.attachments} show={preview} />
+            </div>
+          ))}
+        </section>
+      )}
       <Chips
         items={chat.attachments}
         remove={(i) => {
@@ -118,6 +290,7 @@ export function Composer({
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
             if (!busy) send();
+            else if (canQueue && hasDraft) void schedule();
           }
         }}
       />
@@ -174,6 +347,25 @@ export function Composer({
           </button>
         )}
         <div className="grow" />
+        {canQueue && hasDraft && (
+          <>
+            <button
+              title="Stop this response and send now with chat context"
+              onClick={() => schedule(true)}
+            >
+              <CornerUpRight />
+              Steer
+            </button>
+            <button
+              className="outline"
+              title="Queue after this response"
+              onClick={() => schedule()}
+            >
+              <ListPlus />
+              Queue
+            </button>
+          </>
+        )}
         <button
           title={busy ? "Stop" : "Send"}
           className="primary send"
@@ -212,6 +404,7 @@ export function Feed({
   review,
   repeat,
 }: FeedProps) {
+  const menu = useContext(RightClick);
   const feed = useRef<HTMLDivElement>(null),
     pinned = useRef(true);
   const [bottom, B] = useState(true);
@@ -272,9 +465,37 @@ export function Feed({
         )}
         {rows.map((m) => {
           const replies = all.filter((x) => x.parent === m.id);
+          const text = m.role === "assistant" ? responseText(m.text) : m.text;
+          const addMessage = () =>
+            chipsForThread(chat, [{ ...m, text }]).forEach(attach);
+          const notes = m.events.filter((e) => e.type === "update");
           return (
-            <article key={m.id} id={"msg-" + m.id}>
-              <div className="row">
+            <article
+              key={m.id}
+              id={"msg-" + m.id}
+              data-status={m.state}
+              onContextMenu={(e) => {
+                if (
+                  !window.getSelection()?.isCollapsed ||
+                  (e.target as HTMLElement).closest(
+                    "pre,.cm-editor,img,video,audio,button",
+                  )
+                )
+                  return;
+                menu(e, [
+                  { name: "Reply to message", run: () => discuss(m) },
+                  {
+                    name: "Copy message",
+                    run: () => navigator.clipboard.writeText(text),
+                  },
+                  { name: "Attach message to composer", run: addMessage },
+                  ...(m.checkpoint
+                    ? [{ name: "Review changes", run: review }]
+                    : []),
+                ]);
+              }}
+            >
+              <div className="row messageHeading">
                 <strong>{m.author}</strong>
                 <small>
                   {new Date(m.at).toLocaleTimeString([], {
@@ -282,12 +503,46 @@ export function Feed({
                     minute: "2-digit",
                   })}
                 </small>
-                <button title="Reply to message" onClick={() => discuss(m)}>
-                  <MessageSquare />
-                  {replies.length || "Reply"}
-                </button>
+                <div className="grow" />
+                <div className="row messageTools">
+                  <CopyAction text={text} label="Copy message" />
+                  <button
+                    title="Attach message to composer"
+                    onClick={addMessage}
+                  >
+                    <AttachIcon />
+                  </button>
+                  <button
+                    className={replies.length ? "hasReplies" : undefined}
+                    title="Reply to message"
+                    onClick={() => discuss(m)}
+                  >
+                    <MessageSquare />
+                    {replies.length || "Reply"}
+                  </button>
+                </div>
               </div>
               <Activity message={m} />
+              {!!notes.length && (
+                <details className="progressNotes">
+                  <summary>
+                    {notes.length} progress{" "}
+                    {notes.length === 1 ? "update" : "updates"}
+                  </summary>
+                  {notes.map((e, i) => (
+                    <p key={i}>{e.text}</p>
+                  ))}
+                </details>
+              )}
+              {m.state === "done" && !!notes.length && (
+                <small className="finalAnswer">Final answer</small>
+              )}
+              {m.state === "failed" && (
+                <div className="turnFailure" role="alert">
+                  <CircleAlert />
+                  Request failed
+                </div>
+              )}
               <div className="prose">
                 {m.role === "assistant" && m.state === "done" ? (
                   <ResponseText
@@ -350,9 +605,7 @@ export function Feed({
                   review={actions}
                 />
               )}
-              {m.state && m.state !== "done" && m.state !== "working" && (
-                <small>{m.state}</small>
-              )}
+              {m.state === "interrupted" && <small>{m.state}</small>}
               {m.attachments.length > 0 &&
                 (m.role === "assistant" ? (
                   <Gallery
@@ -498,7 +751,7 @@ export function Discussion({
               S(false);
             }}
           >
-            <Paperclip />
+            <AttachIcon />
             Attach selected
           </button>
         </div>
@@ -535,7 +788,7 @@ export function Discussion({
           <div className="row">
             <FileMenu branch={chat.branch} add={(a) => F([...files, ...a])} />
             <button onClick={() => S(true)}>
-              <FilePlus />
+              <AttachIcon />
               Attach to chat
             </button>
             <div className="grow" />

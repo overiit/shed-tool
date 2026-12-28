@@ -1,5 +1,7 @@
 import { runGitProcess } from "./runner";
+import { Database } from "bun:sqlite";
 import { runnerAccounts } from "./runner-accounts";
+import { VERSION } from "./version";
 import { afterEach, expect, test } from "bun:test";
 import {
   mkdtempSync,
@@ -68,6 +70,55 @@ test("runner login mappings stay local and fail closed for unmapped providers", 
   ).toThrow();
 });
 
+test("legacy pairing survives the server upgrade but requires a compatible runner heartbeat", async () => {
+  const owner = setup();
+  const { code } = await runnerCall(owner, "pair", {});
+  const { id, key } = await runnerCall({ ...owner, key: "" }, "redeem", {
+    code,
+    name: "Old laptop",
+    platform: "win32",
+    actions: ["Check"],
+  });
+  await runnerCall(owner, "approve", { id });
+  await host.close();
+  const db = new Database(join(dir, "server", "shed.sqlite"));
+  try {
+    db.exec("DROP TABLE runner_versions");
+  } finally {
+    db.close();
+  }
+  host = startSync({ SHED_DATA: join(dir, "server"), SHED_PORT: "0" });
+  owner.url = host.server.url.origin;
+  expect((await runnerCall(owner, ""))[0]).toMatchObject({
+    id,
+    approved: true,
+    compatible: false,
+    online: false,
+  });
+  const job = {
+    id: crypto.randomUUID(),
+    head: "0".repeat(40),
+    tree: "0".repeat(40),
+    patch: "",
+    device: id,
+    kind: "action",
+    action: "Check",
+  };
+  await expect(runnerCall(owner, "submit", job)).rejects.toThrow(
+    "Update this runner",
+  );
+  const runner = { url: owner.url, key };
+  expect((await runnerCall(runner, "next", {})).approved).toBe(true);
+  expect((await runnerCall(owner, ""))[0]).toMatchObject({
+    id,
+    approved: true,
+    compatible: true,
+    online: true,
+  });
+  await runnerCall(owner, "submit", job);
+  expect((await runnerCall(runner, "next", {})).task).toEqual(job);
+});
+
 test("one-use pairing, per-runner access and cancellation", async () => {
   const owner = setup();
   const anonymous = { ...owner, key: "" };
@@ -90,6 +141,17 @@ test("one-use pairing, per-runner access and cancellation", async () => {
   };
   const { id, key } = await runnerCall(anonymous, "redeem", redeem);
   const runner = { url: owner.url, key };
+  const oldRunner = await fetch(owner.url + "/v1/runners/next", {
+    method: "POST",
+    headers: { authorization: "Bearer " + key },
+    body: "{}",
+  });
+  expect(oldRunner.status).toBe(426);
+  expect((await runnerCall(owner, ""))[0]).toMatchObject({
+    release: VERSION.release,
+    protocol: VERSION.protocol,
+    compatible: true,
+  });
   await expect(runnerCall(anonymous, "redeem", redeem)).rejects.toThrow();
   expect(await runnerCall(runner, "next", {})).toMatchObject({
     approved: false,
@@ -118,6 +180,7 @@ test("one-use pairing, per-runner access and cancellation", async () => {
     port: 0,
     async fetch(req) {
       const path = new URL(req.url).pathname;
+      if (path === "/v1/version") return fetch(owner.url + path);
       const response = await fetch(owner.url + path, {
         method: "POST",
         headers: { authorization: "Bearer " + owner.key },
@@ -396,12 +459,14 @@ test.skipIf(!existsSync(worker))(
         if (deliver && ++finish === 1)
           return new Response(null, { status: 503 });
         const response = await fetch(owner.url + path, {
-          method: "POST",
+          method: request.method,
           headers: {
             authorization: request.headers.get("authorization") || "",
             "content-type": "application/json",
+            "x-shed-protocol": request.headers.get("x-shed-protocol") || "",
+            "x-shed-version": request.headers.get("x-shed-version") || "",
           },
-          body,
+          body: request.method === "GET" ? undefined : body,
         });
         if (deliver && finish === 2) {
           await response.arrayBuffer();

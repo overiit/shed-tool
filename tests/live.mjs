@@ -65,7 +65,7 @@ await desktop(
       const row = p.locator(".feed article").nth(1);
       await row
         .locator(".answer")
-        .or(row.getByText("failed", { exact: true }))
+        .or(row.getByText("Request failed", { exact: true }))
         .waitFor({ timeout: 180000 });
       await row
         .locator("summary")
@@ -88,7 +88,7 @@ await desktop(
       const row = p.locator(".feed article").nth(1);
       await row
         .locator(".answer")
-        .or(row.getByText("failed", { exact: true }))
+        .or(row.getByText("Request failed", { exact: true }))
         .waitFor({ timeout: 180000 });
       await row
         .locator("summary")
@@ -122,7 +122,7 @@ await desktop(
     const row = p.locator(".feed article").nth(1);
     await row
       .locator(".answer")
-      .or(row.getByText("failed", { exact: true }))
+      .or(row.getByText("Request failed", { exact: true }))
       .waitFor({ timeout: 420000 });
     await row
       .locator("summary")

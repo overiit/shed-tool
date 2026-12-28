@@ -28,6 +28,16 @@ Set `SHED_GIT_TIMEOUT_SECONDS` to change the ten minute per-command Git timeout.
 `~/.shed/runners`. Keep that directory outside the checkout. Revoke a device
 from Runners to cancel jobs and invalidate its credential.
 
+## Matching versions
+
+Use `shed-runner --version` and `shed-sync --version` to check a package
+before pairing. The runner checks the server protocol before sending a
+pairing code, at startup and after a connection loss. The Runners panel
+shows each device's last reported release. A legacy device with no recorded
+protocol needs to reconnect with a current runner before it can accept jobs.
+If the server changes to an incompatible protocol, the runner stops. Review
+its terminal and restart it after updating the incompatible component.
+
 ## Assigning agent accounts
 
 On the machine doing the work, open **AI accounts**. Use **Add profile** for

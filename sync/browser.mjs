@@ -150,6 +150,7 @@ try {
       path: join(process.env.SHED_SCREENSHOTS, "team-connect.png"),
     });
   await connect(alice, key, "Alice");
+  await alice.getByText(/Server .*Compatible \(protocol/).waitFor();
   await alice.getByText(/No hosted bucket connected/).waitFor();
   if (process.env.SHED_SCREENSHOTS)
     await alice.screenshot({
@@ -233,7 +234,28 @@ try {
   await bob.context().setOffline(true);
   await bob.evaluate((c) => window.probe.connect(c), bobConfig);
   assert.equal(await bob.evaluate(() => window.probe.client.pending()), 3);
+  await bob.route("**/v1/version", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      headers: {
+        ...response.headers(),
+        "x-shed-min-protocol": "2",
+        "x-shed-protocol": "2",
+        "x-shed-version": "2.0.0",
+      },
+      json: { release: "2.0.0", minimum: 2, protocol: 2 },
+    });
+  });
   await bob.context().setOffline(false);
+  await bob.getByText(/Protocol mismatch/).waitFor();
+  assert.equal(await bob.evaluate(() => window.probe.client.pending()), 3);
+  assert.equal(
+    await bob.evaluate(async () => (await window.probe.client.failed()).length),
+    0,
+  );
+  assert.equal(await alice.evaluate(() => window.probe.events.length), 0);
+  await bob.unroute("**/v1/version");
   await alice.waitForFunction(() => window.probe.events.length === 2);
   await bob.getByText("Shared project", { exact: true }).waitFor();
   const text = await alice.evaluate(
@@ -1213,12 +1235,54 @@ try {
     [{ id: "crashed-run" }],
   );
   assert.doesNotMatch(JSON.stringify(observed), /unshared-run|unsent-local-/);
+  const updatedHeaders = {
+    "access-control-allow-origin": base,
+    "access-control-expose-headers":
+      "X-Shed-Version, X-Shed-Protocol, X-Shed-Min-Protocol",
+    "x-shed-min-protocol": "2",
+    "x-shed-protocol": "2",
+    "x-shed-version": "2.0.0",
+  };
+  await bob.route("**/v1/version", (route) =>
+    route.fulfill({
+      status: 200,
+      headers: updatedHeaders,
+      json: { release: "2.0.0", minimum: 2, protocol: 2 },
+    }),
+  );
+  await bob.route(
+    "**/events",
+    (route) =>
+      route.fulfill({
+        status: 426,
+        headers: updatedHeaders,
+        json: { error: "Update client" },
+      }),
+    { times: 1 },
+  );
+  await bob.evaluate(() =>
+    window.probe.client.publish("heartbeat", {}, { branch: "pause-test" }),
+  );
+  await bob.getByText(/Protocol mismatch/).waitFor();
+  assert.equal(await bob.evaluate(() => window.probe.client.pending()), 1);
+  assert.equal(
+    await bob.evaluate(async () => (await window.probe.client.failed()).length),
+    0,
+  );
+  await bob.unroute("**/v1/version");
+  await alice.evaluate(() =>
+    window.probe.client.publish("heartbeat", {}, { branch: "wake" }),
+  );
+  await drained(bob);
+  await alice.waitForFunction(() =>
+    window.probe.events.some((e) => e.branch === "pause-test"),
+  );
   await button(alice, "Revoke").click();
   await button(alice, "Confirm revoke").click();
   await bob.getByText("Invalid or revoked key.", { exact: true }).waitFor();
   assert.deepEqual(errors, []);
   console.log(
-    "Passed browser sync: invitation, consent, presence privacy, offline media, storage migration and secret handling, replay, deduplication, handoff, attachment recovery, workspace resume, comments, selective sharing, conflict copies, quarantine, malformed updates and revocation.",
+    "Passed browser sync: protocol mismatch and recovery, invitation, consent, presence privacy, offline media, storage migration and secret handling, replay, deduplication, handoff, attachment recovery, workspace resume, comments, selective sharing, conflict copies, quarantine, malformed updates and revocation.",
   );
 } finally {
   await browser?.close();

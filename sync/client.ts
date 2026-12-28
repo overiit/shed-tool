@@ -17,6 +17,14 @@ import {
   type WriteEvent,
 } from "./protocol";
 import { Outbox } from "./outbox";
+import {
+  clientHeaders,
+  compatible,
+  incompatibility,
+  serverVersion,
+  validVersion,
+  type VersionInfo,
+} from "./version";
 import type { StorageStatus, StorageConfig, Backend } from "./storage-api";
 
 export type {
@@ -86,6 +94,11 @@ export class HttpError extends Error {
     this.code = code;
   }
 }
+export class ProtocolError extends HttpError {
+  constructor(readonly server?: VersionInfo) {
+    super(426, incompatibility(server));
+  }
+}
 export async function request(
   url: string,
   init: RequestInit,
@@ -95,6 +108,9 @@ export async function request(
 ) {
   const timer = AbortSignal.timeout(timeout);
   const headers = new Headers(init.headers);
+  if (!url.endsWith("/v1/version"))
+    for (const [header, value] of Object.entries(clientHeaders))
+      headers.set(header, value);
   if (key) headers.set("Authorization", "Bearer " + key);
   if (typeof init.body === "string")
     headers.set("Content-Type", "application/json");
@@ -107,7 +123,16 @@ export async function request(
     referrerPolicy: "no-referrer",
     signal: signal ? AbortSignal.any([signal, timer]) : timer,
   });
+  const info = serverVersion(response.headers);
+  if (response.ok && (!info || !compatible(info))) {
+    void response.body?.cancel().catch(() => {});
+    throw new ProtocolError(info);
+  }
   if (!response.ok) {
+    if (response.status === 426 && (!info || !compatible(info))) {
+      void response.body?.cancel().catch(() => {});
+      throw new ProtocolError(info);
+    }
     const reason = await response.json().catch(() => ({}));
     throw new HttpError(
       response.status,
@@ -115,6 +140,33 @@ export async function request(
     );
   }
   return response;
+}
+export async function checkServer(
+  url: string,
+  signal?: AbortSignal,
+): Promise<VersionInfo> {
+  try {
+    const response = await request(
+      endpoint(url) + "/v1/version",
+      {},
+      undefined,
+      signal,
+    );
+    const value = await response.json().catch(() => null);
+    const info = serverVersion(response.headers)!;
+    if (
+      !validVersion(value) ||
+      value.release !== info.release ||
+      value.protocol !== info.protocol ||
+      value.minimum !== info.minimum
+    )
+      throw new ProtocolError();
+    return info;
+  } catch (error) {
+    if (error instanceof HttpError && [401, 404, 405].includes(error.code))
+      throw new ProtocolError();
+    throw error;
+  }
 }
 function pause(signal: AbortSignal, ms: number) {
   return new Promise<void>((resolve) => {
@@ -186,6 +238,7 @@ export class SyncClient {
     const server = endpoint(url);
     if (!isText(nickname, 64) || !isText(code, 128))
       throw Error("Enter your nickname and an invitation code.");
+    await checkServer(server);
     const response = await request(server + "/v1/join", {
       method: "POST",
       body: JSON.stringify({ code: code.trim() }),
@@ -213,6 +266,10 @@ export class SyncClient {
     data?: unknown,
     timeout = 15000,
   ): Promise<T> {
+    if (path !== "session" && !this.session)
+      throw new HttpError(503, "Waiting for a compatible server connection.");
+    if (method !== "GET" && !path.startsWith("projects/"))
+      await checkServer(this.config.url, this.signal);
     const res = await request(
       this.base + path,
       { method, body: data === undefined ? undefined : JSON.stringify(data) },
@@ -220,10 +277,17 @@ export class SyncClient {
       this.signal,
       timeout,
     );
+    if (this.session && path.startsWith("projects/") && method === "GET")
+      this.session.version = serverVersion(res.headers);
     return res.json();
   }
   private async authenticate() {
+    await checkServer(this.config.url, this.signal);
     const state = await this.json<Session>("session");
+    if (!state?.version || !compatible(state.version))
+      throw new ProtocolError(
+        validVersion(state?.version) ? state.version : undefined,
+      );
     if (
       !isId(state?.project?.id) ||
       typeof state.project.name !== "string" ||
@@ -262,10 +326,11 @@ export class SyncClient {
       if (
         !id ||
         this.signal.aborted ||
-        (error instanceof HttpError && error.code < 500)
+        (error instanceof HttpError && error.code < 500 && error.code !== 426)
       )
         throw error;
       state = {
+        version: error instanceof ProtocolError ? error.server : undefined,
         project: { id, name: "Offline", repo: "" },
         owner: false,
         storage: "Offline",
@@ -321,7 +386,7 @@ export class SyncClient {
     while (!this.signal.aborted) {
       try {
         if (!this.session) {
-          Object.assign(state, await this.authenticate());
+          this.session = Object.assign(state, await this.authenticate());
           this.flush();
         }
         const data = await this.json<Feed>(
@@ -336,6 +401,7 @@ export class SyncClient {
           35000,
         );
         if (this.signal.aborted) return;
+        if (!this.session) continue;
         if (
           !Array.isArray(data.events) ||
           data.events.some(
@@ -371,6 +437,11 @@ export class SyncClient {
       } catch (error) {
         if (this.signal.aborted) return;
         revision = "";
+        this.session = undefined;
+        if (error instanceof ProtocolError) {
+          state.version = error.server;
+          this.pendingError = "";
+        }
         this.hooks.onPeers?.([]);
         this.connection = failure(error);
         this.report();
@@ -529,12 +600,12 @@ export class SyncClient {
     this.sending = true;
     let attempt = 0;
     try {
-      while (!this.signal.aborted) {
+      while (!this.signal.aborted && this.session) {
         this.dirty = false;
         let item: Awaited<ReturnType<Outbox["first"]>>;
         try {
           item = await this.queue!.first();
-          if (!item) break;
+          if (!item || !this.session) break;
           if (item.type === "event") {
             const response = await request(
               this.base + this.scope + "events",
@@ -564,6 +635,15 @@ export class SyncClient {
           this.report();
         } catch (error) {
           if (this.signal.aborted) return;
+          if (error instanceof HttpError && error.code === 426) {
+            if (this.session && error instanceof ProtocolError)
+              this.session.version = error.server;
+            this.pendingError = "";
+            this.connection = failure(error);
+            this.session = undefined;
+            this.report();
+            break;
+          }
           if (
             item &&
             error instanceof HttpError &&

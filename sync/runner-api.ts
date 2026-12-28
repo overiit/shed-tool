@@ -1,4 +1,10 @@
-import { endpoint, request, HttpError, type Config } from "./client";
+import {
+  checkServer,
+  endpoint,
+  request,
+  HttpError,
+  type Config,
+} from "./client";
 export type Device = {
   id: string;
   name: string;
@@ -8,6 +14,9 @@ export type Device = {
   seen: number;
   actions: string[];
   access: string;
+  release?: string;
+  protocol?: number;
+  compatible?: boolean;
 };
 export type Snapshot = { head: string; tree: string; patch: string };
 export type RunnerJob = Snapshot & {
@@ -22,6 +31,7 @@ export async function submitRunner(
   job: RunnerJob,
   signal?: AbortSignal,
 ) {
+  await checkServer(config.url, signal);
   try {
     await runnerCall(config, "submit", job, signal);
   } catch (e) {
@@ -36,6 +46,8 @@ export async function runnerCall<T = any>(
   body?: object,
   signal?: AbortSignal,
 ): Promise<T> {
+  if (["pair", "approve", "revoke"].includes(action))
+    await checkServer(config.url, signal);
   const url =
     endpoint(config.url) + "/v1/runners" + (action ? "/" + action : "");
   const response = await request(

@@ -28,7 +28,8 @@ import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { once } from "node:events";
-import { endpoint, HttpError } from "./client";
+import { endpoint, HttpError, checkServer } from "./client";
+import { APP_VERSION, PROTOCOL, describeVersion } from "./version";
 import { isText } from "./protocol";
 import { runnerAccounts } from "./runner-accounts";
 import { runnerCall, type RunnerJob, type Snapshot } from "./runner-api";
@@ -353,7 +354,7 @@ async function runJob(
       lastSuccess = Date.now();
       backoff = 500;
     } catch (e) {
-      if (e instanceof HttpError && [401, 403].includes(e.code))
+      if (e instanceof HttpError && [401, 403, 426].includes(e.code))
         controller.abort();
       retryAt = Date.now() + backoff;
       backoff = Math.min(4000, backoff * 2);
@@ -526,6 +527,7 @@ export async function runRunner(argv: string[]) {
     args: argv,
     options: {
       help: { type: "boolean", short: "h" },
+      version: { type: "boolean" },
       repo: { type: "string" },
       name: { type: "string" },
       server: { type: "string" },
@@ -539,6 +541,10 @@ export async function runRunner(argv: string[]) {
       once: { type: "boolean" },
     },
   });
+  if (v.version) {
+    console.log("Shed runner " + APP_VERSION + " / protocol " + PROTOCOL);
+    return;
+  }
   if (v.help) {
     console.log(help);
     return;
@@ -610,6 +616,7 @@ export async function runRunner(argv: string[]) {
     renameSync(temporary, filename);
   }
   if (v.pair) {
+    console.log(describeVersion(await checkServer(url)));
     const name =
       v.name ||
       hostname()
@@ -637,9 +644,16 @@ export async function runRunner(argv: string[]) {
   process.on("SIGTERM", cancel);
   process.on("SIGHUP", cancel);
   let announced = false;
+  let verified = !!v.pair;
   try {
     while (!controller.signal.aborted) {
       try {
+        if (!verified) {
+          console.log(
+            describeVersion(await checkServer(url, controller.signal)),
+          );
+          verified = true;
+        }
         const response = await runnerCall(
           config,
           "next",
@@ -683,7 +697,8 @@ export async function runRunner(argv: string[]) {
           if (v.once) break;
         } else await delay(800);
       } catch (e) {
-        if (e instanceof HttpError && [401, 403].includes(e.code)) throw e;
+        if (e instanceof HttpError && [401, 403, 426].includes(e.code)) throw e;
+        verified = false;
         if (!controller.signal.aborted) await delay(2500);
       }
     }

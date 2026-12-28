@@ -4,7 +4,21 @@ import type { Choice } from "./choices";
 import type { Config } from "../sync/client";
 export const uuid = () => crypto.randomUUID();
 export const providers = ["Codex", "Claude Code"];
+export type QueuedPrompt = Pick<
+  Chat,
+  "draft" | "agent" | "choices" | "attachments" | "delegate" | "readonly"
+> & {
+  id: string;
+  root: string;
+  branch: string;
+  target?: string;
+  server?: string;
+  project?: string;
+  member?: string;
+};
 export type Chat = {
+  queue?: QueuedPrompt[];
+  queuePaused?: boolean;
   id: string;
   title: string;
   branch: string;
@@ -219,11 +233,14 @@ export async function load(key: string): Promise<Project> {
     cache.set(project, { messages: new Map(), blobs: new Set(blobIds) });
   } else project = data;
   project.replies ??= {};
+  for (const chat of project.chats)
+    if (chat.queue?.length) chat.queuePaused = true;
   for (const m of project.messages)
     if (m.state === "working" && m.live?.local !== false)
       m.state = "interrupted";
   const groups = [
     ...project.chats,
+    ...project.chats.flatMap((chat) => chat.queue ?? []),
     ...project.messages,
     ...project.entries,
     ...Object.values(project.replies),
@@ -305,7 +322,10 @@ function persist(key: string, p: Project) {
       const index: Index = {
         ...rest,
         messageIds: history.map((m) => m.id),
-        chats: p.chats.map(row),
+        chats: p.chats.map((chat) => ({
+          ...row(chat),
+          queue: chat.queue?.map(row),
+        })),
         entries: p.entries.map(row),
         pending: p.pending && { ...p.pending, chat: row(p.pending.chat) },
         deferredEntries: p.deferredEntries && map(p.deferredEntries, row),

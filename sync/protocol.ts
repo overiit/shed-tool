@@ -1,9 +1,11 @@
+import type { VersionInfo } from "./version";
 export const MAX_FILE = 64 * 1024 * 1024;
 export const MAX_EVENT = 1024 * 1024;
 export const PRESENCE_TTL = 30_000;
 export type Project = { id: string; name: string; repo: string };
 export type Sender = { keyId?: string; label?: string };
 export type Session = Sender & {
+  version?: VersionInfo;
   project: Project;
   owner: boolean;
   storage: string;

@@ -1,4 +1,13 @@
 import { Database } from "bun:sqlite";
+import {
+  VERSION,
+  APP_VERSION,
+  PROTOCOL,
+  compatible,
+  serverHeaders,
+  validRelease,
+  incompatibility,
+} from "./version";
 import { RunnerRoutes } from "./runners";
 import { createStorage } from "./storage";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -179,10 +188,13 @@ export function startSync(env: Env) {
     async fetch(req) {
       const origin = req.headers.get("origin");
       const headers: Record<string, string> = {
+        ...serverHeaders,
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
         Vary: "Origin",
-        "Access-Control-Allow-Headers": "Authorization, Content-Type",
+        "Access-Control-Allow-Headers":
+          "Authorization, Content-Type, X-Shed-Version, X-Shed-Protocol",
+        "Access-Control-Expose-Headers": Object.keys(serverHeaders).join(", "),
         "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
       };
       const out = (data: unknown, status = 200) =>
@@ -199,6 +211,19 @@ export function startSync(env: Env) {
       if (!url.pathname.startsWith(base))
         return error("Unknown endpoint.", 404);
       const path = url.pathname.slice(base.length);
+      if (method === "GET" && path === "version") return out(VERSION);
+      const offered = req.headers.get("X-Shed-Protocol");
+      const clientVersion = req.headers.get("X-Shed-Version");
+      const runner =
+        path.startsWith("runners/") &&
+        ["redeem", "next", "ack", "progress", "finish"].includes(path.slice(8));
+      if (runner && (!offered || !validRelease(clientVersion)))
+        return error("Update this runner to a versioned release of Shed.", 426);
+      if (offered !== null && !/^[1-9][0-9]{0,4}$/.test(offered))
+        return error("Invalid protocol version.", 426);
+      const protocol = Number(offered ?? 1);
+      if (!compatible(VERSION, protocol))
+        return error(incompatibility(VERSION, protocol), 426);
       try {
         if (method === "POST" && path === "join") {
           const { code } = await body(req, 4096);
@@ -266,6 +291,7 @@ export function startSync(env: Env) {
         const sender = { keyId: key.id, label: key.label };
         if (method === "GET" && path === "session")
           return out({
+            version: VERSION,
             project,
             owner: !!key.owner,
             storage: files.name,
@@ -471,6 +497,10 @@ export function startSync(env: Env) {
 }
 
 if (import.meta.main) {
+  if (process.argv.slice(2).includes("--version")) {
+    console.log("Shed sync " + APP_VERSION + " / protocol " + PROTOCOL);
+    process.exit(0);
+  }
   const { server, project } = startSync(process.env);
   console.log("Shed sync: " + project.name + " at " + server.url);
 }

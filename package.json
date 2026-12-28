@@ -13,6 +13,20 @@
     "typescript": "^7.1.2"
   },
   "dependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-css": "^6.3.1",
+    "@codemirror/lang-html": "^6.4.12",
+    "@codemirror/lang-javascript": "^6.2.5",
+    "@codemirror/lang-json": "^6.0.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/lang-python": "^6.2.1",
+    "@codemirror/lang-rust": "^6.0.2",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/legacy-modes": "^6.5.5",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/theme-one-dark": "^6.1.3",
+    "@codemirror/view": "^6.44.5",
     "@fontsource-variable/geist": "^6.0.0",
     "@fontsource-variable/geist-mono": "^6.0.0",
     "@tauri-apps/api": "^2.13.0",
@@ -25,6 +39,7 @@
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "aws4fetch": "1.0.20",
+    "codemirror": "^6.0.2",
     "idb-keyval": "^6.3.0",
     "lucide-react": "^1.96.0",
     "marked": "17.0.6",
@@ -39,7 +54,7 @@
     "check": "tsc && cargo check --manifest-path src-tauri/Cargo.toml",
     "verify": "bun tools/verify.ts",
     "sync": "bun sync/server.ts",
-    "package:build":"bun tools/package.ts",
+    "package:build": "bun tools/package.ts",
     "sync:compile": "bun build --compile sync/server.ts --outfile out/shed-sync"
   }
 }

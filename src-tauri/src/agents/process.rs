@@ -15,7 +15,25 @@ fn search_dirs() -> Vec<PathBuf> {
     if let Some(home) = std::env::home_dir() {
         dirs.push(home.join(".local/bin"));
         #[cfg(windows)]
-        dirs.push(home.join("AppData/Local/Microsoft/WinGet/Links"));
+        {
+            let local = std::env::var_os("LOCALAPPDATA")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join("AppData/Local"));
+            dirs.extend([
+                local.join("Microsoft/WinGet/Links"),
+                home.join(".codex/bin"),
+                local.join("Programs/nodejs"),
+                local.join("Programs/Codex"),
+                local.join("Programs/Codex/resources"),
+                local.join("Programs/ClaudeCode"),
+            ]);
+            if let Some(appdata) = std::env::var_os("APPDATA") {
+                dirs.push(PathBuf::from(appdata).join("npm"));
+            }
+            if let Some(programs) = std::env::var_os("ProgramFiles") {
+                dirs.push(PathBuf::from(programs).join("nodejs"));
+            }
+        }
     }
     dirs.extend([
         PathBuf::from("/opt/homebrew/bin"),
@@ -25,12 +43,71 @@ fn search_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+#[cfg(windows)]
+fn packaged(local: &Path, name: &str) -> Option<PathBuf> {
+    let package = match name {
+        "codex" => "OpenAI.Codex",
+        "claude" => "Anthropic.ClaudeCode",
+        _ => return None,
+    };
+    let folder = local
+        .join("Microsoft/WinGet/Packages")
+        .join(format!("{package}_Microsoft.Winget.Source_8wekyb3d8bbwe"));
+    let filename = format!("{name}.exe");
+    let arch = std::env::consts::ARCH;
+    for candidate in [
+        folder.join(&filename),
+        folder.join(format!("{name}-{arch}-pc-windows-msvc.exe")),
+        local.join("OpenAI/Codex/bin").join(&filename),
+    ] {
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    if name != "codex" {
+        return None;
+    }
+    std::fs::read_dir(local.join("OpenAI/Codex/bin"))
+        .ok()?
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        })
+        .map(|entry| entry.path().join(&filename))
+        .filter(|path| path.is_file())
+        .max_by_key(|path| path.metadata().and_then(|m| m.modified()).ok())
+}
+
 fn executable(name: &str) -> Option<PathBuf> {
     for dir in search_dirs() {
         let path = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
         if path.is_file() {
             return Some(path);
         }
+    }
+    #[cfg(windows)]
+    if let Some(local) = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+    {
+        if let Some(path) = packaged(&local, name) {
+            return Some(path);
+        }
+    }
+    #[cfg(windows)]
+    if name == "codex" {
+        static APP: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+        return APP.get_or_init(||{
+            let system=PathBuf::from(std::env::var_os("SystemRoot")?);
+            if !system.is_absolute(){return None}
+            let cmd=Command::new(system.join("System32/WindowsPowerShell/v1.0/powershell.exe"));
+            let (ok,location)=inspect(cmd,&["-NoLogo","-NoProfile","-NonInteractive","-Command","[Console]::OutputEncoding = [Text.Encoding]::UTF8; (Get-AppxPackage -Name OpenAI.Codex).InstallLocation"],&super::STOPPING)?;
+            let path=Path::new(location.trim_start_matches('\u{feff}')).join("app/resources/codex.exe");
+            (ok&&path.is_absolute()&&path.is_file()).then_some(path)
+        }).clone();
     }
     None
 }
@@ -49,8 +126,8 @@ pub(super) fn cli(provider: Provider) -> Result<Command, String> {
         } else {
             "node_modules/@anthropic-ai/claude-code/cli.js"
         };
-        let script = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-            .filter(|p| p.is_absolute())
+        let script = search_dirs()
+            .into_iter()
             .map(|p| p.join(rel))
             .find(|p| p.is_file());
         match (executable("node"), script) {
@@ -59,10 +136,17 @@ pub(super) fn cli(provider: Provider) -> Result<Command, String> {
                 cmd.arg(script);
                 cmd
             }
-            _ => return Err(format!("Install {name} and add it to PATH")),
+            _ => {
+                let id = if provider == Provider::Codex {
+                    "OpenAI.Codex"
+                } else {
+                    "Anthropic.ClaudeCode"
+                };
+                return Err(format!("The {name} CLI was not found. In PowerShell, run winget install --id {id} -e, restart Shed and sign in under AI accounts."));
+            }
         }
     } else {
-        return Err(format!("Install {name} and add it to PATH"));
+        return Err(format!("Install the {name} CLI, check that {name} --version works in a terminal, then restart Shed and sign in under AI accounts."));
     };
     Ok(cmd)
 }
@@ -94,6 +178,10 @@ fn probe(
     }
     let mut cmd = cli(provider).ok()?;
     accounts.configure(&mut cmd, provider).ok()?;
+    inspect(cmd, args, stop)
+}
+
+fn inspect(mut cmd: Command, args: &[&str], stop: &AtomicBool) -> Option<(bool, String)> {
     configure(&mut cmd);
     let mut child = cmd
         .args(args)
@@ -163,7 +251,8 @@ fn missing_flags(
     };
     let (_, help) = probe(provider, accounts, args, stop)
         .filter(|(ok, help)| *ok && !help.is_empty())
-        .ok_or("Could not read CLI capabilities. Check the local installation.")?;
+        .ok_or_else(||{let name=if provider==Provider::Codex{"codex"}else{"claude"};
+            format!("The {name} CLI did not respond. Run {name} --version in a terminal and check AI accounts. Update the CLI if needed.")})?;
     let advertised: std::collections::HashSet<_> = help
         .split_whitespace()
         .flat_map(|token| token.split(['=', ',']))
@@ -212,7 +301,7 @@ pub(super) fn prepare(req: &mut Request, stop: &AtomicBool) -> Result<Command, S
     };
     req.missing_flags = missing_flags(req.provider, &profiles, stop)?;
     if (req.naming || req.delegated || isolated) && !logged_in(req.provider, &profiles, stop) {
-        return Err("Sign in to the selected CLI account on this device first.".into());
+        return Err("Open AI accounts and sign in to the selected CLI profile on this device, then try again.".into());
     }
     Ok(cmd)
 }
@@ -538,4 +627,32 @@ pub(super) fn execute(
             }
         }
     }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn windows_cli_installations_work_without_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let local = dir.path();
+    for (name, package, file) in [
+        (
+            "codex",
+            "OpenAI.Codex",
+            format!("codex-{}-pc-windows-msvc.exe", std::env::consts::ARCH),
+        ),
+        ("claude", "Anthropic.ClaudeCode", "claude.exe".into()),
+    ] {
+        let path = local
+            .join("Microsoft/WinGet/Packages")
+            .join(format!("{package}_Microsoft.Winget.Source_8wekyb3d8bbwe"))
+            .join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "fixture").unwrap();
+        assert_eq!(packaged(local, name).unwrap(), path);
+        std::fs::remove_file(path).unwrap();
+    }
+    let bin = local.join("OpenAI/Codex/bin/a1b2c3/codex.exe");
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    std::fs::write(&bin, "fixture").unwrap();
+    assert_eq!(packaged(local, "codex").unwrap(), bin);
 }

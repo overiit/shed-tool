@@ -55,13 +55,49 @@ Alternatively, set these variables at startup for [Bun's S3 client](https://bun.
 
 Downloads pass through the authenticated service. SQLite remains the metadata index. Client configuration accepts HTTP loopback endpoints only when the server sets `SHED_ALLOW_LOCAL_S3=1`. The tests use a local S3 protocol fixture. Verify your provider's path-style S3 support, credentials and bucket permissions before relying on remote storage.
 
+## Checking compatibility
+
+The status bar shows your Shed release. Open **Team sync** to see the server
+release and protocol for the current connection. Use **Check compatibility**
+beside a server address before entering an API key or invitation. Each client
+checks its own server. A blocked connection does not disable another server.
+Different release numbers work together when the server supports the
+client's protocol. Run `shed-sync --version` to identify a server binary
+without opening the database. Local builds show `+local`. Published builds
+include the release tag after the plus sign.
+
+If a previously linked server becomes incompatible, work stays local and the
+outbox waits for a successful handshake. Keep the saved link and site data.
+Upgrade the app when its protocol is below the server minimum. Upgrade the
+server when its newest protocol is below the client's. A server without
+version metadata also needs an update. If the server is current, check that
+the reverse proxy forwards the version path and headers in both directions.
+
+When upgrading a deployment from before version reporting, let jobs finish,
+drain uploads and stop runners first. Stop the server, back up its data
+directory, then start the new server with that same directory. Upgrade and
+restart runners with their existing state directories and update desktops.
+Existing pairing keys and approvals survive. Each paired device stays
+unavailable until it reports a compatible protocol. A legacy server can
+return 401 for the public version check even with a valid saved API key.
+Updating the server resolves that case without rotating keys.
+
 ## HTTP API v1
 
-The base URL is the server address followed by `/v1/`. Send `Authorization: Bearer <key>` on every request except invitation redemption. Send JSON by default. Timestamps are Unix milliseconds. Errors use `{"error":"message"}`. Reject redirects and use HTTPS outside loopback. A mobile client can implement this protocol without desktop dependencies.
+The base URL is the server address followed by `/v1/`. Send `Authorization: Bearer <key>` on every request except version checks and invitation redemption. Send JSON by default. Timestamps are Unix milliseconds. Errors use `{"error":"message"}`. Reject redirects and use HTTPS outside loopback. A mobile client can implement this protocol without desktop dependencies.
+
+Start with unauthenticated `GET version`. The client protocol must be at least
+`minimum` and at most `protocol` from the response. Subsequent requests send
+`X-Shed-Protocol: 1` and `X-Shed-Version` with the client release. The server
+returns those headers for its own release and maximum protocol, plus
+`X-Shed-Min-Protocol`. On HTTP 426 pause writes and negotiate again before
+retrying. Do not remove pending events. Older callers of the basic v1 API
+without headers are treated as protocol 1. Runners must send both headers.
 
 | Method and path | Request and result |
 | --- | --- |
-| GET session | Returns `{project:{id,name,repo},owner,storage}`. Pin the project ID. |
+| GET version | Public. Returns `{release,protocol,minimum}`. |
+| GET session | Returns `{project:{id,name,repo},owner,storage,version}`. Pin the project ID. |
 | GET storage | Returns active storage (`local` or `remote`), public bucket metadata, file count and bytes, and `migration:{state,target?,copied,total}`. Poll during a move. |
 | PUT storage/remote | Owner sends `{endpoint,bucket,region,accessKeyId,secretAccessKey}`. Returns storage status or 422 if verification fails. |
 | POST storage/migrate | Owner sends `{target:"local"}` or `{target:"remote"}`. Returns 202 and storage status. A busy server returns 409. |
