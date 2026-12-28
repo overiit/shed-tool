@@ -595,7 +595,12 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
         }
         "commit" => commit(root, &args)?,
         "fetch" => query(root, &["fetch", "--prune"])?,
-        "pull" => query(root, &["pull", "--ff-only"])?,
+        "pull" => {
+            query(root, &["fetch"])?;
+            let rev = revision(root, "@{upstream}")?;
+            maintenance::protect_files(root, op, &rev)?;
+            query(root, &["merge", "--ff-only", "--no-overwrite-ignore", &rev])?
+        }
         "push" => {
             let name = query(root, &["symbolic-ref", "--short", "HEAD"])?;
             branch(root, &name)?;
@@ -629,12 +634,12 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
         "mergePreview" => return merge_preview(root, field(&args, "rev")?),
         "merge" | "rebase" | "cherryPick" => {
             let rev = revision(root, field(&args, "rev")?)?;
-            let sub = if op == "cherryPick" {
-                "cherry-pick"
-            } else {
-                op
-            };
-            query(root, &[sub, &rev])?
+            maintenance::protect_files(root, op, &rev)?;
+            match op {
+                "merge" => query(root, &["merge", "--no-overwrite-ignore", &rev])?,
+                "cherryPick" => query(root, &["cherry-pick", &rev])?,
+                _ => query(root, &["rebase", &rev])?,
+            }
         }
         "resolve" => resolve(root, &args)?,
         "abort" | "continue" => {

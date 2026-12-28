@@ -78,7 +78,8 @@ fn guarded_maintenance() {
     query(&root, &["worktree", "unlock", side.to_str().unwrap()]).unwrap();
     for path in ["cache", "notes"] {
         fs::write(side.join(path), "keep").unwrap();
-        assert!(run(&root, "removeWorkspace", args.clone()).is_err());
+        let error = run(&root, "removeWorkspace", args.clone()).unwrap_err();
+        assert!(error.contains(path), "{error}");
         assert_eq!(load(side, path), "keep");
         fs::remove_file(side.join(path)).unwrap();
     }
@@ -334,6 +335,70 @@ fn peer_handoff() {
     run(receiver, "push", json!({})).unwrap();
     run(sender, "pull", json!({})).unwrap();
     assert_eq!(load(sender, "scene"), "peer edits");
+    let head = revision(sender, "HEAD").unwrap();
+    fs::write(sender.join(".gitignore"), "props").unwrap();
+    fs::write(sender.join("props"), "private").unwrap();
+    save(receiver, "props", "remote model");
+    run(receiver, "push", json!({})).unwrap();
+    let error = run(sender, "pull", json!({})).unwrap_err();
+    assert!(error.contains("props"), "{error}");
+    assert_eq!(revision(sender, "HEAD").unwrap(), head);
+    assert_eq!(load(sender, "props"), "private");
+}
+
+#[test]
+fn ignored_file_and_directory_collisions() {
+    let (_temp, root) = repo();
+    save(&root, "map", "base");
+    let tree = run(&root, "worktree", json!({"name":"update"})).unwrap();
+    let other = Path::new(tree["path"].as_str().unwrap());
+    fs::create_dir(other.join("art")).unwrap();
+    for path in ["config", "cache", "art/mesh"] {
+        fs::write(other.join(path), "incoming").unwrap();
+    }
+    run(
+        other,
+        "commit",
+        json!({"message":"update","paths":["config","cache","art/mesh"]}),
+    )
+    .unwrap();
+    save(&root, ".gitignore", "config\ncache/\nart\n");
+    fs::create_dir(root.join("cache")).unwrap();
+    let files = ["config", "cache/local", "art"];
+    for path in files {
+        fs::write(root.join(path), "private").unwrap()
+    }
+    let head = revision(&root, "HEAD").unwrap();
+    for op in ["merge", "cherryPick", "rebase"] {
+        let error = run(&root, op, json!({"rev":"update"})).unwrap_err();
+        for path in files {
+            assert!(error.contains(path), "{op}: {error}");
+            assert_eq!(load(&root, path), "private");
+        }
+        assert_eq!(revision(&root, "HEAD").unwrap(), head);
+        assert!(status::operation(&root).unwrap().is_none());
+    }
+}
+
+#[test]
+fn ignored_file_in_replayed_commit() {
+    let (_temp, root) = repo();
+    save(&root, "map", "base");
+    let tree = run(&root, "worktree", json!({"name":"update"})).unwrap();
+    save(
+        Path::new(tree["path"].as_str().unwrap()),
+        "level",
+        "upstream",
+    );
+    save(&root, "scratch", "temporary");
+    query(&root, &["rm", "scratch"]).unwrap();
+    query(&root, &["commit", "-m", "drop scratch"]).unwrap();
+    save(&root, ".gitignore", "scratch\n");
+    fs::write(root.join("scratch"), "keep").unwrap();
+    let error = run(&root, "rebase", json!({"rev":"update"})).unwrap_err();
+    assert!(error.contains("scratch"), "{error}");
+    assert_eq!(load(&root, "scratch"), "keep");
+    assert!(status::operation(&root).unwrap().is_none());
 }
 
 #[test]

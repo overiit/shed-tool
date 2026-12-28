@@ -31,24 +31,115 @@ pub fn with_agent(root: &Path, work: impl FnOnce() -> Result<Value>) -> Result<V
     work()
 }
 
-fn clean(path: &Path, removing: bool) -> Result<()> {
-    if status::operation(path)?.is_some()
-        || !query(
-            path,
-            &[
-                "status",
-                "--porcelain",
-                "--untracked-files=all",
-                "--ignore-submodules=none",
-                "-z",
-            ],
-        )?
-        .is_empty()
-    {
-        return Err("Finish pending operations and commit or stash local files first.".into());
+fn blockers<'a>(message: &str, paths: impl Iterator<Item = &'a str>) -> String {
+    let mut lines = paths.take(11).collect::<Vec<_>>();
+    if lines.len() > 10 {
+        lines[10] = "Additional files omitted.";
     }
-    if removing && !query(path, &["ls-files", "--others", "-z"])?.is_empty() {
-        return Err("This workspace contains ignored or untracked files. Move them to a safe location first.".into());
+    format!("{message}\n{}", lines.join("\n"))
+}
+
+pub(super) fn protect_files(root: &Path, op: &str, rev: &str) -> Result<()> {
+    let local = query(root, &["ls-files", "--others", "-z"])?;
+    if local.is_empty() {
+        return Ok(());
+    }
+    let fold = cfg!(windows)
+        || query(root, &["config", "--bool", "core.ignorecase"]).as_deref() == Ok("true");
+    let key = |s: &str| if fold { s.to_lowercase() } else { s.to_owned() };
+    let mut changes = match op {
+        "cherryPick" => query(
+            root,
+            &[
+                "diff-tree",
+                "--root",
+                "--no-commit-id",
+                "-r",
+                "--name-only",
+                "--no-renames",
+                "--diff-filter=AMT",
+                "-z",
+                rev,
+                "--",
+            ],
+        )?,
+        _ => query(
+            root,
+            &[
+                "diff",
+                "--name-only",
+                "--no-renames",
+                "--diff-filter=AMT",
+                "-z",
+                "HEAD",
+                rev,
+                "--",
+            ],
+        )?,
+    };
+    if op == "rebase" {
+        changes.push_str(&query(
+            root,
+            &[
+                "log",
+                "--format=",
+                "--name-only",
+                "--no-renames",
+                "--diff-filter=AMT",
+                "-z",
+                &format!("{rev}..HEAD"),
+                "--",
+            ],
+        )?);
+    }
+    let incoming = changes
+        .split_terminator('\0')
+        .filter(|s| !s.is_empty())
+        .map(key)
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut conflicts = local
+        .split_terminator('\0')
+        .filter(|s| {
+            let path = key(s.trim_end_matches('/'));
+            if incoming.contains(&path)
+                || path
+                    .match_indices('/')
+                    .any(|(i, _)| incoming.contains(&path[..i]))
+            {
+                return true;
+            }
+            let prefix = format!("{path}/");
+            incoming
+                .range(prefix.clone()..)
+                .next()
+                .is_some_and(|p| p.starts_with(&prefix))
+        })
+        .peekable();
+    if conflicts.peek().is_some() {
+        return Err(blockers(
+            "Move these ignored or untracked files to a safe location before bringing in changes:",
+            conflicts,
+        ));
+    }
+    Ok(())
+}
+
+fn clean(path: &Path, removing: bool) -> Result<()> {
+    if let Some(op) = status::operation(path)? {
+        return Err(format!("Finish the pending {op} first."));
+    }
+    let mut args = vec![
+        "status",
+        "--porcelain",
+        "--untracked-files=all",
+        "--ignore-submodules=none",
+    ];
+    if removing {
+        args.push("--ignored")
+    }
+    let dirty = query(path, &args)?;
+    if !dirty.is_empty() {
+        return Err(blockers("Save local changes and move ignored (!!) or untracked (??) files to a safe location first:",dirty.lines()));
     }
     if query(path, &["ls-files", "-v", "-z"])?
         .split_terminator('\0')
