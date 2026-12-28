@@ -79,6 +79,27 @@ export function endpoint(base: string) {
     throw Error("Remote sync requires HTTPS.");
   return u.href.replace(/\/+$/, "");
 }
+export function projectUrl(base: string, path?: string) {
+  if (path === undefined) return endpoint(base);
+  if (path !== "" && !/^\/p\/[a-f0-9-]{36}$/.test(path))
+    throw Error("Invalid project address.");
+  return endpoint(base).replace(/\/p\/[a-f0-9-]{36}$/, "") + path;
+}
+export type DirectoryProject = import("./protocol").Project & { path: string };
+export async function projects(
+  url: string,
+  key: string,
+  create?: { name: string; repo: string },
+): Promise<DirectoryProject[]> {
+  await checkServer(url);
+  const res = await request(
+    endpoint(url) + "/v1/projects",
+    create ? { method: "POST", body: JSON.stringify(create) } : {},
+    key,
+  );
+  const result = await res.json();
+  return create ? [result] : result;
+}
 
 async function hash(data: ArrayBuffer) {
   const value = await crypto.subtle.digest("SHA-256", data);
@@ -95,7 +116,10 @@ export class HttpError extends Error {
   }
 }
 export class ProtocolError extends HttpError {
-  constructor(readonly server?: VersionInfo) {
+  constructor(
+    readonly server?: VersionInfo,
+    readonly status?: number,
+  ) {
     super(426, incompatibility(server));
   }
 }
@@ -164,7 +188,7 @@ export async function checkServer(
     return info;
   } catch (error) {
     if (error instanceof HttpError && [401, 404, 405].includes(error.code))
-      throw new ProtocolError();
+      throw new ProtocolError(undefined, error.code);
     throw error;
   }
 }
@@ -244,7 +268,12 @@ export class SyncClient {
       body: JSON.stringify({ code: code.trim() }),
     });
     const data = await response.json();
-    return { url: server, key: data.key, nickname, projectId: data.project.id };
+    return {
+      url: projectUrl(server, data.path),
+      key: data.key,
+      nickname,
+      projectId: data.project.id,
+    };
   }
   private get signal() {
     return this.lifetime.signal;
@@ -676,6 +705,89 @@ export class SyncClient {
       this.sending = false;
       if (this.dirty) this.flush();
     }
+  }
+  async publishBuild(
+    file: File,
+    revision: string,
+    days: number,
+    signal: AbortSignal,
+    progress: (n: number) => void,
+  ) {
+    const chunk = 8 * 1024 * 1024;
+    if (
+      !file.size ||
+      file.size > chunk * 1024 ||
+      !file.name.toLowerCase().endsWith(".zip")
+    )
+      throw Error("Choose a ZIP archive up to 8 GiB.");
+    const signature = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+    if (
+      signature[0] !== 80 ||
+      signature[1] !== 75 ||
+      signature[2] !== 3 ||
+      signature[3] !== 4
+    )
+      throw Error("Invalid or empty ZIP archive.");
+    const parts: string[] = [];
+    const upload = AbortSignal.any([signal, this.signal]);
+    for (let i = 0; i < file.size; i += chunk) {
+      upload.throwIfAborted();
+      const block = file.slice(i, i + chunk);
+      const id = await hash(await block.arrayBuffer());
+      for (let attempt = 0; ; attempt++) {
+        upload.throwIfAborted();
+        try {
+          const ack = await request(
+            this.base + this.scope + "parts/" + id,
+            { method: "PUT", body: block },
+            this.config.key,
+            upload,
+            120000,
+          );
+          if ((await ack.json()).id !== id)
+            throw Error("Upload verification failed.");
+          break;
+        } catch (e) {
+          const transient =
+            e instanceof HttpError
+              ? e.code === 408 || e.code === 429 || e.code >= 500
+              : e instanceof TypeError ||
+                (e instanceof DOMException && e.name === "TimeoutError");
+          if (!transient || attempt >= 5 || upload.aborted) throw e;
+          await pause(upload, delay(attempt));
+        }
+      }
+      parts.push(id);
+      progress(Math.floor((100 * (i + block.size)) / file.size));
+    }
+    upload.throwIfAborted();
+    const name = file.name.slice(-150).replace(/[^-a-zA-Z0-9_. ()+]/g, "_");
+    const { token, id } = await this.json<{ token: string; id: string }>(
+      "playtests",
+      "POST",
+      {
+        name,
+        revision,
+        days,
+        parts,
+      },
+    );
+    return { id, url: this.base + "playtests/" + token };
+  }
+  builds() {
+    return this.json<
+      {
+        id: string;
+        name: string;
+        revision: string;
+        expires: number;
+        bytes: number;
+        downloads: number;
+      }[]
+    >("playtests");
+  }
+  revokeBuild(id: string) {
+    return this.json("playtests/" + encodeURIComponent(id), "DELETE");
   }
   storage() {
     return this.json<StorageStatus>("storage");

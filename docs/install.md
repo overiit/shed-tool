@@ -88,7 +88,7 @@ For game projects, install the engine and import assets first. If the project us
 
 ## Add a team later
 
-Start [one sync server](docker.md) per shared project. In **Settings > Team sync**, connect to its HTTPS URL. Keep the owner key private. Issue separate invites for teammates. Each contributor opens the corresponding repository locally. A linked remote helps transfer branches but is optional for chat.
+Start [one sync server](docker.md) for your team. Every key can list, create and join projects. In **Settings > Team sync**, connect to its HTTPS URL. Keep the owner key private. Issue separate invites for teammates. Each contributor opens the corresponding repository locally. A linked remote helps transfer branches but is optional for chat.
 
 ## Upgrade and troubleshoot
 

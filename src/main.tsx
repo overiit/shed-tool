@@ -23,6 +23,7 @@ import { nextSuggestion } from "./suggestions";
 import { Runner, RunnerTarget } from "./Runner";
 import { Frame } from "./Frame";
 import { UsageSummary } from "./usage";
+import { Playtests } from "./ServerTools";
 import { ProfileLock } from "./profile-lock";
 import { confirmAction } from "./confirm";
 import { createRoot } from "react-dom/client";
@@ -620,6 +621,11 @@ function Workbench({
   const modes = (p.workspaceModes ??= {});
   const trees = repo.worktrees.filter((t) => !t.bare && !t.prunable);
   const home = trees[0];
+  const buildLabel =
+    (repo.branch || "Detached").slice(0, 110) +
+    " @ " +
+    repo.head.slice(0, 12) +
+    (repo.changes.length ? " (local changes)" : "");
   const mode = (path: string) =>
     path === home?.path ? undefined : modes[path];
   const hidden = trees.filter((t) => mode(t.path) === "hidden");
@@ -1757,11 +1763,16 @@ function Workbench({
         </button>
       </form>
     ) : modal === "Share project" ? (
-      <ShareGuide
-        connected={!!ws.client}
-        owner={!!ws.session?.owner}
-        select={setModal}
-      />
+      <>
+        {ws.client && (
+          <Playtests client={ws.client} revision={buildLabel} notify={notify} />
+        )}
+        <ShareGuide
+          connected={!!ws.client}
+          owner={!!ws.session?.owner}
+          select={setModal}
+        />
+      </>
     ) : modal === "Resuming workspace" || modal === "Suspending workspace" ? (
       <p role="status">
         {modal === "Resuming workspace"
@@ -1992,6 +2003,8 @@ function Workbench({
       />
     ) : modal === "Team sync" ? (
       <Team
+        projectName={home?.path.split(/[\\/]/).pop()}
+        revision={buildLabel}
         workspace={ws}
         client={ws.client}
         config={p.config}

@@ -180,6 +180,7 @@ export function ShareGuide({
       <p>
         Git carries committed changes. Team sync carries conversations, tasks,
         documents and media.
+        {!connected && " Connect to share an exported build with playtesters."}
       </p>
       <ol>
         <li>

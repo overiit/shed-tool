@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { S3Client } from "bun";
 import { existsSync } from "node:fs";
+import { unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 import { digest, localS3 } from "./local-s3";
@@ -12,7 +13,7 @@ import type {
   StorageStatus,
   Migration,
 } from "./storage-api";
-import { MAX_FILE } from "./protocol";
+import { MAX_FILE, isFileId } from "./protocol";
 
 type State = {
   active: Backend;
@@ -226,6 +227,19 @@ export function createStorage(
       return busy();
     },
     status,
+    async removeBuildPart(id: string) {
+      if (!isFileId(id) || busy()) throw Error("Storage unavailable.");
+      if (state.active === "remote")
+        await backend(state.active).delete(prefix + id);
+      else
+        await unlink(join(root, "files", id)).catch((e) => {
+          if (e.code !== "ENOENT") throw e;
+        });
+    },
+    async check() {
+      await bounded(probe(backend(state.active), prefix), 10);
+      return status();
+    },
     read(id: string) {
       return backend(state.active).file(prefix + id);
     },

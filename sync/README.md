@@ -1,6 +1,6 @@
 # Shed sync
 
-Run one optional service per trusted project. Each device owns its Git checkout, agent sessions, workspace state and local drafts. The server persists shared events and attachments. It has no Git checkout, agent credentials or command execution endpoint. A chat message from another device cannot start a local agent through this service.
+Run one optional service per trusted team. A server key grants access to all projects on the server. Each device owns its Git checkout, agent sessions, workspace state and local drafts. The server persists shared events and attachments. It has no Git checkout, agent credentials or command execution endpoint. A chat message from another device cannot start a local agent through this service.
 
 ## Host it
 
@@ -12,24 +12,22 @@ Example PowerShell setup for a fresh instance:
 
 ```powershell
 $env:SHED_DATA = Join-Path $HOME "ShedData/Workshop"
-$env:SHED_PROJECT = "Workshop"
-$env:SHED_REPO = "https://example.org/team/workshop.git"
 bun run sync
 ```
 
 - Initial startup prints a random owner API key once unless you supply `SHED_OWNER_KEY`. Save it privately. Use a random secret of 24 to 256 printable ASCII characters without spaces. Supplying another owner key on startup rotates it. The database stores key and invite hashes.
-- The process initializes the project ID, name and optional repository URL only on first launch. Do not include credentials in that URL. Keep the data directory stable between upgrades. Its default is `.shed-sync` relative to the working directory.
+- Create projects from Team sync. The original project stays at the server root for existing clients. A fresh server reserves Default for that route. Each additional project has a unique ID, SQLite database, event stream, presence and runner registrations. All projects share a key directory and storage backend. Keep the entire data directory between upgrades. Its default is `.shed-sync` relative to the working directory.
 - `SHED_HOST` defaults to `127.0.0.1` and `SHED_PORT` defaults to `4320`. Use a private HTTPS reverse proxy for remote access. Allow uploads up to 64 MiB and long polls of up to 25 seconds. Keep authorization headers intact and out of logs. Limit requests and storage at the host. A single server process owns the database and live notifications.
 - `SHED_ORIGINS` optionally replaces the comma-separated browser allowlist. Defaults include `http://tauri.localhost`, `https://tauri.localhost`, `tauri://localhost`, and the localhost and 127.0.0.1 HTTP origins on ports 1420, 4317 and 5173. Native clients without an Origin header still need a valid token.
 - Back up the entire data directory while stopped. Restore the matching media files with SQLite. The event log is append-only. Removing a card or revoking a key does not erase prior events or downloaded copies. There is no automatic garbage collection or storage quota.
 
 ## Connect a team
 
-1. Open a local project and connect using the server address, your nickname and an API key. Read the sharing notice before accepting. A different project ID at the same address is rejected on reconnect.
+1. Open a local project and enter the server address, nickname and API key. Accept the sharing notice and choose **Choose project**. Select the corresponding project or create one. A Git remote is optional. Reuse the server and key when opening other repositories. For runners, copy the exact project URL shown in Shed, including any `/p/<id>` suffix.
 2. As owner, choose a member label and create a 24-hour, one-time invitation. Send the address and code privately. The recipient chooses Invitation code. Alternatively issue a generated or custom member key. Invites create a member key when redeemed. Revoking a member key ends its future server access.
 3. Everyone with a valid key can read the entire project history, download its media and append updates. The server stamps events and presence with the key ID and label. Issue a separate key per person. Nicknames and device IDs remain self-declared. This is a trusted-team service. The server and storage provider can read shared content. Review agent transcripts, tool output and attachments for secrets. The desktop stores the API key locally in IndexedDB for reconnect. Cursor and unsent typing text each require opt-in.
 4. To transfer work, commit and push a branch through Git. Share the revision and selected conversation. This also sends earlier messages, replies, tool activity and attachments from that thread. Drafts and local checkpoint IDs stay local. Wait for the sync outbox to drain before signing off. Your teammate can fetch that branch, verify the revision, restore LFS files, open the conversation and run the project locally while your device is offline. Without a Git remote, transfer Git objects separately. This service cannot recover unpushed edits.
-5. To share older tasks, docs and licenses, open Team sync, expand Share local tasks, docs and licenses, select the records and choose Share selected. This includes attachments. The desktop does not automatically upload older local records on connect.
+5. To share older tasks, docs and licenses, open Team sync, expand Share local changes, select the records and choose Share selected. This includes attachments. The desktop does not automatically upload older local records on connect.
 6. The client queues events and media in IndexedDB. A queued upload survives a restart and resumes when the same origin, project, device ID and API key reconnect. Keep local site data and credentials until it drains. Network, authentication, rate limit and server failures retry in order. Permanent request errors such as HTTP 413 move to Rejected uploads in Team sync. Retry files before dependent messages, or discard the rejected uploads. Oversized files or events are rejected before enqueue. Disconnecting stops network activity and leaves unsent data on the device.
 
 ## Optional private R2 or S3 storage
@@ -84,6 +82,14 @@ unavailable until it reports a compatible protocol. A legacy server can
 return 401 for the public version check even with a valid saved API key.
 Updating the server resolves that case without rotating keys.
 
+## Playtest links
+
+Export a runnable build for the tester's operating system. ZIP the executable and all required data files together, leaving out credentials, debug secrets and unrelated source files. In **Share project > Share a playtest**, choose that ZIP, check the label and set the lifetime. The label starts with the current branch and revision. It is editable and does not verify how the build was produced.
+
+Copy the link immediately. Only its hash is stored. Anyone with the URL can download the ZIP without a key until it expires or a member revokes it. Revocation blocks new downloads. Existing copies remain usable. Use a publicly reachable HTTPS address for remote testers.
+
+Archives up to 8 GiB use 8 MiB parts with automatic retries. The active storage backend holds build data alongside attachments. Expired and revoked links and interrupted uploads become eligible for cleanup once their parts have been idle for 24 hours. Active links and ordinary file references protect shared parts. Cleanup runs in batches and requires delete access on hosted storage. Previous migration sources and backups are retained.
+
 ## HTTP API v1
 
 The base URL is the server address followed by `/v1/`. Send `Authorization: Bearer <key>` on every request except version checks and invitation redemption. Send JSON by default. Timestamps are Unix milliseconds. Errors use `{"error":"message"}`. Reject redirects and use HTTPS outside loopback. A mobile client can implement this protocol without desktop dependencies.
@@ -99,19 +105,28 @@ without headers are treated as protocol 1. Runners must send both headers.
 | Method and path | Request and result |
 | --- | --- |
 | GET version | Public. Returns `{release,protocol,minimum}`. |
+| GET projects | Any member lists `{id,name,repo,path}` records. Append the selected path to the server URL before adding `/v1/` for project requests. |
+| POST projects | Any member sends `{name,repo?}`. Returns the new project record. |
+| POST diagnostics | Test a temporary storage write and read. Returns backend, object count and bytes. |
+| POST playtests | Send `{name,revision,days,parts}` with ordered uploaded part hashes. Returns a single-use disclosure of the download token. |
+| GET playtests | List active links and download counts without tokens. |
+| DELETE playtests/:id | Revoke a playtest. |
+| GET playtests/:token | Public download page. Append `/download` for the ZIP stream. |
 | GET session | Returns `{project:{id,name,repo},owner,storage,version}`. Pin the project ID. |
 | GET storage | Returns active storage (`local` or `remote`), public bucket metadata, file count and bytes, and `migration:{state,target?,copied,total}`. Poll during a move. |
 | PUT storage/remote | Owner sends `{endpoint,bucket,region,accessKeyId,secretAccessKey}`. Returns storage status or 422 if verification fails. |
 | POST storage/migrate | Owner sends `{target:"local"}` or `{target:"remote"}`. Returns 202 and storage status. A busy server returns 409. |
 | POST storage/cancel | Owner requests cancellation at the next transfer boundary. Returns storage status. |
 | DELETE storage/remote | Owner removes hosted credentials after migration to local storage. Returns storage status. |
-| POST join | Send `{code}` without a token. Returns `{project,id,key}` once. Persist the member key securely. |
+| POST join | Send `{code}` without a token. Returns `{project,path,id,key}` once. Persist the server-wide member key securely. |
 | POST invites | Owner sends `{label}` and receives `{code,expires}`. |
 | GET keys | Owner receives a list of member `{id,label}` records. |
 | POST keys | Owner sends `{label,key?}` and receives `{id,key}`. Omit the key to generate it. |
 | DELETE keys/:id | Owner revokes a member key. |
 
 The remaining paths are relative to `/v1/projects/<project-id>/`.
+
+Use `PUT parts/<sha256>` for a playtest chunk. Send the raw bytes in the request body.
 
 | Method and path | Request and result |
 | --- | --- |
@@ -174,7 +189,6 @@ Select the archive named `shed-vVERSION-sync-OS-ARCH.tar.gz` from [Releases](htt
 umask 077
 tar -xzf shed-v*-sync-linux-x64.tar.gz
 export SHED_DATA="$HOME/.local/share/shed/workshop"
-export SHED_PROJECT="Workshop"
 ./shed-sync
 ```
 

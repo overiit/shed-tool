@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { confirmAction } from "./confirm";
 import { Storage } from "./Storage";
+import { Diagnostics, Playtests } from "./ServerTools";
 import { describeVersion, compatible } from "../sync/version";
 import type { Workspace } from "./session";
 import type { FailedItem } from "../sync/outbox";
@@ -8,6 +9,10 @@ import { Clipboard, KeyRound, Link2, RefreshCw, Users } from "lucide-react";
 import {
   SyncClient,
   checkServer,
+  projects,
+  projectUrl,
+  HttpError,
+  type DirectoryProject,
   type AccessKey,
   type Config,
   type Presence,
@@ -15,6 +20,8 @@ import {
 } from "../sync/client";
 
 type Props = {
+  revision?: string;
+  projectName?: string;
   workspace?: Workspace;
   client?: SyncClient;
   config?: Config;
@@ -153,7 +160,7 @@ function OwnerTools({
         Invite a teammate
       </h3>
       <p style={muted}>
-        Members can view the entire shared history and publish updates.
+        Members can view, create and update all projects on this server.
       </p>
       {issued ? (
         <div>
@@ -280,6 +287,8 @@ function OwnerTools({
 }
 
 export function Team({
+  revision,
+  projectName,
   workspace,
   client,
   config,
@@ -299,6 +308,15 @@ export function Team({
   >({ shareTyping: config?.shareTyping, shareCursor: config?.shareCursor });
   const [auth, setAuth] = useState<"key" | "code">("key");
   const [secret, setSecret] = useState("");
+  const [directory, list] = useState<DirectoryProject[]>();
+  const [target, choose] = useState("");
+  const [name, rename] = useState(projectName || "");
+  const [repo, remote] = useState("");
+  function reset() {
+    list(undefined);
+    choose("");
+    setError("");
+  }
   const [busy, setBusy] = useState(false);
   const [accepted, setAccepted] = useState(false);
   const [error, setError] = useState("");
@@ -357,15 +375,42 @@ export function Team({
           next = await SyncClient.join(address, secret, nickname.trim());
           setAuth("key");
           setSecret(next.key);
-        } else
+        } else {
+          if (!directory) {
+            try {
+              const rows = await projects(address, secret.trim());
+              list(rows);
+              choose(
+                rows.find((p) => p.path && address.endsWith(p.path))?.id ||
+                  rows.find((p) => p.name === name)?.id ||
+                  "new",
+              );
+              return;
+            } catch (e) {
+              if (!(e instanceof HttpError && e.code === 404)) throw e;
+            }
+          }
+          let selected = directory?.find((p) => p.id === target);
+          if (directory && target === "new") {
+            [selected] = await projects(address, secret.trim(), {
+              name: name.trim(),
+              repo: repo.trim(),
+            });
+            list([...directory, selected]);
+            choose(selected.id);
+          }
+          if (directory && !selected) throw Error("Choose a project.");
           next = {
-            url: address.trim(),
+            url: projectUrl(address, selected?.path),
+            projectId: selected?.id,
             key: secret.trim(),
             nickname: nickname.trim(),
           };
+        }
       }
       await connect({ ...next, ...options, nickname: nickname.trim() });
       setSecret("");
+      reset();
       setAccepted(false);
       notify("Sync settings saved");
     } catch (e) {
@@ -398,6 +443,7 @@ export function Team({
     setAccepted(false);
     setError("");
     disconnect();
+    reset();
   };
   return (
     <div style={{ display: "grid", gap: 14, overflowWrap: "anywhere" }}>
@@ -471,6 +517,14 @@ export function Team({
               {pending} pending uploads or messages
               {receiving > 0 ? " / " + receiving + " downloading" : ""}
             </p>
+            <Diagnostics
+              config={config}
+              pending={pending}
+              failed={failed.length}
+            />
+            {client && (
+              <Playtests client={client} revision={revision} notify={notify} />
+            )}
             {client && (
               <Storage
                 client={client}
@@ -502,9 +556,7 @@ export function Team({
             )}
             {client && workspace && local.length > 0 && (
               <details>
-                <summary>
-                  Share local changes ({local.length})
-                </summary>
+                <summary>Share local changes ({local.length})</summary>
                 <p style={muted}>
                   Selected changes are shared with all members. Selecting a
                   deletion removes the shared item for everyone.
@@ -628,7 +680,10 @@ export function Team({
               type="url"
               autoComplete="off"
               value={address}
-              onChange={(e) => setAddress(e.target.value)}
+              onChange={(e) => {
+                reset();
+                setAddress(e.target.value);
+              }}
             />
           </label>
           <VersionCheck key={address} address={address} />
@@ -639,6 +694,7 @@ export function Team({
               aria-pressed={auth === "key"}
               onClick={() => {
                 setAuth("key");
+                reset();
                 setSecret("");
               }}
             >
@@ -651,6 +707,7 @@ export function Team({
               aria-pressed={auth === "code"}
               onClick={() => {
                 setAuth("code");
+                reset();
                 setSecret("");
               }}
             >
@@ -670,17 +727,72 @@ export function Team({
                 : "Paste a member or owner key"
             }
             value={secret}
-            onChange={(e) => setSecret(e.target.value)}
+            onChange={(e) => {
+              reset();
+              setSecret(e.target.value);
+            }}
           />
           {identity}
+          {auth === "key" && accepted && secret.trim() && !directory && (
+            <Diagnostics
+              config={{ url: address, key: secret.trim(), nickname }}
+              pending={0}
+              failed={0}
+            />
+          )}
+          {directory && auth === "key" && (
+            <>
+              <label>
+                Server project
+                <select
+                  autoFocus
+                  value={target}
+                  onChange={(e) => choose(e.target.value)}
+                >
+                  <option value="new">Create a new project</option>
+                  {directory.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {target === "new" ? (
+                <>
+                  <label>
+                    Project name
+                    <input
+                      required
+                      maxLength={96}
+                      value={name}
+                      onChange={(e) => rename(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Git remote (optional)
+                    <input
+                      placeholder="https://github.com/team/game.git"
+                      value={repo}
+                      onChange={(e) => remote(e.target.value)}
+                    />
+                  </label>
+                </>
+              ) : (
+                <small>
+                  {directory.find((p) => p.id === target)?.repo ||
+                    "No remote configured"}
+                </small>
+              )}
+            </>
+          )}
           <p style={muted}>
             Share new messages, agent activity, attached files, tasks, actions,
             docs, handoffs, asset license notes, preferences and presence with
             this server. Sharing a revision also sends the selected conversation
             and its attachments, including earlier messages. Shared history is
-            visible to all project members. Messages and command output can
-            include local paths and personal information. Your API key is stored
-            on this device in IndexedDB to reconnect.
+            visible to everyone with a server key. Messages and command output
+            can include local paths and personal information. Your API key is
+            stored on this device in IndexedDB to reconnect.
           </p>
           <label className="row">
             <input
@@ -696,7 +808,13 @@ export function Team({
             className="primary"
             disabled={busy || !accepted || !secret.trim() || !nickname.trim()}
           >
-            {busy ? "Connecting..." : "Connect"}
+            {busy
+              ? "Connecting..."
+              : auth === "key" && !directory
+                ? "Choose project"
+                : target === "new"
+                  ? "Create and connect"
+                  : "Connect"}
           </button>
         </form>
       )}

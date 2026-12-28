@@ -1370,3 +1370,81 @@ dialog[aria-label="Save commit"] {
     display: none;
   }
 }
+
+.serverTool,
+.usageStats {
+  border-top: 1px solid var(--line);
+  padding-block: 12px;
+  overflow-wrap: anywhere;
+}
+.serverTool > summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+.serverTool > summary svg {
+  vertical-align: middle;
+  margin-right: 6px;
+  width: 16px;
+}
+.serverTool[open] > * + *,
+.usageStats > * + * {
+  margin-top: 12px;
+}
+.serverTool p,
+.serverTool small,
+.usageStats small {
+  display: block;
+  color: var(--muted);
+  line-height: 1.55;
+}
+.serverTool fieldset {
+  border: 0;
+  margin-inline: 0;
+  padding: 0;
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+}
+.serverTool fieldset label {
+  display: grid;
+  margin: 0;
+  gap: 6px;
+}
+.serverTool input[type="file"] {
+  width: 100%;
+  min-width: 0;
+  color: var(--muted);
+}
+.serverTool input::file-selector-button {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--canvas);
+  color: var(--text);
+  padding: 8px 12px;
+  margin-right: 10px;
+  cursor: pointer;
+}
+.checkLine {
+  display: grid;
+  grid-template-columns: minmax(88px, 26%) 1fr;
+  gap: 8px;
+}
+.checkLine > :first-child {
+  color: var(--muted);
+}
+.usageGrid,
+.usageFilters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 110px), 1fr));
+  gap: 8px;
+}
+.usageGrid strong {
+  display: block;
+  font-size: 19px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+.usageFilters > * {
+  min-width: 0;
+  width: 100%;
+}

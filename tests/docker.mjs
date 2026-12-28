@@ -37,7 +37,6 @@ const docker = (args, input) =>
         ...env,
         COMPOSE_DISABLE_ENV_FILE: "1",
         ...(hosted ? { SHED_OWNER_KEY: key } : { SHED_OWNER_FILE: file }),
-        SHED_PROJECT: name,
         SHED_VERSION: process.env.SHED_VERSION || "0.2.123",
         SHED_HTTP_PORT: "0",
       },
@@ -73,7 +72,7 @@ async function check(previous) {
   const session = await request("session", { headers });
   assert.equal(session.status, 200);
   const { project, storage } = await session.json();
-  assert.equal(project.name, name);
+  assert.equal(project.name, "Default");
   assert.equal(storage, "Server disk");
   const path = "projects/" + project.id + "/files/" + hash;
   if (previous) assert.equal(project.id, previous.id);

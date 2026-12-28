@@ -140,8 +140,16 @@ try {
     await button(page, mode).click();
     await page.getByLabel(mode, { exact: true }).fill(secret);
     await page.getByLabel("Nickname", { exact: true }).fill(nickname);
-    assert.ok(await button(page, "Connect").isDisabled());
+    assert.ok(
+      await button(page, byInvite ? "Connect" : "Choose project").isDisabled(),
+    );
     await page.getByLabel(/I trust this server/).check();
+    if (!byInvite) {
+      await button(page, "Choose project").click();
+      await page
+        .getByLabel("Server project")
+        .selectOption({ label: "Default" });
+    }
     await button(page, "Connect").click();
     await page.getByText("Connected", { exact: true }).waitFor();
   };
@@ -257,7 +265,7 @@ try {
   assert.equal(await alice.evaluate(() => window.probe.events.length), 0);
   await bob.unroute("**/v1/version");
   await alice.waitForFunction(() => window.probe.events.length === 2);
-  await bob.getByText("Shared project", { exact: true }).waitFor();
+  await bob.getByText("Default", { exact: true }).waitFor();
   const text = await alice.evaluate(
     async (id) => (await window.probe.client.download(id)).text(),
     media,
@@ -306,6 +314,44 @@ try {
   await alice.getByText(/No hosted bucket connected/).waitFor();
   assert.equal(objects.size, 1);
   await alice.getByText("Attachment storage", { exact: true }).click();
+  await alice.getByText("Server diagnostics", { exact: true }).click();
+  await button(alice, "Run diagnostics").click();
+  await alice.getByText(/Write and read passed/).waitFor();
+  await alice.getByText(/Project verified/).waitFor();
+  await alice.getByText("Share a playtest", { exact: true }).click();
+  const zip = Buffer.concat([
+    Buffer.from("PK\x03\x04"),
+    Buffer.alloc(8388608, 5),
+  ]);
+  await alice
+    .getByLabel(/Build archive/)
+    .setInputFiles({
+      name: "Kitchen.zip",
+      mimeType: "application/zip",
+      buffer: zip,
+    });
+  await alice.getByLabel("Build label").fill("Kitchen / Windows");
+  await alice.route(
+    "**/parts/*",
+    (route) => route.fulfill({ status: 429, json: { error: "Busy" } }),
+    { times: 1 },
+  );
+  await button(alice, "Upload and create link").click();
+  const link = await alice.getByLabel(/Playtest link/).inputValue();
+  if (process.env.SHED_SCREENSHOTS)
+    await alice.screenshot({
+      path: join(process.env.SHED_SCREENSHOTS, "team-build.png"),
+    });
+  const landing = await tab();
+  await landing.goto(link);
+  const download = await landing.getByRole("link").getAttribute("href");
+  const bytes = await fetch(new URL(download, link));
+  assert.equal(bytes.status, 200);
+  assert.ok(Buffer.from(await bytes.arrayBuffer()).equals(zip));
+  await button(alice, "Revoke link").click();
+  await button(alice, "Revoke link").waitFor({ state: "detached" });
+  assert.equal((await fetch(link)).status, 404);
+  await landing.close();
   await drained(bob);
   let attempts = 0;
   await bob.route("**/events", async (route) => {

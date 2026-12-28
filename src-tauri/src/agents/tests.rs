@@ -591,3 +591,18 @@ fn progress_updates_are_not_part_of_the_final_answer() {
         ["Starting a check.", "Another update."]
     );
 }
+
+#[test]
+fn claude_cost_is_preserved_in_usage() {
+    let dir = tempfile::tempdir().unwrap();
+    let events = Mutex::new(Vec::new());
+    let emit = |v| events.lock().unwrap().push(v);
+    let mut stream = Stream::new("cost", dir.path(), false, &emit);
+    stream.event(json!({"type":"result","total_cost_usd":0.012,"usage":{"input_tokens":8}}));
+    assert_eq!(stream.finish(false)["usage"]["total_cost_usd"], 0.012);
+    assert!(events
+        .into_inner()
+        .unwrap()
+        .iter()
+        .any(|e| e["usage"]["input_tokens"] == 8 && e["usage"]["total_cost_usd"] == 0.012));
+}

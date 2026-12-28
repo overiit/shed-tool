@@ -14,8 +14,6 @@ services:
     expose:
       - "4320"
     environment:
-      SHED_PROJECT: "${SHED_PROJECT:-Shared project}"
-      SHED_REPO: "${SHED_REPO:-}"
       SHED_OWNER_KEY: "${SHED_OWNER_KEY:-}"
     volumes:
       - data:/data

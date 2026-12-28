@@ -28,7 +28,6 @@ function setup() {
   host = startSync({
     SHED_DATA: join(dir, "server"),
     SHED_OWNER_KEY: key,
-    SHED_PROJECT: "Runner test",
     SHED_PORT: "0",
   });
   return { key, url: host.server.url.origin };
@@ -448,7 +447,6 @@ test.skipIf(!existsSync(worker))(
             host = startSync({
               SHED_DATA: join(dir, "server"),
               SHED_OWNER_KEY: owner.key,
-              SHED_PROJECT: "Runner test",
               SHED_PORT: "0",
             });
             owner.url = host.server.url.origin;

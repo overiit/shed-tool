@@ -30,7 +30,11 @@ try {
     await label(method).fill(invite || key);
     await label("Nickname").fill(nickname);
     await p.getByLabel(/I trust this server/).check();
-    await btn("Connect");
+    if (!invite) {
+      await btn("Choose project");
+      await label("Project name").fill("Kitchen");
+      await btn("Create and connect");
+    } else await btn("Connect");
     await p
       .locator("dialog")
       .getByText("Connected", { exact: true })

@@ -1,12 +1,12 @@
 # Host Shed sync on Linux
 
-Use one Compose project and one local data volume per team project. The server stores shared history and files. Git, agent sign-ins and any [paired runners](../sync/RUNNERS.md) live separately. These instructions use Docker Engine 28 or newer, Compose v2 or newer and a reverse proxy running on the same host.
+Use one Compose service and one local data volume for the whole team. The server stores shared history and files. Git, agent sign-ins and any [paired runners](../sync/RUNNERS.md) live separately. These instructions use Docker Engine 28 or newer, Compose v2 or newer and a reverse proxy running on the same host.
 
 ## Coolify
 
 1. Create a Docker Compose application from `overiit/shed-tool` on `main`. Set the base directory to `/` and Compose location to `/compose.yaml`. Use only that file. Keep the existing resource and its data volume if redeploying.
 2. Run `openssl rand -hex 32` locally. Save the result in a password manager and set it as the private runtime variable `SHED_OWNER_KEY` in Coolify. Disable build-time injection. Use the same key on subsequent deploys. Do not paste it in Git, logs or support tickets. Container administrators can inspect runtime variables.
-3. Optionally set `SHED_PROJECT` and `SHED_REPO` before first boot. Keep `/data` on the named volume. Use one resource per project.
+3. Keep `/data` on its named volume. A single server hosts multiple projects. In Team sync, use any server key to choose or create a project. All keys can access all projects.
 4. Point your DNS record at the host. Under Domains, route the `sync` service to internal HTTP port `4320`, for example `https://sync.example.org:4320`. Coolify terminates TLS. Leave host port mappings empty. See [Coolify Compose domains](https://coolify.io/docs/applications/builds/docker-compose).
 5. Deploy and check `curl -fsS https://sync.example.org/v1/version`. Use `https://sync.example.org` in Shed under Team sync with the owner key. Issue separate keys or invitations for teammates.
 
@@ -39,12 +39,11 @@ umask 077
 install -d -m 700 .shed-sync/docker
 test -e .shed-sync/docker/owner || openssl rand -hex 32 > .shed-sync/docker/owner
 chmod 444 .shed-sync/docker/owner
-export SHED_PROJECT="Workshop"
 docker compose up -d --build --wait
 curl -fsS http://127.0.0.1:4320/v1/version
 ```
 
-Set `SHED_REPO` before first startup for an optional Git remote URL without credentials. The project name and URL initialize once. To use another key file or host port, set `SHED_OWNER_FILE` or `SHED_HTTP_PORT` in a private `.env`. To rotate the owner key, replace the file with a new random key, restore its permissions and run `docker compose up -d --force-recreate --wait`. A missing or empty file prevents startup.
+Set an optional credential-free Git remote when creating the project in Shed. To use another key file or host port, set `SHED_OWNER_FILE` or `SHED_HTTP_PORT` in a private `.env`. To rotate the owner key, replace the file with a new random key, restore its permissions and run `docker compose up -d --force-recreate --wait`. A missing or empty file prevents startup.
 
 ## Connect through HTTPS
 
@@ -56,9 +55,9 @@ sync.example.org {
 }
 ```
 
-For another proxy, pass `/v1/` unchanged, preserve `Authorization`, `Origin` and `X-Shed-*` headers, allow 64 MiB uploads and use read timeouts of at least 60 seconds. Disable caching and keep secrets out of logs.
+For another proxy, pass both `/v1/` and `/p/` unchanged, preserve `Authorization`, `Origin` and `X-Shed-*` headers, allow 64 MiB uploads and use read timeouts of at least 60 seconds. Disable caching. Keep secrets and playtest URLs out of access logs. Allow downloads as large as your exported builds.
 
-Check `curl -fsS https://sync.example.org/v1/version`. In **Team sync**, enter `https://sync.example.org`, your nickname and the owner key. Issue individual invites for teammates. All members can read the project's entire history.
+Check `curl -fsS https://sync.example.org/v1/version`. In **Team sync**, enter `https://sync.example.org`, your nickname and the owner key. Select **Choose project**, create or select a project and run **Server diagnostics**. Issue individual invites for teammates. All members can read every project's history.
 
 ## Back up and upgrade
 

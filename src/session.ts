@@ -189,7 +189,7 @@ export class Workspace {
       this.recoverQueue(client.config);
       this.client = client;
       this.status = status;
-      if (session.project.id !== cursorProject) {
+      if (!this.p.lastSeq || session.project.id !== cursorProject) {
         this.p.lastSeq = 0;
         this.p.entryHeads = {};
         this.p.deferredEntries = {};
@@ -1199,6 +1199,11 @@ export class Workspace {
       }
       const event = (e: EventLine) => {
         if (e.id !== m.id) return;
+        if (e.type === "usage" && e.usage && typeof e.usage === "object") {
+          const delegated = /^(Codex|Claude Code) usage$/i.test(e.text);
+          const model = delegated ? options.specialist?.model : options.model;
+          if (model) e.usage = { ...e.usage, model };
+        }
         if (e.type === "text") m.text += e.text;
         else {
           if (e.type === "update") m.text = "";

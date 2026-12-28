@@ -113,7 +113,6 @@ fn program(root: &Path, args: &Value) -> Result<CommandBuilder, String> {
         cmd.env("SHED_DATA", data);
         cmd.env("SHED_PORT", port.to_string());
         cmd.env("SHED_HOST", "127.0.0.1");
-        cmd.env("SHED_PROJECT", root.file_name().unwrap_or_default());
     } else {
         cmd.args(params);
     }

@@ -260,6 +260,8 @@ await desktop(
     );
     await title("Close thread");
     await btn("Claude Code / Usage");
+    await reopened.getByLabel("Usage period").selectOption("0");
+    await reopened.locator(".usageStats .serverTool summary").first().click();
     await reopened
       .locator("dialog")
       .getByText(/cached\),/)

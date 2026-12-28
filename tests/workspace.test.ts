@@ -1,5 +1,5 @@
 import { Workspace } from "../src/session";
-import { totals } from "../src/usage";
+import { totals, cost } from "../src/usage";
 import { MessageStream } from "../sync/stream";
 import { test, expect } from "bun:test";
 import { slug } from "../src/native";
@@ -82,6 +82,19 @@ test("streamed and final activity omit private media paths", () => {
 });
 
 test("provider cache fields do not double count input", () => {
+  const rates = { input: "2", cached: "0.5", output: "10" };
+  const report = {
+    input_tokens: 1000000,
+    cached_input_tokens: 500000,
+    output_tokens: 100000,
+  };
+  expect(cost(report, rates).estimated).toBe(2.25);
+  expect(cost({ ...report, total_cost_usd: 0.23 }, rates)).toEqual({
+    reported: 0.23,
+    estimated: 0,
+    missing: 0,
+  });
+  expect(cost(report).missing).toBe(1);
   expect(
     totals([
       { input_tokens: 100, cached_input_tokens: 70, output_tokens: 8 },

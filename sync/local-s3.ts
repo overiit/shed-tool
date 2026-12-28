@@ -64,15 +64,21 @@ export function localS3(root: string, project: string) {
       )
         return new Response(null, { status: 403 });
       const id = url.pathname.slice(prefix.length);
-      if (!isFileId(id)) return new Response(null, { status: 404 });
+      const probe = /^probe-[0-9a-f-]{36}$/.test(id);
+      if (!probe && !isFileId(id)) return new Response(null, { status: 404 });
       const path = join(directory, id);
+      if (probe && req.method === "DELETE") {
+        unlinkSync(path);
+        return new Response(null, { status: 204 });
+      }
       if (req.method === "PUT") {
         const bytes = new Uint8Array(await req.arrayBuffer());
         const header = req.headers.get("x-amz-content-sha256");
+        const checksum = digest(bytes);
         if (
           bytes.length > MAX_FILE ||
-          digest(bytes) !== id ||
-          (header !== "UNSIGNED-PAYLOAD" && header !== id)
+          (probe ? bytes.length !== 32 : checksum !== id) ||
+          (header !== "UNSIGNED-PAYLOAD" && header !== checksum)
         )
           return new Response(null, { status: 400 });
         const temp = path + "." + randomUUID() + ".tmp";

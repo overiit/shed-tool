@@ -437,7 +437,14 @@ impl<'a> Stream<'a> {
                 } else if self.text.is_empty() {
                     self.append(field(&v, "result"), false)
                 }
-                self.complete(&v["usage"])
+                let mut usage = v["usage"].clone();
+                if let Some(cost) = v["total_cost_usd"].as_f64().filter(|n| *n >= 0.0) {
+                    if !usage.is_object() {
+                        usage = json!({});
+                    }
+                    usage["total_cost_usd"] = json!(cost);
+                }
+                self.complete(&usage)
             }
             _ => {}
         }

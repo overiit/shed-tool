@@ -114,6 +114,12 @@ Shed also checks common provider installation folders. Choose **Sign in** in Acc
 
 For a server behind your own domain, follow the [Compose and reverse proxy walkthrough](docs/docker.md). The server stores conversations, documents and media. It can run without a game checkout or an agent account. Contributors still fetch branches through Git.
 
+One sync server hosts multiple projects. In **Team sync**, enter the server URL, nickname and key, then select **Choose project**. Pick a project or create one with an optional Git remote. Repeat from another local repository with the same server and key. Every member can see and create projects across the server. Use separate servers for teams that should not see each other's work.
+
+- **Share project > Share a playtest** uploads a ZIP of an exported game or app. Send the expiring link to testers. They need neither Shed nor a server key. Revoke the link from the same panel.
+- **Team sync > Server diagnostics** checks reachability, version compatibility, authentication, active storage, runner availability and the local queue. Copy a redacted report for troubleshooting.
+- **Settings > AI accounts > Usage and cost** shows project token totals, cached input and costs by workspace, period and model. Expand a model to set local USD rates per million tokens. CLI-reported costs take precedence. Missing prices stay unpriced. Reports include synced conversations and are not an account invoice.
+
 The bottom-right corner shows your Shed version. Open it for **Team sync**. Each connection checks the server's supported protocol range independently. An incompatible server pauses transfers for that connection. Update the indicated side and reconnect to resume pending work. Upgrade older servers that predate version negotiation before connecting new clients. Back up the data directory before upgrades.
 
 Local work needs no services. To host a project, choose **Settings > Host sync**, start the service and save the first-boot key privately. The server stays up while its terminal tab is hidden. For a permanent service use the CLI with the same data directory (`~/.shed/servers/PORT` by default in the app). Configure an HTTPS proxy for remote connections. Connect using **Team sync**. The private local object store works immediately. A server owner can configure a hosted bucket and migrate existing media in either direction. See [storage and setup](sync/README.md).

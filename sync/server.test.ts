@@ -27,7 +27,6 @@ function serve(extra: Record<string, string> = {}) {
   current = startSync({
     SHED_DATA: root,
     SHED_OWNER_KEY: owner,
-    SHED_PROJECT: "Testing",
     SHED_PORT: "0",
     ...extra,
   });
@@ -270,7 +269,7 @@ test("project pinning, owner-only management, invitations and revocation", async
     "http://tauri.localhost",
   );
   const session = await request("session");
-  expect(session.project.name).toBe("Testing");
+  expect(session.project.name).toBe("Default");
   expect(session.owner).toBe(true);
   expect((await call("projects/wrong/events")).status).toBe(404);
   const custom = crypto.randomUUID();
@@ -338,7 +337,7 @@ test("ordered replay, retry, paging and stable identity after restart", async ()
   expect(next.events[0].seq).toBe(101);
   expect(next.more).toBe(false);
   await servers.pop()!.close();
-  serve({ SHED_PROJECT: "Wrong name" });
+  serve();
   expect(current.project).toEqual(project);
   expect(await write()).toEqual({ seq: 1 });
   expect((await request(scope + "events?after=100")).events[0]).toMatchObject({
@@ -717,3 +716,145 @@ test("storage verifies remote objects before switching and recovers in both dire
     await host.stop(true);
   }
 }, 30000);
+
+test("server keys create isolated persistent projects and project invitations", async () => {
+  init();
+  const { key } = await request("keys", "POST", { label: "Studio" });
+  expect((await call("projects", "GET", undefined, "invalid")).status).toBe(
+    401,
+  );
+  const other = await request("projects", "POST", { name: "Kitchen" }, key);
+  expect(
+    (await call("projects", "POST", { name: "kitchen" }, key)).status,
+  ).toBe(409);
+  expect(
+    (
+      await call(
+        "projects",
+        "POST",
+        { name: "No", repo: "https://password@host/repo" },
+        key,
+      )
+    ).status,
+  ).toBe(400);
+  expect(await request("projects", "GET", undefined, key)).toHaveLength(2);
+  const second = "projects/" + other.id + "/";
+  const invoke = async (path: string, method = "GET", input?: unknown) => {
+    const res = await fetch(
+      new URL(other.path + "/v1/" + path, current.server.url),
+      {
+        method,
+        headers: { Authorization: "Bearer " + owner },
+        body: JSON.stringify(input),
+      },
+    );
+    expect(res.status).toBeLessThan(400);
+    return res.json();
+  };
+  expect((await invoke("session")).project.id).toBe(other.id);
+  await request(second + "events", "POST", event, key);
+  await request(second + "presence", "POST", profile, key);
+  expect((await request(scope + "events")).events).toHaveLength(0);
+  expect((await request(scope + "events")).peers).toHaveLength(0);
+  expect((await invoke(second + "events")).events).toHaveLength(1);
+  expect(await invoke("runners")).toEqual([]);
+  const { code } = await invoke("invites", "POST", { label: "New member" });
+  const config = await SyncClient.join(
+    String(current.server.url),
+    code,
+    "New member",
+  );
+  expect(config.url.endsWith(other.path)).toBe(true);
+  expect(config.projectId).toBe(other.id);
+  expect(await request("projects", "GET", undefined, config.key)).toHaveLength(
+    2,
+  );
+  const bytes = new TextEncoder().encode("data");
+  const id = digest(bytes);
+  await request(second + "files/" + id, "PUT", bytes, key);
+  expect((await call(scope + "files/" + id)).status).toBe(404);
+  expect(await invoke("diagnostics", "POST")).toMatchObject({
+    active: "local",
+    count: 1,
+  });
+  await servers.pop()!.close();
+  serve();
+  expect((await invoke(second + "events")).events).toHaveLength(1);
+  expect((await call(second + "files/" + id)).status).toBe(200);
+  expect((await call(scope + "files/" + id)).status).toBe(404);
+});
+
+test("playtest links serve only their ordered build parts and can be revoked", async () => {
+  init();
+  const parts: string[] = [];
+  for (const text of ["PK\x03\x04first", "second"]) {
+    const b = new TextEncoder().encode(text);
+    parts.push(digest(b));
+    await request(scope + "parts/" + digest(b), "PUT", b);
+  }
+  const build = { parts, name: "Game.zip", revision: "main <script>", days: 1 };
+  expect(
+    (await call("playtests", "POST", { ...build, name: "../test.zip" })).status,
+  ).toBe(400);
+  expect((await call("playtests", "POST", { ...build, days: 0 })).status).toBe(
+    400,
+  );
+  const link = await request("playtests", "POST", build);
+  const url = new URL("v1/playtests/" + link.token, current.server.url);
+  expect(await (await fetch(url)).text()).not.toContain("<script>");
+  const res = await fetch(url + "/download");
+  expect(res.headers.get("content-disposition")).toContain("Game.zip");
+  expect(await res.text()).toBe("PK\x03\x04firstsecond");
+  const active = await request("playtests");
+  expect(active[0].downloads).toBe(1);
+  expect(JSON.stringify(active)).not.toContain(link.token);
+  await request("playtests/" + link.id, "DELETE");
+  expect((await fetch(url + "/download")).status).toBe(404);
+  const second = await request("playtests", "POST", build);
+  const db = new Database(join(root, "shed.sqlite"));
+  db.exec("UPDATE build_parts SET touched=0");
+  await current.collect();
+  expect((await request("storage")).count).toBe(2);
+  const shared = new TextEncoder().encode("second");
+  await request(scope + "files/" + digest(shared), "PUT", shared);
+  db.exec("UPDATE playtests SET expires=0");
+  db.close();
+  await current.collect();
+  expect((await request("storage")).count).toBe(1);
+  expect((await call(scope + "files/" + digest(shared))).status).toBe(200);
+  expect(
+    (await fetch(new URL("v1/playtests/" + second.token, current.server.url)))
+      .status,
+  ).toBe(404);
+});
+
+test("pre-directory server keeps its identity, media, keys, events and invitations", async () => {
+  const original = init().project;
+  const member = await request("keys", "POST", { label: "Studio" });
+  const invite = await request("invites", "POST", { label: "Guest" });
+  const bytes = new TextEncoder().encode("legacy media");
+  const file = scope + "files/" + digest(bytes);
+  await request(file, "PUT", bytes);
+  await request(scope + "events", "POST", event);
+  await servers.pop()!.close();
+  const db = new Database(join(root, "shed.sqlite"));
+  db.exec(
+    "DROP TABLE project_files; ALTER TABLE invites DROP COLUMN project_id; UPDATE project SET name='Existing project'",
+  );
+  db.close();
+  serve();
+  expect(
+    (await request("session", "GET", undefined, member.key)).project,
+  ).toEqual({ ...original, name: "Existing project" });
+  expect((await request(scope + "events")).events[0].id).toBe(event.id);
+  expect(await (await call(file)).text()).toBe("legacy media");
+  const joined = await SyncClient.join(
+    String(current.server.url),
+    invite.code,
+    "Guest",
+  );
+  expect(joined.projectId).toBe(original.id);
+  expect(
+    (await call("projects", "POST", { name: "Studio" }, joined.key)).status,
+  ).toBe(201);
+});
