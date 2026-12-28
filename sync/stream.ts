@@ -1,6 +1,13 @@
 import { MAX_EVENT, MAX_FILE } from "./protocol";
 
-type Activity = { id: string; type: string; text: string };
+type Activity = {
+  id: string;
+  type: string;
+  text: string;
+  path?: string;
+  usage?: unknown;
+  status?: string;
+};
 type Message = {
   text: string;
   events: Activity[];
@@ -22,7 +29,16 @@ export class MessageStream {
     else this.positions.delete(item);
     const append = offset ? true : undefined;
     const text = item.text.slice(offset?.text);
-    const events = item.events.slice(offset?.count);
+    const events = item.events
+      .slice(offset?.count)
+      .map(({ id, type, text, path, usage, status }) => ({
+        id,
+        type,
+        text,
+        path,
+        usage,
+        status,
+      }));
     const encoded = JSON.stringify({ text, events });
     if (new Blob([encoded]).size < MAX_EVENT * 0.75)
       return { payload: { text, events, append }, extra: [] };

@@ -1,6 +1,7 @@
 export type Pending =
   { type: "event"; body: string } | { type: "file"; id: string; blob: Blob };
-type Row = Pending & { seq: number; scope: string };
+type Row = Pending & { seq: number; scope: string; reason?: string };
+export type FailedItem = { seq: number; title: string; reason: string };
 
 let dbPromise: Promise<IDBDatabase> | undefined;
 function open() {
@@ -67,5 +68,48 @@ export class Outbox {
   }
   remove(seq: number) {
     return transaction("readwrite", (store) => store.delete(seq));
+  }
+  private get quarantine() {
+    return "failed:" + this.scope;
+  }
+  reject(row: Row, reason: string) {
+    return transaction("readwrite", (store) =>
+      store.put({
+        ...row,
+        scope: this.quarantine,
+        reason: reason.slice(0, 200),
+      }),
+    );
+  }
+  async failed(): Promise<FailedItem[]> {
+    const rows: Row[] = await transaction("readonly", (store) =>
+      store.index("scope").getAll(this.quarantine, 24),
+    );
+    return rows.map((item) => ({
+      seq: item.seq,
+      reason: item.reason || "Rejected by server",
+      title:
+        item.type === "file"
+          ? "File " +
+            item.id.slice(0, 10) +
+            " (" +
+            Math.ceil(item.blob.size / 1024) +
+            " KiB)"
+          : String(
+              JSON.parse(item.body).payload?.title || "Project update",
+            ).slice(0, 80),
+    }));
+  }
+  async resolve(seq: number, retry: boolean) {
+    await transaction("readwrite", (store) => {
+      const request = store.get(seq);
+      request.onsuccess = () => {
+        const row: Row = request.result;
+        if (row?.scope !== this.quarantine) return;
+        if (retry) store.put({ ...row, scope: this.scope, reason: undefined });
+        else store.delete(seq);
+      };
+      return request;
+    });
   }
 }

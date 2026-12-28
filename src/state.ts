@@ -17,6 +17,7 @@ export type Chat = {
   closed?: boolean;
 };
 export type EventLine = {
+  detail?: string;
   id: string;
   type: string;
   text: string;
@@ -39,6 +40,11 @@ export type Message = {
   state?: "working" | "done" | "interrupted" | "failed";
 };
 export type Entry = {
+  awaitingEcho?: boolean;
+  revision?: string;
+  baseRevision?: string;
+  localOnly?: boolean;
+  sharedProject?: string;
   id: string;
   type: "doc" | "task" | "license" | "action" | "handoff" | "setting";
   title: string;
@@ -59,6 +65,9 @@ export type Place = {
   shelf?: "page" | "panel" | null;
 };
 export type Project = {
+  cursorProject?: string;
+  deferredEntries?: Record<string, Entry>;
+  entryHeads?: Record<string, string>;
   pending?: { chat: Chat; task?: string; base: string };
   chats: Chat[];
   messages: Message[];

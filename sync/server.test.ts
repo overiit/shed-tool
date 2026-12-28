@@ -125,9 +125,12 @@ test("live messages grow linearly and oversize transcripts keep their complete a
   item.state = "done";
   expect(stream.capture(item).payload.events).toHaveLength(100);
   item.events[0]!.text = "r".repeat(1500000);
+  Object.assign(item.events[0]!, { detail: "local-only" });
   const final = stream.capture(item);
   expect(JSON.stringify(final.payload).length).toBeLessThan(800000);
-  expect(JSON.parse(await final.extra[0]!.text()).events).toEqual(item.events);
+  const contents = await final.extra[0]!.text();
+  expect(contents).not.toContain("local-only");
+  expect(JSON.parse(contents).events[0].text).toBe(item.events[0]!.text);
 });
 
 test("project pinning, owner-only management, invitations and revocation", async () => {

@@ -29,7 +29,11 @@ const app = createServer((req, res) => {
 });
 async function drained(page) {
   const start = Date.now();
-  while (await page.evaluate(() => window.probe.client.pending())) {
+  while (
+    await page.evaluate(() =>
+      (window.ws?.client || window.probe.client).pending(),
+    )
+  ) {
     if (Date.now() - start > 7500) throw Error("Outbox did not drain");
     await page.waitForTimeout(40);
   }
@@ -287,6 +291,20 @@ try {
           url: URL.createObjectURL(file),
           mark: { label: "Light", x: 0.25, y: 0.5 },
         },
+        {
+          name: "private-removed.bin",
+          source: "private/removed.bin",
+          url: "blob:missing",
+          mark: { label: "private annotation" },
+        },
+        {
+          name: "private-large.mp4",
+          file: new File(
+            [new Uint8Array(64 * 1024 * 1024 + 1)],
+            "private-large.mp4",
+          ),
+          url: "",
+        },
       ],
       events: [],
     });
@@ -316,6 +334,24 @@ try {
     w.edit(row);
   });
   await second.waitForFunction(() => window.ws.p.lastSeq >= 7);
+  await alice.waitForFunction(() =>
+    window.probe.events.some((e) => e.payload.id === "old"),
+  );
+  assert.deepEqual(
+    await alice.evaluate(() =>
+      window.probe.events
+        .find((e) => e.payload.id === "old")
+        .payload.files.slice(1),
+    ),
+    [{ unavailable: true }, { unavailable: true }],
+  );
+  assert.ok(
+    await second.evaluate(() =>
+      window.ws.p.messages
+        .find((m) => m.id === "old")
+        .text.includes("[Attachment unavailable]"),
+    ),
+  );
   assert.equal(
     await second.evaluate(() => window.ws.p.messages[1].attachments.length),
     0,
@@ -489,24 +525,320 @@ try {
   await second.waitForFunction(
     () =>
       window.ws.p.messages.at(-1)?.text === "Read scene" &&
-      window.probe.notices.some((s) => s.includes("clip.webm")),
+      window.ws.pendingMedia().some((d) => d.failed),
   );
   assert.equal(
     await second.evaluate(() => window.ws.p.messages.at(-1).events.length),
     1,
   );
-  await second.evaluate((c) => window.ws.connect(c), bobConfig);
+  await second.route("**/events?*", (route) => route.abort(), { times: 1 });
+  await first.evaluate(() =>
+    window.ws.client.publish("heartbeat", {}, { branch: "lighting" }),
+  );
   await second.waitForFunction(
     () =>
       window.ws.p.entries.find((e) => e.id === "missing")?.attachments
         .length === 1,
+  );
+  await first.evaluate(() => {
+    const w = window.ws;
+    for (const id of ["solo", "excluded"])
+      w.p.entries.push({
+        id,
+        type: "doc",
+        title: id,
+        body: "Original",
+        updated: Date.now(),
+        attachments: [],
+      });
+    w.shareLocal(["solo"]);
+  });
+  await second.waitForFunction(() =>
+    window.ws.p.entries.some((e) => e.id === "solo"),
+  );
+  assert.equal(
+    await second.evaluate(() =>
+      window.ws.p.entries.some((e) => e.id === "excluded"),
+    ),
+    false,
+  );
+  await second.evaluate(() => {
+    window.draft = { ...window.ws.p.entries.find((e) => e.id === "solo") };
+  });
+  await first.evaluate(() =>
+    window.ws.edit({
+      ...window.ws.p.entries.find((e) => e.id === "solo"),
+      body: "First",
+    }),
+  );
+  await second.waitForFunction(() =>
+    window.ws.p.entries.some((e) => e.body === "First"),
+  );
+  await second.evaluate(async () => {
+    const w = window.ws;
+    await w.client.publish(
+      "entry",
+      {
+        ...window.draft,
+        revision: crypto.randomUUID(),
+        baseRevision: window.draft.revision,
+        body: "Second",
+        files: [],
+      },
+      { branch: "project" },
+    );
+    w.edit({ ...window.draft, body: "Stale editor" });
+  });
+  for (const p of [first, second]) {
+    await p.waitForFunction(
+      () =>
+        window.ws.p.entries.some((e) => e.body === "Second") &&
+        window.ws.p.entries.some((e) => e.body === "Stale editor"),
+    );
+    assert.deepEqual(
+      await p.evaluate(() =>
+        window.ws.p.entries
+          .filter((e) => e.title.startsWith("solo"))
+          .map((e) => [e.title, e.body])
+          .sort((a, b) => a[1].localeCompare(b[1])),
+      ),
+      [
+        ["solo", "First"],
+        ["solo (conflict copy)", "Second"],
+        ["solo (conflict copy)", "Stale editor"],
+      ],
+    );
+  }
+  await first.route("**/files/*", async (route) => {
+    if (route.request().method() === "PUT")
+      await route.fulfill({
+        status: 413,
+        headers: { "Access-Control-Allow-Origin": base },
+        body: "{}",
+      });
+    else await route.continue();
+  });
+  await first.evaluate(async () => {
+    const client = window.ws.client;
+    await client.upload(new Blob(["retry large asset"]));
+    await client.upload(new Blob(["discard large asset"]));
+    await client.publish(
+      "entry",
+      {
+        type: "task",
+        title: "Still working",
+        id: "after-rejection",
+        body: "",
+        updated: Date.now(),
+        files: [],
+      },
+      { branch: "project" },
+    );
+  });
+  await second.waitForFunction(() =>
+    window.ws.p.entries.some((e) => e.id === "after-rejection"),
+  );
+  const failures = await first.evaluate(() => window.ws.client.failed());
+  assert.equal(failures.length, 2);
+  assert.match(failures[0].reason, /413/);
+  await first.unroute("**/files/*");
+  await first.evaluate(async ([retry, discard]) => {
+    await window.ws.client.resolveFailed(discard.seq, false);
+    await window.ws.client.resolveFailed(retry.seq, true);
+  }, failures);
+  await drained(first);
+  assert.equal(
+    (await first.evaluate(() => window.ws.client.failed())).length,
+    0,
+  );
+  let releaseEcho;
+  const secondPost = new Promise((resolve) => {
+    releaseEcho = resolve;
+  });
+  await first.route("**/events", async (route) => {
+    if (
+      route.request().method() === "POST" &&
+      route.request().postDataJSON().payload.body === "Second edit"
+    )
+      await secondPost;
+    await route.continue();
+  });
+  const firstRevision = await first.evaluate(() => {
+    const w = window.ws;
+    const record = {
+      id: "echo",
+      type: "task",
+      title: "Echo",
+      body: "First edit",
+      attachments: [],
+    };
+    w.edit(record);
+    const revision = record.revision;
+    w.edit({ ...record, body: "Second edit" });
+    return revision;
+  });
+  await first.waitForFunction(
+    (rev) => window.ws.p.entryHeads["id:echo"] === rev,
+    firstRevision,
+  );
+  assert.equal(
+    await first.evaluate(
+      () => window.ws.p.entries.find((e) => e.id === "echo").body,
+    ),
+    "Second edit",
+  );
+  releaseEcho();
+  await first.waitForFunction(
+    () => !window.ws.p.entries.find((e) => e.id === "echo").awaitingEcho,
+  );
+  await first.unroute("**/events");
+  const sequence = await first.evaluate(() => {
+    const w = window.ws;
+    w.disconnect();
+    w.edit({
+      ...w.p.entries.find((e) => e.id === "echo"),
+      body: "Solo changes",
+    });
+    return w.p.lastSeq;
+  });
+  await first.evaluate(
+    (c) => window.ws.connect({ ...c, projectId: undefined }),
+    aliceConfig,
+  );
+  await first.waitForFunction(() => window.ws.status === "Connected");
+  assert.ok(await first.evaluate((n) => window.ws.p.lastSeq >= n, sequence));
+  await first.evaluate(async (c) => {
+    const w = window.ws;
+    w.disconnect();
+    w.p.lastSeq = 0;
+    await w.connect(c);
+  }, aliceConfig);
+  await first.waitForFunction(
+    (n) => window.ws.p.lastSeq >= n && window.ws.status === "Connected",
+    sequence,
+  );
+  assert.deepEqual(
+    await first.evaluate(() =>
+      window.ws.p.entries
+        .filter((e) => e.title.startsWith("Echo"))
+        .map((e) => e.body),
+    ),
+    ["Solo changes"],
+  );
+  for (const id of ["retry-media", "skip-media"]) {
+    await second.route(
+      "**/files/" + media,
+      async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({ response, status: 404, body: "{}" });
+      },
+      { times: 1 },
+    );
+    await first.evaluate(
+      ([id, hash]) =>
+        window.ws.client.publish(
+          "message",
+          {
+            id,
+            title: "Download",
+            text: "Look",
+            role: "user",
+            events: [],
+            files: [{ hash, name: "clip.webm" }],
+          },
+          { branch: "lighting", thread: id },
+        ),
+      [id, media],
+    );
+    await second.waitForFunction(
+      (id) => window.ws.pendingMedia().some((d) => d.id === id && d.retry),
+      id,
+    );
+    await second.evaluate((id) => {
+      const row = window.ws.pendingMedia().find((d) => d.id === id);
+      if (id === "retry-media") row.retry();
+      else row.skip();
+    }, id);
+    await second.waitForFunction((id) => !window.ws.waitingForMedia(id), id);
+    assert.equal(
+      await second.evaluate(
+        (id) =>
+          window.ws.p.messages.find((m) => m.id === id).attachments.length,
+        id,
+      ),
+      id === "retry-media" ? 1 : 0,
+    );
+  }
+  await first.route("**/files/*", async (route) => {
+    if (route.request().method() === "PUT")
+      await route.fulfill({
+        status: 413,
+        headers: { "Access-Control-Allow-Origin": base },
+        body: "{}",
+      });
+    else await route.continue();
+  });
+  const rejectedMessage = await first.evaluate(() => {
+    const w = window.ws;
+    const chat = w.p.chats.find((c) => c.id === "scene-1");
+    const file = new File(["recoverable after discard"], "queued.txt");
+    w.comment(chat, "answer", "Retry after discard", [
+      { name: file.name, file, url: URL.createObjectURL(file) },
+    ]);
+    return w.p.messages.at(-1).id;
+  });
+  await first.evaluate(() => window.ws.pending);
+  await drained(first);
+  assert.equal(
+    (await first.evaluate(() => window.ws.client.failed())).length,
+    2,
+  );
+  assert.equal(
+    await first.evaluate(
+      (id) => window.ws.p.messages.find((m) => m.id === id).sharedId,
+      rejectedMessage,
+    ),
+    undefined,
+  );
+  await first.unroute("**/files/*");
+  await first.evaluate(async () => {
+    const w = window.ws;
+    for (const item of await w.client.failed())
+      await w.client.resolveFailed(item.seq, false);
+    w.edit({
+      id: "resend",
+      type: "handoff",
+      title: "Retry handoff",
+      body: "a".repeat(40),
+      branch: "lighting",
+      thread: "scene-1",
+      attachments: [],
+    });
+  });
+  await first.waitForFunction(
+    (id) => window.ws.p.messages.some((m) => m.id === id && m.sharedId === id),
+    rejectedMessage,
+  );
+  await second.waitForFunction(
+    (id) =>
+      window.ws.p.messages.some(
+        (m) => m.id === id && m.attachments.length === 1,
+      ),
+    rejectedMessage,
+  );
+  assert.equal(
+    await second.evaluate(
+      (id) => window.ws.p.messages.filter((m) => m.id === id).length,
+      rejectedMessage,
+    ),
+    1,
   );
   await button(alice, "Revoke").click();
   await button(alice, "Confirm revoke").click();
   await bob.getByText("Invalid or revoked key.", { exact: true }).waitFor();
   assert.deepEqual(errors, []);
   console.log(
-    "Passed browser sync: invitation, consent, presence privacy, offline media, replay, deduplication, handoff, attachment retry, workspace resume, comments, malformed updates and revocation.",
+    "Passed browser sync: invitation, consent, presence privacy, offline media, replay, deduplication, handoff, attachment recovery, workspace resume, comments, selective sharing, conflict copies, quarantine, malformed updates and revocation.",
   );
 } finally {
   await browser?.close();

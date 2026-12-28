@@ -7,7 +7,7 @@ import {
   type Presence,
 } from "../sync/client";
 import { MessageStream } from "../sync/stream";
-import { desktopEvent } from "../sync/protocol";
+import { desktopEvent, MAX_FILE, isText } from "../sync/protocol";
 import { asset, call, git, contextFile, readAttachment } from "./native";
 import {
   type Project,
@@ -44,6 +44,7 @@ type RemoteRow = {
 };
 type SharedMessage = Message &
   RemoteRow & { sharedProject?: string; sharedId?: string; senderKey?: string };
+const collaborative = (row: Entry) => row.type === "task" || row.type === "doc";
 export class Workspace {
   client?: SyncClient;
   session?: Session;
@@ -72,10 +73,26 @@ export class Workspace {
   };
   private opening?: SyncClient;
   private media = new WeakMap<File, string>();
+  private failedMedia = new Set<RemoteRow>();
+  private queuedMessages = new Map<string, string>();
   private stream = new MessageStream();
   connect = async (config: Config) => {
     let status = "Connecting";
     const client = new SyncClient(config, {
+      onRejected: (eventId) => {
+        if (client !== this.client) return;
+        if (!eventId) this.media = new WeakMap();
+        else
+          for (const [id, pending] of this.queuedMessages)
+            if (pending === eventId) this.queuedMessages.delete(id);
+      },
+      onCaughtUp: () => this.reconcile(client),
+      onRecovered: () => {
+        if (this.client !== client) return;
+        const failed = Array.from(this.failedMedia);
+        this.failedMedia.clear();
+        for (const row of failed) this.restoreMedia(client, row);
+      },
       onEvents: (events) => this.receive(client, events),
       onPeers: (peers) => {
         if (this.client === client) {
@@ -94,16 +111,25 @@ export class Workspace {
     this.opening?.stop();
     this.opening = client;
     try {
-      const sameProject =
-        config.projectId && config.projectId === this.p.config?.projectId;
-      const session = await client.start(sameProject ? this.p.lastSeq : 0);
+      const cursorProject = this.p.cursorProject || this.p.config?.projectId;
+      const session = await client.start(
+        cursorProject ? this.p.lastSeq : 0,
+        cursorProject,
+      );
       if (this.opening !== client) return;
       this.client?.stop();
       this.media = new WeakMap();
+      this.failedMedia.clear();
       this.stream = new MessageStream();
+      this.queuedMessages.clear();
       this.client = client;
       this.status = status;
-      if (!sameProject) this.p.lastSeq = 0;
+      if (session.project.id !== cursorProject || !this.p.lastSeq) {
+        this.p.lastSeq = 0;
+        this.p.entryHeads = {};
+        this.p.deferredEntries = {};
+      }
+      this.p.cursorProject = session.project.id;
       this.p.config = { ...client.config };
       this.session = session;
       for (const row of [...this.p.messages, ...this.p.entries])
@@ -150,8 +176,12 @@ export class Workspace {
     const v = e.payload;
     const mine =
       e.deviceId === client.profile.deviceId && e.keyId === this.session?.keyId;
-    const incoming = v.files.length
-      ? { projectId: client.config.projectId, files: v.files as Upload[] }
+    const descriptors: Upload[] = v.files.filter(
+      (file: { unavailable?: boolean }) => !file.unavailable,
+    );
+    const unavailable = v.files.length !== descriptors.length;
+    const incoming = descriptors.length
+      ? { projectId: client.config.projectId, files: descriptors }
       : undefined;
     let target: RemoteRow;
     if (e.kind === "message" && e.thread) {
@@ -171,6 +201,15 @@ export class Workspace {
           prior.sharedProject === client.config.projectId
         )
           return;
+        if (mine && v.state !== "working") {
+          const pending = this.queuedMessages.get(v.id);
+          if (!pending || pending === e.id) {
+            this.queuedMessages.delete(v.id);
+            prior.sharedProject = client.config.projectId;
+            prior.sharedId = v.id;
+            prior.senderKey = e.keyId;
+          }
+        }
         if (mine && (prior.state !== "interrupted" || v.state === "working"))
           return;
         if (prior.state === "done" && v.state === "working") return;
@@ -192,7 +231,7 @@ export class Workspace {
         thread: e.thread,
         branch: e.branch,
         role: v.role,
-        text: v.text,
+        text: v.text + (unavailable ? "\n\n[Attachment unavailable]" : ""),
         author: v.role === "assistant" ? v.author || "Agent" : e.nickname,
         parent: v.parent,
         state: v.state,
@@ -213,21 +252,50 @@ export class Workspace {
       else this.p.messages.splice(next, 0, row);
       target = prior || row;
     } else {
-      const prior = this.p.entries.find((x) => x.id === v.id);
+      let id = v.id;
+      let conflict = false;
+      const tracked = collaborative(v);
+      const revision = v.revision || e.id;
+      if (tracked) {
+        const heads = (this.p.entryHeads ??= {});
+        const head = heads["id:" + id];
+        if (head === revision) return;
+        if (head && v.revision && v.baseRevision !== head) {
+          conflict = true;
+          id = "conflict-" + client.config.projectId + "-" + e.seq;
+          this.notify("Kept a conflict copy of " + v.title);
+        }
+        heads["id:" + id] = revision;
+      }
+      const prior = this.p.entries.find((x) => x.id === id);
+      if (prior && prior.type !== v.type) return;
+      if (tracked && prior) {
+        if (mine && prior.awaitingEcho && prior.revision !== revision) return;
+        if (prior.revision === revision && mine) {
+          prior.sharedProject = client.config.projectId;
+          prior.localOnly = false;
+          prior.awaitingEcho = false;
+          return;
+        }
+      }
       if (
+        !tracked &&
         prior &&
-        (prior.type !== v.type ||
-          prior.updated > v.updated ||
-          (prior.updated === v.updated && mine))
+        (prior.updated > v.updated || (prior.updated === v.updated && mine))
       )
         return;
       const row: Entry & RemoteRow = {
-        id: v.id,
+        id,
+        awaitingEcho: false,
+        revision: tracked ? revision : undefined,
+        sharedProject: client.config.projectId,
+        localOnly: false,
+        baseRevision: v.baseRevision,
         type: v.type,
-        title: v.title,
+        title: v.title + (conflict ? " (conflict copy)" : ""),
         body: v.body,
         updated: v.updated,
-        deleted: !!v.deleted,
+        deleted: !conflict && !!v.deleted,
         stage: v.stage,
         branch: v.branch,
         path: v.path,
@@ -235,15 +303,77 @@ export class Workspace {
         attachments: [],
         incoming,
       };
+      if (tracked && prior?.localOnly) {
+        const deferred = (this.p.deferredEntries ??= {});
+        deferred["id:" + id] = row;
+        return;
+      }
       upsert(this.p.entries, row);
       target = prior || row;
     }
     this.restoreMedia(client, target);
   }
+  private reconcile(client: SyncClient) {
+    if (client !== this.client || !this.p.deferredEntries) return;
+    const rows = Object.values(this.p.deferredEntries);
+    delete this.p.deferredEntries;
+    for (const remote of rows) {
+      const local = this.p.entries.find((row) => row.id === remote.id);
+      if (!local?.localOnly || local.baseRevision === remote.revision) continue;
+      this.p.entries.push({
+        ...local,
+        id: uuid(),
+        title: local.title + " (local copy)",
+        revision: uuid(),
+        baseRevision: undefined,
+        sharedProject: undefined,
+      });
+      this.notify("Kept a local copy of " + local.title);
+      Object.assign(local, remote);
+      this.restoreMedia(client, local);
+    }
+    if (rows.length) this.save();
+  }
   waitingForMedia = (thread: string) =>
     this.p.messages.some(
       (m: SharedMessage) => m.thread === thread && !!m.incoming,
     );
+  pendingMedia = () =>
+    [...this.p.messages, ...this.p.entries].flatMap((item) => {
+      const row: RemoteRow = item;
+      const batch = row.incoming;
+      if (!batch) return [];
+      const failed = this.failedMedia.has(row);
+      const client = this.client;
+      const connected = !!client && batch.projectId === client.config.projectId;
+      const label =
+        "role" in item
+          ? this.p.chats.find((c) => c.id === item.thread)?.title || "Chat"
+          : item.title;
+      return [
+        {
+          id: item.id,
+          label,
+          failed,
+          retry:
+            connected && failed
+              ? () => {
+                  if (row.incoming !== batch || client !== this.client) return;
+                  this.failedMedia.delete(row);
+                  row.incoming = { ...batch };
+                  this.restoreMedia(client, row);
+                  this.render();
+                }
+              : undefined,
+          skip: () => {
+            if (row.incoming !== batch) return;
+            this.failedMedia.delete(row);
+            delete row.incoming;
+            this.save();
+          },
+        },
+      ];
+    });
   private restoreMedia(client: SyncClient, row: RemoteRow) {
     const batch = row.incoming;
     if (!batch || batch.projectId !== client.config.projectId) return;
@@ -263,8 +393,13 @@ export class Workspace {
           this.media.set(file, f.hash);
           files[index] = { ...localFile(file), source: f.source, mark: f.mark };
         } catch {
-          if (current())
-            this.notify("Unable to load " + f.name + ". Reconnect to retry.");
+          if (current() && !this.failedMedia.has(row)) {
+            this.failedMedia.add(row);
+            this.notify(
+              "Attachment unavailable. Retry or continue without it in Team sync.",
+            );
+            this.render();
+          }
           return;
         }
       } else
@@ -276,11 +411,18 @@ export class Workspace {
         };
       if (!current()) return;
       row.attachments = files.filter(Boolean);
-      if (!--remaining) delete row.incoming;
+      if (!--remaining) {
+        delete row.incoming;
+        this.failedMedia.delete(row);
+      }
       this.save();
     });
   }
-  private async upload(client: SyncClient, a: Attachment): Promise<Upload> {
+  private async upload(
+    client: SyncClient,
+    a: Attachment,
+  ): Promise<Upload | { unavailable: true }> {
+    if (!isText(a.name, 1024)) return { unavailable: true };
     const file: Upload = {
       name: a.name,
       mark: a.mark,
@@ -289,8 +431,10 @@ export class Workspace {
     };
     if (a.folder) return { ...file, source: a.source };
     const cached = a.file && this.media.get(a.file);
-    if (cached) return { ...file, mime: a.file?.type, hash: cached };
-    const blob = await readAttachment(a);
+    if (cached && client.hasFile(cached))
+      return { ...file, mime: a.file?.type, hash: cached };
+    const blob = await readAttachment(a).catch(() => undefined);
+    if (!blob || blob.size > MAX_FILE) return { unavailable: true };
     const { id } = await client.upload(blob);
     if (a.file && this.client === client) this.media.set(a.file, id);
     return { ...file, hash: id, mime: blob.type };
@@ -315,6 +459,8 @@ export class Workspace {
         attachments: undefined,
         checkpoint: undefined,
         sharedProject: undefined,
+        localOnly: undefined,
+        awaitingEcho: undefined,
         sharedId: undefined,
         senderKey: undefined,
         incoming: undefined,
@@ -328,13 +474,21 @@ export class Workspace {
         if (
           historical &&
           "role" in item &&
-          item.sharedProject === client.config.projectId &&
-          item.sharedId === item.id
+          ((item.sharedProject === client.config.projectId &&
+            item.sharedId === item.id) ||
+            this.queuedMessages.has(item.id))
         )
           return;
-        const files: Upload[] = [];
-        for (const a of attachments) files.push(await this.upload(client, a));
-        await client.publish(
+        const files: (Upload | { unavailable: true })[] = [];
+        for (const a of attachments.slice(
+          0,
+          attachments.length > 128 ? 127 : 128,
+        ))
+          files.push(await this.upload(client, a));
+        if (attachments.length > 128) files.push({ unavailable: true });
+        if (files.some((f) => "unavailable" in f))
+          this.notify("Sharing without unavailable or oversized attachments.");
+        const eventId = await client.publish(
           "role" in copy ? "message" : "entry",
           { ...copy, title, files },
           {
@@ -344,12 +498,8 @@ export class Workspace {
         );
         if ("role" in item && "state" in copy && copy.state === "working")
           return;
-        if ("role" in item) {
-          item.sharedProject = client.config.projectId;
-          item.sharedId = item.id;
-          item.senderKey = this.session?.keyId;
-          this.save();
-        }
+        if ("role" in item && client === this.client)
+          this.queuedMessages.set(item.id, eventId);
       };
     };
     const history =
@@ -363,9 +513,57 @@ export class Workspace {
         for (const prior of history) await prior(true);
         await send();
       })
-      .catch((e) => this.notify("Sync failed: " + e));
+      .catch((e) => {
+        if ("type" in row && collaborative(row)) {
+          const current = this.p.entries.find((x) => x.id === row.id);
+          if (current && current.revision === row.revision) {
+            current.localOnly = true;
+            current.awaitingEcho = false;
+            this.save();
+          }
+        }
+        this.notify("Sync failed: " + e);
+      });
   }
+  localEntries = () =>
+    this.p.entries.filter(
+      (e) =>
+        collaborative(e) &&
+        !e.deleted &&
+        (!e.sharedProject ||
+          (e.localOnly && e.sharedProject === this.p.config?.projectId)),
+    );
+  shareLocal = (ids: string[]) => {
+    if (!this.client) throw Error("Connect to a project first.");
+    const selected = new Set(ids);
+    const rows = this.localEntries().filter((e) => selected.has(e.id));
+    for (const row of rows) this.edit({ ...row });
+    return rows.length;
+  };
   edit = (row: Entry) => {
+    if (collaborative(row)) {
+      const prior = this.p.entries.find((e) => e.id === row.id);
+      if (
+        prior &&
+        (row.revision !== prior.revision || row.updated !== prior.updated)
+      ) {
+        row.id = uuid();
+        row.title += " (conflict copy)";
+        row.deleted = false;
+        row.baseRevision = undefined;
+        this.notify("A newer version exists. Saved your changes as a copy.");
+      } else
+        row.baseRevision = prior?.localOnly
+          ? prior.baseRevision
+          : prior?.revision;
+      row.revision = uuid();
+      row.sharedProject =
+        this.client?.config.projectId ??
+        this.p.config?.projectId ??
+        prior?.sharedProject;
+      row.localOnly = !this.client && !this.opening;
+      row.awaitingEcho = !row.localOnly;
+    }
     row.updated = Date.now();
     upsert(this.p.entries, row);
     this.publish(row);
@@ -412,7 +610,7 @@ export class Workspace {
   async send(root: string, c: Chat, continuing = false) {
     if (this.waitingForMedia(c.id))
       throw Error(
-        "Chat attachments are still downloading. Check Team sync before continuing.",
+        "Open Team sync to retry the download or continue without the file.",
       );
     if (this.jobs.has(root))
       throw Error("An agent is already using this workspace");

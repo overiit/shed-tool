@@ -1,4 +1,7 @@
 import { useEffect, useState } from "react";
+import { confirmAction } from "./confirm";
+import type { Workspace } from "./session";
+import type { FailedItem } from "../sync/outbox";
 import { Clipboard, KeyRound, Link2, RefreshCw, Users } from "lucide-react";
 import {
   SyncClient,
@@ -9,6 +12,7 @@ import {
 } from "../sync/client";
 
 type Props = {
+  workspace?: Workspace;
   client?: SyncClient;
   config?: Config;
   session?: Session;
@@ -244,6 +248,7 @@ function OwnerTools({
 }
 
 export function Team({
+  workspace,
   client,
   config,
   session,
@@ -266,16 +271,36 @@ export function Team({
   const [accepted, setAccepted] = useState(false);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(0);
+  const [failed, setFailed] = useState<FailedItem[]>([]);
+  const [selected, select] = useState<string[]>([]);
+  const local = workspace?.localEntries() || [];
+  const downloads = workspace?.pendingMedia() || [];
+  async function resolve(item: FailedItem, retry: boolean) {
+    if (
+      !client ||
+      (!retry &&
+        !(await confirmAction(
+          "Discard this rejected upload? This cannot be undone.",
+        )))
+    )
+      return;
+    try {
+      await client.resolveFailed(item.seq, retry);
+      setFailed(await client.failed());
+    } catch (error) {
+      setError(errorText(error));
+    }
+  }
   const [receiving, setReceiving] = useState(0);
   const [leaving, setLeaving] = useState(false);
   useEffect(() => {
     if (!client || !session) return;
     let active = true;
     const refresh = () =>
-      client
-        .pending()
-        .then((n) => {
+      Promise.all([client.pending(), client.failed()])
+        .then(([n, rejected]) => {
           if (active) {
+            setFailed(rejected);
             setPending(n);
             setReceiving(client.receiving);
           }
@@ -334,6 +359,8 @@ export function Team({
     </>
   );
   const leave = () => {
+    select([]);
+    setFailed([]);
     setLeaving(false);
     setSecret("");
     setAccepted(false);
@@ -342,6 +369,46 @@ export function Team({
   };
   return (
     <div style={{ display: "grid", gap: 14, overflowWrap: "anywhere" }}>
+      {downloads.length > 0 && (
+        <section>
+          <strong>Pending attachments</strong>
+          <p style={muted}>
+            Continue to keep downloaded files and skip the remaining ones on
+            this device.
+          </p>
+          <div style={{ maxHeight: 180, overflowY: "auto" }}>
+            {downloads.map((d) => (
+              <div key={d.id} style={{ paddingBlock: 6 }}>
+                <div>
+                  {d.label}{" "}
+                  <small>
+                    {d.failed
+                      ? "Unavailable"
+                      : client
+                        ? "Downloading"
+                        : "Paused"}
+                  </small>
+                </div>
+                <div className="row">
+                  {d.retry && <button onClick={d.retry}>Retry</button>}
+                  <button
+                    onClick={async () => {
+                      if (
+                        await confirmAction(
+                          "Continue without pending attachments for this update? The shared copies will stay on the server.",
+                        )
+                      )
+                        d.skip();
+                    }}
+                  >
+                    Continue without file
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
       {config ? (
         <>
           <section>
@@ -362,6 +429,67 @@ export function Team({
               uploads or messages
               {receiving > 0 ? " / " + receiving + " downloading" : ""}
             </p>
+            {failed.length > 0 && (
+              <section>
+                <strong>Rejected uploads</strong>
+                <p style={muted}>
+                  Other updates continue. Retry files before messages that use
+                  them. Showing up to 24 rejected items.
+                </p>
+                {failed.map((item) => (
+                  <div key={item.seq} className="row">
+                    <span className="grow">
+                      {item.title}
+                      <br />
+                      <small>{item.reason}</small>
+                    </span>
+                    <button onClick={() => resolve(item, true)}>Retry</button>
+                    <button onClick={() => resolve(item, false)}>
+                      Discard
+                    </button>
+                  </div>
+                ))}
+              </section>
+            )}
+            {client && workspace && local.length > 0 && (
+              <details>
+                <summary>Share local tasks and docs ({local.length})</summary>
+                <p style={muted}>
+                  Only selected items and their attachments will be added to
+                  this project. All members can read them.
+                </p>
+                <div style={{ maxHeight: 180, overflowY: "auto" }}>
+                  {local.map((row) => (
+                    <label key={row.id} className="row">
+                      <input
+                        type="checkbox"
+                        style={{ width: 16 }}
+                        checked={selected.includes(row.id)}
+                        onChange={(e) =>
+                          select(
+                            e.target.checked
+                              ? [...selected, row.id]
+                              : selected.filter((id) => id !== row.id),
+                          )
+                        }
+                      />
+                      {row.title} ({row.type}, {row.attachments.length} files)
+                    </label>
+                  ))}
+                </div>
+                <button
+                  className="outline"
+                  disabled={!selected.length}
+                  onClick={() => {
+                    const count = workspace.shareLocal(selected);
+                    select([]);
+                    notify("Queued " + count + " local items for sharing");
+                  }}
+                >
+                  Share selected
+                </button>
+              </details>
+            )}
             <details>
               <summary>Project details</summary>
               <p>Project ID</p>

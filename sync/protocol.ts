@@ -72,6 +72,11 @@ export function validEvent(input: WriteEvent) {
   )
     return false;
   for (const file of p.files) {
+    if (file?.unavailable !== undefined) {
+      if (file.unavailable !== true || Object.keys(file).length !== 1)
+        return false;
+      continue;
+    }
     if (!file || !isText(file.name, 1024)) return false;
     if (file.folder) {
       if (!isText(file.source, 2048) || file.hash) return false;
@@ -142,6 +147,8 @@ export function desktopEvent(event: SyncEvent) {
         p.type,
       ) ||
       !optionalStrings(p.stage, p.branch, p.path, p.thread) ||
+      (p.revision !== undefined && !isId(p.revision)) ||
+      (p.baseRevision !== undefined && !isId(p.baseRevision)) ||
       (p.deleted !== undefined && typeof p.deleted !== "boolean")
     )
       return false;

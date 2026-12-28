@@ -36,6 +36,9 @@ export type Config = {
   shareCursor?: boolean;
 };
 export type Handlers = {
+  onRejected?: (eventId?: string) => void;
+  onCaughtUp?: () => void;
+  onRecovered?: () => void;
   onEvents?: (events: SyncEvent[]) => void | Promise<void>;
   onPeers?: (peers: Presence[]) => void;
   onStatus?: (status: string) => void;
@@ -150,6 +153,14 @@ export class SyncClient {
   private pendingError = "";
   private connection = "Connecting";
   private readonly transfers = new Map<string, Promise<Blob>>();
+  private readonly receivedFiles = new Set<string>();
+  hasFile(id: string) {
+    return this.receivedFiles.has(id);
+  }
+  private received(id: string) {
+    if (this.receivedFiles.size >= 2048) this.receivedFiles.clear();
+    this.receivedFiles.add(id);
+  }
   private readonly waiting: Array<() => void> = [];
   private active = 0;
 
@@ -228,11 +239,11 @@ export class SyncClient {
     this.session = state;
     return state;
   }
-  start(after = 0): Promise<Session> {
+  start(after = 0, cursorProject?: string): Promise<Session> {
     if (!Number.isSafeInteger(after) || after < 0)
       return Promise.reject(Error("Invalid sync cursor."));
     if (this.signal.aborted) return Promise.reject(Error("Client stopped."));
-    this.startPromise ??= this.open(after).catch((error) => {
+    this.startPromise ??= this.open(after, cursorProject).catch((error) => {
       this.startPromise = undefined;
       this.connection = failure(error);
       this.report();
@@ -240,7 +251,7 @@ export class SyncClient {
     });
     return this.startPromise;
   }
-  private async open(after: number) {
+  private async open(after: number, cursorProject?: string) {
     this.report();
     let state: Session;
     try {
@@ -274,7 +285,10 @@ export class SyncClient {
     );
     await this.queue.count();
     this.signal.throwIfAborted();
-    void this.readLoop(after, state);
+    void this.readLoop(
+      cursorProject && state.project.id !== cursorProject ? 0 : after,
+      state,
+    );
     void this.beatLoop();
     this.flush();
     return state;
@@ -348,6 +362,8 @@ export class SyncClient {
             ),
           );
         revision = data.more ? "" : data.revision;
+        if (!data.more) this.hooks.onCaughtUp?.();
+        if (attempt > 0) this.hooks.onRecovered?.();
         attempt = 0;
         this.connection = "Connected";
         this.report();
@@ -415,6 +431,13 @@ export class SyncClient {
   }
   async pending() {
     return (await this.ready()).count();
+  }
+  async failed() {
+    return (await this.ready()).failed();
+  }
+  async resolveFailed(seq: number, retry: boolean) {
+    await (await this.ready()).resolve(seq, retry);
+    if (retry) this.flush();
   }
   async publish(
     kind: string,
@@ -493,6 +516,7 @@ export class SyncClient {
     const blob = await res.blob();
     if (blob.size > MAX_FILE || (await hash(await blob.arrayBuffer())) !== id)
       throw Error("Invalid file checksum.");
+    this.received(id);
     return blob;
   }
   private flush() {
@@ -506,8 +530,9 @@ export class SyncClient {
     try {
       while (!this.signal.aborted) {
         this.dirty = false;
+        let item: Awaited<ReturnType<Outbox["first"]>>;
         try {
-          const item = await this.queue!.first();
+          item = await this.queue!.first();
           if (!item) break;
           if (item.type === "event") {
             const response = await request(
@@ -530,6 +555,7 @@ export class SyncClient {
             const ack = await response.json();
             if (ack?.id !== item.id || ack.size !== item.blob.size)
               throw Error("Invalid media receipt.");
+            this.received(item.id);
           }
           await this.queue!.remove(item.seq);
           attempt = 0;
@@ -537,6 +563,29 @@ export class SyncClient {
           this.report();
         } catch (error) {
           if (this.signal.aborted) return;
+          if (
+            item &&
+            error instanceof HttpError &&
+            error.code >= 400 &&
+            error.code < 500 &&
+            ![401, 403, 408, 425, 429].includes(error.code)
+          ) {
+            try {
+              await this.queue!.reject(item, error.code + ": " + error.message);
+              this.hooks.onRejected?.(
+                item.type === "event" ? JSON.parse(item.body).id : undefined,
+              );
+              this.pendingError = "";
+              this.report();
+              attempt = 0;
+              continue;
+            } catch {
+              this.pendingError = "Failed to save rejected sync item.";
+              this.report();
+              await pause(this.signal, delay(attempt++));
+              continue;
+            }
+          }
           this.pendingError = failure(error);
           this.report();
           await pause(this.signal, delay(attempt++));
