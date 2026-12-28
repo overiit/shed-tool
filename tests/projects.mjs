@@ -73,6 +73,13 @@ await desktop(
     await returnToChat();
     await p.getByText("Background turn complete.", { exact: true }).waitFor();
     await p.locator(".agentTrigger").waitFor({ state: "hidden" });
+    await p.locator(".branchrow").filter({ hasText: "main" }).click();
+    await active("Demo kitchen / main");
+    await title("Switch project");
+    await p.getByText("More projects").first().click();
+    await label("Project folder").fill(join(tmp, "Lighting"));
+    await btn("Open project");
+    await active("Demo kitchen / lighting");
     console.log(
       "Background agent, exact chat, terminal and completion verified",
     );

@@ -1707,11 +1707,16 @@ function Workbench({
       <>
         <Projects
           recent={recent()}
-          choose={async (...args) => {
+          choose={async (path, op, url, recent) => {
             const a = transfer.current;
             const copy = a ? await snapshot(a) : undefined;
-            const resume = args[1] === "open" && args[0] !== ws.key && !copy;
-            await choose(args[0], args[1], args[2], resume, copy);
+            await choose(
+              path,
+              op,
+              url,
+              recent && path !== ws.key && !copy,
+              copy,
+            );
             transfer.current = undefined;
             close();
           }}

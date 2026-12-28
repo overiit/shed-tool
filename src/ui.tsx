@@ -246,18 +246,23 @@ export function Projects({
   choose,
 }: {
   recent: string[];
-  choose: (path: string, op: string, url?: string) => Promise<void>;
+  choose: (
+    path: string,
+    op: string,
+    url?: string,
+    resume?: boolean,
+  ) => Promise<void>;
 }) {
   const [path, P] = useState(""),
     [url, U] = useState(""),
     [op, O] = useState("open"),
     [busy, B] = useState(false),
     [error, E] = useState("");
-  async function submit(root: string, mode: string) {
+  async function submit(root: string, mode: string, resume = false) {
     B(true);
     E("");
     try {
-      await choose(root, mode, url);
+      await choose(root, mode, url, resume);
     } catch (e) {
       E(String(e));
     } finally {
@@ -325,7 +330,7 @@ export function Projects({
           key={root}
           disabled={busy}
           className="choice"
-          onClick={() => submit(root, "open")}
+          onClick={() => submit(root, "open", true)}
         >
           <FolderOpen />
           <span>
