@@ -120,6 +120,32 @@ export async function build(
     if (fixture) {
       defines.SMOKE = fixture.id;
       defines.TESTDIR = fixture.folder;
+    } else {
+      const bootstrap = join(temp, "MicrosoftEdgeWebview2Setup.exe");
+      const response = await fetch(
+        "https://go.microsoft.com/fwlink/p/?LinkId=2124703",
+        { signal: AbortSignal.timeout(60000) },
+      );
+      if (!response.ok) throw Error("Unable to download WebView2 bootstrapper");
+      await Bun.write(bootstrap, response);
+      run(
+        join(
+          process.env.SystemRoot!,
+          "System32",
+          "WindowsPowerShell",
+          "v1.0",
+          "powershell.exe",
+        ),
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          "$env:PSModulePath=$PSHOME+'\\Modules'; $s=Get-AuthenticodeSignature -LiteralPath '" +
+            bootstrap.replaceAll("'", "''") +
+            "' ; if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notlike 'CN=Microsoft Corporation, O=Microsoft Corporation,*') {throw 'WebView2 signature verification failed'}",
+        ],
+      );
+      defines.WEBVIEW = bootstrap;
     }
     run(join(temp, "nsis-3.13", "makensis.exe"), [
       "/V2",

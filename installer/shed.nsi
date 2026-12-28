@@ -107,6 +107,25 @@ Var NotifyFailure
 
 Section "Shed desktop and tools" Main
   SectionIn RO
+  !ifndef SMOKE
+    ReadRegStr $0 HKLM "Software\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+    ${If} $0 == ""
+    ${OrIf} $0 == "0.0.0.0"
+      ReadRegStr $0 HKCU "Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+      ${If} $0 == ""
+      ${OrIf} $0 == "0.0.0.0"
+        DetailPrint "Installing Microsoft Edge WebView2 Runtime"
+        SetOutPath "$PLUGINSDIR"
+        File "/oname=WebView2Setup.exe" "${WEBVIEW}"
+        ClearErrors
+        ExecWait '"$PLUGINSDIR\WebView2Setup.exe" /silent /install' $1
+        ${If} ${Errors}
+        ${OrIf} $1 != 0
+          !insertmacro StopWith 1603 "Microsoft WebView2 is required. Check your internet connection or install the WebView2 Runtime, then retry."
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+  !endif
   SetOutPath "$PLUGINSDIR\payload"
   File "${PACKAGE}\shed-desktop.exe"
   File "${PACKAGE}\shed.exe"

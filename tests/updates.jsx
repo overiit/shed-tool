@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 import { Updates, Installing, useUpdates } from "../src/Updates";
 let abort;
 window.calls = [];
+window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
 window.__TAURI_INTERNALS__ = {
   transformCallback: () => 0,
   unregisterCallback: () => {},

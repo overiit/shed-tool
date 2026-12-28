@@ -1,23 +1,6 @@
-import { chromium } from "playwright";
-import { execFileSync } from "node:child_process";
+import { browserFixture } from "./browser-fixture.mjs";
 import assert from "node:assert/strict";
-const content = execFileSync(
-  "bun",
-  ["build", "tests/updates.jsx", "--target=browser"],
-  { encoding: "utf8", maxBuffer: 8000000 },
-);
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
-try {
-  const page = await browser.newPage();
-  page.setDefaultTimeout(4000);
-  await page.route("http://127.0.0.1/", (r) =>
-    r.fulfill({
-      contentType: "text/html",
-      body: "<!doctype html><body></body>",
-    }),
-  );
-  await page.goto("http://127.0.0.1/");
-  await page.addScriptTag({ content });
+await browserFixture("updates", async (page) => {
   await page.getByText("Check for updates", { exact: true }).click();
   const install = page.getByText(/Install and restart/);
   await page.evaluate(() => (window.pause = true));
@@ -52,6 +35,4 @@ try {
   console.log(
     "Update cancellation, second readiness check and installer handoff passed",
   );
-} finally {
-  await browser.close();
-}
+});

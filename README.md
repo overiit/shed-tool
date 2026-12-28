@@ -40,7 +40,7 @@ Use Command in place of Ctrl on macOS for search and save. Right-click a workspa
 
 ## Install
 
-**Windows** Download the versioned **Shed-vX.Y.Z-Setup-x64.exe** from [Releases](https://github.com/overiit/shed-tool/releases/latest). It installs the desktop app, CLI, agent worker, runner and sync server together for this user. Open Shed from Start or run `shed desktop` in a new terminal. If you have an older standalone desktop download, use Setup and retire that shortcut. The publisher metadata is Yard (useyard.app). These builds are unsigned and Windows may warn about an unknown publisher.
+**Windows** Download the versioned **Shed-vX.Y.Z-Setup-x64.exe** from [Releases](https://github.com/overiit/shed-tool/releases/latest). It installs the desktop app, CLI, agent worker, runner and sync server together for this user. If Microsoft WebView2 is missing, Setup uses the bundled Microsoft bootstrapper to download it. Open Shed from Start or run `shed desktop` in a new terminal. If you have an older standalone desktop download, use Setup and retire that shortcut. The publisher metadata is Yard (useyard.app). These builds are unsigned and Windows may warn about an unknown publisher.
 
 **macOS and Linux** Extract the full archive for your CPU and run `./shed install`. The Windows portable ZIP also supports `.\shed.exe install`. This updates your user PATH or login profile unless you pass `--no-path`. Keep the five executables together when using a portable copy.
 

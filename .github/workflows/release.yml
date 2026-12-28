@@ -58,14 +58,13 @@ jobs:
         run: node tests/release.mjs
       - name: Check packaged server and persistence
         run: node tests/server-smoke.mjs out/package/shed-sync${{ runner.os == 'Windows' && '.exe' || '' }}
-      - name: Test editor and task board in WebView2
-        if: runner.os == 'Windows'
-        env:
-          SHED_EXE: out/package/shed-desktop.exe
+      - name: Test editor, task board and update UI
+        if: matrix.platform == 'linux-x64'
         run: |
-          node tests/editor-native.mjs
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node tests/board.mjs
+          bunx playwright install --with-deps chromium --only-shell
+          node tests/editor.mjs
+          node tests/board-browser.mjs
+          node tests/updates.mjs
       - name: Archive Windows applications
         if: runner.os == 'Windows'
         shell: pwsh
