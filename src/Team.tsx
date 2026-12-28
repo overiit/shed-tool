@@ -1,0 +1,526 @@
+import { useEffect, useState } from "react";
+import { Clipboard, KeyRound, Link2, RefreshCw, Users } from "lucide-react";
+import {
+  SyncClient,
+  type AccessKey,
+  type Config,
+  type Presence,
+  type Session,
+} from "../sync/client";
+
+type Props = {
+  client?: SyncClient;
+  config?: Config;
+  session?: Session;
+  status: string;
+  peers: Presence[];
+  connect: (config: Config) => Promise<void>;
+  disconnect: () => void;
+  notify: (message: string) => void;
+};
+
+type Grant = {
+  kind: "Invitation" | "API key";
+  value: string;
+  expires?: number;
+};
+const field = {
+  width: "100%",
+  minWidth: 0,
+  padding: 10,
+  marginTop: 8,
+  display: "block",
+};
+const muted = { color: "var(--muted)", fontSize: 12, lineHeight: 1.55 };
+const errorText = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
+function SharingOptions({
+  value,
+  change,
+}: {
+  value: Pick<Config, "shareTyping" | "shareCursor">;
+  change: (options: Pick<Config, "shareTyping" | "shareCursor">) => void;
+}) {
+  return (
+    <div>
+      <label className="row">
+        <input
+          style={{ width: 15 }}
+          type="checkbox"
+          checked={!!value.shareCursor}
+          onChange={(e) => change({ ...value, shareCursor: e.target.checked })}
+        />
+        Share my cursor
+      </label>
+      <label className="row">
+        <input
+          style={{ width: 15 }}
+          type="checkbox"
+          checked={!!value.shareTyping}
+          onChange={(e) => change({ ...value, shareTyping: e.target.checked })}
+        />
+        Show teammates my unsent text while typing
+      </label>
+    </div>
+  );
+}
+
+function OwnerTools({
+  client,
+  notify,
+}: {
+  client: SyncClient;
+  notify: Props["notify"];
+}) {
+  const [keys, setKeys] = useState<AccessKey[]>([]);
+  const [label, setLabel] = useState("");
+  const [mode, setMode] = useState<Grant["kind"]>("Invitation");
+  const [custom, setCustom] = useState("");
+  const [issued, setIssued] = useState<Grant>();
+  const [confirm, setConfirm] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const refresh = async () => setKeys(await client.keys());
+  useEffect(() => {
+    void refresh().catch((e) => setError(errorText(e)));
+  }, [client]);
+  async function run(action: () => Promise<void>) {
+    setError("");
+    setBusy(true);
+    try {
+      await action();
+      await refresh();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function issue() {
+    if (mode === "Invitation") {
+      const { code, expires } = await client.invite(label.trim());
+      setIssued({ kind: mode, value: code, expires });
+    } else {
+      const { key } = await client.createKey(label.trim(), custom || undefined);
+      setIssued({ kind: mode, value: key });
+    }
+    setLabel("");
+    setCustom("");
+  }
+  const copy = async (value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      notify("Copied. Share it privately.");
+    } catch {
+      setError("Clipboard unavailable. Select the code and copy it manually.");
+    }
+  };
+  return (
+    <section style={{ borderTop: "1px solid var(--line)", paddingTop: 16 }}>
+      <h3 className="row">
+        <Users />
+        Invite a teammate
+      </h3>
+      <p style={muted}>
+        Members can view the entire shared history and publish updates.
+      </p>
+      {issued ? (
+        <div>
+          <p>
+            {issued.kind}
+            {issued.expires
+              ? " expires " + new Date(issued.expires).toLocaleString()
+              : ""}
+          </p>
+          <code style={{ userSelect: "all" }}>{issued.value}</code>
+          <p style={muted}>
+            Send the server address and this {issued.kind.toLowerCase()}{" "}
+            privately. Save it before leaving this screen.
+          </p>
+          <div className="row">
+            <button className="outline" onClick={() => copy(client.config.url)}>
+              <Clipboard />
+              Address
+            </button>
+            <button className="primary" onClick={() => copy(issued.value)}>
+              <Clipboard />
+              Copy {issued.expires ? "code" : "key"}
+            </button>
+            <button onClick={() => setIssued(undefined)}>Done</button>
+          </div>
+        </div>
+      ) : (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void run(issue);
+          }}
+        >
+          <label>
+            Member label
+            <input
+              required
+              maxLength={64}
+              placeholder="Playtest reviewer"
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+            />
+          </label>
+          <label>
+            Access method
+            <select
+              value={mode}
+              onChange={(e) => setMode(e.target.value as Grant["kind"])}
+            >
+              <option value="Invitation">
+                Single-use code, valid for 24 hours
+              </option>
+              <option value="API key">Member API key</option>
+            </select>
+          </label>
+          {mode === "API key" && (
+            <label>
+              Custom key (optional)
+              <input
+                style={field}
+                type="password"
+                autoComplete="new-password"
+                placeholder="Leave blank to generate a random key"
+                minLength={24}
+                maxLength={256}
+                value={custom}
+                onChange={(e) => setCustom(e.target.value)}
+              />
+            </label>
+          )}
+          <button className="primary" disabled={busy || !label.trim()}>
+            <KeyRound />
+            Create {mode === "Invitation" ? "invitation" : "API key"}
+          </button>
+        </form>
+      )}
+      <div className="row" style={{ marginTop: 16 }}>
+        <strong className="grow">Member keys ({keys.length})</strong>
+        <button
+          title="Refresh keys"
+          disabled={busy}
+          onClick={() => run(async () => {})}
+        >
+          <RefreshCw />
+        </button>
+      </div>
+      {keys.map((k) => (
+        <div key={k.id} className="row">
+          <span className="grow" style={{ overflowWrap: "anywhere" }}>
+            {k.label} <small style={muted}>{k.id.slice(0, 8)}</small>
+          </span>
+          {confirm === k.id ? (
+            <>
+              <button onClick={() => setConfirm("")}>Cancel</button>
+              <button
+                className="outline"
+                disabled={busy}
+                onClick={() =>
+                  run(async () => {
+                    await client.revoke(k.id);
+                    setConfirm("");
+                    notify("Member key revoked");
+                  })
+                }
+              >
+                Confirm revoke
+              </button>
+            </>
+          ) : (
+            <button disabled={busy} onClick={() => setConfirm(k.id)}>
+              Revoke
+            </button>
+          )}
+        </div>
+      ))}
+      {error && <p role="alert">{error}</p>}
+    </section>
+  );
+}
+
+export function Team({
+  client,
+  config,
+  session,
+  status,
+  peers,
+  connect,
+  disconnect,
+  notify,
+}: Props) {
+  const [address, setAddress] = useState(
+    config?.url || "http://127.0.0.1:4320",
+  );
+  const [nickname, setNickname] = useState(config?.nickname || "");
+  const [options, setOptions] = useState<
+    Pick<Config, "shareTyping" | "shareCursor">
+  >({ shareTyping: config?.shareTyping, shareCursor: config?.shareCursor });
+  const [auth, setAuth] = useState<"key" | "code">("key");
+  const [secret, setSecret] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [accepted, setAccepted] = useState(false);
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(0);
+  const [receiving, setReceiving] = useState(0);
+  const [leaving, setLeaving] = useState(false);
+  useEffect(() => {
+    if (!client || !session) return;
+    let active = true;
+    const refresh = () =>
+      client
+        .pending()
+        .then((n) => {
+          if (active) {
+            setPending(n);
+            setReceiving(client.receiving);
+          }
+        })
+        .catch(() => {});
+    void refresh();
+    const timer = setInterval(refresh, 2000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [client, session]);
+  async function save() {
+    setBusy(true);
+    setError("");
+    try {
+      let next = config;
+      if (!next) {
+        if (!accepted)
+          throw Error("Review the sharing notice before connecting.");
+        if (auth === "code") {
+          next = await SyncClient.join(address, secret, nickname.trim());
+          setAuth("key");
+          setSecret(next.key);
+        } else
+          next = {
+            url: address.trim(),
+            key: secret.trim(),
+            nickname: nickname.trim(),
+          };
+      }
+      await connect({ ...next, ...options, nickname: nickname.trim() });
+      setSecret("");
+      setAccepted(false);
+      notify("Sync settings saved");
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const identity = (
+    <>
+      <label>
+        Nickname
+        <input
+          required
+          autoComplete="nickname"
+          maxLength={64}
+          placeholder="Your display name"
+          value={nickname}
+          onChange={(e) => setNickname(e.target.value)}
+        />
+      </label>
+      <SharingOptions value={options} change={setOptions} />
+    </>
+  );
+  const leave = () => {
+    setLeaving(false);
+    setSecret("");
+    setAccepted(false);
+    setError("");
+    disconnect();
+  };
+  return (
+    <div style={{ display: "grid", gap: 14, overflowWrap: "anywhere" }}>
+      {config ? (
+        <>
+          <section>
+            <div className="row">
+              <Link2 />
+              <strong className="grow">
+                {session?.project.name || "Shared project"}
+              </strong>
+              <span role="status" style={{ color: "var(--accent)" }}>
+                {status}
+              </span>
+            </div>
+            <p style={muted}>
+              {config.url} {session?.owner ? "(owner)" : ""}
+            </p>
+            <p style={muted}>
+              {session?.storage || "Storage unknown"} / {pending} pending
+              uploads or messages
+              {receiving > 0 ? " / " + receiving + " downloading" : ""}
+            </p>
+            <details>
+              <summary>Project details</summary>
+              <p>Project ID</p>
+              <code>
+                {config.projectId ||
+                  session?.project.id ||
+                  "Waiting for connection"}
+              </code>
+              <p>Git remote</p>
+              <code>{session?.project.repo || "No remote configured"}</code>
+              <p style={muted}>
+                Git transfers source files separately. Push a branch before a
+                teammate continues your work.
+              </p>
+            </details>
+            <details>
+              <summary>Nickname and presence</summary>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void save();
+                }}
+              >
+                {identity}
+                <button className="outline" disabled={busy || !nickname.trim()}>
+                  Save profile
+                </button>
+              </form>
+            </details>
+            <div style={{ marginTop: 14 }}>
+              <strong>
+                {status === "Connected"
+                  ? "Online now (" + (peers.length + 1) + ")"
+                  : "Project members"}
+              </strong>
+            </div>
+            <p style={muted}>{config.nickname} (you)</p>
+            {peers.map((p) => (
+              <div className="row" key={p.keyId + "/" + p.deviceId}>
+                <span className="grow">
+                  {p.nickname} {p.label && <small>({p.label})</small>}
+                </span>
+                <small style={muted}>{p.branch}</small>
+              </div>
+            ))}
+          </section>
+          {client && session?.owner && (
+            <OwnerTools client={client} notify={notify} />
+          )}
+          {leaving ? (
+            <div>
+              <p>
+                Disconnect from sync? Shared copies remain on the server.
+                Pending uploads need the same key to resume.
+              </p>
+              <div className="row">
+                <button onClick={() => setLeaving(false)}>Cancel</button>
+                <button className="outline" onClick={leave}>
+                  Confirm disconnect
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button className="outline" onClick={() => setLeaving(true)}>
+              Disconnect
+            </button>
+          )}
+        </>
+      ) : (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save();
+          }}
+        >
+          <p>
+            Connect an optional team server to this project. You can keep
+            working locally without one.
+          </p>
+          <label>
+            Server address
+            <input
+              style={field}
+              required
+              type="url"
+              autoComplete="off"
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+            />
+          </label>
+          <div className="row">
+            <button
+              type="button"
+              className={auth === "key" ? "outline" : ""}
+              aria-pressed={auth === "key"}
+              onClick={() => {
+                setAuth("key");
+                setSecret("");
+              }}
+            >
+              <KeyRound />
+              API key
+            </button>
+            <button
+              type="button"
+              className={auth === "code" ? "outline" : ""}
+              aria-pressed={auth === "code"}
+              onClick={() => {
+                setAuth("code");
+                setSecret("");
+              }}
+            >
+              <Link2 />
+              Invitation code
+            </button>
+          </div>
+          <input
+            style={field}
+            aria-label={auth === "code" ? "Invitation code" : "API key"}
+            type="password"
+            autoComplete="off"
+            required
+            maxLength={256}
+            placeholder={
+              auth === "code"
+                ? "Paste a one-time invitation"
+                : "Paste a member or owner key"
+            }
+            value={secret}
+            onChange={(e) => setSecret(e.target.value)}
+          />
+          {identity}
+          <p style={muted}>
+            Share new messages, agent activity, attached files, tasks, actions,
+            docs, handoffs, asset license notes, preferences and presence with
+            this server. Sharing a revision also sends the selected conversation
+            and its attachments, including earlier messages. Shared history is
+            visible to all project members. Your API key is stored on this
+            device in IndexedDB to reconnect.
+          </p>
+          <label className="row">
+            <input
+              style={{ width: 15 }}
+              required
+              type="checkbox"
+              checked={accepted}
+              onChange={(e) => setAccepted(e.target.checked)}
+            />
+            I trust this server and agree to share these updates.
+          </label>
+          <button
+            className="primary"
+            disabled={busy || !accepted || !secret.trim() || !nickname.trim()}
+          >
+            {busy ? "Connecting..." : "Connect"}
+          </button>
+        </form>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </div>
+  );
+}

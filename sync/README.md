@@ -1,0 +1,106 @@
+# Shed sync
+
+Run one optional service per trusted project. Each device owns its Git checkout, agent sessions, workspace state and local drafts. The server persists shared events and attachments. It has no Git checkout, agent credentials or command execution endpoint. A chat message from another device cannot start a local agent through this service.
+
+## Host it
+
+Use `bun run sync` from the repository root or build a self-contained executable for the current host with `bun run sync:compile`. Run the resulting `shed-sync` binary in a private, writable location outside a public web root. No database or object storage service is required. The server uses Bun's [SQLite integration](https://bun.sh/docs/runtime/sqlite).
+
+Example PowerShell setup for a fresh instance:
+
+```powershell
+$env:SHED_DATA = Join-Path $HOME "ShedData/Workshop"
+$env:SHED_PROJECT = "Workshop"
+$env:SHED_REPO = "https://example.org/team/workshop.git"
+bun run sync
+```
+
+- Initial startup prints a random owner API key once unless you supply `SHED_OWNER_KEY`. Save it privately. Use a random secret of 24 to 256 printable ASCII characters without spaces. Supplying another owner key on startup rotates it. The database stores key and invite hashes.
+- The process initializes the project ID, name and optional repository URL only on first launch. Do not include credentials in that URL. Keep the data directory stable between upgrades. Its default is `.shed-sync` relative to the working directory.
+- `SHED_HOST` defaults to `127.0.0.1` and `SHED_PORT` defaults to `4320`. Use a private HTTPS reverse proxy for remote access. Allow uploads up to 64 MiB and long polls of up to 25 seconds. Keep authorization headers intact and out of logs. Limit requests and storage at the host. A single server process owns the database and live notifications.
+- `SHED_ORIGINS` optionally replaces the comma-separated browser allowlist. Defaults include `http://tauri.localhost`, `https://tauri.localhost`, `tauri://localhost`, and the localhost and 127.0.0.1 HTTP origins on ports 1420, 4317 and 5173. Native clients without an Origin header still need a valid token.
+- Back up the entire data directory while stopped. Restore the matching media files with SQLite. The event log is append-only. Removing a card or revoking a key does not erase prior events or downloaded copies. There is no automatic garbage collection or storage quota.
+
+## Connect a team
+
+1. Open a local project and connect using the server address, your nickname and an API key. Read the sharing notice before accepting. A different project ID at the same address is rejected on reconnect.
+2. As owner, choose a member label and create a 24-hour, one-time invitation. Send the address and code privately. The recipient chooses Invitation code. Alternatively issue a generated or custom member key. Invites create a member key when redeemed. Revoking a member key ends its future server access.
+3. Everyone with a valid key can read the entire project history, download its media and append updates. The server stamps events and presence with the key ID and label. Issue a separate key per person. Nicknames and device IDs remain self-declared. This is a trusted-team service. The server and storage provider can read shared content. Review agent transcripts, tool output and attachments for secrets. The desktop stores the API key locally in IndexedDB for reconnect. Cursor and unsent typing text each require opt-in.
+4. To transfer work, commit and push a branch through Git. Share the revision and selected conversation. This also sends earlier messages, replies, tool activity and attachments from that thread. Drafts and local checkpoint IDs stay local. Wait for the sync outbox to drain before signing off. Your teammate can fetch that branch, verify the revision, restore LFS files, open the conversation and run the project locally while your device is offline. Without a Git remote, transfer Git objects separately. This service cannot recover unpushed edits.
+5. The client queues events and media in IndexedDB. A queued upload survives a restart and resumes when the same origin, project, device ID and API key reconnect. Keep local site data and credentials until it drains. Failed writes are retried in order. Oversized files or events are rejected before enqueue. A permanent failure blocks later writes until addressed. Disconnecting stops network activity and leaves unsent data on the device.
+
+## Optional private R2 or S3 storage
+
+By default, each project keeps attachment bytes in `files/` below its data directory. To use [Bun's S3 client](https://bun.sh/docs/runtime/s3), configure these server variables before initial use:
+
+| Variable | Value |
+| --- | --- |
+| SHED_BUCKET | Private bucket name |
+| SHED_ACCESS_KEY_ID | Bucket credential ID |
+| SHED_SECRET_ACCESS_KEY | Bucket secret, held only by the server |
+| SHED_ENDPOINT | For [Cloudflare R2](https://developers.cloudflare.com/r2/api/s3/api/), `https://<account-id>.r2.cloudflarestorage.com` |
+| SHED_REGION | Defaults to `auto`. For AWS, use the bucket region. |
+
+Objects live at `shed/<project-id>/<sha256>`. Downloads pass through the authenticated service. SQLite remains the metadata index. To migrate between storage backends, stop the server and copy every indexed file to the corresponding new path before restarting. The tests use a local S3 protocol fixture. Test credentials and bucket permissions against your own deployment before relying on remote storage.
+
+## HTTP API v1
+
+The base URL is the server address followed by `/v1/`. Send `Authorization: Bearer <key>` on every request except invitation redemption. Send JSON by default. Timestamps are Unix milliseconds. Errors use `{"error":"message"}`. Reject redirects and use HTTPS outside loopback. A mobile client can implement this protocol without desktop dependencies.
+
+| Method and path | Request and result |
+| --- | --- |
+| GET session | Returns `{project:{id,name,repo},owner,storage}`. Pin the project ID. |
+| POST join | Send `{code}` without a token. Returns `{project,id,key}` once. Persist the member key securely. |
+| POST invites | Owner sends `{label}` and receives `{code,expires}`. |
+| GET keys | Owner receives a list of member `{id,label}` records. |
+| POST keys | Owner sends `{label,key?}` and receives `{id,key}`. Omit the key to generate it. |
+| DELETE keys/:id | Owner revokes a member key. |
+
+The remaining paths are relative to `/v1/projects/<project-id>/`.
+
+| Method and path | Request and result |
+| --- | --- |
+| POST events | Append one JSON event, at most 1 MiB. Returns `{seq}`. Retry with the identical serialized body and ID. Conflicting reuse returns 409. |
+| GET events?after=0 | Returns `{events,more,revision,peers?}` in increasing server sequence, up to 100 events. Each row has `seq` and server `created`. |
+| POST presence | Send `{deviceId,nickname,branch,thread?,typing?,x?,y?,files?}`. Coordinates are fractions from 0 to 1. Send heartbeats every 10 seconds. Profiles expire after about 30 seconds. |
+| DELETE presence/:deviceId | Clear this device's presence. |
+| PUT files/:sha256 | Send raw bytes using their lowercase SHA-256 hex digest in the path. Returns `{id,size}`. Existing objects deduplicate. Maximum 64 MiB. |
+| GET files/:sha256 | Download raw bytes and verify the checksum locally. |
+
+Start replay at sequence zero or the last durably applied sequence for this project. Commit the cursor with local state. Follow `more` immediately. Otherwise long-poll with `after=<seq>&revision=<revision>&wait=20`. Omit revision after reconnect to refresh peers. Replace the peer list when supplied. Presence is ephemeral and separate from event history. Retain all unacknowledged writes, retry transport failures with backoff, and request a replacement key on 401.
+
+Every event carries `{id,deviceId,nickname,branch,thread?,kind,payload}`. Generate a unique event ID for each logical update. Keep the payload ID stable when updating a record. Desktop messages use `kind: "message"` with a thread ID, and entries use `kind: "entry"` for tasks, docs, licenses, handoffs, settings or actions. File descriptors use `{name,hash,mark?}` after a successful upload or `{name,folder:true,source}` for a folder reference. A folder reference does not transfer files. See [protocol.ts](protocol.ts) and [the desktop session](../src/session.ts) for envelope validation and field mapping.
+
+Use server-provided `keyId` and `label` for membership identity. Distinguish devices by the pair `(keyId, deviceId)`. The first assistant message is a snapshot. For a live update with `payload.append: true`, append just its `text` and `events` once, in sequence order. A final message without this flag replaces the live version. Large final messages include a short preview plus `transcript.json` containing the complete text and activity. For multipart transcripts concatenate binary parts in numeric order before decoding JSON.
+
+Media may also include a MIME type and relative `source`. Keep the source as metadata. Do not write to the checkout based on a remote path. The desktop persists unresolved file references with its cursor, downloads up to three objects concurrently, verifies bytes, and saves the results in IndexedDB. Later updates continue to arrive during downloads. A failed transfer can be retried by reconnecting or restarting the app.
+
+Use an entry with `type: "handoff"`, the pushed revision hash as its `body`, and the same branch and thread in the envelope and payload. The desktop applies supported entries by ID and timestamp. Concurrent edits replace whole records. A shared document is not a real-time collaborative editor.
+
+Example team reply:
+
+```json
+{
+  "id": "update-42",
+  "deviceId": "phone-7",
+  "nickname": "Sam",
+  "branch": "art/props",
+  "thread": "review-14",
+  "kind": "message",
+  "payload": {
+    "id": "message-9",
+    "title": "Check the counter",
+    "role": "comment",
+    "parent": "message-8",
+    "text": "The new plate is easier to see.",
+    "events": [],
+    "files": []
+  }
+}
+```
+
+## Verification
+
+Run `bun test sync/server.test.ts`. After installing dependencies, set `CHROMIUM` to a Chromium executable or use Playwright's installed Chromium, then run `node sync/browser.mjs`. Set `SHED_SCREENSHOTS` to a local output directory to capture the connection and owner panels. Tests create temporary loopback services and use disposable credentials. No live bucket or game repository is required.
+
+Use `node sync/browser.mjs --compiled` to run the same checks against a temporary standalone server executable.

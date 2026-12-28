@@ -1,0 +1,365 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { startSync } from "./server";
+import { MessageStream } from "./stream";
+
+const owner = crypto.randomUUID();
+const dirs: string[] = [];
+const servers: ReturnType<typeof startSync>[] = [];
+let current: ReturnType<typeof startSync>;
+let root: string, scope: string;
+function init(extra: Record<string, string> = {}) {
+  root = mkdtempSync(join(tmpdir(), "shed-test-"));
+  dirs.push(root);
+  return serve(extra);
+}
+function serve(extra: Record<string, string> = {}) {
+  current = startSync({
+    SHED_DATA: root,
+    SHED_OWNER_KEY: owner,
+    SHED_PROJECT: "Testing",
+    SHED_PORT: "0",
+    ...extra,
+  });
+  servers.push(current);
+  scope = "projects/" + current.project.id + "/";
+  return current;
+}
+afterEach(async () => {
+  for (const instance of servers.splice(0)) await instance.close();
+  for (const dir of dirs.splice(0))
+    rmSync(dir, { recursive: true, force: true });
+});
+function call(
+  resource: string,
+  method = "GET",
+  input?: unknown,
+  key: string = owner,
+) {
+  return fetch(new URL("v1/" + resource, current.server.url), {
+    method,
+    headers: { Authorization: "Bearer " + key },
+    body:
+      input instanceof Uint8Array
+        ? new Uint8Array(input)
+        : JSON.stringify(input),
+  });
+}
+async function request(
+  path: string,
+  method = "GET",
+  input?: unknown,
+  key: string = owner,
+) {
+  const res = await call(path, method, input, key);
+  const data = await res.json();
+  if (!res.ok) throw Error(data.error);
+  return data;
+}
+const profile = {
+  branch: "feature/new",
+  nickname: "Robin",
+  deviceId: "device-1",
+  thread: "design",
+};
+const event = {
+  ...profile,
+  id: "first",
+  kind: "chat",
+  payload: { text: "Hello" },
+};
+
+test("membership is stamped by the server even when device IDs match", async () => {
+  init();
+  const grant = await request("keys", "POST", { label: "Studio" });
+  await request(
+    scope + "events",
+    "POST",
+    { ...event, keyId: "owner", label: "Owner" },
+    grant.key,
+  );
+  await request(scope + "presence", "POST", profile);
+  await request(
+    scope + "presence",
+    "POST",
+    { ...profile, keyId: "owner" },
+    grant.key,
+  );
+  const { events, peers } = await request(scope + "events");
+  expect(events[0]).toMatchObject({ keyId: grant.id, label: "Studio" });
+  expect(peers.map((p: { keyId: string }) => p.keyId)).toEqual([
+    "owner",
+    grant.id,
+  ]);
+  await request(
+    scope + "presence/" + profile.deviceId,
+    "DELETE",
+    undefined,
+    grant.key,
+  );
+  expect((await request(scope + "events")).peers).toHaveLength(1);
+});
+
+test("live messages grow linearly and oversize transcripts keep their complete archive", async () => {
+  const item = {
+    role: "assistant",
+    text: "",
+    state: "working",
+    events: [] as { type: string; text: string; id: string }[],
+  };
+  const stream = new MessageStream();
+  const first = stream.capture(item);
+  expect(first.payload.append).toBeUndefined();
+  let length = 0;
+  for (let i = 0; i < 100; i++) {
+    item.text += "text";
+    item.events.push({ id: "work", type: "tool", text: "read" });
+    const delta = stream.capture(item);
+    expect(delta.payload.append).toBe(true);
+    length += delta.payload.text.length + delta.payload.events.length;
+  }
+  expect(length).toBe(500);
+  item.state = "done";
+  expect(stream.capture(item).payload.events).toHaveLength(100);
+  item.events[0]!.text = "r".repeat(1500000);
+  const final = stream.capture(item);
+  expect(JSON.stringify(final.payload).length).toBeLessThan(800000);
+  expect(JSON.parse(await final.extra[0]!.text()).events).toEqual(item.events);
+});
+
+test("project pinning, owner-only management, invitations and revocation", async () => {
+  init();
+  expect((await call("session", "GET", undefined, "bad")).status).toBe(401);
+  const blocked = await fetch(new URL("v1/session", current.server.url), {
+    headers: {
+      Origin: "https://other.invalid",
+      Authorization: "Bearer " + owner,
+    },
+  });
+  expect(blocked.status).toBe(403);
+  const opts = await fetch(new URL("v1/session", current.server.url), {
+    method: "OPTIONS",
+    headers: { Origin: "http://tauri.localhost" },
+  });
+  expect(opts.status).toBe(204);
+  expect(opts.headers.get("access-control-allow-origin")).toBe(
+    "http://tauri.localhost",
+  );
+  const session = await request("session");
+  expect(session.project.name).toBe("Testing");
+  expect(session.owner).toBe(true);
+  expect((await call("projects/wrong/events")).status).toBe(404);
+  const custom = crypto.randomUUID();
+  const member = await request("keys", "POST", {
+    label: "Studio",
+    key: custom,
+  });
+  expect(member.key).toBe(custom);
+  expect(
+    (await call("keys", "POST", { label: "Other project member", key: custom }))
+      .status,
+  ).toBe(409);
+  expect((await call("keys", "POST", { label: "bad" }, custom)).status).toBe(
+    403,
+  );
+  const { code } = await request("invites", "POST", { label: "Reviewer" });
+  const results = await Promise.all([
+    call("join", "POST", { code }, ""),
+    call("join", "POST", { code }, ""),
+  ]);
+  expect(results.map((r) => r.status).sort()).toEqual([200, 403]);
+  const { key, id } = await results.find((r) => r.ok)!.json();
+  const keys = await request("keys");
+  expect(keys.length).toBe(2);
+  expect(JSON.stringify(keys)).not.toContain(key);
+  expect((await request("session", "GET", undefined, key)).owner).toBe(false);
+  const feed = await request(scope + "events", "GET", undefined, key);
+  const waiting = call(
+    scope + "events?revision=" + feed.revision + "&wait=2",
+    "GET",
+    undefined,
+    key,
+  );
+  await Bun.sleep(20);
+  await request("keys/" + id, "DELETE");
+  expect((await waiting).status).toBe(401);
+  expect((await call("session", "GET", undefined, key)).status).toBe(401);
+  expect((await call("keys/owner", "DELETE")).status).toBe(404);
+});
+
+test("ordered replay, retry, paging and stable identity after restart", async () => {
+  const { project } = init();
+  expect((await call(scope + "events", "POST", {})).status).toBe(400);
+  expect(
+    (
+      await call(scope + "events", "POST", {
+        ...event,
+        payload: "x".repeat(1024 * 1024),
+      })
+    ).status,
+  ).toBe(413);
+  const write = () => request(scope + "events", "POST", event);
+  const first = await Promise.all([write(), write()]);
+  expect(first).toEqual([{ seq: 1 }, { seq: 1 }]);
+  expect(
+    (await call(scope + "events", "POST", { ...event, payload: "mismatch" }))
+      .status,
+  ).toBe(409);
+  for (let i = 2; i <= 101; i++)
+    await request(scope + "events", "POST", { ...event, id: "e" + i });
+  const page = await request(scope + "events");
+  expect(page.events.length).toBe(100);
+  expect(page.more).toBe(true);
+  const next = await request(scope + "events?after=100");
+  expect(next.events[0].seq).toBe(101);
+  expect(next.more).toBe(false);
+  await servers.pop()!.close();
+  serve({ SHED_PROJECT: "Wrong name" });
+  expect(current.project).toEqual(project);
+  expect(await write()).toEqual({ seq: 1 });
+  expect((await request(scope + "events?after=100")).events[0]).toMatchObject({
+    seq: 101,
+    id: "e101",
+  });
+});
+
+test("live activity, transient presence and media-backed handoff", async () => {
+  init();
+  const { revision } = await request(scope + "events");
+  const waiting = request(scope + "events?revision=" + revision + "&wait=2");
+  await Bun.sleep(10);
+  await request(scope + "presence", "POST", {
+    ...profile,
+    x: 0.3,
+    y: 0.6,
+    typing: "Question",
+    files: ["game/plate.glb"],
+  });
+  const feed = await waiting;
+  expect(feed.peers[0].typing).toBe("Question");
+  expect(feed.events).toEqual([]);
+  await request(scope + "presence/" + profile.deviceId, "DELETE");
+  expect((await request(scope + "events")).peers).toEqual([]);
+  const bytes = new TextEncoder().encode("a playtest recording");
+  const id = createHash("sha256").update(bytes).digest("hex");
+  expect(
+    (await call(scope + "files/" + id, "PUT", new Uint8Array(4))).status,
+  ).toBe(422);
+  expect(await request(scope + "files/" + id, "PUT", bytes)).toEqual({
+    id,
+    size: bytes.length,
+  });
+  expect((await call(scope + "files/" + id, "PUT", bytes)).status).toBe(200);
+  const { revision: r } = await request(scope + "events");
+  const live = request(scope + "events?revision=" + r + "&wait=2");
+  await Bun.sleep(10);
+  const handoff = {
+    ...event,
+    kind: "handoff",
+    payload: { head: "a".repeat(40), branch: profile.branch, files: [{ id }] },
+  };
+  await request(scope + "events", "POST", handoff);
+  expect((await live).events[0]).toMatchObject(handoff);
+  await servers.pop()!.close();
+  serve();
+  const linked = (await request(scope + "events")).events[0].payload.files[0]
+    .id;
+  expect(await (await call(scope + "files/" + linked)).text()).toBe(
+    "a playtest recording",
+  );
+  expect(
+    (await call(scope + "files/" + id, "GET", undefined, "bad")).status,
+  ).toBe(401);
+});
+
+test("message and entry references require uploaded files", async () => {
+  init();
+  const bytes = new TextEncoder().encode("preview");
+  const hash = createHash("sha256").update(bytes).digest("hex");
+  const payload = {
+    id: "line",
+    title: "Preview",
+    text: "A frame",
+    role: "assistant",
+    events: [{ text: "Capture" }],
+    files: [{ hash, name: "image.png" }],
+  };
+  const row = { ...event, kind: "message", payload };
+  expect((await call(scope + "events", "POST", row)).status).toBe(409);
+  expect(
+    (
+      await call(scope + "events", "POST", {
+        ...row,
+        payload: { ...payload, files: [null] },
+      })
+    ).status,
+  ).toBe(400);
+  await request(scope + "files/" + hash, "PUT", bytes);
+  expect((await request(scope + "events", "POST", row)).seq).toBe(1);
+  for (const type of [
+    "handoff",
+    "license",
+    "task",
+    "doc",
+    "action",
+    "setting",
+  ]) {
+    const change = {
+      ...event,
+      id: type,
+      kind: "entry",
+      payload: {
+        id: type,
+        title: "Entry",
+        body: "Shared state",
+        type,
+        updated: Date.now(),
+        files: [],
+      },
+    };
+    expect((await call(scope + "events", "POST", change)).status).toBe(201);
+  }
+});
+
+test("private S3 storage with a local protocol fixture", async () => {
+  const objects = new Map<string, Uint8Array>();
+  const storage = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(req) {
+      const path = new URL(req.url).pathname;
+      if (!req.headers.get("authorization"))
+        return new Response(null, { status: 401 });
+      if (req.method === "PUT") {
+        objects.set(path, new Uint8Array(await req.arrayBuffer()));
+        return new Response(null, { status: 200 });
+      }
+      const data = objects.get(path);
+      return data
+        ? new Response(new Uint8Array(data))
+        : new Response(null, { status: 404 });
+    },
+  });
+  try {
+    init({
+      SHED_BUCKET: "test",
+      SHED_ACCESS_KEY_ID: "member",
+      SHED_SECRET_ACCESS_KEY: crypto.randomUUID(),
+      SHED_ENDPOINT: storage.url.href,
+    });
+    const bytes = new TextEncoder().encode("asset contents");
+    const id = createHash("sha256").update(bytes).digest("hex");
+    await request(scope + "files/" + id, "PUT", bytes);
+    expect([...objects.keys()][0]).toEndWith(
+      "/shed/" + current.project.id + "/" + id,
+    );
+    expect(await (await call(scope + "files/" + id)).text()).toBe(
+      "asset contents",
+    );
+  } finally {
+    await storage.stop(true);
+  }
+});
