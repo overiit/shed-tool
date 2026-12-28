@@ -4,6 +4,50 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
+fn activity_path(root: &Path, path: &str) -> String {
+    let source = Path::new(path);
+    if !source.is_absolute() {
+        return path.to_string();
+    }
+    let normalized = display(source);
+    let absolute = Path::new(&normalized);
+    if let Ok(local) = absolute.strip_prefix(display(root)) {
+        if local
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+        {
+            return display(local);
+        }
+    }
+    absolute
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn matching_media(left: &Path, right: &Path) -> std::io::Result<bool> {
+    use std::io::Read;
+    let mut a = fs::File::open(left)?;
+    let mut b = fs::File::open(right)?;
+    let mut size = a.metadata()?.len();
+    if size != b.metadata()?.len() {
+        return Ok(false);
+    }
+    let mut x = [0; 8192];
+    let mut y = [0; 8192];
+    while size > 0 {
+        let n = size.min(x.len() as u64) as usize;
+        a.read_exact(&mut x[..n])?;
+        b.read_exact(&mut y[..n])?;
+        if x[..n] != y[..n] {
+            return Ok(false);
+        }
+        size -= n as u64;
+    }
+    Ok(true)
+}
+
 pub(super) struct Stream<'a> {
     id: &'a str,
     root: &'a Path,
@@ -57,7 +101,17 @@ impl<'a> Stream<'a> {
         self.report(kind, text, status, detail);
     }
     fn report(&mut self, kind: &str, text: &str, status: &str, detail: &str) {
-        let mut event = json!({"type":kind,"id":self.id,"text":small(text),"status":small(status)});
+        let mut summary = small(text);
+        if let Some(home) = std::env::home_dir() {
+            let home = display(&home);
+            if home.len() > 3 {
+                summary = summary
+                    .replace(&home, "~")
+                    .replace(&home.replace('\\', "/"), "~")
+                    .replace(&home.replace('\\', "\\\\"), "~");
+            }
+        }
+        let mut event = json!({"type":kind,"id":self.id,"text":summary,"status":small(status)});
         if self.remaining >= 64 && !detail.is_empty() {
             let result = super::redact::clean(detail, self.remaining.min(16 * 1024));
             self.remaining -= result.len();
@@ -145,7 +199,15 @@ impl<'a> Stream<'a> {
             "file_change" => {
                 for change in item["changes"].as_array().into_iter().flatten() {
                     let path = field(change, "path");
-                    self.activity("tool", &format!("{} {path}", field(change, "kind")), status);
+                    self.activity(
+                        "tool",
+                        &format!(
+                            "{} {}",
+                            field(change, "kind"),
+                            activity_path(self.root, path)
+                        ),
+                        status,
+                    );
                     if done {
                         self.link(path)
                     }
@@ -218,9 +280,16 @@ impl<'a> Stream<'a> {
                         };
                         self.tools.insert(id.to_string(), (tool.to_string(), file));
                     }
-                    let detail = ["file_path", "description", "command", "pattern"]
-                        .iter()
-                        .find_map(|k| item["input"][k].as_str())
+                    let label = item["input"]["file_path"]
+                        .as_str()
+                        .map(|p| activity_path(self.root, p));
+                    let detail = label
+                        .as_deref()
+                        .or_else(|| {
+                            ["description", "command", "pattern"]
+                                .iter()
+                                .find_map(|k| item["input"][k].as_str())
+                        })
                         .unwrap_or_default();
                     self.activity(
                         if matches!(tool, "Agent" | "Task") {
@@ -371,6 +440,13 @@ impl<'a> Stream<'a> {
             if !src.file_type().is_ok_and(|t| t.is_file()) || !is_media(&src.path()) {
                 continue;
             }
+            if self
+                .media
+                .iter()
+                .any(|name| matching_media(&src.path(), Path::new(name)).unwrap_or(false))
+            {
+                continue;
+            }
             let dst = self.root.join(".shed").join("generated");
             if self.root.join(".shed").is_symlink()
                 || dst.is_symlink()
@@ -381,7 +457,18 @@ impl<'a> Stream<'a> {
             if !dst.canonicalize().is_ok_and(|p| p.starts_with(self.root)) {
                 continue;
             }
-            let path = dst.join(src.file_name());
+            let mut path = dst.join(src.file_name());
+            if path.exists() {
+                if !path.is_symlink() && matching_media(&src.path(), &path).unwrap_or(false) {
+                    self.link(&display(&path));
+                    continue;
+                }
+                path = dst.join(format!(
+                    "{}-{}",
+                    self.thread,
+                    src.file_name().to_string_lossy()
+                ));
+            }
             if let (Ok(mut source), Ok(mut target)) =
                 (fs::File::open(src.path()), fs::File::create_new(&path))
             {
@@ -442,6 +529,23 @@ fn is_media(path: &Path) -> bool {
 mod tests {
     use super::*;
     #[test]
+    fn activity_uses_relative_file_labels() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("kitchen");
+        let rel = Path::new("models").join("cake.glb");
+        assert_eq!(
+            activity_path(&root, &display(&root.join(&rel))),
+            display(&rel)
+        );
+        assert_eq!(
+            activity_path(
+                &root,
+                &display(&temp.path().join("private").join("note.txt"))
+            ),
+            "note.txt"
+        );
+    }
+    #[test]
     fn generated_images_are_scoped() {
         let temp = tempfile::tempdir().unwrap();
         let base = temp.path().join("generated_images");
@@ -458,6 +562,16 @@ mod tests {
         stream.generated(&base);
         assert_eq!(stream.media.len(), 1);
         assert_eq!(fs::read_to_string(&stream.media[0]).unwrap(), "ok");
+        fs::write(root.join("cup.png"), "ok").unwrap();
+        let mut linked = Stream::new("test", &root, false, &|_| {});
+        linked.thread = id.into();
+        linked.link("cup.png");
+        linked.generated(&base);
+        assert_eq!(linked.media.len(), 1);
+        assert!(linked.media[0].ends_with("cup.png"));
+        fs::write(folder.join("img.png"), "different").unwrap();
+        linked.generated(&base);
+        assert_eq!(linked.media.len(), 2);
         let mut read = Stream::new("test", &root, true, &|_| {});
         read.thread = id.into();
         read.generated(&base);

@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::OnceLock;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -113,11 +112,8 @@ fn probe(provider: Provider, args: &[&str], stop: &AtomicBool) -> Option<(bool, 
 }
 
 fn missing_flags(provider: Provider, stop: &AtomicBool) -> Result<Vec<String>, String> {
-    static CODEX: OnceLock<Vec<String>> = OnceLock::new();
-    static CLAUDE: OnceLock<Vec<String>> = OnceLock::new();
-    let (cache, args, flags): (_, &[&str], &[&str]) = match provider {
+    let (args, flags): (&[&str], &[&str]) = match provider {
         Provider::Codex => (
-            &CODEX,
             &["exec", "--help"],
             &[
                 "--subagents",
@@ -129,7 +125,6 @@ fn missing_flags(provider: Provider, stop: &AtomicBool) -> Result<Vec<String>, S
             ],
         ),
         Provider::Claude => (
-            &CLAUDE,
             &["--help"],
             &[
                 "--restricted",
@@ -141,9 +136,6 @@ fn missing_flags(provider: Provider, stop: &AtomicBool) -> Result<Vec<String>, S
             ],
         ),
     };
-    if let Some(value) = cache.get() {
-        return Ok(value.clone());
-    }
     let (_, help) = probe(provider, args, stop)
         .filter(|(ok, help)| *ok && !help.is_empty())
         .ok_or("Could not read CLI capabilities. Check the local installation.")?;
@@ -154,7 +146,7 @@ fn missing_flags(provider: Provider, stop: &AtomicBool) -> Result<Vec<String>, S
         .filter(|flag| !advertised.contains(*flag))
         .map(str::to_string)
         .collect();
-    Ok(cache.get_or_init(|| missing).clone())
+    Ok(missing)
 }
 
 fn details(provider: Provider) -> Value {

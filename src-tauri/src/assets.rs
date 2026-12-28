@@ -108,8 +108,32 @@ pub fn related(root: &Path, files: &[String], path: &str) -> Value {
     }
     json!({"uses":uses,"usedBy":used_by,"licenses":manifests,"scanned":scanned,"limited":budget==0})
 }
+fn version(root: &Path, path: &str) -> Option<String> {
+    let info = inside(root, path).ok()?.metadata().ok()?;
+    if !info.is_file() {
+        return None;
+    }
+    let stamp = info
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    Some(format!("{stamp:x}-{:x}", info.len()))
+}
+
 pub fn run(app: &AppHandle, root: &Path, op: &str, args: Value) -> Result<Value, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
+    if op == "versions" {
+        let paths = args["paths"]
+            .as_array()
+            .filter(|p| p.len() <= 256)
+            .ok_or("Expected up to 256 preview paths")?;
+        return Ok(json!(paths
+            .iter()
+            .map(|p| p.as_str().and_then(|path| version(&root, path)))
+            .collect::<Vec<_>>()));
+    }
     let path = args["path"].as_str().unwrap_or("");
     if op == "index" || op == "related" {
         let list = crate::repo::run(&root, "files", json!({}))?;
@@ -127,6 +151,28 @@ pub fn run(app: &AppHandle, root: &Path, op: &str, args: Value) -> Result<Value,
             }
         }
         return Ok(json!(readable));
+    }
+    if op == "authorize" {
+        let paths = args["paths"]
+            .as_array()
+            .ok_or("Missing saved attachments")?;
+        let scope = app.asset_protocol_scope();
+        let mut bytes = 0;
+        for path in paths.iter().filter_map(Value::as_str) {
+            if let Ok(actual) = inside(&root, path) {
+                if actual.is_file() {
+                    if args["snapshot"] == true {
+                        let size = actual.metadata().map_err(|e| e.to_string())?.len();
+                        if size > 128 * 1024 * 1024 || bytes + size > 256 * 1024 * 1024 {
+                            return Err("Folder exceeds attachment limits. Commit your changes or attach individual files.".into());
+                        }
+                        bytes += size;
+                    }
+                    scope.allow_file(actual).map_err(|e| e.to_string())?;
+                }
+            }
+        }
+        return Ok(Value::Null);
     }
     if op == "web" {
         let url = tauri::Url::parse(path).map_err(|e| e.to_string())?;

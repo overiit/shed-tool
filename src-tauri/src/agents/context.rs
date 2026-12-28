@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use tempfile::TempDir;
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]
@@ -102,12 +103,9 @@ impl Context {
     ) -> Result<(), String> {
         let object = file.as_object_mut().ok_or("Attachments must be objects")?;
         let data = object.remove("data");
+        let staged = object.remove("staged");
         let name = object.get("name").and_then(Value::as_str).unwrap_or("file");
-        let path = if let Some(raw) = data.as_ref().and_then(Value::as_str) {
-            let encoded = raw.split_once(";base64,").map_or(raw, |x| x.1);
-            let bytes = STANDARD
-                .decode(encoded)
-                .map_err(|_| format!("Invalid file data for {name}"))?;
+        let path = if data.is_some() || staged.is_some() {
             let safe: String = name
                 .chars()
                 .rev()
@@ -124,7 +122,22 @@ impl Context {
                 .rev()
                 .collect();
             let out = self.files.path().join(format!("{index}-{safe}"));
-            fs::write(&out, bytes).map_err(|e| e.to_string())?;
+            if let Some(id) = staged.as_ref().and_then(Value::as_str) {
+                super::staging::link(root, id, &out)?;
+            } else {
+                let raw = data
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .ok_or("Missing upload data")?;
+                if raw.len() > 350_000 {
+                    return Err("Use staged uploads for large attachments".into());
+                }
+                let encoded = raw.split_once(";base64,").map_or(raw, |x| x.1);
+                let bytes = STANDARD
+                    .decode(encoded)
+                    .map_err(|_| format!("Invalid file data for {name}"))?;
+                fs::write(&out, bytes).map_err(|e| e.to_string())?;
+            }
             out
         } else if let Some(source) = object
             .get("path")
@@ -177,7 +190,20 @@ impl Request {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn prepare(&self, root: &Path) -> Result<Context, String> {
+        self.prepare_with_stop(root, &AtomicBool::new(false))
+    }
+
+    pub fn prepare_with_stop(&self, root: &Path, stop: &AtomicBool) -> Result<Context, String> {
+        let check = || {
+            if stop.load(Ordering::Acquire) {
+                Err("Agent preparation cancelled")
+            } else {
+                Ok(())
+            }
+        };
+        check()?;
         if self.prompt.trim().is_empty() && self.attachments.is_empty() {
             return Err("Enter a request or attach a file".into());
         }
@@ -200,9 +226,11 @@ impl Request {
         let mut result_bytes = 0;
         let mut total = 0;
         for (number, turn) in self.history.iter().enumerate() {
+            check()?;
             let mut item = turn.clone();
             if let Some(tools) = item.get_mut("tools").and_then(Value::as_array_mut) {
                 for (event, tool) in tools.iter_mut().enumerate() {
+                    check()?;
                     if let Some(Value::String(detail)) =
                         tool.as_object_mut().and_then(|line| line.remove("detail"))
                     {
@@ -217,7 +245,10 @@ impl Request {
             }
             if let Some(files) = item.get_mut("attachments").and_then(Value::as_array_mut) {
                 for file in files {
-                    ctx.attach(root, file, index, false)?;
+                    check()?;
+                    if ctx.attach(root, file, index, false).is_err() {
+                        *file = json!({"name":file.get("name").and_then(Value::as_str).unwrap_or("file"),"unavailable":true});
+                    }
                     index += 1;
                 }
             }
@@ -235,6 +266,7 @@ impl Request {
         }
         let mut files = self.attachments.clone();
         for file in &mut files {
+            check()?;
             ctx.attach(root, file, index, true)?;
             index += 1;
         }

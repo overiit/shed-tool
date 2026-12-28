@@ -339,3 +339,61 @@ fn oversized_last_turn_retains_the_request_and_tail() {
             > 110000
     );
 }
+
+#[test]
+fn staged_upload_survives_turns_and_is_scoped() {
+    let owner = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let root = owner.path().canonicalize().unwrap();
+    let id = "00000000-0000-0000-0000-000000000123";
+    let call = |dir: &Path, op: &str, args: Value| run(dir, op, args, |_| {});
+    let stage = |offset, data: &str| {
+        call(
+            &root,
+            "stage",
+            json!({"id":id,"size":5,"offset":offset,"data":data}),
+        )
+    };
+    stage(0, "aW0=").unwrap();
+    assert_eq!(call(&root, "staged", json!({"id":id})).unwrap(), false);
+    assert!(stage(1, "YWdl").is_err());
+    stage(2, "YWdl").unwrap();
+    assert_eq!(
+        call(other.path(), "staged", json!({"id":id})).unwrap(),
+        false
+    );
+    let req:Request=serde_json::from_value(json!({"provider":"codex","id":"stage1","prompt":"Review","attachments":[{"name":"../../image.png","staged":id}]})).unwrap();
+    let first = req.prepare(&root).unwrap();
+    let path = first.images[0].clone();
+    assert!(path.starts_with(first.files.path()));
+    assert_eq!(fs::read(&path).unwrap(), b"image");
+    drop(first);
+    assert!(!path.exists());
+    assert_eq!(call(&root, "staged", json!({"id":id})).unwrap(), true);
+    let next = req.prepare(&root).unwrap();
+    assert_eq!(fs::read(&next.images[0]).unwrap(), b"image");
+    call(&root, "unstage", json!({"id":id})).unwrap();
+    assert_eq!(call(&root, "staged", json!({"id":id})).unwrap(), false);
+    assert!(req.prepare(&root).is_err());
+    assert_eq!(fs::read(&next.images[0]).unwrap(), b"image");
+}
+
+#[test]
+fn bad_history_attachments_do_not_block_new_work() {
+    let root = tempfile::tempdir().unwrap();
+    let req: Request =
+        serde_json::from_value(json!({"provider":"claude","id":"resume","prompt":"Proceed",
+        "history":[{"role":"user","text":"Repair lighting.","attachments":[
+            {"name":"expired.mov","staged":"unknown"},
+            {"name":"bad.png","data":"invalid!"},
+            {"name":"big.ogg","data":"A".repeat(400000)}
+        ]}]}))
+        .unwrap();
+    let ctx = req.prepare(root.path()).unwrap();
+    assert_eq!(ctx.input.matches("unavailable").count(), 3);
+    assert!(ctx.input.contains("Repair lighting."));
+    assert!(ctx.input.len() < 2000);
+    assert!(req
+        .prepare_with_stop(root.path(), &AtomicBool::new(true))
+        .is_err());
+}

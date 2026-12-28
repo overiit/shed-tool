@@ -2,6 +2,7 @@ mod context;
 mod events;
 mod process;
 mod redact;
+mod staging;
 #[cfg(test)]
 mod tests;
 
@@ -21,11 +22,19 @@ static DRAINED: Condvar = Condvar::new();
 
 pub fn shutdown() {
     STOPPING.store(true, Ordering::Release);
+    cancel_all();
+    staging::clear();
+}
+
+fn cancel_all() -> bool {
     let jobs = JOBS.lock().unwrap_or_else(|e| e.into_inner());
     for stop in jobs.values() {
         stop.store(true, Ordering::Release)
     }
-    drop(DRAINED.wait_timeout_while(jobs, Duration::from_secs(3), |jobs| !jobs.is_empty()));
+    let (remaining, _) = DRAINED
+        .wait_timeout_while(jobs, Duration::from_secs(3), |jobs| !jobs.is_empty())
+        .unwrap_or_else(|e| e.into_inner());
+    remaining.is_empty()
 }
 
 struct Job {
@@ -79,6 +88,8 @@ pub fn run(
     emit: impl Fn(Value) + Send + Sync + 'static,
 ) -> Result<Value, String> {
     match op {
+        "recover" => Ok(json!(cancel_all())),
+        "stage" | "staged" | "unstage" => staging::run(root, op, args),
         "status" => Ok(process::status()),
         "cancel" => Ok(json!({"cancelled":Job::cancel(args["id"].as_str().unwrap_or_default())})),
         "run" | "title" => {
@@ -129,7 +140,11 @@ fn launch(
         return Ok(stream.finish(true));
     }
     let cmd = prepared?;
-    let context = req.prepare(&workspace)?;
+    let context = req.prepare_with_stop(&workspace, &job.stop);
+    if job.stop.load(Ordering::Acquire) {
+        return Ok(stream.finish(true));
+    }
+    let context = context?;
     let cmd = process::command(cmd, &workspace, &req, &context)?;
     let result = process::execute(
         cmd,

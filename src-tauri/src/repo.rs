@@ -245,7 +245,7 @@ fn workspace(root: &Path, args: &Value) -> Result<Value> {
             .arg(if tracking { remote_ref } else { base });
     }
     bytes(&mut cmd)?;
-    Ok(json!({"path":dest,"branch":name}))
+    Ok(json!({"path":query(&dest,&["rev-parse","--show-toplevel"])?,"branch":name}))
 }
 
 fn local_lfs(root: &Path, pointer: &[u8]) -> Result<Option<Vec<u8>>> {
@@ -571,6 +571,14 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
     let value = match op {
         "init" | "clone" | "status" | "open" => return status::info(root),
         "history" => return status::history(root, &args),
+        "tracked" => {
+            return Ok(json!(query(
+                root,
+                &["ls-tree", "-r", "--name-only", "-z", "HEAD"]
+            )?
+            .split_terminator('\0')
+            .collect::<Vec<_>>()))
+        }
         "files" => {
             return Ok(json!(query(
                 root,

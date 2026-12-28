@@ -21,6 +21,10 @@ impl Drop for Session {
 #[derive(Default)]
 pub struct Terminals(Mutex<HashMap<String, Session>>);
 impl Terminals {
+    pub fn close_all(&self) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
     pub fn handle(
         &self,
         app: AppHandle,

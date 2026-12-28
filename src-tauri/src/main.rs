@@ -22,6 +22,9 @@ async fn request(
             .state::<terminal::Terminals>()
             .handle(app.clone(), &root, &op, args),
         "agent" => {
+            if op == "recover" {
+                app.state::<terminal::Terminals>().close_all();
+            }
             let execute = || {
                 agents::run(&root, &op, args, move |ev| {
                     let _ = app.emit("agent", ev);
