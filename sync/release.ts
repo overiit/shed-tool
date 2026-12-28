@@ -1,1 +1,1 @@
-export const BUILD = "local";
+export const BUILD: string = "local";

@@ -20,7 +20,7 @@ if (!run && !sha) {
   );
   await Bun.write(
     new URL("./release.ts", import.meta.url),
-    'export const BUILD = "' + tag + '";\n',
+    'export const BUILD: string = "' + tag + '";\n',
   );
   console.log("Shed release", tag);
 }
