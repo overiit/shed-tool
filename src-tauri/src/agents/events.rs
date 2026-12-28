@@ -1,4 +1,5 @@
 use super::context::{attachment_path, display};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -85,6 +86,8 @@ fn matching_media(left: &Path, right: &Path) -> std::io::Result<bool> {
 
 pub(super) struct Stream<'a> {
     pub codex_home: Option<PathBuf>,
+    pub concepts: bool,
+    previews: Vec<Value>,
     id: &'a str,
     root: &'a Path,
     read_only: bool,
@@ -115,6 +118,8 @@ impl<'a> Stream<'a> {
     pub fn new(id: &'a str, root: &'a Path, read_only: bool, emit: &'a dyn Fn(Value)) -> Self {
         Self {
             codex_home: None,
+            concepts: false,
+            previews: vec![],
             id,
             root,
             read_only,
@@ -490,7 +495,8 @@ impl<'a> Stream<'a> {
         self.media.push(name)
     }
     fn generated(&mut self, base: &Path) {
-        if self.read_only
+        if (self.read_only && !self.concepts)
+            || base.is_symlink()
             || self.thread.len() != 36
             || !self
                 .thread
@@ -506,6 +512,10 @@ impl<'a> Stream<'a> {
         let Ok(files) = fs::read_dir(folder) else {
             return;
         };
+        if self.concepts {
+            self.previews = concept_images(files);
+            return;
+        }
         for src in files.flatten() {
             if !src.file_type().is_ok_and(|t| t.is_file()) || !is_media(&src.path()) {
                 continue;
@@ -565,8 +575,45 @@ impl<'a> Stream<'a> {
         } else {
             &text
         };
-        json!({"id":self.id,"text":answer,"usage":self.usage,"media":self.media,"cancelled":cancelled})
+        json!({"id":self.id,"text":answer,"usage":self.usage,"media":self.media,"cancelled":cancelled,"concepts":self.previews})
     }
+}
+
+fn concept_images(files: fs::ReadDir) -> Vec<Value> {
+    use std::io::Read;
+    let mut budget = 16 * 1024 * 1024u64;
+    let mut images = Vec::new();
+    let mut files: Vec<_> = files.flatten().take(128).collect();
+    files.sort_by_key(|file| file.metadata().and_then(|m| m.modified()).ok());
+    for file in files {
+        if images.len() == 6 {
+            break;
+        }
+        if !file.file_type().is_ok_and(|t| t.is_file())
+            || !file.metadata().is_ok_and(|m| m.len() <= budget)
+        {
+            continue;
+        }
+        let Ok(input) = fs::File::open(file.path()) else {
+            continue;
+        };
+        let mut bytes = vec![];
+        if input.take(budget + 1).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > budget {
+            continue;
+        }
+        budget -= bytes.len() as u64;
+        let ext = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            "png"
+        } else if bytes.starts_with(b"\xff\xd8\xff") {
+            "jpg"
+        } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+            "webp"
+        } else {
+            continue;
+        };
+        images.push(json!({"name":format!("concept-{}.{}",images.len()+1,ext),"data":STANDARD.encode(bytes)}));
+    }
+    images
 }
 
 fn is_media(path: &Path) -> bool {
@@ -659,5 +706,17 @@ mod tests {
         read.thread = id.into();
         read.generated(&base);
         assert!(read.media.is_empty());
+        assert!(read.previews.is_empty());
+        let output = temp.path().join("readonly");
+        fs::create_dir(&output).unwrap();
+        let mut ideas = Stream::new("ideas", &output, true, &|_| {});
+        ideas.thread = id.into();
+        ideas.concepts = true;
+        fs::write(folder.join("preview.png"), b"\x89PNG\r\n\x1a\nfragment").unwrap();
+        ideas.generated(&base);
+        assert!(ideas.media.is_empty());
+        assert_eq!(ideas.previews.len(), 1);
+        assert_eq!(ideas.previews[0]["name"], "concept-1.png");
+        assert_eq!(fs::read_dir(output).unwrap().count(), 0);
     }
 }

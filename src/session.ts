@@ -1,6 +1,12 @@
 import { inventory } from "./SharedWorkspaces";
 import { listen } from "@tauri-apps/api/event";
-import { recoverRunner, runRemote, type Target } from "./runner-client";
+import {
+  recoverRunner,
+  runRemote,
+  resultFiles,
+  type Target,
+} from "./runner-client";
+import { researchRequest, readProposals } from "./investigation";
 import { runnerCall, type Device } from "../sync/runner-api";
 import {
   SyncClient,
@@ -378,6 +384,10 @@ export class Workspace {
           ...newChat(e.branch),
           id: e.thread,
           title: v.title,
+          ...(v.investigating === true && {
+            investigation: { concepts: false },
+            readonly: true,
+          }),
         });
       const row: SharedMessage = {
         live,
@@ -480,6 +490,7 @@ export class Workspace {
         updated: v.updated,
         deleted: !conflict && !!v.deleted,
         stage: v.stage,
+        investigation: v.investigation,
         creator:
           v.type === "task"
             ? prior?.creator && prior.creator !== "You"
@@ -701,6 +712,10 @@ export class Workspace {
       const copy = structuredClone({
         ...item,
         ...delta?.payload,
+        ...("role" in item &&
+          this.p.chats.find((c) => c.id === item.thread)?.investigation && {
+            investigating: true,
+          }),
         attachments: undefined,
         runnerOrigin: undefined,
         checkpoint: undefined,
@@ -924,12 +939,14 @@ export class Workspace {
       choices: structuredClone(chat.choices),
       delegate: chat.delegate,
       readonly: chat.readonly,
+      concepts: chat.investigation?.concepts,
       target: this.targets.get(root)?.id,
       server: this.client?.config.url,
       project: this.client?.config.projectId,
       member: this.session?.keyId,
     };
     (chat.queue ??= []).push(item);
+    if (chat.investigation) chat.investigation.concepts = false;
     chat.draft = "";
     chat.attachments = [];
     this.save();
@@ -1038,7 +1055,14 @@ export class Workspace {
   ) {
     if (queued) this.checkTarget(root, c, queued);
     const input = queued ?? c;
+    if (action && c.investigation)
+      throw Error("Runner actions cannot run in an investigation.");
     const device = once ?? this.targets.get(root);
+    const concepts =
+      !!c.investigation &&
+      !device &&
+      !input.agent &&
+      !!(queued ? queued.concepts : c.investigation.concepts);
     if (action && !device?.actions.includes(action))
       throw Error("Select an approved runner action.");
     if (device && !this.client)
@@ -1075,11 +1099,13 @@ export class Workspace {
         : continuing
           ? "Continue the interrupted work from the latest state. Inspect current changes before editing."
           : input.draft.trim() ||
-            (input.attachments.some((a) => a.task)
-              ? "Work on the attached task."
-              : input.attachments.some((a) => a.prompt)
-                ? "Use the attached prompts."
-                : "Review the attachments."),
+            (c.investigation
+              ? "Investigate the attached references."
+              : input.attachments.some((a) => a.task)
+                ? "Work on the attached task."
+                : input.attachments.some((a) => a.prompt)
+                  ? "Use the attached prompts."
+                  : "Review the attachments."),
       at,
       author: this.client?.profile.nickname || "You",
       attachments: action || continuing ? [] : input.attachments,
@@ -1091,8 +1117,13 @@ export class Workspace {
     } else if (!continuing && !action) {
       c.draft = "";
       c.attachments = [];
+      if (c.investigation) c.investigation.concepts = false;
     }
-    if (!c.manualTitle && /^New chat(?: \d+)?$/.test(c.title))
+    if (
+      !c.manualTitle &&
+      (/^New chat(?: \d+)?$/.test(c.title) ||
+        (c.investigation && !prior.length))
+    )
       nameChat(this.p, c, user.text.slice(0, 55));
     const m: Message = {
       ...user,
@@ -1131,8 +1162,10 @@ export class Workspace {
       provider: agent ? "claude" : "codex",
       ...choice,
       specialist: input.choices[1 - agent],
-      subagents: input.delegate,
-      readOnly: action ? false : input.readonly,
+      subagents: !c.investigation && input.delegate,
+      investigation: !!c.investigation,
+      concepts,
+      readOnly: !!c.investigation || (!action && input.readonly),
     });
     await job.complete;
     c.onResult?.(m);
@@ -1158,6 +1191,8 @@ export class Workspace {
     prior: Message[],
     options: {
       readOnly: boolean;
+      investigation: boolean;
+      concepts: boolean;
       provider: string;
       model?: string;
       effort?: string;
@@ -1257,11 +1292,16 @@ export class Workspace {
         );
       if (job.stop) return;
       job.started = true;
+      const question = withPrompts(user.text, user.attachments);
+      const { investigation, concepts, ...settings } = options;
       const request = {
-        ...options,
+        ...settings,
+        ...(concepts ? { concepts: true } : {}),
         id: m.id,
         history,
-        prompt: withPrompts(user.text, user.attachments),
+        prompt: investigation
+          ? researchRequest(question, concepts, this.p.entries)
+          : question,
         attachments,
       };
       const result = job.remote
@@ -1309,6 +1349,25 @@ export class Workspace {
       }
       if (result.error) throw Error(String(result.error));
       m.state = result.cancelled ? "interrupted" : "done";
+      if (investigation && m.state === "done" && !job.stop) {
+        const images = concepts ? resultFiles({ media: result.concepts }) : [];
+        m.attachments.push(...images);
+        const { ideas, answer } = readProposals(
+          m.text,
+          m.thread,
+          this.p.entries,
+          user.attachments,
+          images,
+        );
+        m.text = answer;
+        for (const idea of ideas) this.edit(idea);
+        if (ideas.length)
+          this.notify(
+            ideas.length === 1
+              ? "Added one suggestion"
+              : "Added " + ideas.length + " suggestions",
+          );
+      }
       const handoff = m.text.match(/^SHED_HANDOFF:[ \t]*([^\r\n]{1,4000})$/m);
       if (
         handoff &&

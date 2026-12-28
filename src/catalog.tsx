@@ -1,4 +1,6 @@
 import { TaskBoard, confirmRemoveTask } from "./TaskBoard";
+import { proposed, dismissed, inPool } from "./investigation";
+import { SuggestionPool } from "./SuggestionPool";
 import { RepoFiles, matchesFile, localFile, addFiles, fileDrop } from "./files";
 import { useMetadata, assetId, labels } from "./asset-meta";
 import { kind, PreviewImage } from "./media";
@@ -13,6 +15,7 @@ import { searchText } from "./search";
 import type { Attachment } from "./media";
 import type { Workspace } from "./session";
 type Props = {
+  investigate: (item?: Entry, resume?: boolean) => void;
   organize: () => void;
   ws: Workspace;
   repo: Repo;
@@ -71,14 +74,20 @@ function Editor({
         : current;
     });
   const drops = fileDrop(addAttachments);
-  const submit = (archive = false) => {
-    const updated = { ...draft, attachments: items, deleted: archive };
+  const submit = (archive = false, stage = draft.stage) => {
+    const updated = { ...draft, stage, attachments: items, deleted: archive };
     save(updated, removed);
     return updated;
   };
   return (
     <Modal
-      title={draft.type === "task" ? "Task" : "Project doc"}
+      title={
+        inPool(draft)
+          ? "Suggestion"
+          : draft.type === "task"
+            ? "Task"
+            : "Project doc"
+      }
       close={() => dismissEditor(dirty, close)}
       wide
     >
@@ -106,7 +115,7 @@ function Editor({
           }
           onChange={(e) => D({ ...draft, title: e.target.value })}
         />
-        {draft.type === "task" && (
+        {draft.type === "task" && !inPool(draft) && (
           <div className="taskStates row" role="group" aria-label="Status">
             {lanes.map((l, i) => (
               <button
@@ -153,7 +162,7 @@ function Editor({
                 (draft.branch ? " / " + draft.branch : "")
               : "Type / to add a block"}
           </small>
-          {!stale && ws.p.entries.includes(row) && (
+          {!stale && ws.p.entries.includes(row) && !inPool(draft) && (
             <button
               type="button"
               onClick={async () => {
@@ -168,7 +177,7 @@ function Editor({
               {draft.type === "task" ? "Remove task" : "Archive"}
             </button>
           )}
-          {draft.type === "task" && (
+          {draft.type === "task" && !inPool(draft) && (
             <button
               type="button"
               className="outline"
@@ -178,6 +187,16 @@ function Editor({
               }}
             >
               {draft.thread ? "Continue work" : "Start in new workspace"}
+            </button>
+          )}
+          {inPool(draft) && !stale && (
+            <button
+              type="button"
+              className="outline"
+              disabled={overLimit || !draft.title.trim()}
+              onClick={() => submit(false, lanes[0])}
+            >
+              Accept as task
             </button>
           )}
           <button
@@ -236,6 +255,7 @@ export function Archive({ ws }: Pick<Props, "ws">) {
   );
 }
 export function Catalog({
+  investigate,
   organize,
   ws,
   open,
@@ -249,8 +269,17 @@ export function Catalog({
     [edit, E] = useState<Entry>(),
     [selected, S] = useState(focus);
   const list = ws.p.taskView === "list";
+  const pool = task && ws.p.taskView === "suggestions";
+  const [past, setPast] = useState(false);
+  const [scope, setScope] = useState("");
+  const count = ws.p.entries.filter(
+    (e) => !e.deleted && inPool(e) && e.stage === proposed,
+  ).length;
   const search = useRef<HTMLInputElement>(null);
-  function changeView(view: "board" | "list") {
+  function changeView(view: "board" | "list" | "suggestions") {
+    if (pool !== (view === "suggestions")) Q("");
+    setScope("");
+    setPast(false);
     ws.p.taskView = view;
     ws.save();
   }
@@ -259,6 +288,10 @@ export function Catalog({
       (e) =>
         !e.deleted &&
         e.type === (task ? "task" : "doc") &&
+        (pool
+          ? e.stage === (past ? dismissed : proposed) &&
+            (!scope || e.investigation === scope)
+          : !inPool(e)) &&
         searchText(
           [
             e.title,
@@ -281,8 +314,22 @@ export function Catalog({
   const current = rows.find((x) => x.id === selected) || rows[0];
   useEffect(() => {
     S(focus);
-    if (task && focus?.startsWith("new:")) create();
-    else if (task && focus) E(rows.find((e) => e.id === focus));
+    if (task && focus?.startsWith("pool:")) {
+      changeView("suggestions");
+      setScope(focus.slice(5));
+    } else if (task && focus?.startsWith("new:")) {
+      changeView("board");
+      create();
+    } else if (task && focus) {
+      const target = ws.p.entries.find(
+        (e) => e.id === focus && !e.deleted && e.type === "task",
+      );
+      if (target) {
+        if (inPool(target) !== pool) changeView(pool ? "board" : "suggestions");
+        setPast(target.stage === dismissed);
+        E(target);
+      }
+    }
   }, [focus, task]);
   function create(stage = lanes[0]) {
     E({ ...entry(task ? "task" : "doc", ""), stage });
@@ -291,7 +338,7 @@ export function Catalog({
     <section className={"catalog flexcol grow" + (task ? " taskPage" : "")}>
       <header className="row">
         <h2>{task ? "Tasks" : "Project docs"}</h2>
-        {task && !!rows.length && (
+        {task && !pool && !!rows.length && (
           <small className="taskProgress">
             <progress value={finished} max={rows.length} />
             {finished} of {rows.length} done
@@ -300,7 +347,10 @@ export function Catalog({
         <div className="grow" />
         {task && (
           <div className="row taskSwitch" role="group" aria-label="Task view">
-            <button aria-pressed={!list} onClick={() => changeView("board")}>
+            <button
+              aria-pressed={!list && !pool}
+              onClick={() => changeView("board")}
+            >
               <Columns3 />
               Board
             </button>
@@ -308,23 +358,45 @@ export function Catalog({
               <List />
               List
             </button>
+            <button
+              aria-label="Suggestion pool"
+              aria-pressed={pool}
+              onClick={() => changeView("suggestions")}
+            >
+              Suggestion pool {count > 0 && <small>{count}</small>}
+            </button>
           </div>
         )}
-        <button className="primary" onClick={() => create()}>
-          <Plus />
-          {task ? "New task" : "New doc"}
-        </button>
+        {pool ? (
+          <button className="primary" onClick={() => investigate()}>
+            <Search />
+            Investigate
+          </button>
+        ) : (
+          <button className="primary" onClick={() => create()}>
+            <Plus />
+            {task ? "New task" : "New doc"}
+          </button>
+        )}
       </header>
       <div className="row catalogFilters">
         <div className="searchWell row grow">
           <Search />
           <input
             ref={search}
-            aria-label={task ? "Find a task" : "Search documents"}
+            aria-label={
+              pool
+                ? "Find a suggestion"
+                : task
+                  ? "Find a task"
+                  : "Search documents"
+            }
             placeholder={
-              task
-                ? "Find a task, stage:review, branch:main"
-                : "Search documents, title:guide, file:png"
+              pool
+                ? "Find a suggestion"
+                : task
+                  ? "Find a task, stage:review, branch:main"
+                  : "Search documents, title:guide, file:png"
             }
             value={q}
             onChange={(e) => Q(e.target.value)}
@@ -335,7 +407,17 @@ export function Catalog({
             </button>
           )}
         </div>
-        {task && (
+        {pool && (
+          <button aria-pressed={past} onClick={() => setPast(!past)}>
+            {past ? "Back to suggestions" : "Dismissed"}
+          </button>
+        )}
+        {task && !pool && (
+          <button className="outline" onClick={() => investigate()}>
+            Investigate
+          </button>
+        )}
+        {task && !pool && (
           <button
             className="outline"
             disabled={!rows.length || finished === rows.length}
@@ -345,7 +427,22 @@ export function Catalog({
           </button>
         )}
       </div>
-      {!rows.length && q.trim() ? (
+      {pool ? (
+        <SuggestionPool
+          ws={ws}
+          rows={rows}
+          investigate={investigate}
+          past={past}
+          scope={scope}
+          clear={() => {
+            setScope("");
+            Q("");
+          }}
+          searched={!!q.trim()}
+          edit={E}
+          preview={preview}
+        />
+      ) : !rows.length && q.trim() ? (
         <div className="catalogBlank">
           <strong>
             {task ? "No matching tasks" : "No matching documents"}

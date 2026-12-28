@@ -17,7 +17,9 @@ function binary(data: string) {
   return Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
 }
 
-function resultFiles(result: { media?: { name: string; data: string }[] }) {
+export function resultFiles(result: {
+  media?: { name: string; data: string }[];
+}) {
   const files: Message["attachments"] = [];
   for (const file of Array.isArray(result.media) ? result.media : []) {
     if (typeof file?.name === "string" && typeof file.data === "string")

@@ -60,6 +60,8 @@ pub(super) struct Request {
     pub subagents: bool,
     #[serde(default, alias = "readonly")]
     pub read_only: bool,
+    #[serde(default)]
+    pub concepts: bool,
     #[serde(skip)]
     pub naming: bool,
     #[serde(skip)]

@@ -474,3 +474,141 @@
     width: 100%;
   }
 }
+.proposalScroll {
+  overflow: auto;
+  min-height: 0;
+  padding-bottom: 20px;
+}
+.proposalScroll .scopeFilter {
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+.scopeFilter .outline {
+  max-width: 100%;
+}
+.scopeFilter span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.proposalGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.proposalGrid .proposal {
+  margin: 0;
+  min-width: 0;
+  border: 1px solid var(--line);
+  background: var(--raised);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.proposalContent {
+  padding: 14px;
+}
+.proposalContent .proposalSource {
+  color: var(--hint);
+  font-size: 12px;
+  padding: 0;
+  min-height: 22px;
+  max-width: 100%;
+}
+.proposalSource span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.proposalSource svg {
+  flex: none;
+  width: 14px;
+}
+.proposalImage {
+  width: 100%;
+  aspect-ratio: 16/9;
+  padding: 0;
+  border-radius: 0;
+  overflow: hidden;
+  background: var(--side);
+}
+.proposalImage img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.proposalContent .proposalText {
+  display: block;
+  padding: 6px 0 12px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.proposalText:hover {
+  background: transparent;
+}
+.proposalText:hover strong {
+  text-decoration: underline;
+}
+.proposalText strong {
+  font-size: 15px;
+}
+.proposalText span {
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-top: 6px;
+}
+.proposalFoot {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  gap: 4px;
+}
+.proposalFoot button {
+  font-size: 12px;
+  padding: 5px 8px;
+}
+.proposalFoot button.outline {
+  background: var(--surface);
+}
+.proposalScroll .catalogBlank {
+  margin-inline: auto;
+}
+.composer .researchMode {
+  color: var(--muted);
+  font-size: 12px;
+  gap: 7px;
+  padding: 0 4px 7px;
+  margin-bottom: 5px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.researchMode strong {
+  color: var(--text);
+  font-weight: 550;
+}
+.researchMode label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.composer .researchMode button {
+  min-height: 26px;
+  font-size: 12px;
+  color: var(--accent);
+}
+@container (max-width:840px) {
+  .taskPage > header,
+  .taskPage .catalogFilters {
+    flex-wrap: wrap;
+  }
+  .taskPage .taskProgress {
+    display: none;
+  }
+  .taskPage .catalogFilters .searchWell {
+    flex-basis: 150px;
+  }
+}

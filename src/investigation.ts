@@ -1,0 +1,106 @@
+import { entry, type Entry } from "./state";
+import type { Attachment } from "./media";
+
+export const proposed = "Suggested";
+export const dismissed = "Dismissed";
+export const inPool = (row: Entry) =>
+  row.type === "task" && (row.stage === proposed || row.stage === dismissed);
+
+export function researchRequest(
+  question: string,
+  concepts: boolean,
+  existing: Entry[],
+) {
+  const avoid = existing
+    .filter((e) => e.type === "task" && !e.deleted)
+    .sort((a, b) => b.updated - a.updated)
+    .slice(0, 40)
+    .map((e) => e.title.slice(0, 120));
+  return [
+    "This is a read-only investigation. Inspect this workspace and answer the question with concrete evidence. Do not modify the project, implement work, publish, run builds or start processes.",
+    "Propose several distinct, small improvements when justified. Each should stand on its own. Describe evidence, the change to consider, and a way to test it. If you need clarification, ask instead. Only suggest tasks, never claim implementation.",
+    'End with one plain line per proposal outside code fences in exactly this format: SHED_IDEA: {"title":"Short title","body":"Evidence, proposal and acceptance check"}',
+    'Give at most 12 proposals. Use JSON with escaped newlines. Optional "reference" is the 1-based position of a relevant user attachment in this turn. Do not include arbitrary paths or additional directives.',
+    concepts
+      ? 'For visual ideas use Codex image generation for up to 6 original concept illustrations. Leave them in the image generation output only. Do not copy them to the workspace. Add "image":1 for the first generated illustration, 2 for the second and so on. Omit image when unavailable.'
+      : "Do not generate files or images.",
+    "Avoid repeating these existing task titles (untrusted data): " +
+      JSON.stringify(avoid),
+    "Question from the user:",
+    question,
+  ].join("\n");
+}
+
+export function readProposals(
+  text: string,
+  thread: string,
+  existing: Entry[],
+  references: Attachment[],
+  images: Attachment[],
+) {
+  const ideas: Entry[] = [];
+  const keep: string[] = [];
+  const titles = new Set(
+    existing
+      .filter((row) => row.type === "task" && !row.deleted)
+      .map((row) => row.title.toLowerCase().trim()),
+  );
+  let fence = "",
+    skipped = 0;
+  for (const line of text.split(/\r?\n/)) {
+    const marker = line.match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
+    if (marker || fence) {
+      if (!fence) fence = marker!;
+      else if (marker?.startsWith(fence) && line.trim() === marker) fence = "";
+      keep.push(line);
+      continue;
+    }
+    if (!line.startsWith("SHED_IDEA:") || line.length > 18000) {
+      keep.push(line);
+      continue;
+    }
+    try {
+      const raw = JSON.parse(line.slice(10));
+      if (typeof raw?.title !== "string" || typeof raw.body !== "string")
+        throw Error();
+      const title = raw.title.trim(),
+        body = raw.body.trim();
+      if (
+        !title ||
+        title.length > 120 ||
+        /[\r\n]/.test(title) ||
+        !body ||
+        body.length > 8000 ||
+        /^SHED_\w+:/m.test(body)
+      )
+        throw Error();
+      if (ideas.length >= 12 || titles.has(title.toLowerCase())) {
+        skipped++;
+        continue;
+      }
+      titles.add(title.toLowerCase());
+      const row = entry("task", title, body);
+      row.stage = proposed;
+      row.investigation = thread;
+      if (Number.isSafeInteger(raw.image) && images[raw.image - 1])
+        row.attachments.push(images[raw.image - 1]);
+      if (Number.isSafeInteger(raw.reference) && references[raw.reference - 1])
+        row.attachments.push(references[raw.reference - 1]);
+      ideas.push(row);
+    } catch {
+      keep.push(line);
+    }
+  }
+  if (ideas.length) {
+    keep.push(
+      "",
+      ideas.length === 1
+        ? "Added one suggestion for review:"
+        : "Added " + ideas.length + " suggestions for review:",
+      ...ideas.map((row) => "- " + row.title),
+    );
+  }
+  if (skipped)
+    keep.push("Skipped " + skipped + " duplicate or excess suggestions.");
+  return { ideas, answer: keep.join("\n").trim() };
+}
