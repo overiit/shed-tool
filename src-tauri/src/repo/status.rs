@@ -161,7 +161,7 @@ pub(super) fn history(root: &Path, args: &Value) -> Result<Value> {
     }
     let raw = String::from_utf8_lossy(&bytes(&mut cmd)?).into_owned();
     let rows = raw.split_terminator('\0').collect::<Vec<_>>();
-    Ok(Value::Array(rows.chunks_exact(7).map(|p|{
+    Ok(Value::Array(rows.as_chunks::<7>().0.iter().map(|p|{
         json!({"id":p[0],"parents":p[1].split_whitespace().collect::<Vec<_>>(),"author":p[2],"email":p[3],"time":p[4].parse::<i64>().unwrap_or_default(),"refs":p[5],"message":p[6]})
     }).collect()))
 }

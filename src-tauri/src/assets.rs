@@ -43,18 +43,16 @@ pub fn related(root: &Path, files: &[String], path: &str) -> Value {
             .unwrap_or_default()
             .to_string_lossy()
             .to_lowercase();
-        if f.starts_with("license")
+        if (f.starts_with("license")
             || f.starts_with("licence")
             || f.starts_with("copying")
             || f.starts_with("credits")
             || f.starts_with("attribution")
-            || f.ends_with(".license")
-        {
-            if p.parent()
+            || f.ends_with(".license"))
+            && p.parent()
                 .is_some_and(|parent| Path::new(path).starts_with(parent))
-            {
-                manifests.push(source)
-            }
+        {
+            manifests.push(source)
         }
         if source == path {
             continue;
