@@ -103,6 +103,31 @@ test("membership is stamped by the server even when device IDs match", async () 
   expect((await request(scope + "events")).peers).toHaveLength(1);
 });
 
+test("recovery transmits only a message ID for the interrupted thread", async () => {
+  init();
+  const status = {
+    ...event,
+    kind: "message-interrupted",
+    payload: { id: "run-1" },
+  };
+  expect(
+    (
+      await call(scope + "events", "POST", {
+        ...status,
+        payload: { ...status.payload, text: "private" },
+      })
+    ).status,
+  ).toBe(400);
+  expect(
+    (await call(scope + "events", "POST", { ...status, thread: undefined }))
+      .status,
+  ).toBe(400);
+  expect((await call(scope + "events", "POST", status)).status).toBe(201);
+  expect((await request(scope + "events")).events[0].payload).toEqual({
+    id: "run-1",
+  });
+});
+
 test("live messages grow linearly and oversize transcripts keep their complete archive", async () => {
   const item = {
     role: "assistant",

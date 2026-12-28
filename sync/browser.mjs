@@ -1004,6 +1004,7 @@ try {
       },
     };
     w.jobs.set("cancel-test", {
+      preparation: new AbortController(),
       started: true,
       message: { id: "waiting-for-registration" },
       complete,
@@ -1022,6 +1023,122 @@ try {
     }
   });
   assert.equal(cancelCount, 22);
+  await first.evaluate(async () => {
+    const w = window.ws;
+    const running = {
+      id: "crashed-run",
+      role: "assistant",
+      author: "Codex",
+      thread: "scene-1",
+      branch: "lighting",
+      state: "working",
+      text: "Shared progress",
+      events: [],
+      attachments: [],
+      at: Date.now(),
+    };
+    w.p.messages.push(running, {
+      ...running,
+      id: "unshared-run",
+      text: "Local only",
+    });
+    w.publish(running);
+    await w.pending;
+  });
+  await first.waitForFunction(
+    () => window.ws.p.messages.find((m) => m.id === "crashed-run")?.live?.local,
+  );
+  await second.waitForFunction(
+    () =>
+      window.ws.p.messages.find((m) => m.id === "crashed-run")?.state ===
+      "working",
+  );
+  await second.evaluate(async () => {
+    const w = window.ws;
+    w.client.stop();
+    await w.flush();
+  });
+  await second.reload();
+  await second.waitForFunction(() => !!window.probe?.workspace);
+  await second.evaluate((c) => window.probe.workspace(c), bobConfig);
+  await second.waitForFunction(() => window.ws.status === "Connected");
+  assert.equal(
+    await second.evaluate(
+      () => window.ws.p.messages.find((m) => m.id === "crashed-run").state,
+    ),
+    "working",
+  );
+  const before = await first.evaluate(() => window.ws.p.lastSeq);
+  await second.evaluate(() =>
+    window.ws.client.publish(
+      "message-interrupted",
+      { id: "crashed-run" },
+      { branch: "lighting", thread: "scene-1" },
+    ),
+  );
+  await first.waitForFunction((seq) => window.ws.p.lastSeq > seq, before);
+  assert.equal(
+    await first.evaluate(
+      () => window.ws.p.messages.find((m) => m.id === "crashed-run").state,
+    ),
+    "working",
+  );
+  await first.evaluate(async () => {
+    const w = window.ws;
+    w.client.stop();
+    const m = w.p.messages.find((m) => m.id === "crashed-run");
+    m.text += " unsent-local-text";
+    m.events.push({ id: m.id, type: "tool", text: "unsent-local-tool" });
+    m.checkpoint = "unsent-local-checkpoint";
+    m.attachments.push({
+      name: "unsent-local-file",
+      file: new File(["private"], "unsent-local-file"),
+      url: "",
+    });
+    await w.flush();
+  });
+  await first.reload();
+  await first.waitForFunction(() => !!window.probe?.workspace);
+  await first.evaluate((c) => window.probe.workspace(c), aliceConfig);
+  await second.waitForFunction(
+    () =>
+      window.ws.p.messages.find((m) => m.id === "crashed-run")?.state ===
+      "interrupted",
+  );
+  await first.waitForFunction(
+    () => !window.ws.p.messages.find((m) => m.id === "crashed-run").live,
+  );
+  assert.deepEqual(
+    await second.evaluate(() => {
+      const m = window.ws.p.messages.find((m) => m.id === "crashed-run");
+      return [
+        m.text,
+        m.events.length,
+        m.attachments.length,
+        window.ws.p.messages.some((m) => m.id === "unshared-run"),
+      ];
+    }),
+    ["Shared progress", 0, 0, false],
+  );
+  await alice.waitForFunction(
+    (id) =>
+      window.probe.events.some(
+        (e) => e.deviceId === id && e.kind === "message-interrupted",
+      ),
+    aliceConfig.deviceId,
+  );
+  const observed = await alice.evaluate(() => window.probe.events);
+  assert.deepEqual(
+    observed
+      .filter(
+        (e) =>
+          e.kind === "message-interrupted" &&
+          e.deviceId === aliceConfig.deviceId,
+      )
+      .map((e) => e.payload),
+    [{ id: "crashed-run" }],
+  );
+  assert.doesNotMatch(JSON.stringify(observed), /unshared-run|unsent-local-/);
   await button(alice, "Revoke").click();
   await button(alice, "Confirm revoke").click();
   await bob.getByText("Invalid or revoked key.", { exact: true }).waitFor();

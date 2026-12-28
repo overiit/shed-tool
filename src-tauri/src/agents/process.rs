@@ -139,7 +139,10 @@ fn missing_flags(provider: Provider, stop: &AtomicBool) -> Result<Vec<String>, S
     let (_, help) = probe(provider, args, stop)
         .filter(|(ok, help)| *ok && !help.is_empty())
         .ok_or("Could not read CLI capabilities. Check the local installation.")?;
-    let advertised: std::collections::HashSet<_> = help.split_whitespace().collect();
+    let advertised: std::collections::HashSet<_> = help
+        .split_whitespace()
+        .map(|token| token.split(['=', ',']).next().unwrap_or_default())
+        .collect();
     let missing: Vec<String> = flags
         .iter()
         .copied()

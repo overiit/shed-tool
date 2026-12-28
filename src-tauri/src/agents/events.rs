@@ -4,6 +4,27 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
+fn hide_home(mut text: String, home: &str) -> String {
+    if home.len() <= 3 {
+        return text;
+    }
+    let unix = home.replace('\\', "/");
+    let mut aliases = vec![home.replace('\\', "\\\\"), home.to_owned(), unix.clone()];
+    if unix.as_bytes()[0].is_ascii_alphabetic() && unix[1..].starts_with(":/") {
+        for letter in [unix[..1].to_lowercase(), unix[..1].to_uppercase()] {
+            for mount in ["", "/mnt"] {
+                aliases.push(format!("{mount}/{letter}{}", &unix[2..]));
+            }
+        }
+    }
+    aliases.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    aliases.dedup();
+    for path in aliases {
+        text = text.replace(&path, "~");
+    }
+    text
+}
+
 fn activity_path(root: &Path, path: &str) -> String {
     let source = Path::new(path);
     if !source.is_absolute() {
@@ -103,13 +124,7 @@ impl<'a> Stream<'a> {
     fn report(&mut self, kind: &str, text: &str, status: &str, detail: &str) {
         let mut summary = small(text);
         if let Some(home) = std::env::home_dir() {
-            let home = display(&home);
-            if home.len() > 3 {
-                summary = summary
-                    .replace(&home, "~")
-                    .replace(&home.replace('\\', "/"), "~")
-                    .replace(&home.replace('\\', "\\\\"), "~");
-            }
+            summary = hide_home(summary, &display(&home));
         }
         let mut event = json!({"type":kind,"id":self.id,"text":summary,"status":small(status)});
         if self.remaining >= 64 && !detail.is_empty() {
@@ -528,6 +543,13 @@ fn is_media(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn home_labels_cover_bash_and_wsl() {
+        let home = ["C:", "Users", "Example Person"].join("\\");
+        let text =
+            format!("cd {home} && cat /c/Users/Example Person/a /mnt/c/Users/Example Person/b");
+        assert_eq!(hide_home(text, &home), "cd ~ && cat ~/a ~/b");
+    }
     #[test]
     fn activity_uses_relative_file_labels() {
         let temp = tempfile::tempdir().unwrap();

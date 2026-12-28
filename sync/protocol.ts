@@ -61,8 +61,10 @@ export function validEvent(input: WriteEvent) {
     input.payload === undefined
   )
     return false;
-  if (!["entry", "message"].includes(input.kind)) return true;
   const p = input.payload;
+  if (input.kind === "message-interrupted")
+    return !!input.thread && isId(p?.id) && Object.keys(p).length === 1;
+  if (!["entry", "message"].includes(input.kind)) return true;
   if (
     !p ||
     !isId(p.id) ||

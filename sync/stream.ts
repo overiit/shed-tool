@@ -31,11 +31,10 @@ export class MessageStream {
     const text = item.text.slice(offset?.text);
     const events = item.events
       .slice(offset?.count)
-      .map(({ id, type, text, path, usage, status }) => ({
+      .map(({ id, type, text, usage, status }) => ({
         id,
         type,
-        text,
-        path,
+        text: publicActivity(text),
         usage,
         status,
       }));
@@ -72,4 +71,11 @@ export class MessageStream {
       extra,
     };
   }
+}
+
+function publicActivity(text: string) {
+  return text.replace(
+    /(^|[\s"'=(])(?:[a-z]:|\/(?:mnt\/)?[a-z])?[\\/]+(?:Users|home)[\\/]+(?:[^\\/\s"';&|]+(?: [^\\/\s"';&|]+)+(?=\\)|[^\\/\s"';&|]+)([\\/]+)?/gi,
+    (_, start, sep) => start + (sep ? "~/" : "~"),
+  );
 }
