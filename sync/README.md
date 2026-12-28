@@ -109,3 +109,19 @@ Example team reply:
 Run `bun test sync/server.test.ts`. After installing dependencies, set `CHROMIUM` to a Chromium executable or use Playwright's installed Chromium, then run `node sync/browser.mjs`. Set `SHED_SCREENSHOTS` to a local output directory to capture the connection and owner panels. Tests create temporary loopback services and use disposable credentials. No live bucket or game repository is required.
 
 Use `node sync/browser.mjs --compiled` to run the same checks against a temporary standalone server executable.
+
+## Linux and macOS
+
+Select `shed-sync-linux-x64.tar.gz`, `shed-sync-linux-arm64.tar.gz`, `shed-sync-macos-x64.tar.gz` or `shed-sync-macos-arm64.tar.gz` from the release. Use arm64 on Apple Silicon. Linux packages target glibc. For other environments, build on the host with Bun. The downloads are unsigned. Verify the archive against SHA256SUMS before extracting it.
+
+```sh
+umask 077
+tar -xzf shed-sync-linux-x64.tar.gz
+export SHED_DATA="$HOME/.local/share/shed/workshop"
+export SHED_PROJECT="Workshop"
+./shed-sync
+```
+
+Keep the data directory between upgrades. Stop the service and back it up before replacing the executable. Use the same private directory and credentials on restart.
+
+After building locally, `node tests/server-smoke.mjs` checks event and file persistence across two launches on loopback with temporary data. To exercise a disposable bucket, set the storage variables above and add `--bucket`. The test leaves one small object and prints its key for cleanup.
