@@ -419,9 +419,15 @@ async function runJob(
     retain = true;
     const result = await execute(work, worker, root, actions, signal, event);
     signal.throwIfAborted();
-    const changes = await workerGit(worker, root, "runnerSnapshot", {
-      baseTree: work.tree,
-    });
+    const changes = await workerGit(
+      worker,
+      root,
+      "runnerSnapshot",
+      {
+        baseTree: work.tree,
+      },
+      signal,
+    );
     if (work.request?.readOnly && changes.patch)
       throw Error(
         "Read-only agent modified the runner workspace. No changes were applied.",
@@ -452,7 +458,15 @@ async function runJob(
     if (retain)
       try {
         retain =
-          (await workerGit(worker, root, "runnerSnapshot")).tree !== work.tree;
+          (
+            await workerGit(
+              worker,
+              root,
+              "runnerSnapshot",
+              {},
+              AbortSignal.timeout(10000),
+            )
+          ).tree !== work.tree;
       } catch {}
   } finally {
     clearInterval(timer);
@@ -479,7 +493,11 @@ async function runJob(
     }
     if (retain) console.error("Workspace retained for recovery:", root);
     else if (dirname(folder) === temp)
-      rmSync(folder, { recursive: true, force: true });
+      try {
+        rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
+      } catch {
+        console.error("Temporary folder still in use:", folder);
+      }
   }
 }
 

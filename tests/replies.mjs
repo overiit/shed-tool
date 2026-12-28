@@ -73,11 +73,18 @@ try {
     r.fulfill({
       json: {
         state: "failed",
+        events: [],
         result: { error: "Build stopped", patch: "YWJj" },
       },
     }),
   );
   assert.deepEqual(await p.evaluate(() => window.recover()), ["failed", 1, 1]);
+  await p.route("**/v1/runners/submit", (r) => r.fulfill({ json: {} }));
+  assert.deepEqual(await p.evaluate(() => window.recover(true)), [
+    "failed",
+    0,
+    0,
+  ]);
   assert.deepEqual(issues, []);
   console.log(
     "Visuals, HTML isolation, actions, workspace options and suggestion acceptance passed",

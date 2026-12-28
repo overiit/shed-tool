@@ -1,3 +1,4 @@
+import { runRemote, type Target } from "../src/runner-client";
 import { Workspace } from "../src/session";
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
@@ -67,7 +68,10 @@ const urls: Record<string, string> = {
 };
 Object.assign(window, {
   __TAURI_INTERNALS__: {
-    invoke: async (_: string, x: { args: { path: string } }) => x.args.path,
+    invoke: async (_: string, x: { op: string; args: { path: string } }) =>
+      x.op === "runnerSnapshot"
+        ? { head: "base", tree: "initial", patch: "" }
+        : x.args.path,
     convertFileSrc: (path: string) => urls[path],
   },
 });
@@ -129,7 +133,7 @@ function Fixture() {
 createRoot(document.getElementById("root")!).render(<Fixture />);
 
 Object.assign(window, {
-  async recover() {
+  async recover(delivered = false) {
     const message = {
       id: "runner-test",
       senderKey: "mine",
@@ -155,6 +159,27 @@ Object.assign(window, {
         published++;
       },
     };
+    if (delivered) {
+      const res = await runRemote(
+        {
+          config: ws.client.config,
+          device: { id: "test", name: "Mac" },
+          action: "Build",
+        } as Target,
+        "root",
+        message,
+        { id: message.id, history: [], readOnly: false },
+        new AbortController().signal,
+        (row) => message.events.push(row),
+      );
+      message.state = res.error ? "failed" : "done";
+      if (
+        !message.events.some(
+          (e) => e.text === "Changes are ready to playtest here",
+        )
+      )
+        throw Error("Patch did not apply");
+    }
     const recover = () =>
       Workspace.prototype.recoverJob.call(ws as unknown as Workspace, message);
     await Promise.all([recover(), recover()]);

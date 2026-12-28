@@ -163,11 +163,14 @@ export async function runRemote(
       }
       after = page.after;
       if (page.more) continue;
-      if (last === "cancelled") return { cancelled: true };
+      if (last === "cancelled") {
+        delete message.runnerOrigin;
+        return { cancelled: true };
+      }
       if (last === "done" || last === "failed") {
         submitted = false;
         const result = page.result;
-        message.attachments.push(...resultFiles(result));
+        const previews = resultFiles(result);
         let error =
           typeof result.error === "string"
             ? result.error
@@ -190,6 +193,8 @@ export async function runRemote(
             error = String(e) + " Attached the proposed changes as a patch.";
           }
         }
+        message.attachments.push(...previews);
+        delete message.runnerOrigin;
         return {
           text: typeof result.text === "string" ? result.text : "",
           cancelled: !!result.cancelled,

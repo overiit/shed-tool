@@ -446,9 +446,14 @@ test.skipIf(!existsSync(worker))(
         const exit = await proc.exited;
         const log = await new Response(proc.stderr).text();
         expect(exit, log).toBe(0);
-        const done = await runnerCall(owner, "status", { id: next });
+        let done = await runnerCall(owner, "status", { id: next });
+        while (done.more)
+          done = await runnerCall(owner, "status", {
+            id: next,
+            after: done.after,
+          });
         expect(done.state, log + String(done.result?.error || "")).toBe("done");
-        expect(done.result.patch).toBeTruthy();
+        expect(done.result.patch, done.result.text).toBeTruthy();
         operation("runnerApply", { ...original, patch: done.result.patch });
         expect(
           readFileSync(join(local, "runner-check.txt"), "utf8").trim(),
