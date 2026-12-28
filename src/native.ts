@@ -6,6 +6,7 @@ export type Tree = {
   head: string;
   bare: boolean;
   locked: boolean;
+  prunable?: boolean;
 };
 export type Repo = {
   root: string;

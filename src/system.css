@@ -1,0 +1,1356 @@
+:root {
+  --surface: #222221;
+  --raised: #2b2b29;
+  --stroke: #464642;
+  --ink: #efeee9;
+  --hint: #aaa9a1;
+  --space: 4px;
+  --gutter: clamp(12px, 2vw, 32px);
+  --control: 32px;
+  --radius: 7px;
+  --curve: 12px;
+  --shadow: 0 12px 40px #0005;
+  --ease: 150ms ease-out;
+  --status: 34px;
+}
+.shell {
+  min-width: 0;
+}
+.shell > main,
+.shell > aside {
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+.workspaceMain {
+  position: relative;
+}
+.navScrim {
+  display: none;
+}
+button {
+  transition:
+    background-color var(--ease),
+    color var(--ease),
+    border-color var(--ease);
+}
+button:focus-visible,
+.fileAdd:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+button.outline,
+.outline,
+.kickoff .fileAdd {
+  background: var(--raised);
+  border: 1px solid var(--stroke);
+  border-radius: var(--radius);
+  color: var(--ink);
+  height: var(--control);
+  font-size: 13px;
+  font-weight: 470;
+}
+.shedPop {
+  background: var(--raised);
+  box-shadow: var(--shadow);
+  border-color: var(--stroke);
+  max-width: calc(100vw - 16px);
+}
+.shedPop button[aria-pressed="true"] {
+  color: var(--accent);
+}
+.shedPop button[aria-pressed="true"] svg {
+  margin-left: auto;
+}
+.shedPop button {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gitPair.launch {
+  margin: 0;
+}
+.gitPair.launch > button {
+  height: 34px;
+}
+.gitPair.launch > button:first-child {
+  border-radius: var(--radius) 0 0 var(--radius);
+}
+.gitPair.launch > button:nth-child(2) {
+  border-radius: 0 var(--radius) var(--radius) 0;
+  border-left: 0;
+  min-width: 28px;
+  padding: 3px;
+}
+.top {
+  gap: 4px;
+  padding-inline: 14px;
+}
+.top .title {
+  min-width: 0;
+  max-width: 20vw;
+}
+.top .title strong,
+.statusBar button span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.treeNav,
+.chatTabs,
+.statusBar {
+  flex-shrink: 0;
+}
+.treeNav {
+  scrollbar-width: none;
+  padding-inline: var(--gutter);
+}
+.treeNav button {
+  flex: none;
+}
+.statusBar {
+  height: var(--status);
+  min-height: var(--status);
+  border-top: 1px solid var(--line);
+  background: #191918;
+  gap: 3px;
+  padding: 0 12px;
+}
+.statusBar button {
+  font-size: 12px;
+  height: 28px;
+  min-height: 28px;
+  gap: 5px;
+  color: var(--hint);
+  padding: 3px 8px;
+}
+.statusBar button span {
+  max-width: 18vw;
+  margin: 0;
+  color: var(--ink);
+}
+.statusBar button[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--accent);
+}
+.statusBar small {
+  display: flex;
+  align-items: center;
+  font-size: 12px;
+  gap: 5px;
+}
+.terminalPanel {
+  position: absolute;
+  bottom: var(--status);
+  left: 0;
+  right: 0;
+  height: 40%;
+  min-height: min(190px, 45%);
+  max-height: 82%;
+  background: var(--canvas);
+  border-top: 1px solid var(--stroke);
+  z-index: 10;
+  box-shadow: 0 -16px 38px #0003;
+  display: flex;
+  flex-direction: column;
+}
+.terminalPanel header {
+  background: var(--side);
+  padding: 2px 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.terminalPanel header small,
+.terminalPanel p {
+  color: var(--hint);
+  font-size: 12px;
+}
+.terminalPanel p {
+  padding: 7px 16px 0;
+}
+.graph {
+  padding: 24px var(--gutter);
+  height: 100%;
+  overflow: auto;
+}
+.graph > p,
+.graph small {
+  color: var(--hint);
+  font-size: 13px;
+  margin: 6px 0;
+}
+dialog[aria-label="New worktree"],
+dialog[aria-label="Save commit"] {
+  width: min(610px, 94vw);
+}
+.kickoff {
+  display: grid;
+  gap: 13px;
+  min-width: 0;
+}
+.kickoff .composer {
+  margin: 0;
+  background: var(--raised);
+  padding: 12px;
+  border: 1px solid var(--stroke);
+  border-radius: var(--curve);
+  position: relative;
+}
+.kickoff .composer textarea {
+  background: none;
+  border: 0;
+  padding: 0;
+  width: 100%;
+  min-height: 90px;
+  max-height: 30vh;
+  resize: vertical;
+  line-height: 1.55;
+  font-size: 14px;
+  margin: 0 0 6px;
+}
+.kickoff .composer textarea:focus-visible {
+  outline: none;
+}
+.kickoff .composer:focus-within {
+  border-color: #89877d;
+}
+.kickoff .composer .fileAdd {
+  justify-content: center;
+  display: flex;
+  align-items: center;
+  margin: 0;
+  padding: 6px;
+  cursor: pointer;
+}
+.kickoff .agentPill {
+  min-width: 0;
+  gap: 6px;
+}
+.kickoff .composer .modelSearch {
+  display: flex;
+  margin: 0;
+}
+.kickoff .composer .modelSearch input {
+  margin: 0;
+  padding: 5px;
+  background: none;
+  border: 0;
+}
+.kickoff .branchPath {
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--hint);
+}
+.branchPath code {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.kickoff details {
+  font-size: 13px;
+  color: var(--hint);
+}
+.kickoff summary {
+  cursor: pointer;
+  margin-bottom: 8px;
+}
+.kickoff .draftFile {
+  gap: 6px;
+  padding: 3px 7px;
+}
+
+.blocks {
+  color: var(--ink);
+  min-width: 0;
+}
+.blocks.editable {
+  border: 1px solid var(--stroke);
+  border-radius: var(--curve);
+  background: #1d1d1c;
+}
+.blockTools {
+  border-bottom: 1px solid var(--line);
+  padding: 6px;
+  gap: 2px;
+  flex-wrap: wrap;
+}
+.blocks .blockTools button,
+.blocks .blockGrip button {
+  min-width: 0;
+  width: 29px;
+  height: 28px;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: var(--hint);
+}
+.blockTools button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--selected);
+}
+.blockTools svg,
+.blockGrip svg {
+  width: 15px;
+  height: 15px;
+}
+.blockTools label {
+  padding: 5px 8px;
+}
+.blockSurface {
+  position: relative;
+}
+.editable .blockSurface {
+  padding: 12px 16px 20px 50px;
+}
+.blocks .tiptap {
+  position: relative;
+  outline: none;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  display: flow-root;
+}
+.editable .tiptap {
+  min-height: 116px;
+}
+.blocks .tiptap p {
+  font-size: 14px;
+  margin: 0;
+  padding: 4px 0;
+  color: #deddd8;
+}
+.editable .tiptap > p:only-child:has(> br:only-child):before {
+  content: "Write here or drop a file...";
+  color: var(--hint);
+  pointer-events: none;
+  position: absolute;
+}
+.blocks .tiptap :is(h1, h2, h3) {
+  font-weight: 600;
+  letter-spacing: -0.4px;
+  margin: 0;
+  padding: 12px 0 5px;
+  border: 0;
+  font-size: 19px;
+}
+.tiptap blockquote {
+  margin: 6px 0;
+  border-left: 2px solid var(--accent);
+  padding-left: 14px;
+}
+.tiptap :is(ul, ol) {
+  padding-left: 22px;
+  margin: 4px 0;
+}
+.tiptap pre {
+  white-space: pre-wrap;
+}
+.blockGrip {
+  position: absolute;
+  left: 6px;
+  gap: 0;
+  opacity: 0;
+  transform: translateY(12px);
+}
+.blocks .blockGrip button {
+  width: 20px;
+  cursor: grab;
+}
+.blockGrip button:first-child {
+  cursor: pointer;
+}
+.blockSurface:hover .blockGrip,
+.blockGrip:focus-within {
+  opacity: 1;
+}
+.dropRule {
+  position: absolute;
+  height: 2px;
+  left: 50px;
+  right: 14px;
+  background: var(--accent);
+  z-index: 2;
+  transform: translateY(12px);
+}
+.asList .taskMeta > *:not(small, .person) {
+  display: none;
+}
+
+@media (min-width: 1650px) {
+  :root {
+    --rail: clamp(270px, 16vw, 350px);
+  }
+  .channel .measure {
+    width: min(980px, calc(100% - 80px));
+  }
+  .channel .feed .gallery:has(.pinImage) {
+    max-width: min(760px, 100%);
+  }
+  .channel .feed .gallery .pinImage img {
+    max-height: 42vh;
+  }
+  .tasks > header {
+    padding-inline: var(--gutter);
+  }
+  .taskCanvas:not(.asList) {
+    gap: 24px;
+    padding-inline: var(--gutter);
+  }
+}
+@media (max-width: 1340px) {
+  .top button {
+    font-size: 12px;
+    padding-inline: 6px;
+    gap: 4px;
+  }
+  .treeNav {
+    gap: 4px;
+  }
+  .treeNav button {
+    font-size: 12px;
+    padding-inline: 7px;
+  }
+}
+@media (max-width: 1160px) {
+  .top > button:is([title="Team sync"], [title="Capture feedback"]) {
+    font-size: 0;
+    gap: 0;
+  }
+  .channel .measure {
+    width: calc(100% - 28px);
+  }
+  .taskCanvas:not(.asList) {
+    grid-template-columns: repeat(4, minmax(182px, 1fr));
+  }
+}
+@media (max-width: 979px) {
+  .shell,
+  .shell.hiddenSide {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .shell > aside {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: min(285px, 84vw);
+    z-index: 90;
+    box-shadow: var(--shadow);
+  }
+  .navScrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 89;
+    background: #0007;
+    border-radius: 0;
+  }
+  .navScrim:hover:not(:disabled) {
+    background: #0007;
+  }
+  .shell > main {
+    grid-column: 1;
+  }
+  .top .title {
+    max-width: 24vw;
+  }
+  .top .launch .primary {
+    padding-inline: 9px;
+  }
+}
+@media (max-width: 760px) {
+  .treeNav {
+    padding-inline: 8px;
+    gap: 2px;
+  }
+  .top {
+    height: 45px;
+    padding: 0 6px;
+    gap: 2px;
+  }
+  .top .launch {
+    margin-inline: 2px;
+  }
+  .top .title {
+    max-width: 25vw;
+  }
+  .chatTabs {
+    padding: 0 6px;
+    gap: 0;
+  }
+  .chatTabs .grow button {
+    max-width: 174px;
+  }
+  .statusBar {
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-inline: 5px;
+  }
+  .statusBar button {
+    padding-inline: 6px;
+  }
+  .statusBar small {
+    display: none;
+  }
+  .taskCanvas:not(.asList) {
+    grid-template-columns: repeat(4, minmax(245px, 70vw));
+    scroll-snap-type: x proximity;
+  }
+  .taskCanvas:not(.asList) .lane {
+    scroll-snap-align: start;
+  }
+  .tasks > header {
+    padding: 10px 12px;
+    gap: 6px;
+    height: auto;
+    flex-wrap: wrap;
+  }
+  .tasks > header button:not(.primary) {
+    max-width: 100px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tasks > footer {
+    display: none;
+  }
+  .pageBody .assetgrid {
+    grid-template-columns: 1fr;
+  }
+  .pageBody .assetlist {
+    max-height: 180px;
+    border: 0;
+  }
+  .pageBody .assetgrid > div > .row {
+    flex-wrap: wrap;
+  }
+  .pageBody {
+    padding: 14px;
+  }
+  .blockTools {
+    gap: 1px;
+  }
+  .channel .composer > .row {
+    gap: 2px;
+  }
+  .channel .feed article {
+    padding-left: 42px;
+  }
+}
+@media (max-width: 570px) {
+  .top > .launch > button:first-child {
+    font-size: 0;
+    gap: 0;
+  }
+  .top .title {
+    max-width: 23vw;
+  }
+  .top > button {
+    padding-inline: 3px;
+    min-width: 24px;
+  }
+  .top > button[title="Capture feedback"],
+  .top > button[title="Team sync"] {
+    display: none;
+  }
+  .channel .measure {
+    width: calc(100% - 16px);
+  }
+  .channel .feed .measure {
+    padding-top: 10px;
+  }
+  .channel .composer {
+    padding: 6px;
+  }
+  .channel .agentPill small {
+    display: none;
+  }
+  .chatTabs .grow button {
+    max-width: 135px;
+  }
+  .chatTabs > button {
+    font-size: 11px;
+    padding-inline: 6px;
+  }
+  .tasks > header button:not(.primary) {
+    font-size: 11px;
+    padding: 4px;
+  }
+  .tasks > header > small,
+  .tasks > header .grow {
+    display: none;
+  }
+  .graph {
+    padding: 12px;
+  }
+  .kickoff .composer {
+    padding: 8px;
+  }
+  .kickoff .agentPill {
+    max-width: 175px;
+  }
+}
+
+.blockedTag {
+  display: inline-block;
+  font-size: 11px;
+  background: #482f2d;
+  color: #ffb5a2;
+  border-radius: 4px;
+  padding: 2px 6px;
+  margin-right: 8px;
+}
+.kickoff .composer .draftFile button {
+  height: 25px;
+  padding: 0;
+}
+.kickoff .composer .draftFile img {
+  height: 30px;
+}
+.workspaceMain .top .title {
+  flex-shrink: 1;
+  min-width: 54px;
+}
+@media (max-width: 680px) {
+  .treeNav {
+    gap: 0;
+    justify-content: space-between;
+  }
+  .treeNav button {
+    padding-inline: 6px;
+    gap: 4px;
+  }
+  .treeNav button:nth-child(n + 5) {
+    font-size: 0;
+    gap: 0;
+  }
+  .treeNav button:nth-child(n + 5) svg {
+    width: 16px;
+  }
+}
+@media (max-width: 470px) {
+  .treeNav button {
+    font-size: 11px;
+    padding-inline: 5px;
+  }
+  .treeNav button:nth-child(-n + 4) > svg {
+    display: none;
+  }
+  .channel .feed article {
+    padding-left: 40px;
+  }
+  .channel .feed .measure {
+    width: calc(100% - 24px);
+  }
+  .channel .feed .author > svg {
+    margin-left: 0;
+    left: -38px;
+  }
+  .top .title {
+    max-width: 22vw;
+  }
+  .top .gitPair > button:first-child {
+    padding-inline: 5px;
+  }
+  .top .gitPair > button:first-child svg {
+    display: none;
+  }
+  .top .gitPair > button:first-child {
+    font-size: 11px;
+  }
+  .tasks > header {
+    gap: 5px;
+  }
+  .tasks > header button:not(.primary) {
+    max-width: 83px;
+  }
+  .tasks > header > button[title="Back to chat"] {
+    font-size: 0;
+    gap: 0;
+  }
+  .tasks > header > button[title="Back to chat"] > svg + svg {
+    display: none;
+  }
+  .tasks > header button.primary {
+    font-size: 12px;
+    padding: 5px 8px;
+  }
+}
+
+.tasks > header button[title="Show sidebar"],
+.shell header button[title="Show sidebar"] {
+  display: inline-flex !important;
+  flex: none;
+  width: 32px;
+  padding: 6px;
+  color: var(--text);
+  font-size: 13px;
+}
+.newTreePage > header {
+  height: 56px;
+  padding: 0 var(--gutter);
+  color: var(--hint);
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+.startScroll {
+  overflow: auto;
+  display: flex;
+  flex: 1;
+  padding: var(--gutter);
+}
+.startScroll > section {
+  width: min(710px, 100%);
+  margin: auto;
+  min-width: 0;
+  padding: 24px 0 9vh;
+}
+.startScroll > section > .row {
+  color: var(--accent);
+  font-weight: 550;
+}
+.startScroll h1 {
+  font-size: clamp(25px, 3vw, 34px);
+  letter-spacing: -0.04em;
+  font-weight: 550;
+  margin: 12px 0 24px;
+}
+.newTreePage .kickoff > input {
+  background: none;
+  border: none;
+  padding: 6px 0;
+  font-size: 15px;
+}
+.newTreePage .composer {
+  padding: 16px;
+  border-radius: 16px;
+}
+.newTreePage .composer textarea {
+  min-height: 110px;
+  font-size: 16px;
+}
+.repoPicker {
+  width: min(540px, 94vw);
+  background: var(--surface);
+}
+.repoPicker > section {
+  height: min(548px, 80vh);
+  padding: 16px;
+  gap: 14px;
+}
+.repoPicker small,
+.shelfGrid small {
+  color: var(--hint);
+  font-size: 12px;
+}
+.pickScroll {
+  overflow: auto;
+  flex: 1;
+}
+.pickScroll label {
+  cursor: pointer;
+  padding: 8px;
+  gap: 12px;
+  border-radius: 7px;
+  overflow-wrap: anywhere;
+}
+.pickScroll label:hover {
+  background: var(--raised);
+}
+.pickScroll label:has(:checked) {
+  background: var(--selected);
+}
+.pickScroll img {
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+}
+.pickScroll small {
+  display: block;
+}
+.pickScroll input {
+  accent-color: var(--accent);
+  width: 15px;
+  flex: none;
+}
+.fileContents {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: left;
+  overflow: auto;
+  max-height: 58vh;
+  padding: 14px;
+  line-height: 1.55;
+  background: var(--canvas);
+}
+[draggable="true"] {
+  cursor: grab;
+}
+.searchWell {
+  padding: 0 10px;
+  background: var(--side);
+  border: 1px solid var(--stroke);
+  height: 36px;
+  border-radius: var(--radius);
+  color: var(--hint);
+}
+.searchWell:focus-within {
+  border-color: var(--hint);
+}
+.searchWell input {
+  flex: 1;
+  background: none;
+  border: 0;
+  outline: none;
+  padding: 0;
+  min-width: 0;
+  color: var(--text);
+}
+.mediaShelf {
+  display: flex;
+  flex-direction: column;
+  padding: 16px var(--gutter) 0;
+  container-type: inline-size;
+}
+.mediaShelf > p {
+  margin: 4px 0 16px;
+}
+.shelfTools {
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.shelfTools .searchWell {
+  flex: 1;
+  min-width: 160px;
+}
+.shelfTools label.outline {
+  cursor: pointer;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 7px;
+  border: 1px solid var(--stroke);
+}
+.shelfTools label.outline:hover {
+  background: var(--raised);
+}
+.shelfGrid {
+  min-height: 0;
+  flex: 1;
+  border-top: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: clamp(154px, 17%, 248px) minmax(0, 1fr) minmax(
+      330px,
+      37%
+    );
+}
+.shelfGrid nav,
+.inspectAsset {
+  overflow: auto;
+  padding: 14px 0;
+}
+.shelfGrid nav {
+  border-right: 1px solid var(--line);
+  padding-right: 10px;
+}
+.shelfGrid nav button {
+  justify-content: flex-start;
+  width: 100%;
+  height: 34px;
+  color: var(--hint);
+  font-size: 13px;
+}
+.shelfGrid nav button:nth-child(2) {
+  margin-bottom: 14px;
+}
+.shelfGrid nav span,
+.shelfTile > span,
+.tileRows small,
+.inspectAsset strong {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+  min-width: 0;
+}
+.shelfGrid [aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--selected);
+}
+.fileGrid {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--line);
+}
+.shelfBar {
+  padding: 8px 14px;
+}
+.shelfGrid .assetlist {
+  border: none;
+  max-height: none;
+  min-height: 0;
+  padding: 0 14px 20px;
+  display: block;
+}
+.assetlist h4 {
+  margin: 10px 0;
+  color: var(--hint);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(126px, 100%), 1fr));
+  gap: 10px;
+}
+.assetlist button.shelfTile {
+  padding: 6px;
+  min-width: 0;
+  border: 1px solid transparent;
+  font-size: 12px;
+  gap: 7px;
+}
+.shelfTile[aria-pressed="true"] {
+  border-color: var(--accent) !important;
+}
+.tiles .shelfTile {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+.shelfTile > div {
+  background: var(--raised);
+  border-radius: 5px;
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  aspect-ratio: 1.5;
+}
+.shelfTile > div > span,
+.shelfTile img,
+.shelfTile video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  object-fit: contain;
+}
+.shelfTile > div > svg:last-child:not(:only-child) {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  fill: var(--accent);
+  color: var(--accent);
+}
+.tileRows .shelfTile > div {
+  width: 56px;
+}
+.tileRows small {
+  text-align: right;
+}
+.inspectAsset {
+  padding-left: 16px;
+}
+.inspectAsset .gallery {
+  width: 100%;
+  margin: 12px 0;
+  max-width: none;
+}
+.inspectAsset .pinImage img {
+  max-height: 40vh;
+}
+.inspectAsset .viewport {
+  height: clamp(205px, 38vh, 520px);
+}
+.inspectAsset p {
+  color: var(--hint);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  margin: 12px 0;
+}
+.inspectAsset p svg {
+  vertical-align: middle;
+}
+.inspectAsset > .row {
+  flex-wrap: wrap;
+}
+.inspectAsset button[aria-pressed="true"] svg {
+  fill: currentColor;
+}
+@container (max-width:970px) {
+  .shelfGrid {
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 44%);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .shelfGrid nav {
+    display: flex;
+    grid-column: 1/-1;
+    border: none;
+    padding: 6px 0;
+  }
+  .shelfGrid nav button {
+    width: auto;
+    flex: none;
+    padding: 6px 10px !important;
+  }
+  .shelfGrid nav button:nth-child(2) {
+    margin: 0;
+  }
+}
+@container (max-width:680px) {
+  .shelfGrid {
+    display: flex;
+    flex-direction: column;
+    flex: none;
+  }
+  .shelfTools .searchWell {
+    flex-basis: 100%;
+  }
+  .shelfGrid nav {
+    flex: none;
+  }
+  .fileGrid {
+    border: none;
+  }
+  .shelfGrid .assetlist {
+    max-height: 30vh;
+    padding: 0;
+  }
+  .inspectAsset {
+    padding: 12px 0;
+  }
+  .mediaShelf > p {
+    font-size: 12px;
+  }
+  .shelfTools {
+    gap: 5px;
+  }
+  .shelfTools label.outline,
+  .pageBody .shelfTools select {
+    padding: 4px 6px;
+    font-size: 12px;
+  }
+}
+.folderSource {
+  cursor: pointer;
+  color: var(--ink);
+  padding: 6px;
+  border-radius: 6px;
+}
+.folderSource:hover {
+  background: var(--raised);
+}
+.repoPicker footer {
+  flex-wrap: wrap;
+}
+.pickScroll img {
+  object-fit: contain;
+}
+
+.navscroll .sidebtn.newTree.primary {
+  background: var(--accent);
+  color: #242018;
+  justify-content: center;
+  min-height: 36px;
+  font-weight: 600;
+  margin: 8px 0 18px;
+}
+.navscroll .sidebtn.newTree.primary:hover {
+  filter: brightness(1.09);
+}
+.chatDock.channel {
+  overflow: visible;
+  flex: none;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+.chatDock.channel .compose.measure {
+  width: min(920px, calc(100% - 32px));
+  margin: auto;
+  padding: 7px 0 10px;
+}
+.chatDock.channel .composer {
+  padding: 7px 10px;
+}
+.chatDock.channel .composer textarea {
+  height: 28px;
+  min-height: 28px;
+  margin: 0;
+}
+.chatDock.channel .composer textarea:focus {
+  height: 50px;
+}
+.chatDock .attachments,
+.channel .attachments {
+  max-height: 106px;
+  overflow: auto;
+}
+.refMenu,
+.slashList {
+  position: absolute;
+  background: var(--surface);
+  border: 1px solid var(--stroke);
+  border-radius: 11px;
+  box-shadow: 0 10px 26px #0006;
+  z-index: 20;
+  padding: 5px;
+  max-height: min(310px, 38vh);
+  overflow: auto;
+}
+.refMenu {
+  bottom: calc(100% + 6px);
+  left: 0;
+  width: min(470px, 100%);
+}
+.refMenu header,
+.refMenu p {
+  color: var(--hint);
+  font-size: 12px;
+  padding: 8px;
+}
+.refMenu header strong {
+  color: var(--text);
+}
+.composer .refMenu button,
+.blocks .slashList button {
+  width: 100%;
+  height: auto;
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 8px 10px;
+  display: flex;
+  text-align: left;
+  white-space: nowrap;
+}
+.refMenu button[aria-selected="true"],
+.slashList button[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--accent);
+}
+.refMenu button span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.refMenu small {
+  display: block;
+  color: var(--hint);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.refMenu img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+}
+.refMenu button > svg {
+  width: 20px;
+  height: 20px;
+}
+.kickoff .refMenu {
+  bottom: auto;
+  top: 50%;
+  max-height: min(35vh, 240px);
+}
+.filePrefs h3 {
+  margin: 18px 0 6px;
+}
+.filePrefs .row {
+  margin-bottom: 7px;
+}
+.filePrefs .row input:not([type="checkbox"]) {
+  flex: 2;
+  min-width: 0;
+  margin: 0;
+}
+.filePrefs .row input:first-child:not([type="checkbox"]) {
+  flex: 1;
+}
+.filePrefs [aria-invalid="true"] {
+  outline: 1px solid salmon;
+}
+.filePrefs footer {
+  margin-top: 24px;
+}
+.assetRail.pageBody {
+  width: clamp(335px, 31%, 510px);
+  flex: none;
+  border-left: 1px solid var(--line);
+  padding: 10px 14px;
+  min-width: 0;
+  background: var(--side);
+}
+.assetRail > header {
+  margin-bottom: 10px;
+}
+.assetRail .shelfGrid {
+  flex: 1;
+  min-height: 0;
+}
+.assetRail .fileGrid {
+  flex: 1;
+  overflow: hidden;
+}
+.assetRail .shelfGrid .assetlist {
+  max-height: none;
+  overflow: auto;
+}
+.assetRail .shelfTools {
+  margin-bottom: 8px;
+}
+.assetRail .shelfTools .outline {
+  font-size: 0;
+  gap: 0;
+}
+.assetRail .shelfGrid nav {
+  scrollbar-width: thin;
+}
+.pickActions button {
+  font-size: 12px;
+  color: var(--accent);
+}
+.tileWrap {
+  position: relative;
+  min-width: 0;
+}
+.tileWrap .tileAttach,
+.tileWrap > input {
+  opacity: 0;
+  position: absolute;
+  top: 10px;
+  z-index: 1;
+}
+.assetlist .tileWrap .tileAttach {
+  right: 10px;
+  padding: 5px;
+  min-height: 26px;
+  width: 28px;
+  justify-content: center;
+  border: 1px solid var(--stroke);
+  background: var(--side);
+}
+.tileWrap > input {
+  left: 10px;
+  width: 16px;
+  accent-color: var(--accent);
+}
+.tileWrap:is(:hover, :focus-within) :is(.tileAttach, input),
+.tileWrap input:checked {
+  opacity: 1;
+}
+.tileWrap .tileAttach:hover {
+  color: var(--accent);
+}
+.openAsset button {
+  font-size: 12px;
+  color: var(--hint);
+}
+.openAsset {
+  flex-wrap: wrap;
+}
+.blocks .blockTools button:nth-child(n + 11) {
+  width: auto;
+  padding: 0 6px;
+  font-size: 12px;
+}
+.blocks .tiptap table {
+  border-collapse: collapse;
+  table-layout: fixed;
+  width: 100%;
+  margin: 12px 0;
+}
+.blocks .tiptap :is(td, th) {
+  border: 1px solid var(--stroke);
+  padding: 6px;
+  vertical-align: top;
+}
+.blocks .tiptap th {
+  background: var(--raised);
+  text-align: left;
+}
+.slashList {
+  left: 42px;
+  width: 205px;
+  margin-top: 40px;
+}
+@media (hover: none) {
+  .tileWrap .tileAttach,
+  .tileWrap > input {
+    opacity: 1;
+  }
+}
+@media (max-width: 760px) {
+  .work:has(.assetRail) {
+    flex-direction: column;
+  }
+  .work:has(.assetRail) .channel,
+  .work:has(.assetRail) .conversation {
+    flex: none;
+  }
+  .work:has(.assetRail) .conversation {
+    width: 100%;
+  }
+  .work:has(.assetRail) .feed {
+    display: none;
+  }
+  .assetRail.pageBody {
+    width: 100%;
+    order: -1;
+    flex: 1;
+  }
+  .chatDock.channel .compose.measure {
+    width: calc(100% - 16px);
+  }
+  .chatDock.channel .composer textarea:focus {
+    height: 36px;
+  }
+}
+
+.slashList:popover-open {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  color: var(--text);
+  width: 212px;
+}
+.slashList:popover-open button {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 7px 10px;
+}
+.navscroll .sidebtn.newTree.primary svg {
+  color: inherit;
+}
+
+.assetPage > header {
+  margin-bottom: 14px;
+}
+.assetPage > header strong {
+  font-size: 20px;
+  margin-right: 8px;
+}
+.assetOrigin,
+.assetBranch {
+  color: var(--hint);
+  font-size: 12px;
+}
+.assetBranch,
+.assetPage > header select {
+  max-width: 48%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.assetPage > header small {
+  margin-left: 8px;
+}
+.shelfGrid .assetlist {
+  overflow-anchor: none;
+  scroll-behavior: auto;
+}
+@media (max-width: 1000px) {
+  .assetOrigin {
+    display: none;
+  }
+}

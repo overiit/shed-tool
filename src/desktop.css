@@ -1,0 +1,594 @@
+@font-face {
+  font-family: geist;
+  src: url(/geist.woff2);
+  font-weight: 100 900;
+}
+@font-face {
+  font-family: geist-mono;
+  src: url(/geist-mono.woff2);
+  font-weight: 100 900;
+}
+.welcome,
+.projectForm,
+.design,
+.editor {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.welcome {
+  width: min(490px, 94vw);
+  margin: clamp(22px, 12vh, 130px) auto;
+  max-height: 80vh;
+  overflow: auto;
+  padding: 20px;
+}
+.welcome h1,
+.welcome p {
+  margin: 0;
+}
+.welcome p,
+.welcome small,
+small,
+.projectForm small {
+  color: var(--muted);
+}
+.welcome p,
+.welcome small,
+.projectForm small {
+  line-height: 1.55;
+}
+.welcome img {
+  margin-bottom: 12px;
+}
+.welcome input[type="checkbox"],
+.desktop input[type="checkbox"],
+dialog input[type="checkbox"] {
+  width: 16px;
+  flex: none;
+  accent-color: var(--accent);
+}
+.projectForm .choice {
+  text-align: left;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  justify-content: flex-start;
+}
+.projectForm small {
+  display: block;
+}
+.desktop .top {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.desktop .top > button:not(.title) {
+  flex: none;
+}
+.desktop aside {
+  position: relative;
+}
+.desktop .switcher {
+  width: 100%;
+}
+.desktop .switcher strong,
+.branchrow strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.desktop .branchrow {
+  width: 100%;
+  text-align: left;
+}
+.desktop .branchrow strong {
+  flex: 1;
+}
+.desktop .bottom {
+  display: grid;
+}
+.desktop .statusBar {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.desktop .workspaceMain {
+  position: relative;
+}
+.desktop .conversation.channel {
+  position: relative;
+}
+.desktop .work .feed {
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.desktop .feed article {
+  border-bottom: 1px solid var(--line);
+  margin: 0;
+  padding: 16px 0;
+}
+.desktop .feed article:last-child {
+  border-bottom: none;
+}
+.desktop .feed article > .row > button {
+  color: var(--hint);
+  font-size: 12px;
+}
+.desktop .feed article > .row > strong {
+  font-size: 14px;
+}
+.desktop .feed article details {
+  font-size: 12px;
+  color: var(--hint);
+  max-height: 260px;
+  overflow: auto;
+}
+summary {
+  cursor: pointer;
+}
+.prose,
+.threadMsg p,
+.surfaceDialog pre,
+.desktop article pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+  margin: 8px 0;
+  font-size: 14px;
+  user-select: text;
+}
+.desktop article pre {
+  font-size: 12px;
+}
+.empty {
+  margin: clamp(36px, 14vh, 200px) auto;
+  text-align: center;
+}
+.empty h1 {
+  font-size: clamp(20px, 2.4vw, 32px);
+  font-weight: 530;
+  letter-spacing: -0.04em;
+  margin: 12px auto;
+}
+.empty p {
+  color: var(--accent);
+  margin-bottom: 10px;
+}
+.scrollEnd {
+  position: sticky;
+  bottom: 10px;
+  background: var(--raised);
+  border: 1px solid var(--stroke);
+}
+.desktop .chatDock.channel .composer textarea {
+  height: 62px;
+  resize: vertical;
+  max-height: 32vh;
+}
+.desktop .chatDock.channel .compose.measure {
+  width: min(860px, calc(100% - 32px));
+  padding: 12px 0;
+}
+.desktop .chatDock .compose > small {
+  display: block;
+  margin: 4px 0 8px;
+  overflow-wrap: anywhere;
+  max-height: 40px;
+  overflow: auto;
+}
+.composer button[aria-pressed="true"]:not(.primary),
+.desktop button[aria-pressed="true"]:not(.primary):not(.shelfTile) {
+  color: var(--accent);
+}
+.composer .row {
+  flex-wrap: wrap;
+}
+.desktop .assetRail,
+.discussionPane {
+  position: relative;
+  max-width: 65%;
+  min-height: 0;
+}
+.discussionPane {
+  padding: 14px;
+  gap: 10px;
+  border-left: 1px solid var(--line);
+  background: var(--side);
+}
+.discussionPane .threadFeed {
+  overflow: auto;
+}
+.threadMsg {
+  border-bottom: 1px solid var(--line);
+  padding: 10px 0;
+}
+.threadMsg p {
+  font-size: 13px;
+}
+.handle {
+  position: absolute;
+  z-index: 6;
+  touch-action: none;
+}
+.handle:is(.leftEdge, .rightEdge) {
+  width: 6px;
+  top: 0;
+  bottom: 0;
+  cursor: col-resize;
+}
+.handle.leftEdge {
+  left: 0;
+}
+.handle.rightEdge {
+  right: 0;
+}
+.handle.horizontal {
+  height: 6px;
+  left: 0;
+  right: 0;
+  top: 0;
+  cursor: row-resize;
+}
+.handle:hover,
+.handle:focus-visible,
+.handle:active {
+  background: var(--accent);
+  opacity: 0.65;
+}
+.terminalPanel {
+  position: absolute;
+  bottom: var(--status);
+  z-index: 8;
+  inset-inline: 0;
+  background: var(--side);
+  display: flex;
+  flex-direction: column;
+  max-height: 80vh;
+}
+.terminalPanel header {
+  padding: 5px 14px;
+  border-bottom: 1px solid var(--stroke);
+}
+.pty {
+  padding: 8px;
+  flex: 1;
+  min-height: 0;
+}
+.pty .xterm {
+  height: 100%;
+}
+.pty textarea {
+  width: auto;
+  padding: 0;
+}
+.wrap {
+  flex-wrap: wrap;
+}
+.surfaceDialog {
+  width: min(550px, 96vw);
+  background: var(--surface);
+  border-color: var(--stroke);
+  border-radius: 14px;
+}
+.surfaceDialog.large {
+  width: min(1050px, 96vw);
+}
+.surfaceDialog > .dialogbody {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: 85vh;
+  overflow: auto;
+}
+.surfaceDialog > .dialogbody > * {
+  flex: none;
+}
+.surfaceDialog header h2 {
+  margin: 0;
+  font-size: 19px;
+}
+.surfaceDialog .choice {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  gap: 10px;
+}
+.surfaceDialog p {
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.surfaceDialog .matches button {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  padding: 10px;
+}
+.matches small {
+  flex: 0 0 86px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.matches span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.matches [aria-pressed="true"],
+.design .samplePressed,
+.docsGrid button[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--accent);
+}
+.surfaceDialog .matches {
+  overflow: auto;
+  max-height: 52vh;
+}
+.catalog {
+  padding: 16px var(--gutter);
+  gap: 14px;
+}
+.catalog header h2 {
+  margin: 0;
+}
+.board {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(170px, 1fr));
+  gap: 16px;
+  overflow: auto;
+}
+.board section {
+  min-height: 100px;
+  border-top: 2px solid var(--stroke);
+  padding-top: 6px;
+}
+.board section:nth-child(2) {
+  border-top-color: var(--accent);
+}
+.board section:nth-child(3) {
+  border-top-color: #92accc;
+}
+.board section:nth-child(4) {
+  border-top-color: #8cb993;
+}
+.board section > header {
+  margin-bottom: 12px;
+}
+.boardItem {
+  border: 1px solid var(--line);
+  background: var(--raised);
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  align-items: flex-start;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: grab;
+  margin-bottom: 8px;
+  padding: 14px;
+}
+.boardItem span {
+  color: var(--hint);
+  font-size: 12px;
+}
+.boardItem small:empty {
+  display: none;
+}
+.listBoard {
+  display: block;
+}
+.listBoard .boardItem {
+  flex-direction: row;
+  align-items: center;
+}
+.listBoard .boardItem strong {
+  flex: 1;
+}
+.docsGrid {
+  display: grid;
+  grid-template-columns: minmax(150px, 22%) 1fr;
+  gap: 20px;
+  overflow: auto;
+}
+.docsGrid nav {
+  border-right: 1px solid var(--line);
+  padding-right: 10px;
+}
+.docsGrid nav button {
+  width: 100%;
+  justify-content: flex-start;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.docsGrid article {
+  max-width: 760px;
+  overflow-wrap: anywhere;
+}
+.inspector {
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
+.inspector details {
+  padding: 6px 0;
+}
+.inspector button {
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.teamCursor {
+  position: fixed;
+  pointer-events: none;
+  transition:
+    top 0.72s linear,
+    left 0.72s linear;
+  z-index: 25;
+  background: var(--discussion);
+  color: #191918;
+  border-radius: 0 12px 12px 12px;
+  padding: 4px 10px;
+}
+.designPage {
+  overflow: auto;
+  height: 100dvh;
+  padding: 24px;
+}
+.design {
+  max-width: 850px;
+  margin: auto;
+}
+.design .row {
+  flex-wrap: wrap;
+}
+.sampleHover {
+  background: var(--hover);
+}
+.sampleFocus {
+  outline: 2px solid var(--accent);
+}
+[aria-invalid="true"] {
+  border-color: #e38870;
+}
+[role="alert"] {
+  color: #ffb19a;
+}
+@media (max-width: 980px) {
+  .desktop aside {
+    position: fixed;
+  }
+  .desktop .top button span {
+    display: none;
+  }
+  .desktop .top .title {
+    display: none;
+  }
+  .desktop .assetRail,
+  .discussionPane {
+    max-width: 70%;
+  }
+  .catalog header {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 760px) {
+  .desktop .work:has(.assetRail) .conversation,
+  .desktop .work:has(.discussionPane) .conversation {
+    display: none;
+  }
+  .desktop .assetRail,
+  .desktop .discussionPane {
+    width: 100% !important;
+    max-width: none;
+    flex: 1;
+  }
+  .desktop .chatDock.channel .composer textarea {
+    height: 43px;
+  }
+  .desktop .chatDock.channel .compose.measure {
+    width: calc(100% - 16px);
+    padding: 6px 0;
+  }
+  .docsGrid {
+    grid-template-columns: 1fr;
+  }
+  .desktop .feed article {
+    padding: 8px;
+  }
+  .desktop .top {
+    padding: 0 6px;
+  }
+  .desktop .top button[title="Refresh"] {
+    display: none;
+  }
+  .desktop .empty {
+    margin: 40px auto;
+  }
+  .desktop .chatDock .agentPill span {
+    max-width: 76px;
+    text-overflow: ellipsis;
+    overflow: hidden;
+  }
+  .handle {
+    display: none;
+  }
+}
+
+.chatTabs .tabPair > button:first-child {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agentControls {
+  padding: 14px;
+  border: 1px solid var(--stroke);
+  border-radius: 8px;
+  display: grid;
+  gap: 12px;
+  margin: 12px 0;
+}
+.agentControls label {
+  justify-content: space-between;
+}
+.agentControls input[type="range"] {
+  accent-color: var(--accent);
+  min-width: 50px;
+}
+.answer {
+  white-space: normal;
+  line-height: 1.55;
+}
+.answer p,
+.answer li,
+.answer h3 {
+  margin: 0.45em 0;
+  color: inherit;
+}
+.answer ul,
+.answer ol {
+  padding-left: 22px;
+}
+.answer blockquote {
+  margin-left: 0;
+  padding-left: 14px;
+  border-left: 2px solid var(--stroke);
+}
+.answer code {
+  padding: 1px 4px;
+  background: var(--side);
+  border-radius: 4px;
+}
+.answer table {
+  border-collapse: collapse;
+}
+.answer td {
+  border: 1px solid var(--stroke);
+  padding: 4px 8px;
+}
+.answer thead {
+  font-weight: 600;
+}
+.answer .textRef {
+  display: inline;
+  padding: 0;
+  white-space: normal;
+  height: auto;
+  color: var(--discussion);
+  text-decoration: underline;
+}
+.pty {
+  overflow: hidden;
+}
+.desktop .statusBar {
+  position: relative;
+  z-index: 9;
+  background: var(--side);
+}
+.desktop .statusBar button {
+  flex-shrink: 0;
+}
+.desktop .statusBar button:first-child {
+  max-width: 36vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

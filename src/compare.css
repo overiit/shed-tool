@@ -1,0 +1,137 @@
+.fileCompare {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.fileCompare :is(h3, strong, p, small) {
+  overflow-wrap: anywhere;
+}
+.fileCompare :is(small, .revisionBar) {
+  color: var(--hint);
+  font-size: 12px;
+}
+.fileCompare .revisionBar,
+.fileCompare .versionSides {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.fileCompare .revisionBar label,
+.fileCompare .revisionBar > div {
+  display: block;
+  min-width: 0;
+  margin: 0;
+}
+.fileCompare .revisionBar select,
+.fileCompare .revisionBar .row {
+  width: 100%;
+  margin: 6px 0 0;
+  min-height: 36px;
+  font-size: 13px;
+  border-radius: var(--radius);
+  background: var(--side);
+  color: var(--text);
+  border: 1px solid var(--stroke);
+  padding: 6px 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fileCompare .versionSides section {
+  min-width: 0;
+}
+.fileCompare .versionSides > section > div:first-child {
+  min-height: 28px;
+}
+.fileCompare .gallery {
+  width: 100%;
+  max-width: none;
+  margin: 6px 0;
+}
+.fileCompare .gallery .pinImage {
+  display: grid;
+  place-items: center;
+}
+.fileCompare .gallery .pinImage .still {
+  max-height: 38vh;
+}
+.fileCompare .versionPatch,
+.fileCompare .hexView {
+  margin: 8px 0 0;
+  overflow: auto;
+  max-height: 48vh;
+  padding: 8px 0;
+  font:
+    12px/1.65 geist-mono,
+    monospace;
+  background: var(--side);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.fileCompare .hexView {
+  padding: 10px;
+}
+.versionPatch span {
+  display: block;
+  padding: 0 12px;
+  width: max-content;
+  min-width: 100%;
+}
+.versionPatch .added {
+  background: #20362e;
+  color: #a6e4c4;
+}
+.versionPatch .removed {
+  background: #48272b;
+  color: #ffb1b1;
+}
+.versionPatch .hunk {
+  background: #243441;
+  color: #aacdef;
+}
+.imageWipe {
+  overflow: hidden;
+  padding: 0 8px;
+}
+.imageWipe > div {
+  position: relative;
+  height: min(46vh, 540px);
+  overflow: hidden;
+  background: var(--side);
+}
+.imageWipe img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: var(--side);
+}
+.imageWipe i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: block;
+  width: 2px;
+  background: var(--accent);
+}
+.fileCompare .imageWipe input {
+  width: 100%;
+  padding: 0;
+  margin: 8px 0;
+  accent-color: var(--accent);
+  cursor: ew-resize;
+}
+@container (max-width:620px) {
+  .fileCompare .revisionBar,
+  .fileCompare .versionSides {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .fileCompare .compareAction {
+    flex-wrap: wrap;
+  }
+}

@@ -1,0 +1,313 @@
+.scRoot {
+  container-type: inline-size;
+  align-self: stretch;
+  min-width: 0;
+  min-height: 0;
+}
+.scRoot > header,
+.scPending {
+  min-height: 54px;
+  padding: 10px var(--gutter);
+  border-bottom: 1px solid var(--line);
+}
+.scRoot > header h2 {
+  margin-right: 12px;
+}
+.scRoot > header strong,
+.scContext,
+.scContext small,
+.scPending strong {
+  color: var(--hint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scPending {
+  background: var(--selected);
+  color: var(--accent);
+}
+.scColumns {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
+}
+.scColumns > .handle.rightEdge {
+  grid-column: 2;
+  grid-row: 1;
+  position: relative;
+  inset: auto;
+  width: 8px;
+  margin-left: -4px;
+  touch-action: none;
+  cursor: col-resize;
+  z-index: 1;
+}
+.scColumns > .handle:hover,
+.scColumns > .handle:focus-visible {
+  background: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.scList,
+.scDetail {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.scList {
+  grid-column: 1;
+  grid-row: 1;
+  background: var(--side);
+  padding: 14px 8px;
+  border-right: 1px solid var(--line);
+}
+.scList > .row:not(.scChange),
+.scList > p {
+  margin: 0 6px 12px;
+}
+.scList label,
+.scChoices label {
+  font-size: 13px;
+  color: var(--hint);
+}
+.scList input[type="checkbox"],
+.scDialog input:is([type="checkbox"], [type="radio"]) {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  cursor: pointer;
+  accent-color: var(--accent);
+  margin: 0;
+}
+.scChange {
+  border-radius: 7px;
+  padding-left: 7px;
+  gap: 4px;
+}
+.scChange button,
+.scRef {
+  min-width: 0;
+  justify-content: flex-start;
+  padding: 8px;
+}
+.scRef {
+  width: 100%;
+  margin-bottom: 3px;
+}
+.scChange span,
+.scRef span,
+.scHistory button > span,
+.scHistory small {
+  display: block;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  text-align: left;
+  white-space: nowrap;
+}
+.scHistory button > small {
+  max-width: 34%;
+}
+.scRef[aria-pressed="true"],
+.scChange[data-selected="true"],
+.scHistory [aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--accent);
+}
+.scChange[data-selected="true"] button,
+.scRef[aria-pressed="true"] small,
+.scHistory [aria-pressed="true"] > small {
+  color: inherit;
+}
+.scDetail {
+  grid-column: 3;
+  grid-row: 1;
+  padding: 18px var(--gutter);
+}
+.scDetail > .row {
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+.scDetail > .row strong,
+.scRestore span {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.scDetail > .seg {
+  width: fit-content;
+}
+.scDetail > small {
+  margin-bottom: 12px;
+}
+.scDetail select,
+.scDialog select {
+  min-width: 120px;
+  max-width: 100%;
+  height: 34px;
+  background: var(--surface);
+  border: 1px solid var(--stroke);
+  border-radius: 7px;
+  padding: 4px 8px;
+}
+.scPatch,
+.scHistory,
+.scChoices,
+.scDialog pre {
+  background: var(--side);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  overflow: auto;
+}
+.scPatch {
+  padding: 10px 0;
+  font:
+    12.5px/1.65 "geist-mono",
+    monospace;
+  tab-size: 4;
+  display: grid;
+  grid-template-columns: minmax(100%, max-content);
+  justify-items: stretch;
+}
+.scPatch > span {
+  display: block;
+  padding: 0 12px;
+  min-width: 100%;
+}
+.scPatch > span.plus {
+  color: #c3dfb2;
+  background: #3e763f3d;
+}
+.scPatch > span.minus {
+  color: #edbbb5;
+  background: #9c4c402e;
+}
+.scPatch > span.hunk {
+  color: #98b8d7;
+  background: #49658930;
+}
+.scHistory {
+  max-height: 38vh;
+  margin-bottom: 16px;
+}
+.scHistory button {
+  display: flex;
+  width: 100%;
+  height: 48px;
+  justify-content: flex-start;
+  padding: 0 12px 0 7px;
+  border-radius: 0;
+}
+.scHistory p {
+  padding: 0 12px;
+}
+.scHistory svg.scLanes {
+  width: auto;
+  height: 48px;
+  stroke-width: 1.6;
+}
+.scHistory small {
+  font-size: 11.5px;
+  color: var(--hint);
+}
+.scRestore {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.scEmpty {
+  text-align: center;
+  margin: 15vh auto;
+}
+.scEmpty svg {
+  height: 26px;
+  width: 26px;
+  color: var(--accent);
+  margin-bottom: 10px;
+}
+.scDialog > label:not(.searchWell) {
+  display: block;
+  font-size: 13px;
+  margin: 12px 0;
+}
+.scDialog > label input,
+.scDialog > label select,
+.scDialog textarea {
+  width: 100%;
+  display: block;
+  margin: 6px 0;
+}
+.scDialog .searchWell {
+  display: flex;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.scDialog label.searchWell input:not([type="checkbox"]) {
+  background: none;
+  border: none;
+  outline: none;
+  padding: 0;
+}
+.scContext {
+  margin-bottom: 12px;
+}
+.scChoices {
+  max-height: 30vh;
+  padding: 5px;
+}
+.scChoices label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0;
+  padding: 7px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.scChoices label:hover {
+  background: var(--hover);
+  border-radius: 6px;
+}
+.scDialog pre {
+  max-height: 25vh;
+  padding: 10px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-size: 12px;
+}
+.scDialog .scError {
+  margin-top: 12px;
+  color: #edbbb5;
+}
+.scDialog footer {
+  border: 0;
+  background: none;
+  padding: 0;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+@container (max-width:660px) {
+  .scRoot > header small {
+    display: none;
+  }
+  .scColumns {
+    display: flex;
+    flex-direction: column;
+  }
+  .scColumns > .handle {
+    display: none;
+  }
+  .scList {
+    max-height: 34%;
+    border-right: 0;
+    border-bottom: 1px solid var(--stroke);
+  }
+  .scDetail {
+    flex: 1;
+    padding: 12px;
+  }
+  .scDetail > .row strong,
+  .scRestore span {
+    min-width: 120px;
+  }
+}
+.scPath {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

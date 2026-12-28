@@ -1,0 +1,514 @@
+import { Pop } from "./controls";
+import { GitBranch, MessageSquare, FolderPlus } from "lucide-react";
+import { createContext, useContext } from "react";
+import { useRef, useEffect, useState } from "react";
+import {
+  Folder,
+  FileText,
+  Box,
+  FileImage,
+  Film,
+  AudioLines,
+  Download,
+  Paperclip,
+  Maximize2,
+  X,
+} from "lucide-react";
+import { Model } from "./model";
+export type Mark = {
+  label: string;
+  x?: number;
+  y?: number;
+  time?: number;
+  part?: string;
+  note?: string;
+};
+export type Attachment = {
+  folder?: boolean;
+  mark?: Mark;
+  name: string;
+  url: string;
+  file?: File;
+  source?: string;
+};
+
+let dragging: Attachment[] | undefined;
+export function draggableFile(a: Attachment, group: Attachment[] = [a]) {
+  return {
+    draggable: true,
+    onDragStart: (e: React.DragEvent) => {
+      dragging = group;
+      e.dataTransfer.setData("application/x-shed-file", a.name);
+      e.dataTransfer.effectAllowed = "copy";
+    },
+    onDragEnd: () => {
+      dragging = undefined;
+    },
+  };
+}
+export function dropped(
+  e: React.DragEvent,
+  add: (a: Attachment) => void,
+  files: (f: FileList) => void,
+) {
+  e.preventDefault();
+  e.stopPropagation();
+  if (dragging && e.dataTransfer.types.includes("application/x-shed-file"))
+    dragging.forEach(add);
+  else files(e.dataTransfer.files);
+}
+function TextPreview({ item }: { item: Attachment }) {
+  const [text, T] = useState("Loading...");
+  useEffect(() => {
+    let active = true;
+    const body = item.file
+      ? item.file.slice(0, 128000).text()
+      : fetch(item.url).then((r) => r.text());
+    body
+      .then((t) => {
+        if (active) T(t);
+      })
+      .catch(() => T("Preview unavailable"));
+    return () => {
+      active = false;
+    };
+  }, [item.url]);
+  return <pre className="fileContents">{text}</pre>;
+}
+export const Routes = createContext<(a: Attachment, target: string) => void>(
+  () => {},
+);
+export function Destination({
+  item,
+  primary = false,
+}: {
+  item: Attachment;
+  primary?: boolean;
+}) {
+  const route = useContext(Routes);
+  return (
+    <Pop title="Attach elsewhere" cls={primary ? "primary" : ""} label={null}>
+      {(close) => (
+        <>
+          {["chat", "worktree", "project"].map((target, i) => {
+            const Icon = [MessageSquare, GitBranch, FolderPlus][i];
+            return (
+              <button
+                key={i}
+                onClick={() => {
+                  close();
+                  route(item, target);
+                }}
+              >
+                <Icon />
+                Start in new {target === "worktree" ? "workspace" : target}
+              </button>
+            );
+          })}
+        </>
+      )}
+    </Pop>
+  );
+}
+export function kind(a: Attachment) {
+  const type = a.file?.type || "";
+  if (/\.(glb|gltf|obj|stl)$/i.test(a.name)) return "Model";
+  if (
+    type.startsWith("audio/") ||
+    /\.(mp3|wav|flac|m4a|opus|oga|aac|ogg|weba)$/i.test(a.name)
+  )
+    return "Audio";
+  if (
+    type.startsWith("video/") ||
+    /\.(mp4|webm|mov|avi|mkv|ogv|m4v)$/i.test(a.name)
+  )
+    return "Video";
+  if (
+    type.startsWith("image/") ||
+    /\.(png|jpe?g|bmp|webp|gif|avif|ico)$/i.test(a.name)
+  )
+    return "Image";
+  return "File";
+}
+export function FileIcon({ item }: { item: Attachment }) {
+  if (item.folder) return <Folder />;
+  const Icon = {
+    Image: FileImage,
+    Video: Film,
+    Audio: AudioLines,
+    File: FileText,
+    Model: Box,
+  }[kind(item)];
+  return <Icon />;
+}
+function Waveform({
+  item,
+  audio,
+}: {
+  item: Attachment;
+  audio: HTMLAudioElement | null;
+}) {
+  const [peaks, set] = useState<number[]>([]),
+    [time, seek] = useState(0);
+  useEffect(() => {
+    let closed = false;
+    async function read() {
+      if ((item.file?.size ?? 0) > 16 * 1024 * 1024) return;
+      const data = await (item.file ?? (await fetch(item.url))).arrayBuffer();
+      if (closed) return;
+      const ctx = new OfflineAudioContext(1, 1, 16000);
+      const buffer = await ctx.decodeAudioData(data);
+      if (closed) return;
+      const samples = buffer.getChannelData(0),
+        stride = Math.max(1, Math.floor(samples.length / 144));
+      const bars = Array.from({ length: 144 }, (_, i) => {
+        let peak = 0;
+        for (
+          let j = i * stride;
+          j < Math.min(samples.length, (i + 1) * stride);
+          j++
+        )
+          peak = Math.max(peak, Math.abs(samples[j]));
+        return peak;
+      });
+      const max = Math.max(...bars, 0.0001);
+      set(bars.map((x) => Math.max(3, Math.sqrt(x / max) * 98)));
+    }
+    read().catch(() => {});
+    return () => {
+      closed = true;
+    };
+  }, [item]);
+  useEffect(() => {
+    if (!audio) return;
+    const update = () => seek((100 * audio.currentTime) / audio.duration || 0);
+    audio.addEventListener("timeupdate", update);
+    return () => audio.removeEventListener("timeupdate", update);
+  }, [audio]);
+  return peaks.length ? (
+    <div className="peaks row">
+      <b style={{ left: time + "%" }} />
+      {peaks.map((h, i) => (
+        <i
+          key={i}
+          style={{
+            height: h + "%",
+            opacity: (i * 100) / 144 < time ? 1 : 0.55,
+          }}
+        />
+      ))}
+      <input
+        aria-label="Seek waveform"
+        type="range"
+        min="0"
+        max="100"
+        step=".1"
+        value={time}
+        onChange={(e) => {
+          if (audio && Number.isFinite(audio.duration)) {
+            seek(+e.target.value);
+            audio.currentTime = (+e.target.value / 100) * audio.duration;
+          }
+        }}
+      />
+    </div>
+  ) : null;
+}
+function Player({
+  item,
+  attach,
+}: {
+  item: Attachment;
+  attach?: (item: Attachment) => void;
+}) {
+  const [mark, setMark] = useState<Mark | undefined>(item.mark),
+    [note, setNote] = useState(""),
+    [editing, edit] = useState(false);
+  const video = useRef<HTMLVideoElement>(null);
+  function pick(m: Mark) {
+    setMark(m);
+    edit(true);
+  }
+  const form =
+    editing && mark && attach ? (
+      <form
+        className="feedback row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          attach({ ...item, mark: { ...mark, note: note.trim() } });
+          setNote("");
+          edit(false);
+        }}
+      >
+        <strong>{mark.label}</strong>
+        <input
+          autoFocus
+          aria-label="Feedback"
+          placeholder="Add feedback..."
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+        />
+        <button type="submit" className="primary">
+          Attach
+        </button>
+        <Destination item={{ ...item, mark: { ...mark, note: note.trim() } }} />
+        <button
+          type="button"
+          title="Cancel feedback"
+          onClick={() => {
+            edit(false);
+            setMark(item.mark);
+          }}
+        >
+          <X />
+        </button>
+      </form>
+    ) : null;
+  const saved = item.mark && (
+    <p className="savedNote">
+      {item.mark.label} / {item.mark.note || "Attached reference"}
+    </p>
+  );
+
+  const [error, setError] = useState(false),
+    [audio, setAudio] = useState<HTMLAudioElement | null>(null);
+  const type = kind(item);
+  const onError = () => setError(true);
+  const solo = (e: React.SyntheticEvent<HTMLMediaElement>) =>
+    document.querySelectorAll<HTMLMediaElement>("audio,video").forEach((el) => {
+      if (el !== e.currentTarget) el.pause();
+    });
+  if (error)
+    return (
+      <p role="status">
+        This browser can't decode {item.name}. Download the original or try{" "}
+        {type === "Audio"
+          ? "WAV or MP3"
+          : type === "Video"
+            ? "WebM or H.264 MP4"
+            : "PNG or JPEG"}
+        .
+      </p>
+    );
+  switch (type) {
+    case "Video":
+      return (
+        <>
+          <video
+            ref={video}
+            onLoadedMetadata={(e) => {
+              if (item.mark?.time) e.currentTarget.currentTime = item.mark.time;
+            }}
+            aria-label={item.name}
+            controls
+            playsInline
+            preload="metadata"
+            src={item.url}
+            onError={onError}
+            onPlay={solo}
+          />
+          {attach && !editing && (
+            <button
+              className="timestamp"
+              onClick={() => {
+                const v = video.current!;
+                v.pause();
+                const time = v.currentTime;
+                pick({
+                  time,
+                  label:
+                    Math.floor(time / 60) +
+                    ":" +
+                    (time % 60).toFixed(2).padStart(5, "0"),
+                });
+              }}
+            >
+              Attach current timestamp
+            </button>
+          )}
+          {form}
+          {saved}
+        </>
+      );
+    case "Audio":
+      return (
+        <div className="sound">
+          <Waveform item={item} audio={audio} />
+          <audio
+            aria-label={item.name}
+            controls
+            preload="metadata"
+            src={item.url}
+            ref={setAudio}
+            onError={onError}
+            onPlay={solo}
+          />
+        </div>
+      );
+    case "Model":
+      return (
+        <>
+          <Model
+            item={item}
+            pick={attach ? (part) => pick({ part, label: part }) : undefined}
+          />
+          {attach && !editing && (
+            <small className="hint">
+              Click a part to comment / Drag to rotate
+            </small>
+          )}
+          {form}
+          {saved}
+        </>
+      );
+    case "Image":
+      return (
+        <>
+          <div className="pinImage">
+            <img
+              {...draggableFile(item)}
+              className="still"
+              alt={item.name}
+              src={item.url}
+              onError={onError}
+              onClick={(e) => {
+                if (!attach) return;
+                const r = e.currentTarget.getBoundingClientRect(),
+                  x = (e.clientX - r.left) / r.width,
+                  y = (e.clientY - r.top) / r.height;
+                pick({
+                  x,
+                  y,
+                  label:
+                    Math.round(x * 100) + "%, " + Math.round(y * 100) + "%",
+                });
+              }}
+            />
+            {mark?.x != null && (
+              <i
+                style={{ left: mark.x * 100 + "%", top: mark.y! * 100 + "%" }}
+              />
+            )}
+          </div>
+          {attach && !editing && (
+            <small className="hint">
+              Click anywhere on the image to comment
+            </small>
+          )}
+          {form}
+          {saved}
+        </>
+      );
+    default:
+      if (item.folder) return <p>Folder reference / {item.source}</p>;
+      if (
+        /\.(md|txt|gd|tscn|gdshader|json|rs|ts|css)$/i.test(item.name) &&
+        (item.file || item.url.startsWith("data:text/plain") || !!item.source)
+      )
+        return <TextPreview item={item} />;
+      return (
+        <p>
+          {/\.blend$/i.test(item.name)
+            ? "Open this source in Blender. Export a GLB to rotate it here."
+            : "No inline preview for this file. Download the original to open it locally."}
+        </p>
+      );
+  }
+}
+type Props = {
+  items: Attachment[];
+  attach?: (item: Attachment) => void;
+  open?: (item: Attachment) => void;
+};
+export function Gallery({ items, attach, open }: Props) {
+  const [index, select] = useState(0);
+  const item = items[index] ?? items[0];
+  return (
+    <figure className="gallery">
+      {items.length > 1 && (
+        <div className="row mediaTabs">
+          {items.map((a, i) => (
+            <button
+              key={i}
+              {...draggableFile(a)}
+              title={a.name}
+              aria-pressed={i === index}
+              onClick={(e) => {
+                const panel = e.currentTarget.closest("figure");
+                select(i);
+                requestAnimationFrame(() =>
+                  panel?.scrollIntoView({ block: "nearest" }),
+                );
+              }}
+            >
+              <FileIcon item={a} />
+              {kind(a)}
+              {items.filter((x) => kind(x) === kind(a)).length > 1
+                ? " " + (i + 1)
+                : ""}
+            </button>
+          ))}
+        </div>
+      )}
+      <Player key={index} item={item} attach={attach} />
+      <figcaption {...draggableFile(item)} className="row">
+        <FileIcon item={item} />
+        <span title={item.source ?? item.name}>
+          {item.name}
+          {item.source?.startsWith("Take")
+            ? " / " + item.source.split(" / ")[0]
+            : ""}
+        </span>
+        <div className="grow" />
+        {open && (
+          <button title="Expand preview" onClick={() => open(item)}>
+            <Maximize2 />
+          </button>
+        )}
+        {attach && (
+          <span className="row routePair">
+            <button title="Attach to next message" onClick={() => attach(item)}>
+              <Paperclip />
+            </button>
+            <Destination item={item} />
+          </span>
+        )}
+        <a href={item.url} download={item.name} title="Download">
+          <Download />
+        </a>
+      </figcaption>
+    </figure>
+  );
+}
+export function Preview({
+  item,
+  close,
+  attach,
+}: {
+  attach?: (item: Attachment) => void;
+  item: Attachment;
+  close: () => void;
+}) {
+  return (
+    <dialog
+      className="mediaDialog"
+      aria-label="File preview"
+      ref={(el) => {
+        if (el && !el.open) el.showModal();
+      }}
+      onCancel={close}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) close();
+      }}
+    >
+      <div className="row">
+        <strong>{item.name}</strong>
+        <div className="grow" />
+        <button title="Close" onClick={close}>
+          <X />
+        </button>
+      </div>
+      <Gallery items={[item]} attach={attach} />
+    </dialog>
+  );
+}

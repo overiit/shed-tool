@@ -1,0 +1,1475 @@
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import {
+  Archive,
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  Check,
+  ChevronRight,
+  CircleAlert,
+  Files,
+  GitBranch,
+  GitCommitHorizontal,
+  GitMerge,
+  GitPullRequest,
+  History,
+  Layers,
+  RefreshCw,
+  Search,
+  X,
+} from "lucide-react";
+import { Pop } from "./controls";
+import { Modal, Resize } from "./ui";
+import { git, type Repo, type Commit } from "./native";
+import { searchText } from "./search";
+
+type Props = {
+  activeRoots?: string[];
+  running?: boolean;
+  focusCommit?: string;
+  repo: Repo;
+  page: string;
+  refresh: () => void;
+  navigate: (page: string) => void;
+  notify: (message: string) => void;
+  review: (path: string, rev?: string) => void;
+  openWorkspace: (path: string) => void;
+};
+type Change = Repo["changes"][number];
+type PullRequest = {
+  number: number;
+  title: string;
+  headRefName: string;
+  baseRefName: string;
+  isDraft: boolean;
+};
+type Preview = { text: string; conflicts: string[]; paths: string[] };
+const actions = {
+  commit: "Commit",
+  fetch: "Fetch",
+  pull: "Pull",
+  push: "Push",
+  branch: "New branch",
+  worktree: "Open in a new workspace",
+  removeWorkspace: "Remove workspace",
+  pruneWorkspace: "Forget missing workspace",
+  deleteBranch: "Delete local branch",
+  switchBranch: "Switch branch here",
+  merge: "Preview merge",
+  rebase: "Rebase",
+  cherryPick: "Cherry-pick",
+  resolve: "Resolve conflict",
+  continue: "Continue",
+  abort: "Abort",
+  stash: "Stash changes",
+  stashApply: "Apply stash",
+  lfsPull: "Download LFS files",
+  lfsTrack: "Track with LFS",
+  createPr: "Create PR",
+  mergePr: "Merge PR",
+  checkpoint: "Save checkpoint",
+  restore: "Restore checkpoint",
+};
+type Operation = keyof typeof actions;
+type Intent = {
+  op: Operation;
+  rev?: string;
+  paths?: string[];
+  id?: string;
+  path?: string;
+  side?: string;
+  existing?: boolean;
+  name?: string;
+};
+type Begin = (intent: Intent) => void;
+const conflict = (change: Change) =>
+  change.index === "U" ||
+  change.work === "U" ||
+  ["AA", "DD"].includes(change.index + change.work);
+const stamp = (time: number) =>
+  new Date(time * 1000).toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+const primary = (r: Repo) =>
+  r.worktrees[0]?.branch ||
+  r.branches.find((b) => !b.remote && ["main", "master"].includes(b.name))
+    ?.name ||
+  "";
+
+function useQuery<T>(
+  root: string,
+  op: string,
+  args: object,
+  version?: Repo | string,
+) {
+  const raw = JSON.stringify(args);
+  const key = [root, op, raw, typeof version === "string" ? version : ""].join(
+    "\0",
+  );
+  const [result, set] = useState<{ key: string; value?: T; error?: string }>();
+  useEffect(() => {
+    if (!op) return;
+    let live = true;
+    git<T>(root, op, JSON.parse(raw)).then(
+      (value) => {
+        if (live) set({ key, value });
+      },
+      (reason) => {
+        if (live) set({ key, error: String(reason) });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [root, op, raw, key, version]);
+  return result?.key === key ? result : { key };
+}
+
+function useCommands(props: Props, success?: (op: Operation) => void) {
+  const [intent, begin] = useState<Intent>();
+  return {
+    begin: (action: Intent) =>
+      props.running
+        ? props.notify(
+            "Wait for the agent to finish or stop it before changing Git state.",
+          )
+        : begin(action),
+    dialog: intent && (
+      <OperationDialog
+        {...props}
+        intent={intent}
+        success={success}
+        close={() => begin(undefined)}
+      />
+    ),
+  };
+}
+
+function FileSearch({
+  query,
+  set,
+}: {
+  query: string;
+  set: (q: string) => void;
+}) {
+  return (
+    <label className="row searchWell">
+      <Search />
+      <input
+        placeholder="Filter files"
+        aria-label="Filter files"
+        value={query}
+        onChange={(e) => set(e.target.value)}
+      />
+      {query && (
+        <button type="button" title="Clear filter" onClick={() => set("")}>
+          <X />
+        </button>
+      )}
+    </label>
+  );
+}
+
+function OperationDialog({
+  activeRoots = [],
+  running,
+  repo: r,
+  notify,
+  refresh,
+  openWorkspace,
+  intent,
+  close,
+  navigate,
+  success,
+}: Props & {
+  intent: Intent;
+  close: () => void;
+  success?: (op: Operation) => void;
+}) {
+  const { op } = intent;
+  const [busy, wait] = useState(false),
+    [error, fail] = useState("");
+  const [message, setMessage] = useState(""),
+    [body, setBody] = useState("");
+  const [name, setName] = useState(intent.name || ""),
+    [query, setQuery] = useState("");
+  const [paths, select] = useState(
+    intent.paths ?? r.changes.map((c) => c.path),
+  );
+  const [rev, setRev] = useState(
+    intent.rev ??
+      (op === "branch" ? "HEAD" : primary(r) === r.branch ? "" : primary(r)),
+  );
+  const [id, setId] = useState(intent.id || "");
+  const preview = useQuery<Preview>(
+    r.root,
+    op === "merge" && rev ? "mergePreview" : "",
+    { rev },
+    r.head,
+  );
+  const pulls = useQuery<PullRequest[]>(
+    r.root,
+    op === "mergePr" ? "prList" : "",
+    {},
+  );
+  const selectedPr = pulls.value?.find((p) => String(p.number) === id);
+  const cleanup = [
+    "removeWorkspace",
+    "pruneWorkspace",
+    "deleteBranch",
+  ].includes(op);
+  const maintenance = cleanup || op === "switchBranch";
+  const fields = {
+    rev,
+    message,
+    paths,
+    id,
+    path: intent.path,
+    side: intent.side,
+    name,
+    existing: intent.existing,
+    base: rev,
+    pattern: message,
+    title: message,
+    body,
+  };
+  const args =
+    op === "restore"
+      ? { id, paths: intent.paths, onto: r.head }
+      : maintenance
+        ? {
+            name,
+            rev,
+            path: intent.path,
+            activeRoots,
+            confirmed: true,
+            from: r.branch,
+          }
+        : fields;
+  const blocked =
+    busy ||
+    running ||
+    (cleanup && message !== name) ||
+    (op === "commit"
+      ? !message.trim() || !paths.length
+      : op === "merge"
+        ? !preview.value
+        : op === "mergePr"
+          ? !selectedPr || selectedPr.isDraft
+          : op === "branch" || op === "worktree"
+            ? !name.trim()
+            : op === "createPr"
+              ? !message.trim() || !rev
+              : op === "lfsTrack"
+                ? !message.trim()
+                : op === "stashApply"
+                  ? !id
+                  : op === "rebase"
+                    ? !rev
+                    : false);
+  const heading = actions[op];
+  const button =
+    op === "merge"
+      ? preview.value?.conflicts.length
+        ? "Start merge with conflicts"
+        : "Merge into " + r.branch
+      : op === "commit"
+        ? "Commit " +
+          paths.length +
+          " " +
+          (paths.length === 1 ? "file" : "files")
+        : heading;
+  const branches = r.branches.filter((b) => b.name !== r.branch);
+  const filtered = r.changes.filter((c) => searchText(c.path, query));
+  async function execute() {
+    if (blocked) return;
+    fail("");
+    wait(true);
+    try {
+      const result = await git<{ text?: string; path?: string }>(
+        r.root,
+        op,
+        args,
+      );
+      success?.(op);
+      close();
+      notify(result.text?.trim().slice(0, 200) || heading + " complete");
+      if (result.path) openWorkspace(result.path);
+      else if (op === "resolve" || op === "restore") navigate("Changes");
+    } catch (reason) {
+      fail(String(reason));
+    } finally {
+      wait(false);
+      refresh();
+    }
+  }
+  return createPortal(
+    <Modal title={heading} locked={busy} close={close}>
+      <form
+        className="scDialog"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void execute();
+        }}
+      >
+        <div className="scContext row">
+          <GitBranch />
+          {r.branch || r.head.slice(0, 10) || "New repository"}
+          {r.remote && <small>{r.remote}</small>}
+        </div>
+        {cleanup && (
+          <>
+            <strong>{name}</strong>
+            {intent.path && <code className="scPath">{intent.path}</code>}
+            <p>
+              {op === "deleteBranch"
+                ? "Only merged branches without an open workspace can be deleted. Remote branches are kept."
+                : op === "pruneWorkspace"
+                  ? "Remove Git metadata for this missing folder. If it is on a disconnected drive, reconnect the drive instead. The branch and checkpoints will be kept."
+                  : "Remove this checkout from disk. Its branch will stay available and its checkpoints will be kept here. Dirty or active workspaces and those containing ignored files cannot be removed."}
+            </p>
+            <label>
+              Type {name} to confirm
+              <input
+                value={message}
+                autoComplete="off"
+                onChange={(e) => setMessage(e.target.value)}
+              />
+            </label>
+          </>
+        )}
+        {op === "switchBranch" && (
+          <p>
+            Replace this checkout of {r.branch} with {name}. Both branches will
+            still exist. Save your changes and close terminal sessions first.
+          </p>
+        )}
+        {op === "commit" && (
+          <>
+            <textarea
+              autoFocus
+              value={message}
+              placeholder="Summarize your changes"
+              aria-label="Commit message"
+              onChange={(e) => setMessage(e.target.value)}
+            />
+            <p>
+              Commit the current contents of selected files. Other staged files
+              stay staged.
+            </p>
+            <FileSearch query={query} set={setQuery} />
+            <div className="row">
+              <button
+                type="button"
+                onClick={() =>
+                  select([
+                    ...new Set([...paths, ...filtered.map((c) => c.path)]),
+                  ])
+                }
+              >
+                Select visible
+              </button>
+              <button type="button" onClick={() => select([])}>
+                Clear all
+              </button>
+            </div>
+            <div className="scChoices">
+              {filtered.map(({ path }) => (
+                <label key={path}>
+                  <input
+                    type="checkbox"
+                    checked={paths.includes(path)}
+                    onChange={(e) =>
+                      select(
+                        e.target.checked
+                          ? [...paths, path]
+                          : paths.filter((p) => p !== path),
+                      )
+                    }
+                  />
+                  {path}
+                </label>
+              ))}
+            </div>
+          </>
+        )}
+        {(op === "branch" || op === "worktree") && (
+          <label>
+            Branch name
+            <input
+              autoFocus
+              disabled={intent.existing}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </label>
+        )}
+        {op === "worktree" && (
+          <p>
+            {intent.existing ? "Check out " + name : "Start from " + rev} in a
+            separate folder next to the primary workspace.
+          </p>
+        )}
+        {(op === "merge" ||
+          op === "rebase" ||
+          op === "branch" ||
+          op === "createPr") && (
+          <label>
+            {op === "merge"
+              ? "Merge this branch into " + r.branch
+              : op === "branch"
+                ? "Start from"
+                : op === "rebase"
+                  ? "Replay commits on"
+                  : "Target branch"}
+            <select value={rev} onChange={(e) => setRev(e.target.value)}>
+              {op === "branch" ? (
+                <option value="HEAD">Current revision</option>
+              ) : (
+                <option value="">Choose a branch</option>
+              )}
+              {branches
+                .filter((b) => op !== "createPr" || !b.remote)
+                .map((b) => (
+                  <option key={String(b.remote) + b.name}>{b.name}</option>
+                ))}
+            </select>
+          </label>
+        )}
+        {op === "merge" &&
+          rev &&
+          (preview.value ? (
+            <>
+              <p>
+                {preview.value.paths.length} affected{" "}
+                {preview.value.paths.length === 1 ? "file" : "files"}. The
+                preview compares committed revisions and excludes unsaved edits.
+              </p>
+              <pre>{preview.value.text || "No file differences."}</pre>
+              {!!preview.value.conflicts.length && (
+                <div className="scError">
+                  Resolve these after starting the merge:{" "}
+                  {preview.value.conflicts.join(", ")}
+                </div>
+              )}
+            </>
+          ) : (
+            <p>{preview.error || "Checking for conflicts..."}</p>
+          ))}
+        {op === "rebase" && (
+          <p>
+            Rewrites the history of this branch. Avoid rebasing commits that
+            others have already based work on.
+          </p>
+        )}
+        {op === "cherryPick" && (
+          <p>
+            Apply commit {rev.slice(0, 12)} to {r.branch} and record a new
+            commit.
+          </p>
+        )}
+        {op === "fetch" && (
+          <p>
+            Refresh remote branch information, including removal of stale remote
+            references. Working files stay in place.
+          </p>
+        )}
+        {op === "pull" && (
+          <p>
+            Fetch and fast-forward to {r.upstream}. If the branches have
+            diverged, review them before merging.
+          </p>
+        )}
+        {op === "push" && (
+          <p>
+            Publish committed changes to {r.remote}/{r.branch} and track that
+            branch. Uncommitted files stay local.
+          </p>
+        )}
+        {op === "createPr" && (
+          <>
+            <label>
+              Pull request title
+              <input
+                autoFocus
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+              />
+            </label>
+            <label>
+              Description
+              <textarea
+                value={body}
+                onChange={(e) => setBody(e.target.value)}
+              />
+            </label>
+            <p>Uses GitHub CLI and your local sign-in.</p>
+          </>
+        )}
+        {op === "mergePr" && (
+          <>
+            <p>
+              Merge a published pull request on GitHub. Pull the target branch
+              afterward.
+            </p>
+            {pulls.value ? (
+              <div className="scChoices">
+                {pulls.value.map((p) => (
+                  <label key={p.number}>
+                    <input
+                      type="radio"
+                      name="pr"
+                      checked={String(p.number) === id}
+                      disabled={p.isDraft}
+                      onChange={() => setId(String(p.number))}
+                    />
+                    <span>
+                      #{p.number} {p.title}
+                      {p.isDraft ? " (draft)" : ""}
+                      <small>
+                        {p.headRefName} into {p.baseRefName}
+                      </small>
+                    </span>
+                  </label>
+                ))}
+                {!pulls.value.length && <p>No open pull requests.</p>}
+              </div>
+            ) : (
+              <p>{pulls.error || "Checking GitHub..."}</p>
+            )}
+          </>
+        )}
+        {op === "resolve" && (
+          <>
+            <strong>{intent.path}</strong>
+            <p>
+              {intent.side === "manual"
+                ? "Mark the current working file as resolved. Check that you have removed conflict markers first."
+                : "Replace the working file with " +
+                  (intent.side === "ours"
+                    ? "our side (stage 2)"
+                    : "their side (stage 3)") +
+                  " and mark it resolved. This can remove the file if this side deleted it."}
+            </p>
+            {r.operation === "rebase" && (
+              <p>
+                During rebase, our side is the target branch. Their side is the
+                commit being replayed.
+              </p>
+            )}
+          </>
+        )}
+        {op === "abort" && (
+          <p>
+            Abort the current {r.operation} and discard conflict resolutions.
+            Any unrelated edits made during the operation may be lost.
+          </p>
+        )}
+        {op === "continue" && (
+          <p>Continue the current {r.operation} with the staged resolutions.</p>
+        )}
+        {op === "stashApply" && (
+          <label>
+            Saved changes
+            <select value={id} onChange={(e) => setId(e.target.value)}>
+              <option value="">Select a stash</option>
+              {r.stashes.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.id}: {s.message}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {op === "stash" && (
+          <p>
+            Save uncommitted changes, including untracked files, and return the
+            workspace to its last commit.
+          </p>
+        )}
+        {op === "checkpoint" && (
+          <p>
+            Keep a local copy of working files and staged changes. Ignored files
+            are excluded.
+          </p>
+        )}
+        {(op === "stash" || op === "checkpoint") && (
+          <label>
+            Label
+            <input
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              placeholder="Optional description"
+            />
+          </label>
+        )}
+        {op === "restore" && (
+          <p>
+            Restore {intent.paths?.join(", ") || "the entire workspace"} to{" "}
+            {r.checkpoints.find((c) => c.id === id)?.message || id}. Later edits
+            to these files will be replaced, including untracked files. A safety
+            checkpoint will be saved first. If the commit changed, this restores
+            working files only. Your current commit and index will stay in
+            place.
+          </p>
+        )}
+        {op === "lfsPull" && (
+          <p>
+            Download large files referenced by this revision and check them out
+            using Git LFS.
+          </p>
+        )}
+        {op === "lfsTrack" && (
+          <label>
+            Pattern
+            <input
+              placeholder="*.glb"
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+            />
+            <small>Review and commit .gitattributes afterward.</small>
+          </label>
+        )}
+        {error && (
+          <pre role="alert" className="scError">
+            {error}
+          </pre>
+        )}
+        <footer className="row">
+          <button type="button" disabled={busy} onClick={close}>
+            Cancel
+          </button>
+          <button className="primary" disabled={blocked}>
+            {busy ? "Working..." : button}
+          </button>
+        </footer>
+      </form>
+    </Modal>,
+    document.body,
+  );
+}
+
+export function GitActions(props: Props) {
+  const { repo: r, navigate } = props;
+  const changed = !!r.changes.length;
+  const blocked = !!r.operation || r.changes.some(conflict);
+  const [prOpened, remember] = useState("");
+  const { begin, dialog } = useCommands(props, (op) => {
+    if (op === "createPr") remember(r.root);
+    if (op === "mergePr") remember("");
+  });
+  const canRequest =
+    !!r.upstream && r.branch !== primary(r) && !!r.remote && !r.ahead;
+  const rows = [
+    { op: "commit", icon: GitCommitHorizontal, enabled: !blocked && changed },
+    { op: "pull", icon: ArrowDownToLine, enabled: !blocked && !!r.upstream },
+    {
+      op: "push",
+      icon: ArrowUpFromLine,
+      enabled: !blocked && !!r.branch && !!r.remote && !!r.head,
+    },
+    { op: "createPr", icon: GitPullRequest, enabled: canRequest && !blocked },
+    { op: "mergePr", icon: GitMerge, enabled: !!r.remote && !blocked },
+    { op: "fetch", icon: RefreshCw, enabled: !!r.remote },
+    { op: "merge", icon: GitMerge, enabled: !blocked && !!r.head },
+    { op: "rebase", icon: GitBranch, enabled: !blocked && !!r.head },
+    { op: "stash", icon: Archive, enabled: changed && !!r.head && !blocked },
+    {
+      op: "stashApply",
+      icon: Archive,
+      enabled: !!r.stashes.length && !blocked,
+    },
+    { op: "lfsTrack", icon: Layers, enabled: !blocked },
+    { op: "lfsPull", icon: Layers, enabled: !blocked && !!r.remote },
+  ] as const;
+  const step = blocked
+    ? undefined
+    : changed
+      ? rows[0]
+      : r.behind
+        ? rows[1]
+        : r.ahead || !r.upstream
+          ? rows[2]
+          : canRequest
+            ? prOpened === r.root
+              ? rows[4]
+              : rows[3]
+            : rows[1];
+  const current = step?.enabled ? step : undefined;
+  function invoke(op: Operation) {
+    begin({ op });
+  }
+  return (
+    <div className="launch row gitPair">
+      <button
+        className="outline"
+        onClick={() =>
+          current
+            ? invoke(current.op)
+            : navigate(blocked ? "Changes" : "Branches")
+        }
+      >
+        {current ? (
+          <>
+            <current.icon />
+            {actions[current.op]}
+          </>
+        ) : blocked ? (
+          <>
+            <CircleAlert />
+            {r.changes.some(conflict) ? "Resolve" : "Continue"}
+          </>
+        ) : (
+          <>
+            <GitBranch />
+            Branches
+          </>
+        )}
+      </button>
+      <Pop title="Git quick actions" label={null} cls="outline">
+        {(close) => (
+          <>
+            {rows.map(({ op, icon: Icon, enabled }) => (
+              <button
+                key={op}
+                disabled={!enabled}
+                onClick={() => {
+                  close();
+                  invoke(op);
+                }}
+              >
+                <Icon />
+                {actions[op]}
+              </button>
+            ))}
+            <button
+              onClick={() => {
+                close();
+                navigate("Checkpoints");
+              }}
+            >
+              <History />
+              Checkpoints
+            </button>
+          </>
+        )}
+      </Pop>
+      {dialog}
+    </div>
+  );
+}
+
+type ViewProps = Props & { begin: Begin; version: Repo };
+type Patch = { text: string; binary: boolean };
+const changeLabels: Record<string, string> = {
+  A: "Added",
+  D: "Deleted",
+  M: "Edited",
+  R: "Renamed",
+  T: "Type",
+  C: "Copied",
+  "?": "New",
+};
+
+function PatchViewer({
+  root,
+  path,
+  staged,
+  rev,
+  version,
+}: {
+  root: string;
+  path: string;
+  staged?: boolean;
+  rev?: string;
+  version: Repo;
+}) {
+  const result = useQuery<Patch>(
+    root,
+    path ? "diff" : "",
+    { path, staged, rev },
+    version,
+  );
+  if (!result.value) return <p>{result.error || "Reading changes..."}</p>;
+  const { text, binary } = result.value;
+  if (binary)
+    return (
+      <p>Binary file changed. Open Compare for a before and after preview.</p>
+    );
+  if (!text) return <p>No changes in this view.</p>;
+  const lines = text.split("\n", 5001);
+  return (
+    <pre className="scPatch">
+      {lines.slice(0, 5000).map((line, i) => (
+        <span
+          key={i}
+          className={
+            line.startsWith("+")
+              ? "plus"
+              : line.startsWith("-")
+                ? "minus"
+                : line.startsWith("@@")
+                  ? "hunk"
+                  : ""
+          }
+        >
+          {line || " "}
+        </span>
+      ))}
+      {lines.length > 5000 && (
+        <span>Only the first 5,000 lines are displayed.</span>
+      )}
+    </pre>
+  );
+}
+
+function Changes({ repo: r, review, begin, version }: ViewProps) {
+  const [query, setQuery] = useState(""),
+    [focus, setFocus] = useState(""),
+    [mode, choose] = useState("All edits");
+  const [exclude, setExclude] = useState<string[]>([]);
+  const rows = r.changes.filter((c) => searchText(c.path, query));
+  const current =
+    rows.find((c) => c.path === focus) || rows.find(conflict) || rows[0];
+  const paths = r.changes
+    .filter((c) => !exclude.includes(c.path))
+    .map((c) => c.path);
+  const anyConflict = r.changes.some(conflict);
+  return (
+    <>
+      <section className="scList">
+        <FileSearch query={query} set={setQuery} />
+        {!!r.changes.length && (
+          <div className="row">
+            <label className="grow row">
+              <input
+                aria-label="Select all files"
+                type="checkbox"
+                checked={paths.length === r.changes.length}
+                onChange={(e) =>
+                  setExclude(
+                    e.target.checked ? [] : r.changes.map((c) => c.path),
+                  )
+                }
+              />
+              {paths.length} selected
+            </label>
+            <button
+              className="outline"
+              disabled={!paths.length || !!r.operation || anyConflict}
+              onClick={() => begin({ op: "commit", paths })}
+            >
+              <GitCommitHorizontal />
+              Commit
+            </button>
+          </div>
+        )}
+        {!rows.length && (
+          <p>{query ? "No matching files" : "No uncommitted changes"}</p>
+        )}
+        {rows.map((c) => {
+          const label = conflict(c)
+            ? "Conflict"
+            : changeLabels[c.index] || changeLabels[c.work] || "Changed";
+          return (
+            <div
+              key={c.path}
+              className="scChange row"
+              data-selected={current === c}
+            >
+              <input
+                type="checkbox"
+                aria-label={"Select " + c.path}
+                checked={!exclude.includes(c.path)}
+                onChange={(e) =>
+                  setExclude(
+                    e.target.checked
+                      ? exclude.filter((p) => p !== c.path)
+                      : [...exclude, c.path],
+                  )
+                }
+              />
+              <button
+                className="grow"
+                onClick={() => setFocus(c.path)}
+                title={c.path}
+              >
+                <span className="grow">{c.path}</span>
+                <small>{label}</small>
+              </button>
+            </div>
+          );
+        })}
+      </section>
+      <section className="scDetail">
+        {current ? (
+          <>
+            <div className="row">
+              <strong className="grow">{current.path}</strong>
+              <button onClick={() => review(current.path)} className="outline">
+                <Files />
+                Compare
+              </button>
+            </div>
+            {current.oldPath && <small>Previously {current.oldPath}</small>}
+            {conflict(current) ? (
+              <>
+                <p>
+                  Review both versions. Choose a side or edit the file in your
+                  editor and mark it resolved.
+                </p>
+                <div className="row">
+                  {["ours", "theirs", "manual"].map((side, i) => (
+                    <button
+                      key={side}
+                      className="outline"
+                      onClick={() =>
+                        begin({ op: "resolve", path: current.path, side })
+                      }
+                    >
+                      {["Keep ours", "Take theirs", "Mark resolved"][i]}
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <div className="seg row">
+                {["All edits", "Staged", "Unstaged"].map((tab) => (
+                  <button
+                    key={tab}
+                    aria-pressed={mode === tab}
+                    onClick={() => choose(tab)}
+                  >
+                    {tab}
+                  </button>
+                ))}
+              </div>
+            )}
+            <PatchViewer
+              root={r.root}
+              path={current.path}
+              version={version}
+              staged={
+                mode === "All edits" || conflict(current)
+                  ? undefined
+                  : mode === "Staged"
+              }
+            />
+          </>
+        ) : (
+          !query && (
+            <div className="scEmpty">
+              <Check />
+              <h2>Up to date locally</h2>
+              <p>
+                {r.behind
+                  ? r.behind + " newer commits are available."
+                  : r.ahead
+                    ? r.ahead + " local commits are ready to push."
+                    : "Edits in this workspace will appear here."}
+              </p>
+            </div>
+          )
+        )}
+      </section>
+    </>
+  );
+}
+
+function lanes(commits: Commit[]) {
+  const pending: string[] = [];
+  const x = (i: number) => 9 + i * 13;
+  return commits.map((commit) => {
+    const incoming = pending.includes(commit.id);
+    const column = incoming
+      ? pending.indexOf(commit.id)
+      : pending.push(commit.id) - 1;
+    const before = [...pending];
+    pending.splice(column, 1);
+    const next = commit.parents.filter((id) => !pending.includes(id));
+    pending.splice(column, 0, ...next);
+    const segments = before.flatMap((id, i) => {
+      const targets = id === commit.id ? commit.parents : [id];
+      return targets.map((parent) => ({
+        from: i,
+        to: pending.indexOf(parent),
+      }));
+    });
+    const width = x(Math.max(before.length, pending.length));
+    return (
+      <svg
+        className="scLanes"
+        width={width}
+        height="48"
+        viewBox={"0 0 " + width + " 48"}
+        aria-hidden
+      >
+        {incoming && (
+          <path d={"M" + x(column) + " 0 V24"} stroke="var(--accent)" />
+        )}
+        {segments.map(({ from, to }, i) => (
+          <path
+            key={i}
+            d={
+              "M" +
+              x(from) +
+              (from === column ? " 24 C" : " 0 V24 C") +
+              x(from) +
+              " 36 " +
+              x(to) +
+              " 36 " +
+              x(to) +
+              " 48"
+            }
+            fill="none"
+            stroke={from === column ? "var(--accent)" : "var(--hint)"}
+          />
+        ))}
+        <circle cx={x(column)} cy="24" r="4" fill="var(--accent)" />
+      </svg>
+    );
+  });
+}
+
+function Branches({
+  activeRoots = [],
+  focusCommit,
+  repo: r,
+  begin,
+  review,
+  openWorkspace,
+  version,
+}: ViewProps) {
+  const [selected, select] = useState(""),
+    [hash, setHash] = useState(focusCommit || ""),
+    [limit, more] = useState(focusCommit ? 500 : 75),
+    [path, setPath] = useState("");
+  const branch = r.branches.find((b) => b.name === selected);
+  const history = useQuery<Commit[]>(
+    r.root,
+    "history",
+    { all: !branch, rev: branch?.head, limit },
+    version,
+  );
+  const commits = history.value || [];
+  const graph = lanes(commits);
+  useEffect(() => {
+    if (focusCommit && commits.some((c) => c.id === focusCommit))
+      document
+        .getElementById("commit-" + focusCommit)
+        ?.scrollIntoView({ block: "center" });
+  }, [focusCommit, history.value]);
+  const commit = commits.find((c) => c.id === hash) || commits[0];
+  const changed = useQuery<string[]>(r.root, commit ? "changedPaths" : "", {
+    rev: commit?.id,
+  });
+  const paths = changed.value || [];
+  const current = paths.includes(path) ? path : paths[0];
+  const target =
+    branch &&
+    (branch.remote
+      ? branch.name.slice(branch.name.indexOf("/") + 1)
+      : branch.name);
+  const tree = r.worktrees.find((t) => t.branch === target);
+  const localExists = r.branches.some((b) => !b.remote && b.name === target);
+  const secondary = r.worktrees[0]?.path !== r.root;
+  const manageable =
+    branch &&
+    !branch.remote &&
+    target &&
+    target !== r.branch &&
+    (!tree || tree !== r.worktrees[0]);
+  return (
+    <>
+      <section className="scList">
+        <div className="row">
+          <strong className="grow">Branches</strong>
+          <button
+            className="outline"
+            disabled={!r.head}
+            onClick={() => begin({ op: "branch" })}
+          >
+            <GitBranch />
+            New branch
+          </button>
+        </div>
+        <button
+          className="scRef"
+          aria-pressed={!branch}
+          onClick={() => {
+            select("");
+            setHash("");
+          }}
+        >
+          <History />
+          All commits
+        </button>
+        {r.branches.map((b) => (
+          <button
+            className="scRef"
+            key={b.name + String(b.remote)}
+            title={b.name}
+            aria-pressed={branch === b}
+            onClick={() => {
+              select(b.name);
+              setHash(b.head);
+            }}
+          >
+            <GitBranch />
+            <span className="grow">{b.name}</span>
+            <small>
+              {b.remote
+                ? "Remote"
+                : b.name === r.branch
+                  ? "Here"
+                  : b.head.slice(0, 7)}
+            </small>
+          </button>
+        ))}
+        {!!r.stashes.length && (
+          <>
+            <h3>Stashes</h3>
+            {r.stashes.map((s) => (
+              <button
+                className="scRef"
+                key={s.id}
+                onClick={() => begin({ op: "stashApply", id: s.id })}
+              >
+                <Archive />
+                <span className="grow">{s.message}</span>
+                <small>Apply</small>
+              </button>
+            ))}
+          </>
+        )}
+      </section>
+      <section className="scDetail">
+        <div className="row">
+          <strong className="grow">{branch?.name || "History"}</strong>
+          {target && target !== r.branch && !tree?.prunable && (
+            <button
+              className="outline"
+              onClick={() =>
+                tree
+                  ? openWorkspace(tree.path)
+                  : begin({
+                      op: "worktree",
+                      existing: localExists,
+                      name: target,
+                      rev: branch?.name,
+                    })
+              }
+            >
+              {tree ? "Open workspace" : "Create workspace"}
+            </button>
+          )}
+          {manageable && branch && (
+            <Pop label="Manage" title="Manage local branch">
+              {(dismiss) => {
+                const action = (op: Operation) => {
+                  dismiss();
+                  begin({
+                    op,
+                    name: branch.name,
+                    rev: branch.head,
+                    path: tree?.path,
+                  });
+                };
+                return tree ? (
+                  <button
+                    disabled={tree.locked || activeRoots.includes(tree.path)}
+                    onClick={() =>
+                      action(
+                        tree.prunable ? "pruneWorkspace" : "removeWorkspace",
+                      )
+                    }
+                  >
+                    {tree.locked
+                      ? "Workspace locked"
+                      : activeRoots.includes(tree.path)
+                        ? "Workspace in use"
+                        : tree.prunable
+                          ? "Forget missing workspace"
+                          : "Remove workspace"}
+                  </button>
+                ) : (
+                  <>
+                    {secondary && (
+                      <button
+                        disabled={
+                          !!r.operation ||
+                          !!r.changes.length ||
+                          activeRoots.includes(r.root)
+                        }
+                        onClick={() => action("switchBranch")}
+                      >
+                        Switch branch here
+                      </button>
+                    )}
+                    <button
+                      disabled={["main", "master"].includes(branch.name)}
+                      onClick={() => action("deleteBranch")}
+                    >
+                      Delete local branch
+                    </button>
+                  </>
+                );
+              }}
+            </Pop>
+          )}
+          {branch && branch.name !== r.branch && (
+            <button
+              className="outline"
+              disabled={!!r.operation || !r.head}
+              onClick={() => begin({ op: "merge", rev: branch.name })}
+            >
+              <GitMerge />
+              Preview merge
+            </button>
+          )}
+          {r.remote && (
+            <button
+              title="Refresh remote branches"
+              onClick={() => begin({ op: "fetch" })}
+            >
+              <RefreshCw />
+              Fetch
+            </button>
+          )}
+        </div>
+        {branch?.remote && localExists && (
+          <p>
+            A local branch already exists. Opening its workspace preserves local
+            edits. Pull to update it.
+          </p>
+        )}
+        <div className="scHistory">
+          {commits.map((c, i) => (
+            <button
+              key={c.id}
+              id={"commit-" + c.id}
+              aria-pressed={c === commit}
+              onClick={() => setHash(c.id)}
+            >
+              {graph[i]}
+              <span className="grow">
+                {c.message}
+                <small>
+                  {c.author} / {stamp(c.time)}
+                </small>
+              </span>
+              <small title={c.refs}>{c.refs || c.id.slice(0, 8)}</small>
+            </button>
+          ))}
+          {!!commits.length && commits.length === limit && limit < 1000 && (
+            <button onClick={() => more(Math.min(limit + 100, 1000))}>
+              Older commits
+            </button>
+          )}
+          {!commits.length && (
+            <p>
+              {history.error ||
+                (history.value ? "No commits yet" : "Reading history...")}
+            </p>
+          )}
+        </div>
+        {commit && (
+          <>
+            <div className="row">
+              <code>{commit.id.slice(0, 10)}</code>
+              <strong className="grow">{commit.message}</strong>
+              <button
+                className="outline"
+                disabled={
+                  commit.parents.length > 1 ||
+                  commit.id === r.head ||
+                  !!r.operation
+                }
+                onClick={() => begin({ op: "cherryPick", rev: commit.id })}
+              >
+                Cherry-pick
+              </button>
+            </div>
+            {current ? (
+              <>
+                <div className="row">
+                  <select
+                    className="grow"
+                    aria-label="Changed file"
+                    value={current}
+                    onChange={(e) => setPath(e.target.value)}
+                  >
+                    {paths.map((p) => (
+                      <option key={p}>{p}</option>
+                    ))}
+                  </select>
+                  <button
+                    className="outline"
+                    onClick={() => review(current, commit.id)}
+                  >
+                    Compare to current
+                  </button>
+                </div>
+                <PatchViewer
+                  root={r.root}
+                  path={current}
+                  rev={commit.id}
+                  version={version}
+                />
+              </>
+            ) : (
+              <p>
+                {changed.error ||
+                  (changed.value ? "No changed files" : "Loading files...")}
+              </p>
+            )}
+          </>
+        )}
+      </section>
+    </>
+  );
+}
+
+function Checkpoints({ repo: r, begin, review, version }: ViewProps) {
+  const [id, select] = useState(""),
+    [query, setQuery] = useState("");
+  const active = r.checkpoints.find((c) => c.id === id) || r.checkpoints[0];
+  const rev = active ? "refs/worktree/shed/" + active.id : "";
+  const files = useQuery<string[]>(
+    r.root,
+    rev ? "changedPaths" : "",
+    { rev, working: true },
+    version,
+  );
+  return (
+    <>
+      <section className="scList">
+        <button className="outline" onClick={() => begin({ op: "checkpoint" })}>
+          Save checkpoint
+        </button>
+        {r.checkpoints.map((c) => (
+          <button
+            className="scRef"
+            key={c.id}
+            aria-pressed={active === c}
+            onClick={() => select(c.id)}
+          >
+            <History />
+            <span className="grow">
+              {c.message || "Checkpoint"}
+              <small>{stamp(c.time)}</small>
+            </span>
+            <ChevronRight />
+          </button>
+        ))}
+      </section>
+      <section className="scDetail">
+        {active ? (
+          <>
+            <strong>{active.message || "Checkpoint"}</strong>
+            <small>{stamp(active.time)}</small>
+            <p>
+              Restore the whole workspace or a single file. Ignored files are
+              excluded. On a newer commit, files return as unstaged changes.
+              Conflict checkpoints require the same pending operation.
+            </p>
+            <div className="row">
+              <button
+                className="outline"
+                onClick={() => begin({ op: "restore", id: active.id })}
+              >
+                Restore workspace
+              </button>
+              <FileSearch query={query} set={setQuery} />
+            </div>
+            {files.value
+              ?.filter((p) => searchText(p, query))
+              .map((path) => (
+                <div className="scRestore row" key={path}>
+                  <span className="grow">{path}</span>
+                  <button onClick={() => review(path, rev)}>Compare</button>
+                  <button
+                    className="outline"
+                    onClick={() =>
+                      begin({ op: "restore", id: active.id, paths: [path] })
+                    }
+                  >
+                    Restore file
+                  </button>
+                </div>
+              ))}
+            {!files.value?.length && (
+              <p>
+                {files.error ||
+                  (files.value
+                    ? "No changes from this checkpoint"
+                    : "Checking files...")}
+              </p>
+            )}
+          </>
+        ) : (
+          <p>
+            Save a checkpoint to preserve a local snapshot without committing.
+            Automatic checkpoints appear here before agent edits.
+          </p>
+        )}
+      </section>
+    </>
+  );
+}
+
+export function GitPage(props: Props) {
+  const { page, repo: r, refresh } = props;
+  const { begin, dialog } = useCommands(props);
+  const [width, resize] = useState(300);
+  const Screen =
+    page === "Branches"
+      ? Branches
+      : page === "Checkpoints"
+        ? Checkpoints
+        : Changes;
+  return (
+    <section className="scRoot flexcol grow">
+      <header className="row">
+        <h2>{page}</h2>
+        <GitBranch />
+        <strong className="grow">{r.branch || "Detached HEAD"}</strong>
+        <small>
+          {r.upstream
+            ? r.ahead + " ahead / " + r.behind + " behind"
+            : r.remote
+              ? "Not published"
+              : "Local only"}
+        </small>
+        <button title="Refresh repository" onClick={() => refresh()}>
+          <RefreshCw />
+        </button>
+      </header>
+      {r.operation && (
+        <div className="scPending row">
+          <CircleAlert />
+          <strong className="grow">Pending {r.operation}</strong>
+          <button onClick={() => begin({ op: "abort" })}>Abort</button>
+          <button
+            className="outline"
+            disabled={r.changes.some(conflict)}
+            onClick={() => begin({ op: "continue" })}
+          >
+            Continue
+          </button>
+        </div>
+      )}
+      <div
+        className="scColumns grow"
+        style={{
+          gridTemplateColumns: "min(" + width + "px,42%) 0 minmax(0,1fr)",
+        }}
+      >
+        <Resize name="Git sidebar" size={width} set={resize} max={520} />
+        <Screen key={r.root} {...props} begin={begin} version={r} />
+      </div>
+      {dialog}
+    </section>
+  );
+}

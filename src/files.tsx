@@ -1,0 +1,396 @@
+import { FilePrefs, searchText, visibleFile } from "./search";
+import { createContext, useContext, useState, useRef, useEffect } from "react";
+import { Paperclip, FolderOpen, Monitor, Search, X } from "lucide-react";
+import { Pop } from "./controls";
+import { kind, FileIcon, type Attachment } from "./media";
+import { createPortal } from "react-dom";
+export const RepoFiles = createContext<{
+  branch: string;
+  items: (branch: string) => Attachment[];
+  include: (branch: string, items: Attachment[]) => void;
+}>({ branch: "", items: () => [], include: () => {} });
+export const localFile = (file: File): Attachment => ({
+  name: file.name,
+  file,
+  url: URL.createObjectURL(file),
+});
+export function matchesFile(a: Attachment, query: string) {
+  const path = (a.source || "").toLowerCase(),
+    name = a.name.toLowerCase(),
+    text = path + " " + name + " " + kind(a).toLowerCase();
+  return query
+    .toLowerCase()
+    .trim()
+    .split(/\s+/)
+    .every((q) => {
+      const [key, v] = q.split(":");
+      if (v && key === "type") return kind(a).toLowerCase().startsWith(v);
+      if (v && key === "path") return path.includes(v);
+      if (v && key === "ext") return name.endsWith("." + v.replace(/^\./, ""));
+      return searchText(text, q);
+    });
+}
+function Picker({
+  items,
+  branch,
+  close,
+  add,
+}: {
+  items: Attachment[];
+  branch: string;
+  close: () => void;
+  add: (a: Attachment[]) => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [q, Q] = useState(""),
+    [picked, P] = useState<Attachment[]>([]);
+  const repo = useContext(RepoFiles);
+  const prefs = useContext(FilePrefs);
+  const [snapshot, update] = useState(items),
+    [limit, more] = useState(100);
+  const list = snapshot
+    .filter((a) => visibleFile(a.source || a.name, prefs) && matchesFile(a, q))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  useEffect(() => {
+    ref.current?.showModal();
+    ref.current?.querySelector("input")?.focus();
+  }, []);
+  return createPortal(
+    <dialog
+      className="repoPicker"
+      ref={ref}
+      onCancel={close}
+      onClick={(e) => {
+        if (e.target === ref.current) close();
+      }}
+    >
+      <section className="flexcol">
+        <header className="row">
+          <strong>Worktree files</strong>
+          <small className="grow">{branch}</small>
+          <button title="Close picker" onClick={close}>
+            <X />
+          </button>
+        </header>
+        <label className="row searchWell">
+          <Search />
+          <input
+            placeholder="Search files, path:game, ext:gd..."
+            aria-label="Search worktree files"
+            value={q}
+            onChange={(e) => {
+              Q(e.target.value);
+              more(100);
+            }}
+          />
+        </label>
+        <div className="pickScroll">
+          {list.slice(0, limit).map((a, i) => (
+            <label key={i} className="row">
+              <input
+                type="checkbox"
+                checked={picked.includes(a)}
+                onChange={(e) =>
+                  P(
+                    e.target.checked
+                      ? [...picked, a]
+                      : picked.filter((x) => x !== a),
+                  )
+                }
+              />
+              {kind(a) === "Image" ? (
+                <img src={a.url} alt="" />
+              ) : (
+                <FileIcon item={a} />
+              )}
+              <span>
+                {a.name}
+                <small>{a.source || "Imported"}</small>
+              </span>
+            </label>
+          ))}
+          {list.length > limit && (
+            <button onClick={() => more(limit + 100)}>Show more files</button>
+          )}
+          {!list.length && (
+            <p>
+              No indexed files match. Try a different name or attach from your
+              device.
+            </p>
+          )}
+        </div>
+        <footer className="row">
+          <label
+            className="folderSource row"
+            title="Include a local folder in this worktree for this session"
+          >
+            <FolderOpen />
+            Add folder
+            <input
+              hidden
+              type="file"
+              multiple
+              ref={(el) => el?.setAttribute("webkitdirectory", "")}
+              onChange={(e) => {
+                const paths = new Set(snapshot.map((a) => a.source));
+                const added = Array.from(e.target.files || [])
+                  .filter(
+                    (f) =>
+                      !paths.has(f.webkitRelativePath) &&
+                      !f.webkitRelativePath
+                        .split("/")
+                        .some(
+                          (part) =>
+                            part.startsWith(".") ||
+                            ["node_modules", "target"].includes(part),
+                        ),
+                  )
+                  .map((file) => ({
+                    ...localFile(file),
+                    source: file.webkitRelativePath,
+                  }));
+                repo.include(branch, added);
+                update([...snapshot, ...added]);
+                e.target.value = "";
+              }}
+            />
+          </label>
+          <small className="grow">{list.length} files</small>
+          <button onClick={close}>Cancel</button>
+          <button
+            className="primary"
+            disabled={!picked.length}
+            onClick={() => {
+              add(picked);
+              close();
+            }}
+          >
+            Attach{picked.length ? " / " + picked.length : ""}
+          </button>
+        </footer>
+      </section>
+    </dialog>,
+    document.body,
+  );
+}
+export function FileMenu({
+  add,
+  branch,
+}: {
+  add: (a: Attachment[]) => void;
+  branch?: string;
+}) {
+  const input = useRef<HTMLInputElement>(null),
+    [open, O] = useState(false),
+    repo = useContext(RepoFiles);
+  return (
+    <>
+      <input
+        hidden
+        type="file"
+        multiple
+        ref={input}
+        onChange={(e) => {
+          add(Array.from(e.target.files || [], localFile));
+          e.target.value = "";
+        }}
+      />
+      <Pop title="Attach files" label={<Paperclip />}>
+        {(close) => (
+          <>
+            <button
+              onClick={() => {
+                close();
+                input.current?.click();
+              }}
+            >
+              <Monitor />
+              From device
+            </button>
+            <button
+              onClick={() => {
+                close();
+                O(true);
+              }}
+            >
+              <FolderOpen />
+              From repository
+            </button>
+          </>
+        )}
+      </Pop>
+      {open && (
+        <Picker
+          items={repo.items(branch || repo.branch)}
+          branch={branch || repo.branch}
+          close={() => O(false)}
+          add={add}
+        />
+      )}
+    </>
+  );
+}
+
+export function Prompt({
+  branch,
+  selectFile,
+  ref,
+  ...props
+}: React.ComponentProps<"textarea"> & {
+  branch: string;
+  selectFile: (file: Attachment, text: string) => void;
+}) {
+  const repo = useContext(RepoFiles),
+    prefs = useContext(FilePrefs);
+  const [range, R] = useState<{ start: number; end: number; q: string }>(),
+    [active, A] = useState(0);
+  const menu = useRef<HTMLDivElement>(null);
+  function sync(el: HTMLTextAreaElement) {
+    const end = el.selectionStart,
+      m = el.value.slice(0, end).match(/(?:^|\s)@([^@\n]{0,90})$/);
+    if (!m || el.selectionEnd !== end) {
+      R(undefined);
+      return;
+    }
+    R({ start: end - m[1].length - 1, end, q: m[1] });
+    A(0);
+  }
+  const entries: {
+    file?: Attachment;
+    path: string;
+    name: string;
+    count?: number;
+  }[] = [];
+  if (range) {
+    const dirs = new Map<string, number>();
+    for (const file of repo.items(branch)) {
+      const path = file.source?.includes("/") ? file.source : file.name;
+      if (!visibleFile(path, prefs)) continue;
+      const parts = path.split("/");
+      for (let n = 1; n < parts.length; n++) {
+        const dir = parts.slice(0, n).join("/");
+        dirs.set(dir, (dirs.get(dir) || 0) + 1);
+      }
+      if (matchesFile(file, range.q))
+        entries.push({ file, path, name: file.name });
+    }
+    for (const [path, count] of dirs)
+      if (searchText(path, range.q))
+        entries.push({ path, name: path.split("/").pop()!, count });
+    const query = range.q.toLowerCase(),
+      suffix = query.includes(".") ? query.slice(query.lastIndexOf(".")) : "";
+    const rank = (x: (typeof entries)[number]) => {
+      const name = x.name.toLowerCase();
+      if (name === query) return -1;
+      return (
+        Number(!!suffix && !name.endsWith(suffix)) * 4 +
+        Number(!name.startsWith(query.split(".")[0])) * 2 +
+        Number(!!x.file)
+      );
+    };
+    entries.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  }
+  function pick(i: number) {
+    if (!range || !entries[i]) return;
+    const { path, name, file, count } = entries[i],
+      v = String(props.value || ""),
+      token =
+        "@" +
+        (path.includes(" ") ? '"' + path + '"' : path) +
+        (file ? "" : "/") +
+        " ";
+    const item = file || {
+      name: name + "/",
+      source: path + "/",
+      url:
+        "data:text/plain;charset=utf-8," +
+        encodeURIComponent(path + "/\n" + count + " indexed files"),
+      folder: true,
+    };
+    selectFile(item, v.slice(0, range.start) + token + v.slice(range.end));
+    const pos = range.start + token.length;
+    R(undefined);
+    requestAnimationFrame(() => {
+      if (ref && typeof ref !== "function") {
+        ref.current?.focus();
+        ref.current?.setSelectionRange(pos, pos);
+      }
+    });
+  }
+  useEffect(() => {
+    menu.current
+      ?.querySelector("[aria-selected=true]")
+      ?.scrollIntoView({ block: "nearest" });
+  }, [active, range]);
+  return (
+    <>
+      {range && (
+        <div
+          className="refMenu"
+          ref={menu}
+          role="listbox"
+          aria-label="Reference a file or folder"
+        >
+          <header className="row">
+            <strong className="grow">Files and folders</strong>
+            {branch}
+          </header>
+          {entries.slice(0, 60).map(({ file, path, name, count }, i) => (
+            <button
+              type="button"
+              key={path + i}
+              role="option"
+              aria-selected={i === active}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => pick(i)}
+            >
+              {!file ? (
+                <FolderOpen />
+              ) : kind(file) === "Image" ? (
+                <img src={file.url} alt="" />
+              ) : (
+                <FileIcon item={file} />
+              )}
+              <span>
+                {name}
+                <small>{path}</small>
+              </span>
+              <small>{file ? kind(file) : count + " files"}</small>
+            </button>
+          ))}
+          {!entries.length && <p>No matches in this workspace</p>}
+        </div>
+      )}
+      <textarea
+        {...props}
+        ref={ref}
+        onBlur={() => R(undefined)}
+        onClick={(e) => sync(e.currentTarget)}
+        onChange={(e) => {
+          props.onChange?.(e);
+          sync(e.currentTarget);
+        }}
+        onKeyDown={(e) => {
+          if (range && !e.nativeEvent.isComposing) {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              R(undefined);
+              return;
+            }
+            const n = Math.min(entries.length, 60);
+            if (n && ["ArrowUp", "ArrowDown", "Enter", "Tab"].includes(e.key)) {
+              e.preventDefault();
+              if (e.key === "Tab" || e.key === "Enter") pick(active);
+              else A((active + (e.key === "ArrowUp" ? -1 : 1) + n) % n);
+              return;
+            }
+            if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key))
+              R(undefined);
+          }
+          props.onKeyDown?.(e);
+        }}
+      />
+    </>
+  );
+}
