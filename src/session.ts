@@ -1,3 +1,4 @@
+import { inventory } from "./SharedWorkspaces";
 import { listen } from "@tauri-apps/api/event";
 import { recoverRunner, runRemote, type Target } from "./runner-client";
 import { runnerCall, type Device } from "../sync/runner-api";
@@ -193,6 +194,7 @@ export class Workspace {
       this.status = status;
       if (!this.p.lastSeq || session.project.id !== cursorProject) {
         this.p.lastSeq = 0;
+        this.p.teamTrees = [];
         this.p.entryHeads = {};
         this.p.deferredEntries = {};
       }
@@ -232,7 +234,17 @@ export class Workspace {
     for (const e of events) {
       if (this.client !== client) return;
       if (e.seq <= this.p.lastSeq) continue;
-      if (e.kind === "message-interrupted" && validEvent(e)) {
+      if (e.kind === "workspaces" && inventory(e.payload)) {
+        this.p.teamTrees = [
+          ...(this.p.teamTrees || []).filter((i) => i.device !== e.deviceId),
+          {
+            device: e.deviceId,
+            nickname: e.nickname,
+            trees: e.payload,
+            at: e.created,
+          },
+        ];
+      } else if (e.kind === "message-interrupted" && validEvent(e)) {
         const m = this.p.messages.find((m) => m.id === e.payload.id);
         const live = m?.live;
         if (
@@ -465,6 +477,14 @@ export class Workspace {
         updated: v.updated,
         deleted: !conflict && !!v.deleted,
         stage: v.stage,
+        creator:
+          v.type === "task"
+            ? prior?.creator && prior.creator !== "You"
+              ? prior.creator
+              : typeof v.creator === "string" && v.creator !== "You"
+                ? v.creator
+                : e.nickname
+            : undefined,
         handoffNote: v.handoffNote,
         actionGroup: v.actionGroup,
         actionTags: v.actionTags,
@@ -832,6 +852,14 @@ export class Workspace {
     row.awaitingEcho = !!this.publishingClient();
     row.localOnly = !row.awaitingEcho;
     row.pendingEvent = undefined;
+    if (row.type === "task") {
+      row.creator =
+        prior?.creator ||
+        row.creator ||
+        (prior ? "Unknown" : this.client?.profile.nickname || "You");
+      if (row.creator === "You" && this.client)
+        row.creator = this.client.profile.nickname;
+    }
     row.updated = Date.now();
     upsert(this.p.entries, row);
     if (copy && this.client && row.incoming)
@@ -1044,9 +1072,11 @@ export class Workspace {
         : continuing
           ? "Continue the interrupted work from the latest state. Inspect current changes before editing."
           : input.draft.trim() ||
-            (input.attachments.some((a) => a.prompt)
-              ? "Use the attached prompts."
-              : "Review the attachments."),
+            (input.attachments.some((a) => a.task)
+              ? "Work on the attached task."
+              : input.attachments.some((a) => a.prompt)
+                ? "Use the attached prompts."
+                : "Review the attachments."),
       at,
       author: this.client?.profile.nickname || "You",
       attachments: action || continuing ? [] : input.attachments,
@@ -1134,7 +1164,7 @@ export class Workspace {
   ) {
     const m = job.message;
     let release: (() => void) | undefined,
-      last = 0;
+      tail: ReturnType<typeof setTimeout> | undefined;
     try {
       const files = new AgentFiles(root, job.preparation.signal, !!job.remote);
       const attachments = await files.prepare(user.attachments, true);
@@ -1212,10 +1242,10 @@ export class Workspace {
           if (e.type === "update") m.text = "";
           m.events.push(e);
         }
-        if (Date.now() - last > 1200) {
-          last = Date.now();
-          this.publish(m);
-        }
+        tail ??= setTimeout(() => {
+          tail = undefined;
+          if (!job.stop && m.state === "working") this.publish(m);
+        }, 500);
         this.save();
       };
       if (!job.remote)
@@ -1241,6 +1271,7 @@ export class Workspace {
             event,
           )
         : await call("agent", root, "run", request);
+      clearTimeout(tail);
       release?.();
       release = undefined;
       job.started = false;
@@ -1296,6 +1327,7 @@ export class Workspace {
       m.text += "\n" + String(e);
       this.notify(String(e));
     } finally {
+      clearTimeout(tail);
       release?.();
       if (job.stop || m.state === "working") m.state = "interrupted";
       this.changedRoots.add(root);

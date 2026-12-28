@@ -195,6 +195,7 @@ test("rejected handoff retries and edits stay local until shared", async () => {
   ws.save = () => {};
   let sequence = 0;
   ws.client = {
+    profile: { nickname: "Jules" },
     config: { projectId: "team" },
     publish: async () => String(++sequence),
   } as unknown as NonNullable<Workspace["client"]>;

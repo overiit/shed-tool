@@ -67,7 +67,7 @@ function View() {
           session={session}
           status={status}
           peers={peers}
-          connect={connect}
+          connect={(config) => connect(config)}
           disconnect={() => {
             probe.client?.stop();
             probe.client = undefined;

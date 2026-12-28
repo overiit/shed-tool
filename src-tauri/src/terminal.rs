@@ -43,6 +43,15 @@ fn program(root: &Path, args: &Value) -> Result<CommandBuilder, String> {
         #[cfg(windows)]
         if args["command"].is_string() {
             let system = std::env::var_os("SystemRoot").ok_or("Missing Windows system path")?;
+            if let Some(script) = args["script"].as_str() {
+                let mut cmd = CommandBuilder::new(
+                    crate::agents::process::executable("pwsh").unwrap_or_else(|| {
+                        Path::new(&system).join("System32/WindowsPowerShell/v1.0/powershell.exe")
+                    }),
+                );
+                cmd.args(["-NoLogo", "-NoProfile", "-Command", script]);
+                return Ok(cmd);
+            }
             let mut cmd = CommandBuilder::new(Path::new(&system).join("System32").join("cmd.exe"));
             cmd.arg("/d");
             return Ok(cmd);
@@ -221,7 +230,10 @@ impl Terminals {
                 let _ = app.emit("pty", json!({"id":id,"closed":true,"exit":exit}));
             });
             #[cfg(windows)]
-            if let Some(command) = args["command"].as_str() {
+            if let Some(command) = args["command"]
+                .as_str()
+                .filter(|_| args["script"].is_null())
+            {
                 return Ok(json!({"initial": format!("{} & exit\r",command.trim_end())}));
             }
             return Ok(json!({}));

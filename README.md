@@ -52,11 +52,13 @@ Use the disk icon next to **Workspaces** or press F1 and choose **Workspace stor
 
 To free disk space, right-click a secondary workspace and choose **Close workspace**. Review the folder path before confirming. Shed checks again before removing it. Commit or move local edits first, including untracked files. Move ignored files such as local settings or engine caches outside the checkout. Finish running agents and terminals and save editor drafts. Use **Closed workspaces > Reopen** to check out the local branch again with its chats. Reopening uses the current branch tip and may create a different folder. Keep the local branch until you are done with it.
 
-### Leaving a handoff
+### Working from a task
 
-Right-click a workspace and choose **Workspace handoff**. Shed asks agents for a summary after implementation or testing. Review the note, edit it locally or generate a new one with the selected agent in read-only mode. The request includes local Git status, up to 100 changed paths and the last five commit subjects. **Add to chat** attaches the note for review before sending. You can also attach another chat's handoff from the same branch.
+Select a task and choose **Start in new workspace**. The attached task holds its title and description. Type additional instructions or leave the composer empty. **Advanced** controls the starting revision and automatic naming. After creation, use the task link above the composer to return to the board. The task shows its creator and branch.
 
-After pushing, **Share handoff** sends the note, revision, conversation and attachments to your connected team. Review the chat for sensitive material first. Teammates can open the shared revision from **Team work** after you disconnect.
+**Assets** opens a full page for the current workspace from the sidebar. Collapse it to keep browsing beside a chat. **Main workspace** identifies the original checkout. Its actual branch appears beside it.
+
+Team work lists shared workspaces and conversations. For an optional note on an exact pushed commit, right-click a workspace and choose **Revision notes**. Review the conversation before sharing earlier messages and attachments.
 
 ## Install
 
@@ -114,7 +116,12 @@ Shed also checks common provider installation folders. Choose **Sign in** in Acc
 
 For a server behind your own domain, follow the [Compose and reverse proxy walkthrough](docs/docker.md). The server stores conversations, documents and media. It can run without a game checkout or an agent account. Contributors still fetch branches through Git.
 
-One sync server hosts multiple projects. In **Team sync**, enter the server URL, nickname and key, then select **Choose project**. Pick a project or create one with an optional Git remote. Repeat from another local repository with the same server and key. Every member can see and create projects across the server. Use separate servers for teams that should not see each other's work.
+1. Select **Server projects** on the welcome screen or in the sidebar. Enter a server URL, API key and nickname once on this device. You can save multiple servers.
+2. Open a repository. In **Server projects**, choose **Share with server**. Check the detected remote and optionally include existing tasks, docs and actions. Each local project links to one server project at a time.
+3. Teammates choose the same server and project. Shed matches recent local checkouts by remote, including HTTPS and SSH variants. Choose **Link and open** or clone the repository. Projects without a remote require a local copy.
+4. Open **Team work** to read shared conversations and see who has which workspace. New clients publish visible branch names and titles. Upgrading both clients enables discovery even before the first message. Push code through Git before teammates get a branch. Uncommitted files stay on the original device.
+
+All server members can discover projects. Use separate servers for separate trust groups. Forgetting a server removes its saved directory connection. Use **Settings > Team sync** to disconnect an individual project or manage invitations.
 
 - **Share project > Share a playtest** uploads a ZIP of an exported game or app. Send the expiring link to testers. They need neither Shed nor a server key. Revoke the link from the same panel.
 - **Team sync > Server diagnostics** checks reachability, version compatibility, authentication, active storage, runner availability and the local queue. Copy a redacted report for troubleshooting.
@@ -134,7 +141,7 @@ For automatic startup, first pair interactively. Use absolute paths and run unde
 
 ## First project
 
-Open one checkout. Project setup can start a read-only conversation about launch commands, repository health, documentation and assets. You can skip it or revisit it in Settings. Review suggested actions before saving or running them. Use More actions to organize saved commands by group and tags.
+Open one checkout. Project setup can start a read-only conversation about launch commands, repository health, documentation and assets. You can skip it or revisit it in Settings. Review suggested actions before saving or running them. Setup prioritizes Build, Run and Development run. On Windows, direct .ps1 actions use PowerShell 7 when available and otherwise Windows PowerShell. Install PowerShell 7 for scripts that require it. If all policy scopes are undefined, the child process uses RemoteSigned. Existing execution policies stay in effect. Check that ignored tools and engine binaries exist in the selected workspace. Use More actions to organize saved commands by group and tags.
 
 Use Ctrl+P to preview results across the project. Try `in:files card.gd -path:legacy`, `tag:food` or `ext:glb`. Task search accepts `stage:"in progress"`, `branch:main` and `file:png`. Asset tags and attributes are local. Review AI suggestions before applying them. A published documentation page is a snapshot, not a synchronized tag database.
 

@@ -1,0 +1,192 @@
+import { useEffect, useState } from "react";
+import { GitBranch, MessageSquare, ArrowRight } from "lucide-react";
+import type { Workspace } from "./session";
+import type { Tree } from "./native";
+import { entry, type Entry } from "./state";
+
+export type SharedTree = { branch: string; title: string };
+export type Inventory = {
+  device: string;
+  nickname: string;
+  trees: SharedTree[];
+  at: number;
+};
+export function inventory(value: unknown): value is SharedTree[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= 2048 &&
+    value.every(
+      (t) =>
+        typeof t?.branch === "string" &&
+        t.branch.length > 0 &&
+        t.branch.length <= 512 &&
+        typeof t.title === "string" &&
+        t.title.length <= 256,
+    )
+  );
+}
+export function useWorkspaceList(ws: Workspace, visible: Tree[]) {
+  const client = ws.client;
+  const body = JSON.stringify(
+    visible
+      .filter((t) => t.branch)
+      .map((t) => ({
+        branch: t.branch,
+        title: ws.p.titles[t.branch] || t.branch,
+      })),
+  );
+  useEffect(() => {
+    if (!client || ws.status !== "Connected") return;
+    const timer = setTimeout(() => {
+      if (!localStorage.getItem("shed.workspaceNotice")) {
+        localStorage.setItem("shed.workspaceNotice", "seen");
+        ws.notify(
+          "Team sync shares workspace names and branch titles. Uncommitted files stay local.",
+        );
+      }
+      if (client === ws.client)
+        void client
+          .publish("workspaces", JSON.parse(body), { branch: "project" })
+          .catch((e) => ws.notify(String(e)));
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [client, body, ws.status]);
+}
+export function sharedTrees(ws: Workspace) {
+  const groups = new Map<
+    string,
+    { title: string; names: Set<string>; at?: number }
+  >();
+  const add = (branch: string, title: string, nick: string, at = 0) => {
+    const group = groups.get(branch) || { title, names: new Set<string>() };
+    group.names.add(nick);
+    group.at = Math.max(group.at || 0, at);
+    groups.set(branch, group);
+  };
+  for (const member of ws.p.teamTrees || [])
+    if (member.device !== ws.client?.profile.deviceId)
+      for (const tree of member.trees)
+        add(tree.branch, tree.title, member.nickname, member.at);
+  for (const peer of ws.peers) add(peer.branch, peer.branch, peer.nickname);
+  return groups;
+}
+export function SharedWorkspaces({
+  ws,
+  local,
+  follow,
+}: {
+  ws: Workspace;
+  local: Tree[];
+  follow: (e: Entry) => Promise<unknown>;
+}) {
+  const [query, filter] = useState(""),
+    [error, fail] = useState("");
+  const groups = sharedTrees(ws);
+  for (const t of local)
+    if (t.branch && !groups.has(t.branch))
+      groups.set(t.branch, {
+        title: ws.p.titles[t.branch] || t.branch,
+        names: new Set(),
+      });
+  const messages = ws.p.messages.filter(
+    (m) => m.sharedProject === ws.p.config?.projectId,
+  );
+  for (const m of messages)
+    if (!groups.has(m.branch))
+      groups.set(m.branch, { title: m.branch, names: new Set([m.author]) });
+  const jump = (branch: string, thread?: string) => {
+    fail("");
+    void follow({ ...entry("task", branch), branch, thread }).catch((e) =>
+      fail(String(e)),
+    );
+  };
+  return (
+    <div className="sharedSpaces">
+      <div className="row">
+        <h3 className="grow">Workspaces</h3>
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => filter(e.target.value)}
+          placeholder="Find workspace or person"
+        />
+      </div>
+      <small>
+        View synced conversations here. Open a workspace to work locally after
+        the branch has been pushed.
+      </small>
+      {error && <p role="alert">{error}</p>}
+      {[...groups]
+        .filter(([branch, g]) =>
+          [branch, g.title, ...g.names]
+            .join(" ")
+            .toLowerCase()
+            .includes(query.toLowerCase()),
+        )
+        .map(([branch, g]) => {
+          const here = local.some((t) => t.branch === branch);
+          const chats = ws.p.chats.filter(
+            (c) =>
+              c.branch === branch && messages.some((m) => m.thread === c.id),
+          );
+          return (
+            <section key={branch} className="sharedSpace">
+              <div className="row">
+                <GitBranch />
+                <div className="grow">
+                  <strong>{g.title}</strong>
+                  <small>
+                    {g.title !== branch ? branch + " / " : ""}
+                    {[...g.names].join(", ") || "This device"}
+                    {ws.peers.some((p) => p.branch === branch)
+                      ? " / Online"
+                      : g.at
+                        ? " / Last shared " + new Date(g.at).toLocaleString()
+                        : ""}
+                  </small>
+                </div>
+                <button className="outline" onClick={() => jump(branch)}>
+                  {here ? "Open" : "Get workspace"}
+                  <ArrowRight />
+                </button>
+              </div>
+              {chats.map((c) => (
+                <details key={c.id}>
+                  <summary>
+                    <MessageSquare />
+                    {c.title}
+                  </summary>
+                  <div className="teamPreview">
+                    {messages
+                      .filter((m) => m.thread === c.id)
+                      .map((m) => (
+                        <div key={m.id}>
+                          <strong>{m.author}</strong>
+                          {m.state && (
+                            <small>
+                              {m.state === "working" ? "In progress" : m.state}
+                            </small>
+                          )}
+                          <p>
+                            {m.text ||
+                              m.events.filter((e) => e.type === "update").at(-1)
+                                ?.text}
+                          </p>
+                          {m.attachments.map((a) => a.name).join(", ")}
+                        </div>
+                      ))}
+                  </div>
+                  <button
+                    className="outline"
+                    onClick={() => jump(branch, c.id)}
+                  >
+                    Continue in workspace
+                  </button>
+                </details>
+              ))}
+            </section>
+          );
+        })}
+    </div>
+  );
+}

@@ -1,6 +1,7 @@
 import {
   createContext,
   useState,
+  useMemo,
   useRef,
   useEffect,
   useLayoutEffect,
@@ -18,6 +19,24 @@ import {
   ChevronUp,
   ChevronDown,
   Command,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Paperclip,
+  ExternalLink,
+  Eye,
+  GitBranch,
+  MessageSquare,
+  Pin,
+  Star,
+  Archive,
+  Trash2,
+  Pencil,
+  ArrowRight,
+  FileCode2,
+  Settings,
+  ListChecks,
+  CirclePause,
 } from "lucide-react";
 import { createPortal } from "react-dom";
 import type { Workspace } from "./session";
@@ -146,12 +165,14 @@ export function Switcher({
   items,
   pick,
   more,
+  servers,
 }: {
   project: string;
   projects?: Workspace[];
   items: string[];
   pick: (path: string) => void;
   more: () => void;
+  servers?: () => void;
 }) {
   const [query, Q] = useState("");
   return (
@@ -199,6 +220,17 @@ export function Switcher({
                 {project === path && <Check />}
               </button>
             ))}
+          {servers && (
+            <button
+              onClick={() => {
+                close();
+                servers();
+              }}
+            >
+              <FolderOpen />
+              Server projects<small>Find or share</small>
+            </button>
+          )}
           <button
             onClick={() => {
               close();
@@ -214,6 +246,39 @@ export function Switcher({
     </Pop>
   );
 }
+function commandIcon(name: string) {
+  const icons: [RegExp, typeof Copy][] = [
+    [/^Copy/, Copy],
+    [/attach/i, Paperclip],
+    [/folder/i, FolderOpen],
+    [/external/i, ExternalLink],
+    [/review|preview|hide/i, Eye],
+    [/chat|message/i, MessageSquare],
+    [/pin /i, Pin],
+    [/favorite/i, Star],
+    [/archive/i, Archive],
+    [/delete|close/i, Trash2],
+    [/suspend/i, CirclePause],
+    [/task|select/i, ListChecks],
+    [/edit|rename|notes/i, Pencil],
+    [/files/i, FileCode2],
+    [/settings/i, Settings],
+    [/workspace|branch/i, GitBranch],
+    [/new /i, Plus],
+  ];
+  return icons.find(([pattern]) => pattern.test(name))?.[1] || ArrowRight;
+}
+function menuGroup(name: string) {
+  return /^(Close|Archive|Delete|Suspend)/.test(name)
+    ? 3
+    : /^(Copy|Open externally|Show in folder)/.test(name)
+      ? 2
+      : /^(Pin|Unpin|Hide|Add favorite|Remove favorite|Move to|Select|Deselect|Revision notes)/.test(
+            name,
+          )
+        ? 1
+        : 0;
+}
 type MenuEvent = MouseEvent | globalThis.MouseEvent;
 export const RightClick = createContext<
   (event: MenuEvent, actions: Action[]) => void
@@ -227,6 +292,20 @@ export function Menus({
 }) {
   const [menu, set] = useState<{ x: number; y: number; items: Action[] }>();
   const ref = useRef<HTMLDivElement>(null);
+  const [group, sub] = useState("");
+  const actions = useMemo(() => {
+    const list = [...(menu?.items || [])].sort(
+      (a, b) => menuGroup(a.name) - menuGroup(b.name),
+    );
+    const children = (name: string) =>
+      list.filter((a) => a.name.startsWith(name + " "));
+    if (group) return [{ name: "Back", run: () => {} }, ...children(group)];
+    return list.flatMap((a) => {
+      const key = ["Copy", "Move to"].find((k) => a.name.startsWith(k + " "));
+      if (!key || children(key).length < 2) return [a];
+      return a === children(key)[0] ? [{ name: key, run: () => {} }] : [];
+    });
+  }, [menu, group]);
   useLayoutEffect(() => {
     if (!menu) return;
     const el = ref.current!;
@@ -239,7 +318,7 @@ export function Menus({
     return () => {
       if (el.matches(":popover-open")) el.hidePopover();
     };
-  }, [menu]);
+  }, [menu, group]);
   return (
     <RightClick.Provider
       value={(e, items) => {
@@ -257,6 +336,7 @@ export function Menus({
         const img = (e.target as HTMLElement).closest("img");
         if (img)
           items = [...items, { name: "Copy image", run: () => copyImage(img) }];
+        sub("");
         set({ x: e.clientX, y: e.clientY, items });
       }}
     >
@@ -267,6 +347,19 @@ export function Menus({
         role="menu"
         className="shedPop contextActions"
         onKeyDown={(e) => {
+          if (group && ["ArrowLeft", "Escape"].includes(e.key)) {
+            e.preventDefault();
+            e.stopPropagation();
+            sub("");
+            return;
+          }
+          if (
+            e.key === "ArrowRight" &&
+            (e.target as HTMLElement).hasAttribute("aria-haspopup")
+          ) {
+            (e.target as HTMLElement).click();
+            return;
+          }
           const btns = Array.from(e.currentTarget.querySelectorAll("button"));
           if (["ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) {
             e.preventDefault();
@@ -284,19 +377,34 @@ export function Menus({
           }
         }}
       >
-        {menu?.items.map((a) => (
-          <button
-            role="menuitem"
-            key={a.name}
-            onClick={() => {
-              set(undefined);
-              Promise.resolve().then(a.run).catch(fail);
-            }}
-          >
-            {a.name}
-            {a.key && <kbd>{a.key}</kbd>}
-          </button>
-        ))}
+        {actions.map((a, i) => {
+          const nested = ["Copy", "Move to"].includes(a.name);
+          const Icon = a.name === "Back" ? ChevronLeft : commandIcon(a.name);
+          return (
+            <button
+              role="menuitem"
+              key={a.name}
+              aria-haspopup={nested ? "menu" : undefined}
+              className={
+                (i && menuGroup(a.name) !== menuGroup(actions[i - 1].name)
+                  ? "menuBreak "
+                  : "") + (menuGroup(a.name) === 3 ? "menuRisk" : "")
+              }
+              onClick={() => {
+                if (nested || a.name === "Back") {
+                  sub(nested ? a.name : "");
+                  return;
+                }
+                set(undefined);
+                Promise.resolve().then(a.run).catch(fail);
+              }}
+            >
+              <Icon />
+              <span>{a.name}</span>
+              {nested ? <ChevronRight /> : a.key && <kbd>{a.key}</kbd>}
+            </button>
+          );
+        })}
         <small>Shift + right-click for system menu</small>
       </div>
     </RightClick.Provider>

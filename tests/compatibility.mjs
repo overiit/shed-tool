@@ -19,7 +19,8 @@ await desktop("compatibility", async ({ p, title, label, btn }) => {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   try {
-    await title("Team sync");
+    await btn("Settings");
+    await btn("Team sync");
     await label("Server address").fill(
       "http://127.0.0.1:" + server.address().port,
     );

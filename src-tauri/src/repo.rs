@@ -589,6 +589,39 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
     let root = top.as_path();
     let value = match op {
         "init" | "clone" | "status" | "open" => return status::info(root),
+        "remoteUrl" => {
+            let branch = query(root, &["branch", "--show-current"])?;
+            let remote = status::remote(root, &branch)?;
+            let url = if remote.is_empty() {
+                String::new()
+            } else {
+                query(root, &["remote", "get-url", "--", &remote]).unwrap_or_default()
+            };
+            let url = if let Some(https) = url.strip_prefix("https://") {
+                let (authority, path) = https.split_once('/').unwrap_or_default();
+                format!(
+                    "https://{}/{path}",
+                    authority.rsplit('@').next().unwrap_or_default()
+                )
+            } else if let Some(ssh) = url.strip_prefix("ssh://git@") {
+                let (host, path) = ssh.split_once('/').unwrap_or_default();
+                if host.contains(':') {
+                    return Ok(Value::Null);
+                }
+                format!("git@{host}:{path}")
+            } else {
+                url
+            };
+            let safe = regex::Regex::new(
+                r"^(https://[a-zA-Z0-9.-]+(:[0-9]+)?/|git@[a-zA-Z0-9.-]+:)[a-zA-Z0-9_./-]+$",
+            )
+            .unwrap();
+            return Ok(if remote.is_empty() || safe.is_match(&url) {
+                json!(url)
+            } else {
+                Value::Null
+            });
+        }
         "history" => return status::history(root, &args),
         "tracked" => {
             return Ok(json!(query(

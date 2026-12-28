@@ -1,0 +1,141 @@
+.serverDirectory,
+.serverDirectory form,
+.sharedSpaces {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.serverDirectory .row,
+.sharedSpaces .row {
+  gap: 10px;
+}
+.serverDirectory :is(input:not([type="checkbox"]), select),
+.sharedSpaces input {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 36px;
+  padding-block: 4px;
+  line-height: 1.4;
+}
+.serverDirectory h3,
+.sharedSpaces h3,
+.serverDirectory p {
+  margin: 0;
+}
+.serverDirectory label:not(.row) {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.serverDirectory small,
+.sharedSpaces small,
+.teamPreview p {
+  display: block;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.serverDirectory [role="alert"],
+.sharedSpaces [role="alert"] {
+  color: var(--error, #ee9388);
+}
+.serverShare,
+.sharedSpace {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 14px;
+}
+.serverShare {
+  background: var(--hover);
+}
+.serverDirectory .serverProject {
+  width: 100%;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  text-align: left;
+  justify-content: start;
+  padding: 12px 8px;
+  white-space: normal;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  height: auto;
+  margin: -6px 0;
+}
+.serverDirectory .grow,
+.sharedSpaces .grow {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.serverDirectory .serverProject:hover {
+  background: var(--hover);
+}
+.sharedSpace summary,
+.workspaceAdvanced summary,
+.oldRevisions summary {
+  cursor: pointer;
+  padding: 9px 0;
+  color: var(--muted);
+}
+.sharedSpace summary svg {
+  vertical-align: middle;
+  margin-right: 8px;
+}
+.sharedSpace details {
+  border-top: 1px solid var(--line);
+  margin-top: 8px;
+}
+.teamPreview {
+  max-height: 34vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  padding: 10px 0;
+}
+.workspaceAdvanced {
+  width: 100%;
+}
+.workspaceAdvanced[open] {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
+}
+.workspaceAdvanced label {
+  font-size: 13px;
+  margin-top: 8px;
+}
+.taskJump {
+  gap: 8px;
+  color: var(--accent);
+  max-width: 100%;
+  overflow: hidden;
+}
+.contextActions button.menuBreak {
+  border-top: 1px solid var(--line);
+  margin-top: 5px;
+  padding-top: 9px;
+}
+.contextActions button svg {
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.contextActions button span {
+  flex: 1;
+  text-align: left;
+}
+.contextActions button {
+  gap: 10px;
+}
+.contextActions button.menuRisk {
+  color: var(--error, #ee9388);
+}
+@media (max-width: 620px) {
+  .serverDirectory .row,
+  .sharedSpaces .row {
+    flex-wrap: wrap;
+  }
+  .serverDirectory select {
+    width: 60%;
+  }
+}

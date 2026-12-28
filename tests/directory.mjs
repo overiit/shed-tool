@@ -1,0 +1,140 @@
+import { desktop } from "./harness.mjs";
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { once } from "node:events";
+import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import assert from "node:assert/strict";
+const dir = mkdtempSync(join(tmpdir(), "directory-")),
+  key = randomUUID();
+const server = spawn(resolve("out/shed-sync.exe"), [], {
+  cwd: dir,
+  windowsHide: true,
+  env: { ...process.env, SHED_OWNER_KEY: key, SHED_DATA: dir, SHED_PORT: "0" },
+});
+try {
+  const [message] = await once(server.stdout, "data");
+  const url = message.toString().trim().split(" at ")[1];
+  for (const author of ["Ali", "Bo"]) {
+    await desktop(
+      "directory-" + author,
+      async ({ p, label, title, btn, git, tmp, snap, repo }) => {
+        const first = author === "Ali";
+        git(
+          "remote",
+          "add",
+          "origin",
+          first
+            ? "https://user@example.org/studio/kitchen.git"
+            : "ssh://git@example.org/studio/kitchen.git",
+        );
+        if (first)
+          git("worktree", "add", "-b", "dining-room", join(tmp, "branch"));
+        if (first) {
+          await p.locator("aside").getByText("Tasks").first().click();
+          await btn("New task");
+          await label("Title").fill("Offline idea");
+          await btn("Save");
+        }
+        await title("Server projects");
+        await label("Server address").fill(url);
+        await label("API key").fill(key);
+        await label("Nickname").fill(author);
+        await btn("Connect server");
+        if (first) {
+          await btn("Share with server");
+          await p
+            .getByText("https://example.org/studio/kitchen.git", {
+              exact: true,
+            })
+            .waitFor();
+          await p.getByLabel(/Include existing tasks/).check();
+          await btn("Share project");
+          await p.locator("dialog[open]").waitFor({ state: "hidden" });
+          await title("Server projects");
+          await p
+            .locator(".serverProject")
+            .filter({ hasText: "Linked" })
+            .waitFor();
+          await snap("server-directory");
+          await p.keyboard.press("Escape");
+          await p.locator("aside").getByText("Tasks").first().click();
+          await btn("New task");
+          await label("Title").fill("Test the counter");
+          await btn("Save");
+          await p
+            .locator("aside .branchrow")
+            .filter({ hasText: "dining-room" })
+            .click();
+          await p
+            .locator(".frameDrag")
+            .getByText(/dining-room/)
+            .waitFor();
+          await label("Message").fill("Look at the restaurant");
+          await title("Send");
+          await p
+            .getByText("Kitchen geometry inspected.", { exact: false })
+            .first()
+            .waitFor();
+          await p.getByTitle("Send", { exact: true }).waitFor();
+          await p.waitForTimeout(1500);
+        } else {
+          await btn("Link project");
+          assert.equal(
+            await label("Local checkout").inputValue(),
+            repo.replaceAll("\\", "/"),
+          );
+          await btn("Link and open");
+          await p.locator("dialog[open]").waitFor({ state: "hidden" });
+          await p.locator("aside").getByText("dining-room").waitFor();
+          await p.locator("aside").getByText("Team work").first().click();
+          await p
+            .locator(".sharedSpace")
+            .filter({ hasText: "dining-room" })
+            .filter({ hasText: "Ali" })
+            .waitFor();
+          await p
+            .locator(".sharedSpace")
+            .filter({ hasText: "dining-room" })
+            .locator("summary")
+            .first()
+            .click();
+          await p
+            .locator(".teamPreview")
+            .getByText(/Kitchen geometry/)
+            .first()
+            .waitFor();
+          await p
+            .locator(".teamPreview")
+            .getByText("done", { exact: true })
+            .first()
+            .waitFor();
+          await snap("shared-workspaces");
+          await p.keyboard.press("Escape");
+          await p.locator("aside").getByText("Tasks").first().click();
+          await p
+            .locator(".taskCard")
+            .filter({ hasText: "Test the counter" })
+            .filter({ hasText: "Ali" })
+            .waitFor();
+          await p
+            .locator(".taskCard")
+            .filter({ hasText: "Offline idea" })
+            .filter({ hasText: "Ali" })
+            .waitFor();
+        }
+      },
+    );
+  }
+  console.log(
+    "Server directory, repository detection, task attribution and offline workspace discovery passed",
+  );
+} finally {
+  if (server.exitCode === null) {
+    const exited = once(server, "exit");
+    server.kill();
+    await exited;
+  }
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
+}

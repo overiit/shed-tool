@@ -23,7 +23,8 @@ try {
   const [line] = await once(server.stdout, "data");
   const url = line.toString().trim().split(" at ")[1];
   const connect = async ({ p, btn, label }, nickname, invite) => {
-    await p.getByTitle("Team sync", { exact: true }).click();
+    await btn("Settings");
+    await btn("Team sync");
     await label("Server address").fill(url);
     const method = invite ? "Invitation code" : "API key";
     await btn(method);
@@ -69,7 +70,7 @@ try {
         .then((s) => s.includes("SHED_CONTROLS"))),
     );
     await btn("Assets");
-    await title("Expand to full page");
+    await p.getByTitle("Collapse to side panel").waitFor();
     await btn("Document license");
     await p.locator("dialog textarea[name=body]").fill("Shared license note");
     await btn("Save record");
@@ -87,7 +88,8 @@ try {
     await label("Title").fill("Test a shared revision");
     await btn("Save");
     await p.locator("aside").getByText("Team work").first().click();
-    await btn("Workspace handoff");
+    await p.locator(".oldRevisions > summary").click();
+    await btn("Revision notes");
     await label("Handoff note").fill("Test the kitchen with two controllers.");
     await btn("Share handoff");
     await delay(1800);
@@ -99,12 +101,13 @@ try {
     await connect(a, "Bob", invitation);
     await p.keyboard.press("Escape");
     await btn("Assets");
-    await title("Expand to full page");
+    await p.getByTitle("Collapse to side panel").waitFor();
     await p.getByText("Shared license note", { exact: true }).waitFor();
     await title("Close assets");
     await p.locator("aside").getByText("Tasks").first().click();
     await p.getByText("Test a shared revision").waitFor();
     await p.locator("aside").getByText("Team work").first().click();
+    await p.locator(".oldRevisions > summary").click();
     await p
       .getByText("Test the kitchen with two controllers.", { exact: true })
       .waitFor();

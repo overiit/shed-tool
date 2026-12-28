@@ -17,11 +17,10 @@ await desktop("desktop", async ({ p, btn, title, label, snap, git, repo }) => {
     exact: false,
   });
   await assetSearch.fill("dish");
-  await title("Expand to full page");
-  assert.equal(await assetSearch.inputValue(), "dish");
   await title("Collapse to side panel");
   assert.equal(await assetSearch.inputValue(), "dish");
   await title("Expand to full page");
+  assert.equal(await assetSearch.inputValue(), "dish");
   await p.getByText("Used by (1)").first().waitFor();
   await snap("assets");
   await btn("Document license");
@@ -83,10 +82,18 @@ await desktop("desktop", async ({ p, btn, title, label, snap, git, repo }) => {
   await label("Description").click();
   await p.keyboard.type("Check shadows");
   await btn("Start in new workspace");
-  assert.match(
-    await label("Workspace prompt").inputValue(),
-    /lighting now[\s\S]*Check shadows/,
-  );
+  assert.equal(await label("Workspace prompt").inputValue(), "");
+  await p
+    .locator(".draftFile")
+    .filter({ hasText: "Review counter lighting now" })
+    .click();
+  await p
+    .locator(".promptSnapshot")
+    .getByText(/Check shadows/)
+    .or(p.locator(".promptSnapshot").filter({ hasText: "Check shadows" }))
+    .first()
+    .waitFor();
+  await p.keyboard.press("Escape");
   await p.keyboard.press("Alt+ArrowLeft");
   await p
     .locator(".boardItem")

@@ -52,6 +52,7 @@ await desktop(
     await btn("Continue to workspace");
     await label("Workspace prompt").waitFor();
     assert.match(await label("Workspace prompt").inputValue(), /setup/i);
+    await p.locator(".workspaceAdvanced summary").click();
     await p.getByLabel("Name with Claude Code using prompt text").waitFor();
     assert.equal(
       await p.getByTitle("Read-only review").getAttribute("aria-pressed"),

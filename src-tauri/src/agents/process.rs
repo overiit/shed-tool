@@ -161,6 +161,28 @@ pub(super) fn configure(cmd: &mut Command) {
             cmd.env("PATH", path);
         }
     }
+    #[cfg(windows)]
+    if executable("rg").is_none() {
+        let mut dirs: Vec<_> =
+            std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+        let bundled: Vec<_> = search_dirs()
+            .into_iter()
+            .chain(
+                Path::new(cmd.get_program())
+                    .parent()
+                    .filter(|dir| dir.is_absolute())
+                    .map(Path::to_path_buf),
+            )
+            .map(|dir| dir.join("codex-path"))
+            .filter(|dir| dir.join("rg.exe").is_file())
+            .collect();
+        if !bundled.is_empty() {
+            dirs.extend(bundled);
+            if let Ok(path) = std::env::join_paths(dirs) {
+                cmd.env("PATH", path);
+            }
+        }
+    }
     cmd.env_remove("CODEX_WINDOWS_REGISTERED_CORE")
         .env_remove("CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY")
         .env_remove("CODEX_THREAD_ID")

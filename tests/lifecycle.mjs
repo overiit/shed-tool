@@ -31,7 +31,7 @@ await desktop("lifecycle", async ({ p, git, tmp, btn, label, title, snap }) => {
   await label("Message").fill("Write fixture handoff");
   await title("Send");
   await p.locator("article").filter({ hasText: "All done." }).waitFor();
-  await action("Workspace handoff");
+  await action("Revision notes");
   const note = label("Handoff note");
   assert.match(await note.inputValue(), /Check touch controls/);
   await note.fill("Please test with two players.");
@@ -45,7 +45,7 @@ await desktop("lifecycle", async ({ p, git, tmp, btn, label, title, snap }) => {
     .locator("article")
     .filter({ hasText: "Queued turn complete." })
     .waitFor();
-  await action("Workspace handoff");
+  await action("Revision notes");
   assert.equal(await note.inputValue(), "Please test with two players.");
   await p.getByText("Review generated summary").click();
   await p
@@ -83,7 +83,7 @@ await desktop("lifecycle", async ({ p, git, tmp, btn, label, title, snap }) => {
   await btn("Resume");
   await editor.filter({ hasText: "unsaved line" }).waitFor();
   assert.equal(readFileSync(join(cache, "fixture.txt"), "utf8"), "test cache");
-  await action("Workspace handoff");
+  await action("Revision notes");
   assert.equal(await note.inputValue(), "Please test with two players.");
   await p.keyboard.press("Escape");
   await p.keyboard.press("Control+1");

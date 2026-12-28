@@ -32,6 +32,9 @@ await desktop("navigation", async ({ p, btn, label, title, snap }) => {
   await btn("Assets");
   await p.locator(".shelfTile").first().click({ button: "right" });
   await snap("asset-menu");
+  await action("Copy");
+  await p.getByRole("menuitem", { name: "Copy image", exact: true }).waitFor();
+  await key("ArrowLeft");
   await action("Attach to chat");
   await p.locator(".composer .draftFile").first().waitFor();
   await title("Close assets");

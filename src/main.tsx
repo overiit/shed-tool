@@ -1,4 +1,9 @@
 import {
+  useWorkspaceList,
+  SharedWorkspaces,
+  sharedTrees,
+} from "./SharedWorkspaces";
+import {
   Commands,
   FindBar,
   Loading,
@@ -18,6 +23,7 @@ import {
   ShareGuide,
   isPreference,
 } from "./Preferences";
+import { Servers, type LinkProject, remember } from "./Servers";
 import { Accounts } from "./Accounts";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { nextSuggestion } from "./suggestions";
@@ -71,7 +77,9 @@ import {
 } from "./native";
 import { CloseWorkspace, treeArgs } from "./CloseWorkspace";
 import { HardDrive } from "lucide-react";
-import { promptAttachment } from "./files";
+import { setupPrompts } from "./prompts";
+import { powerShellScript } from "../sync/action-shell";
+import { promptAttachment, taskAttachment } from "./files";
 import { WorkspaceStorage, QuickSwitch, Handoff, parked } from "./Workspaces";
 import { WorkspaceCache } from "./workspace-cache";
 import { Workspace } from "./session";
@@ -117,7 +125,7 @@ import { useExplorerSize } from "./explorer-size";
 const branchOf = (r: Repo) => r.branch || "detached-" + r.head.slice(0, 8);
 const recent = () =>
   JSON.parse(localStorage.getItem("projects") || "[]") as string[];
-const sections = ["Chat", "Changes", "Files", "Assets", "Checkpoints"];
+const sections = ["Chat", "Changes", "Files", "Checkpoints"];
 const gitPages = ["Changes", "Branches", "Checkpoints"];
 async function snapshot(a: Attachment) {
   if (a.folder) throw Error("Select files to transfer between projects.");
@@ -181,6 +189,19 @@ async function authorizeTree(path: string, references: Attachment[]) {
   if (paths.length) await call("assets", path, "authorize", { paths });
 }
 function App() {
+  const [directory, showDirectory] = useState(false);
+  const link: LinkProject = async (path, clone, config, include) => {
+    await choose(
+      path,
+      clone ? "clone" : "open",
+      clone || undefined,
+      true,
+      undefined,
+      undefined,
+      { config, include },
+    );
+    showDirectory(false);
+  };
   const [restoring, restore] = useState(!!localStorage.getItem("last"));
   const [licensed, setLicensed] = useState(!!localStorage.getItem("shed.mode")),
     [ready, setReady] = useState<{
@@ -216,6 +237,7 @@ function App() {
     resume = false,
     transfer?: Attachment,
     focus?: { ws: Workspace; thread: string },
+    joining?: { config: import("../sync/client").Config; include: boolean },
   ) {
     if (!isTauri())
       throw Error(
@@ -241,9 +263,33 @@ function App() {
           notify("Attachments: " + e),
         );
       }
-      cache.current.set(key, ws);
-      if (ws.p.config)
+      if (!joining) cache.current.set(key, ws);
+      if (ws.p.config && !joining)
         ws.connect(ws.p.config).catch((e) => notify("Sync: " + e));
+    }
+    if (joining) {
+      const { config, include } = joining;
+      const prior = ws.p.config;
+      if (
+        prior &&
+        (prior.projectId !== config.projectId || prior.url !== config.url)
+      )
+        throw Error(
+          "This repository is linked to another project. Disconnect it under Team sync first.",
+        );
+      await ws.connect(config);
+      cache.current.set(key, ws);
+      if (include)
+        ws.shareLocal(
+          ws
+            .localEntries()
+            .filter(
+              (e) => ["task", "doc", "action"].includes(e.type) && !e.deleted,
+            )
+            .map((e) => e.id),
+        );
+      await ws.flush(true);
+      notify("Linked " + leaf(key) + " to " + ws.session?.project.name);
     }
     if (
       resume &&
@@ -307,11 +353,21 @@ function App() {
           <img src="/shed.svg" width="48" />
           <h1>Open a project</h1>
           <p>Keep code, conversations and assets together on this device.</p>
+          <button className="outline" onClick={() => showDirectory(true)}>
+            <Users />
+            Server projects
+          </button>{" "}
+          {directory && (
+            <Modal title="Server projects" close={() => showDirectory(false)}>
+              <Servers recent={recent()} link={link} />
+            </Modal>
+          )}
           <Projects recent={recent()} choose={choose} />
         </section>
       ) : (
         <Menus key={ready.opened} fail={(e) => notify(String(e))}>
           <Workbench
+            link={link}
             terminals={terminals}
             projects={Array.from(cache.current.values())}
             updates={updates}
@@ -343,6 +399,7 @@ function App() {
   );
 }
 function Workbench({
+  link,
   terminals,
   projects,
   updates,
@@ -351,6 +408,7 @@ function Workbench({
   ws,
   choose,
 }: {
+  link: LinkProject;
   terminals: ReturnType<typeof useTerminalPool>;
   projects: Workspace[];
   updates: ReturnType<typeof useUpdates>;
@@ -373,6 +431,7 @@ function Workbench({
     [page, setPage] = useState(p.place?.page || "Chat"),
     [item, setItem] = useState(p.place?.item),
     [modal, setModal] = useState(() =>
+      !p.config &&
       !localStorage.getItem("setup." + ws.key) &&
       !p.entries.some((e) => !e.deleted && e.type === "action") &&
       !p.messages.length
@@ -663,6 +722,12 @@ function Workbench({
         Number(b === home) - Number(a === home) ||
         Number(mode(b.path) === "pinned") - Number(mode(a.path) === "pinned"),
     );
+  useWorkspaceList(ws, visible);
+  const remoteTrees = ws.client
+    ? [...sharedTrees(ws)].filter(
+        ([name]) => !trees.some((t) => t.branch === name),
+      )
+    : [];
   function organize(path: string, next?: WorkspaceMode) {
     const hiding = next === "hidden" || next === "archived";
     if (
@@ -773,7 +838,7 @@ function Workbench({
     }
     setPage(place.page === "Assets" ? "Chat" : place.page);
     setItem(place.item);
-    setShelf(place.page === "Assets" ? "panel" : (place.shelf ?? null));
+    setShelf(place.page === "Assets" ? "page" : (place.shelf ?? null));
     if (place.page === "Files" && place.root === root)
       updateHistory((n) => n + 1);
     else setPrevious((x) => x + 1);
@@ -781,8 +846,7 @@ function Workbench({
     return dest.root;
   }
   function go(name: string, id?: string) {
-    if (name === "Assets" && !pages.includes(page) && !isNew)
-      return jump({ ...commitPlace(), shelf: "panel" });
+    if (name === "Assets") return jump({ ...commitPlace(), shelf: "page" });
     return jump({ root, page: name, thread: chat.id, item: id });
   }
   async function back(forward = false) {
@@ -856,10 +920,10 @@ function Workbench({
     c.delegate = chat.delegate;
     c.agent = chat.agent;
     c.choices = { ...chat.choices };
-    c.attachments = source?.attachments.slice() || attachments;
-    c.draft = source
-      ? [source.title, source.body].filter(Boolean).join("\n\n")
-      : prompt;
+    c.attachments = source
+      ? [taskAttachment(source), ...source.attachments]
+      : attachments;
+    c.draft = prompt;
     setTask(source);
     setWork(c);
     setBase(repo.branch || repo.head);
@@ -903,7 +967,7 @@ function Workbench({
     setCreating(true);
     try {
       let title =
-        task?.title ||
+        work.attachments.find((a) => a.task)?.task?.title ||
         work.attachments[0]?.prompt?.title ||
         prompt
           .split(/[.?!\n]/)[0]
@@ -1018,9 +1082,9 @@ function Workbench({
       setWork(newChat(branch));
       setTask(undefined);
       setBase(repo.branch || repo.head);
-      if (task)
+      if (task && work.attachments.some((a) => a.task?.id === task.id))
         ws.edit({
-          ...task,
+          ...(p.entries.find((e) => e.id === task.id) ?? task),
           stage: lanes[1],
           thread: work.id,
           branch: work.branch,
@@ -1116,7 +1180,16 @@ function Workbench({
       }
       if (!tree) {
         if (!local && !status.remote)
-          throw Error("Add a Git remote to download this branch");
+          throw Error("Add a Git remote to download this branch.");
+        if (
+          !local &&
+          !status.branches.some(
+            (b) => b.remote && b.name === status.remote + "/" + name,
+          )
+        )
+          throw Error(
+            "This branch has not been pushed yet. You can read its conversation in Team work.",
+          );
         tree = await git(root, "worktree", {
           name,
           existing: !!local,
@@ -1688,7 +1761,7 @@ function Workbench({
           { name: "New chat", run: () => startChat() },
           { name: "Terminal", key: "Ctrl `", run: () => terminal() },
           { name: "Open workspace folder", run: () => launch("folder") },
-          ...[...sections, ...pages, "Branches"].map((name) => ({
+          ...[...sections, ...pages, "Assets", "Branches"].map((name) => ({
             name: name === "Docs" ? "Project docs" : name,
             run: () => go(name),
           })),
@@ -1696,6 +1769,7 @@ function Workbench({
             "Settings",
             "AI accounts",
             "Project actions",
+            "Server projects",
             "Share project",
             "Runners",
             "Team sync",
@@ -1793,6 +1867,14 @@ function Workbench({
           Rename
         </button>
       </form>
+    ) : modal === "Server projects" ||
+      (modal === "Share project" && !p.config) ? (
+      <Servers
+        recent={recent()}
+        ws={ws}
+        link={link}
+        manage={() => panel("Team sync")}
+      />
     ) : modal === "Share project" ? (
       <>
         {ws.client && (
@@ -2042,9 +2124,19 @@ function Workbench({
         session={ws.session}
         status={ws.status}
         peers={ws.peers}
-        connect={ws.connect}
+        connect={async (config, explicitKey) => {
+          await ws.connect(config);
+          if (ws.p.config) await remember(ws.p.config, explicitKey);
+        }}
         disconnect={ws.disconnect}
         notify={notify}
+      />
+    ) : modal === "Team work" && !p.config ? (
+      <Servers
+        recent={recent()}
+        ws={ws}
+        link={link}
+        manage={() => panel("Team sync")}
       />
     ) : modal === "Team work" ? (
       <>
@@ -2058,69 +2150,76 @@ function Workbench({
         <p>
           {ws.status} / {ws.peers.length} others online
         </p>
-        {ws.peers.map((peer) => (
-          <p className="teamMember" key={peer.keyId + "/" + peer.deviceId}>
-            {peer.nickname} / {peer.branch}
-          </p>
-        ))}
-        <button
-          className="outline"
-          disabled={
-            !repo.head ||
-            !repo.upstream ||
-            !!repo.ahead ||
-            !!repo.behind ||
-            !ws.client
-          }
-          onClick={() => shareHandoff()}
-        >
-          Share pushed revision
-        </button>
-        <button className="outline" onClick={() => panel("Workspace handoff")}>
-          Workspace handoff
-        </button>
-        <small>
-          Sharing includes earlier chat messages, replies and attachments. Push
-          your branch first. Local edits stay here.
-        </small>
-        {entries
-          .filter((x) => x.type === "handoff")
-          .reverse()
-          .map((e) => (
-            <section key={e.id}>
-              <button className="choice" onClick={() => follow(e)}>
-                {e.title} / {e.branch} / {e.body.slice(0, 8)}
-                <ArrowUpRight />
-              </button>
-              {e.localOnly &&
-                e.sharedProject === ws.client?.config.projectId && (
-                  <button
-                    disabled={!ws.client}
-                    onClick={() => ws.edit({ ...e })}
-                  >
-                    Retry handoff
-                  </button>
-                )}
-              {e.awaitingEcho && <small>Waiting for sync</small>}
-              {e.handoffNote && (
-                <>
-                  <p className="handoffText">{e.handoffNote}</p>
-                  <button
-                    onClick={() =>
-                      attach(
-                        promptAttachment({
-                          title: "Handoff - " + e.branch,
-                          body: e.handoffNote!,
-                        }),
-                      )
-                    }
-                  >
-                    Attach to chat
-                  </button>
-                </>
-              )}
-            </section>
+        <SharedWorkspaces ws={ws} local={visible} follow={follow} />
+        <details className="oldRevisions">
+          <summary>Revision history and notes</summary>{" "}
+          {ws.peers.map((peer) => (
+            <p className="teamMember" key={peer.keyId + "/" + peer.deviceId}>
+              {peer.nickname} / {peer.branch}
+            </p>
           ))}
+          <button
+            className="outline"
+            disabled={
+              !repo.head ||
+              !repo.upstream ||
+              !!repo.ahead ||
+              !!repo.behind ||
+              !ws.client
+            }
+            onClick={() => shareHandoff()}
+          >
+            Share pushed revision
+          </button>
+          <button
+            className="outline"
+            onClick={() => panel("Workspace handoff")}
+          >
+            Revision notes
+          </button>
+          <small>
+            Sharing includes earlier chat messages, replies and attachments.
+            Push your branch first. Local edits stay here.
+          </small>
+          {entries
+            .filter((x) => x.type === "handoff")
+            .reverse()
+            .map((e) => (
+              <section key={e.id}>
+                <button className="choice" onClick={() => follow(e)}>
+                  {e.title} / {e.branch} / {e.body.slice(0, 8)}
+                  <ArrowUpRight />
+                </button>
+                {e.localOnly &&
+                  e.sharedProject === ws.client?.config.projectId && (
+                    <button
+                      disabled={!ws.client}
+                      onClick={() => ws.edit({ ...e })}
+                    >
+                      Retry sharing
+                    </button>
+                  )}
+                {e.awaitingEcho && <small>Waiting for sync</small>}
+                {e.handoffNote && (
+                  <>
+                    <p className="handoffText">{e.handoffNote}</p>
+                    <button
+                      onClick={() =>
+                        attach(
+                          promptAttachment({
+                            title: "Handoff - " + e.branch,
+                            body: e.handoffNote!,
+                          }),
+                        )
+                      }
+                    >
+                      Attach to chat
+                    </button>
+                  </>
+                )}
+              </section>
+            ))}
+        </details>{" "}
         <button
           className="outline"
           onClick={() =>
@@ -2142,23 +2241,9 @@ function Workbench({
         >
           Draft activity summary request
         </button>
-        <h3>Conversations</h3>
-        {p.chats.map((c) => (
-          <button
-            key={c.id}
-            className="choice"
-            onClick={() =>
-              follow({
-                ...entry("handoff", c.title),
-                thread: c.id,
-                branch: c.branch,
-              })
-            }
-          >
-            {c.title} / {c.branch}
-            <ChevronRight />
-          </button>
-        ))}
+        <button onClick={() => panel("Server projects")}>
+          Server projects
+        </button>
         <button onClick={() => setModal("Team sync")}>Manage sync</button>
       </>
     ) : modal === "Review action" ? (
@@ -2197,6 +2282,9 @@ function Workbench({
         </div>
         <p>
           Review this command. It runs locally in {root} with your permissions.
+          {/Windows/i.test(navigator.userAgent) &&
+            powerShellScript(runCmd) &&
+            " PowerShell runs this script. If no execution policy is configured, this process uses RemoteSigned."}
         </p>
         <footer className="row">
           <button
@@ -2320,11 +2408,7 @@ function Workbench({
         <div className="actionGrid">
           <button
             className="choice"
-            onClick={() =>
-              draft(
-                "Inspect this project and suggest relevant launch, test and build actions. Return each as a single line in the format SHED_ACTION: Title | command. Do not execute anything.",
-              )
-            }
+            onClick={() => draft(setupPrompts[0].body)}
           >
             Ask agent for actions
           </button>
@@ -2467,6 +2551,7 @@ function Workbench({
                       project={ws.key}
                       projects={projects}
                       items={recent()}
+                      servers={() => panel("Server projects")}
                       more={() => panel("Projects")}
                       pick={async (path) => {
                         try {
@@ -2516,6 +2601,13 @@ function Workbench({
                         Search<small>Ctrl P</small>
                       </button>
                       <div className="group">Project</div>
+                      <button
+                        className={"sidebtn " + (shelf ? "active" : "")}
+                        onClick={() => (shelf ? setShelf(null) : go("Assets"))}
+                      >
+                        <Images />
+                        Assets
+                      </button>
                       {pages.map((name, i) => (
                         <button
                           key={name}
@@ -2586,7 +2678,7 @@ function Workbench({
                                 run: () => call("assets", t.path, "folder"),
                               },
                               {
-                                name: "Workspace handoff",
+                                name: "Revision notes",
                                 run: async () => {
                                   if (
                                     t.path !== root &&
@@ -2668,16 +2760,35 @@ function Workbench({
                           onClick={() => openWorkspace(t.path)}
                         >
                           {mode(t.path) === "pinned" ? <Pin /> : <GitBranch />}
-                          <strong>{titleOf(t)}</strong>
+                          <strong>
+                            {t === primary ? "Main workspace" : titleOf(t)}
+                          </strong>
                           <small>
                             {ws.jobs.has(t.path)
                               ? "Working"
                               : t === primary
-                                ? "Primary"
+                                ? t.branch || "Detached"
                                 : ""}
                           </small>
                         </button>
                       ))}
+                      {remoteTrees.length > 0 && (
+                        <>
+                          <div className="group">Team workspaces</div>
+                          {remoteTrees.map(([name, t]) => (
+                            <button
+                              className="branchrow"
+                              key={name}
+                              title={name + " / " + [...t.names].join(", ")}
+                              onClick={() => panel("Team work")}
+                            >
+                              <Users />
+                              <strong>{t.title}</strong>
+                              <small>{[...t.names][0]}</small>
+                            </button>
+                          ))}
+                        </>
+                      )}
                       {!!hidden.length && (
                         <>
                           <button
@@ -2750,16 +2861,16 @@ function Workbench({
                     </div>
                     <div className="navFoot">
                       <button
-                        onClick={() => setModal("Team sync")}
-                        title="Team sync"
+                        onClick={() => setModal("Server projects")}
+                        title="Server projects"
                       >
                         <Users />
                         <span>
                           {ws.status === "Local" ? "Local only" : ws.status}
                           <small>
                             {ws.status === "Local"
-                              ? "Set up team sync"
-                              : "Manage team sync"}
+                              ? "Server projects"
+                              : "Server projects"}
                           </small>
                         </span>
                       </button>
@@ -2871,13 +2982,9 @@ function Workbench({
                 {!isNew && !pages.includes(page) && (
                   <div className="treeNav row">
                     {sections.map((s, i) => {
-                      const Icon = [
-                        MessageSquare,
-                        Files,
-                        FileCode2,
-                        Images,
-                        History,
-                      ][i];
+                      const Icon = [MessageSquare, Files, FileCode2, History][
+                        i
+                      ];
                       return (
                         <button
                           key={s}
@@ -2897,7 +3004,7 @@ function Workbench({
                     })}
                   </div>
                 )}
-                {isNew ? (
+                {isNew && !shelf ? (
                   <div className="startScroll newTreePage">
                     <section>
                       <div className="row">
@@ -2907,43 +3014,46 @@ function Workbench({
                       <h1>What would you like to work on?</h1>
                       <div className="kickoff">
                         {composer(work, true)}
-                        <div className="row branchPath">
-                          Start from
-                          <select
-                            aria-label="Start from"
-                            value={base}
-                            onChange={(e) => setBase(e.target.value)}
-                          >
-                            {Array.from(
-                              new Set([
-                                repo.branch || repo.head,
-                                ...repo.branches.map((b) => b.name),
-                              ]),
-                            ).map((b) => (
-                              <option key={b} value={b}>
-                                {b || "First commit required"}
-                              </option>
-                            ))}
-                          </select>
-                          <small>
-                            {named
-                              ? "Named by " + providers[work.agent]
-                              : slug(
-                                  work.attachments[0]?.prompt?.title ||
-                                    work.draft ||
-                                    "workspace",
-                                  repo.branches.map((b) => b.name),
-                                )}
-                          </small>
-                        </div>
-                        <label className="row">
-                          <input
-                            type="checkbox"
-                            checked={named}
-                            onChange={(e) => setNamed(e.target.checked)}
-                          />
-                          Name with {providers[work.agent]} using prompt text
-                        </label>
+                        <details className="workspaceAdvanced">
+                          <summary>Advanced</summary>
+                          <div className="row branchPath">
+                            Start from
+                            <select
+                              aria-label="Start from"
+                              value={base}
+                              onChange={(e) => setBase(e.target.value)}
+                            >
+                              {Array.from(
+                                new Set([
+                                  repo.branch || repo.head,
+                                  ...repo.branches.map((b) => b.name),
+                                ]),
+                              ).map((b) => (
+                                <option key={b} value={b}>
+                                  {b || "First commit required"}
+                                </option>
+                              ))}
+                            </select>
+                            <small>
+                              {named
+                                ? "Named by " + providers[work.agent]
+                                : slug(
+                                    work.attachments[0]?.prompt?.title ||
+                                      work.draft ||
+                                      "workspace",
+                                    repo.branches.map((b) => b.name),
+                                  )}
+                            </small>
+                          </div>
+                          <label className="row">
+                            <input
+                              type="checkbox"
+                              checked={named}
+                              onChange={(e) => setNamed(e.target.checked)}
+                            />
+                            Name with {providers[work.agent]} using prompt text
+                          </label>
+                        </details>
                         <div className="row wrap">
                           <button
                             className="primary"
@@ -3099,7 +3209,7 @@ function Workbench({
                           refresh={refresh}
                         />
                       )}
-                      {pages.includes(page) && (
+                      {pages.includes(page) && shelf !== "page" && (
                         <Catalog
                           key={page}
                           {...docsProps}
@@ -3107,7 +3217,7 @@ function Workbench({
                           focus={item}
                         />
                       )}
-                      {gitPages.includes(page) && (
+                      {gitPages.includes(page) && shelf !== "page" && (
                         <GitPage key={item} {...gitProps} />
                       )}
                       {assetPanel}
@@ -3115,6 +3225,22 @@ function Workbench({
                     </div>
                     <section className="chatDock channel">
                       <div className="compose measure">
+                        {entries
+                          .filter(
+                            (e) => e.type === "task" && e.thread === chat.id,
+                          )
+                          .map((e) => (
+                            <button
+                              key={e.id}
+                              className="taskJump"
+                              onClick={() => go("Tasks", e.id)}
+                            >
+                              <LayoutList /> {e.title}{" "}
+                              <small>
+                                {e.stage} / {e.creator}
+                              </small>
+                            </button>
+                          ))}
                         {peers
                           .filter((x) => x.typing)
                           .map((x) => (
@@ -3138,7 +3264,7 @@ function Workbench({
                           chat={chat}
                           open={() => setModal("Runners")}
                         />
-                        {composer(chat)}
+                        {composer(isNew ? work : chat, isNew)}
                       </div>
                     </section>
                   </>

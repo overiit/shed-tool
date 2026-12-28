@@ -5,7 +5,7 @@ export type SavedPrompt = { title: string; body: string };
 export const setupPrompts: SavedPrompt[] = [
   {
     title: "Project actions",
-    body: "Find how to launch, build, and test this project. For each documented command output one plain line starting with SHED_ACTION: Title | command. No bullets or code fences. Do not run commands. Identify any missing prerequisites.",
+    body: "Find up to three core actions in the actual repository: Build, Run, Development run. Use these exact titles when supported. Prefer separate, documented commands for the current OS. Do not invent missing commands, duplicate actions, record video, or add auxiliary tools or tests unless requested. Output one plain line per action starting with SHED_ACTION: Title | command. No bullets or code fences. Do not run these commands. Identify missing prerequisites.",
   },
   {
     title: "Repository health",
@@ -47,9 +47,14 @@ export const builtInPrompts: SavedPrompt[] = [
 
 export function withPrompts(text: string, attachments: Attachment[]) {
   const prompts = attachments.flatMap((item) =>
-    item.prompt && item.prompt.body !== text
-      ? [item.prompt.title + "\n" + item.prompt.body]
-      : [],
+    item.task
+      ? [
+          "Attached Shed task (already provided, no directory lookup needed):\n" +
+            item.task.body,
+        ]
+      : item.prompt && item.prompt.body !== text
+        ? [item.prompt.title + "\n" + item.prompt.body]
+        : [],
   );
   return [text, ...prompts].join("\n\n");
 }

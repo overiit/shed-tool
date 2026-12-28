@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Workspace } from "./session";
+import { powerShellScript } from "../sync/action-shell";
 import { call } from "./native";
 export type Program = {
   name: "runner" | "sync" | "play" | "editor" | "auth";
@@ -144,6 +145,7 @@ export function Shell({
       const { initial } = await send("start", {
         program,
         command,
+        script: powerShellScript(command),
         cols: term.cols,
         rows: term.rows,
       });

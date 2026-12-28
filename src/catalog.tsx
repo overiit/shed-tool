@@ -146,7 +146,13 @@ function Editor({
           />
         </div>
         <footer className="row">
-          <small className="grow">Type / to add a block</small>
+          <small className="grow">
+            {draft.creator
+              ? "Created by " +
+                draft.creator +
+                (draft.branch ? " / " + draft.branch : "")
+              : "Type / to add a block"}
+          </small>
           {!stale && ws.p.entries.includes(row) && (
             <button
               type="button"

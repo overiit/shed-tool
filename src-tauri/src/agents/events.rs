@@ -210,6 +210,11 @@ impl<'a> Stream<'a> {
     }
     fn codex_item(&mut self, item: &Value, phase: &str) {
         let kind = field(item, "type");
+        if (kind == "warning" || (kind == "error" && field(item, "severity") == "warning"))
+            && field(item, "message").starts_with("Under-development features enabled: prefer_mxc.")
+        {
+            return;
+        }
         let done = phase == "item.completed";
         let status = match field(item, "status") {
             "" if done => "completed",

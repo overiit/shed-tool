@@ -45,6 +45,7 @@ export type EventLine = {
   status?: string;
 };
 export type Message = {
+  sharedProject?: string;
   live?: {
     project: string;
     key: string;
@@ -70,6 +71,7 @@ export type Message = {
   state?: "working" | "done" | "interrupted" | "failed";
 };
 export type Entry = {
+  creator?: string;
   handoffNote?: string;
   pendingEvent?: string;
   awaitingEcho?: boolean;
@@ -101,6 +103,7 @@ export type Place = {
 };
 export type WorkspaceMode = "pinned" | "hidden" | "archived";
 export type Project = {
+  teamTrees?: import("./SharedWorkspaces").Inventory[];
   recentTrees?: string[];
   suspendedPlaces?: Record<string, Place>;
   closedBranches?: string[];

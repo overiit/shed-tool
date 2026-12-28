@@ -30,7 +30,7 @@ type Props = {
   session?: Session;
   status: string;
   peers: Presence[];
-  connect: (config: Config) => Promise<void>;
+  connect: (config: Config, explicitKey: boolean) => Promise<void>;
   disconnect: () => void;
   notify: (message: string) => void;
 };
@@ -43,7 +43,7 @@ type Grant = {
 const muted = { color: "var(--muted)", fontSize: 12, lineHeight: 1.55 };
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
-async function connectionError(error: unknown) {
+export async function connectionError(error: unknown) {
   if (!(error instanceof VersionUnavailable)) return errorText(error);
   const result = await call<{ status: number; same: boolean }>(
     "sync",
@@ -429,7 +429,10 @@ export function Team({
           };
         }
       }
-      await connect({ ...next, ...options, nickname: nickname.trim() });
+      await connect(
+        { ...next, ...options, nickname: nickname.trim() },
+        !config && auth === "key",
+      );
       setSecret("");
       reset();
       setAccepted(false);

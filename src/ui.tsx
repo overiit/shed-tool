@@ -144,9 +144,12 @@ export function Chips({
                 : show(a)
             }
           >
-            {a.prompt ? <BookOpenText /> : <PreviewImage item={a} />}
+            {a.prompt || a.task ? <BookOpenText /> : <PreviewImage item={a} />}
             <span>
-              {a.prompt?.title ?? a.name}
+              {a.task?.title ?? a.prompt?.title ?? a.name}
+              {a.task && (
+                <small>Task{a.task.creator && " / " + a.task.creator}</small>
+              )}
               {a.prompt && <small>Prompt</small>}
               {a.mark && (
                 <small>

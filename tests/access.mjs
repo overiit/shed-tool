@@ -15,5 +15,7 @@ await desktop("access", async ({ p, label, title }) => {
       .nth(index)
       .waitFor();
   }
+  if (await p.getByText(/Under-development features/).count())
+    throw Error("Unexpected startup warning");
   console.log("Sandbox flags and noninteractive approval warning verified");
 });

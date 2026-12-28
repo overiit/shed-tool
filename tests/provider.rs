@@ -89,6 +89,10 @@ fn main() {
             assert!(args.iter().any(|a| a == "features.prefer_mxc=true"));
             assert!(args.iter().any(|a| a == r#"windows.sandbox="elevated""#));
             assert!(args.iter().any(|a| a == "read-only"));
+            println!(
+                "{}",
+                r#"{"type":"item.completed","item":{"type":"error","severity":"warning","message":"Under-development features enabled: prefer_mxc. Test"}}"#
+            );
             if request == "Blocked command fixture" {
                 eprintln!("ERROR codex_app_server: client approval request failed");
             } else {
@@ -101,6 +105,18 @@ fn main() {
                 "{}",
                 r#"{"type":"item.completed","item":{"type":"agent_message","text":"Cannot list files."}}"#
             );
+            return println!(
+                "{}",
+                r#"{"type":"turn.completed","usage":{"input_tokens":2}}"#
+            );
+        }
+        if request == "Look at the restaurant" {
+            println!(
+                "{}",
+                r#"{"type":"item.completed","item":{"type":"agent_message","text":"Kitchen geometry inspected."}}"#
+            );
+            io::stdout().flush().unwrap();
+            thread::sleep(Duration::from_secs(2));
             return println!(
                 "{}",
                 r#"{"type":"turn.completed","usage":{"input_tokens":2}}"#

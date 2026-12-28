@@ -42,6 +42,15 @@ export function localFile(file: File): Attachment {
     },
   };
 }
+export function taskAttachment(row: import("./state").Entry): Attachment {
+  const body = [row.title, row.body].filter(Boolean).join("\n\n");
+  return {
+    ...localFile(
+      new File([body], "task-" + row.id + ".txt", { type: "text/plain" }),
+    ),
+    task: { id: row.id, title: row.title, creator: row.creator, body },
+  };
+}
 export function promptAttachment(prompt: SavedPrompt): Attachment {
   const name = prompt.title.replace(/[\\/:*?"<>|]/g, "-") + ".prompt.txt";
   const item = localFile(new File([prompt.body], name, { type: "text/plain" }));
@@ -61,6 +70,7 @@ export function folderReference(path: string, count: number): Attachment {
 }
 function sameFile(a: Attachment, b: Attachment) {
   if (a === b) return true;
+  if (a.task || b.task) return a.task?.id === b.task?.id;
   if (a.prompt || b.prompt)
     return (
       a.prompt?.title === b.prompt?.title && a.prompt?.body === b.prompt?.body

@@ -192,6 +192,9 @@ export function TaskBoard({
                     <strong>{task.title}</strong>
                     {body && <span className="taskBlurb">{body}</span>}
                     <small className="taskLinks">
+                      {task.creator && (
+                        <span title="Created by">{task.creator}</span>
+                      )}{" "}
                       {task.branch && (
                         <span title={task.branch}>
                           <GitBranch />

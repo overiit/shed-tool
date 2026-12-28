@@ -138,7 +138,7 @@ await desktop("media", async ({ p, title, btn, label, repo, snap }) => {
   writeFileSync(join(repo, "island.gltf"), cube(texture, true));
   await title("Refresh");
   await btn("Assets");
-  await title("Expand to full page");
+  await p.getByTitle("Collapse to side panel").waitFor();
   const filter = p.getByPlaceholder("Search files, tag:", { exact: false });
   const inspector = p.locator(".inspectAsset");
   async function feedback(note) {

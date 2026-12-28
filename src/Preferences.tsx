@@ -195,8 +195,9 @@ export function ShareGuide({
             : "Connect to a sync server or host one. Other devices need an HTTPS address that reaches this server."}
         </li>
         <li>
-          Have them open the checkout in Shed, then join through Team sync. Use
-          Share pushed revision to hand over a specific chat.
+          With a server key, teammates can choose Server projects, add the
+          server and select this repository. Open Team work to see shared
+          workspaces and conversations.
         </li>
       </ol>
       <div className="row wrap">

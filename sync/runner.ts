@@ -1,3 +1,4 @@
+import { powerShellScript } from "./action-shell";
 import {
   spawn,
   execFileSync,
@@ -179,21 +180,30 @@ async function execute(
   const agent = work.kind === "agent";
   const command = actions.get(work.action || "");
   if (!agent && !command) throw Error("Unavailable action.");
+  const script = windows && !agent && powerShellScript(command);
   const proc = spawn(
     agent
       ? worker
       : windows
-        ? join(process.env.SystemRoot!, "System32/cmd.exe")
+        ? script
+          ? (Bun.which("pwsh.exe") ??
+            join(
+              process.env.SystemRoot!,
+              "System32/WindowsPowerShell/v1.0/powershell.exe",
+            ))
+          : join(process.env.SystemRoot!, "System32/cmd.exe")
         : "/bin/sh",
     agent
       ? ["--repo", root]
       : windows
-        ? ["/d", "/s", "/c", '"' + command! + '"']
+        ? script
+          ? ["-NoLogo", "-NoProfile", "-Command", script]
+          : ["/d", "/s", "/c", '"' + command! + '"']
         : ["-c", command!],
     {
       cwd: root,
       windowsHide: true,
-      windowsVerbatimArguments: windows && !agent,
+      windowsVerbatimArguments: windows && !agent && !script,
       detached: !windows,
       env:
         agent && process.env.SHED_ACCOUNTS
