@@ -16,7 +16,7 @@ try {
   const errors = [];
   page.on("pageerror", (error) => errors.push(String(error)));
   await page.setContent('<!DOCTYPE html><div id="root"></div>');
-  for (const name of ["style", "system", "desktop"])
+  for (const name of ["style", "system", "desktop", "assets"])
     await page.addStyleTag({ path: "src/" + name + ".css" });
   await page.addScriptTag({ content });
   const list = page.locator(".assetlist");

@@ -15,6 +15,7 @@ export type Chat = {
   delegate: boolean;
   readonly: boolean;
   closed?: boolean;
+  manualTitle?: boolean;
 };
 export type EventLine = {
   callId?: string;
@@ -64,6 +65,8 @@ export type Entry = {
   body: string;
   attachments: Attachment[];
   stage?: string;
+  actionGroup?: string;
+  actionTags?: string;
   branch?: string;
   thread?: string;
   path?: string;
@@ -132,19 +135,32 @@ export const blank = (): Project => ({
   imports: {},
   lastSeq: 0,
 });
+export function nameChat(p: Project, c: Chat, title: string, manual = false) {
+  const base = title.replace(/\s+/g, " ").trim().slice(0, 75) || "New chat";
+  const used = new Set(
+    p.chats
+      .filter((x) => x !== c && x.branch === c.branch)
+      .map((x) => x.title.toLowerCase()),
+  );
+  let next = base,
+    n = 1;
+  while (used.has(next.toLowerCase())) next = base + " " + ++n;
+  c.title = next;
+  if (manual) c.manualTitle = true;
+}
 export function chatFor(p: Project, branch: string, id = p.active[branch]) {
   let chat =
     p.chats.find((x) => x.branch === branch && x.id === id && !x.closed) ??
     p.chats.find((x) => x.branch === branch && !x.closed);
   if (!chat) {
-    chat = newChat(branch);
-    p.chats.unshift(chat);
+    chat = addChat(p, branch);
   }
   p.active[branch] = chat.id;
   return chat;
 }
 export function addChat(p: Project, branch: string) {
   const c = newChat(branch);
+  nameChat(p, c, c.title);
   p.chats.unshift(c);
   p.active[branch] = c.id;
   return c;

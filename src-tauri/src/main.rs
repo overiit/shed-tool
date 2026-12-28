@@ -43,6 +43,18 @@ async fn request(
 }
 fn main() {
     tauri::Builder::default()
+        .setup(|app| {
+            #[cfg(windows)]
+            {
+                use tauri::Manager;
+                if let Some(window) = app.get_webview_window("main") {
+                    window.set_decorations(false)?;
+                }
+            }
+            #[cfg(not(windows))]
+            let _ = app;
+            Ok(())
+        })
         .manage(terminal::Terminals::default())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![request])

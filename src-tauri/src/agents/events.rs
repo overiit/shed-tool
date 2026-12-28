@@ -84,6 +84,7 @@ fn matching_media(left: &Path, right: &Path) -> std::io::Result<bool> {
 }
 
 pub(super) struct Stream<'a> {
+    pub codex_home: Option<PathBuf>,
     id: &'a str,
     root: &'a Path,
     read_only: bool,
@@ -112,6 +113,7 @@ pub(super) fn small(text: &str) -> String {
 impl<'a> Stream<'a> {
     pub fn new(id: &'a str, root: &'a Path, read_only: bool, emit: &'a dyn Fn(Value)) -> Self {
         Self {
+            codex_home: None,
             id,
             root,
             read_only,
@@ -186,7 +188,7 @@ impl<'a> Stream<'a> {
         }
         fragment.push_str(text);
         self.text.push_str(&fragment);
-        (self.emit)(json!({"type":"text","id":self.id,"text":fragment}));
+        (self.emit)(json!({"type":"text","id":self.id,"text":fragment,"messageStart":paragraph}));
     }
     fn complete(&mut self, usage: &Value) {
         self.done = true;
@@ -531,8 +533,10 @@ impl<'a> Stream<'a> {
             }
         }
         if !self.thread.is_empty() {
-            if let Some(home) = env::var_os("CODEX_HOME")
-                .map(PathBuf::from)
+            if let Some(home) = self
+                .codex_home
+                .clone()
+                .or_else(|| env::var_os("CODEX_HOME").map(PathBuf::from))
                 .or_else(|| env::home_dir().map(|p| p.join(".codex")))
             {
                 self.generated(&home.join("generated_images"))

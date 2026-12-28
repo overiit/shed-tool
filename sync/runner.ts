@@ -30,10 +30,11 @@ import { setTimeout as delay } from "node:timers/promises";
 import { once } from "node:events";
 import { endpoint, HttpError } from "./client";
 import { isText } from "./protocol";
+import { runnerAccounts } from "./runner-accounts";
 import { runnerCall, type RunnerJob, type Snapshot } from "./runner-api";
 
 const help =
-  "shed-runner --server URL --repo PATH [--pair CODE] [--name NAME] [--action NAME=COMMAND] [--worker PATH] [--timeout SECONDS] [--once]\nStart only on a trusted machine with an existing checkout. Runners dial out to sync. Each job runs in a disposable Git worktree with this user's permissions. Actions are defined here, never by the client. After pairing, confirm the runner ID in server settings. Repeat --action to offer build or test commands.";
+  "shed-runner --server URL --repo PATH [--pair CODE] [--name NAME] [--action NAME=COMMAND] [--account MEMBER_ID:codex=NAME] [--clear-accounts] [--worker PATH] [--timeout SECONDS] [--once]\nStart only on a trusted machine with an existing checkout. Runners dial out to sync. Each job runs in a disposable Git worktree with this user's permissions. Actions are defined here, never by the client. After pairing, confirm the runner ID in server settings. Repeat --action to offer build or test commands. Repeat --account to replace all mappings for codex and claude. Sign in here using shed-agent --login codex --account NAME. Use owner for the server owner.";
 const windows = process.platform === "win32";
 const environment = Object.fromEntries(
   Object.entries(process.env).filter(
@@ -193,7 +194,10 @@ async function execute(
       windowsHide: true,
       windowsVerbatimArguments: windows && !agent,
       detached: !windows,
-      env: environment,
+      env:
+        agent && process.env.SHED_ACCOUNTS
+          ? { ...environment, SHED_ACCOUNTS: process.env.SHED_ACCOUNTS }
+          : environment,
     },
   );
   const cancel = () => stop(proc, agent);
@@ -300,6 +304,8 @@ async function runJob(
   actions: Map<string, string>,
   parent: AbortSignal,
   timeout: number,
+  sender: string,
+  accounts: ReturnType<typeof runnerAccounts>,
 ) {
   const controller = new AbortController();
   const limit = timeout ? AbortSignal.timeout(timeout * 1000) : null;
@@ -380,6 +386,8 @@ async function runJob(
   let added = false,
     retain = false;
   try {
+    if (work.kind === "agent")
+      work.request = accounts(sender, work.request || {});
     if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(work.head))
       throw Error("Invalid base commit.");
     console.log("Preparing", id, work.head.slice(0, 8));
@@ -526,6 +534,8 @@ export async function runRunner(argv: string[]) {
       "state-dir": { type: "string" },
       timeout: { type: "string" },
       action: { type: "string", multiple: true },
+      account: { type: "string", multiple: true },
+      "clear-accounts": { type: "boolean" },
       once: { type: "boolean" },
     },
   });
@@ -565,6 +575,11 @@ export async function runRunner(argv: string[]) {
     ? JSON.parse(readFileSync(filename, "utf8"))
     : undefined;
   const specs: string[] = v.action || stored?.actions || [];
+  if (v.account && v["clear-accounts"])
+    throw Error("Choose --account or --clear-accounts.");
+  const mappings: string[] =
+    v.account || (v.pair || v["clear-accounts"] ? [] : stored?.accounts || []);
+  const accounts = runnerAccounts(mappings);
   if (!Array.isArray(specs) || specs.length > 32)
     throw Error("Supply up to 32 runner actions.");
   const actions = new Map<string, string>();
@@ -584,7 +599,12 @@ export async function runRunner(argv: string[]) {
     const temporary = filename + "." + randomUUID();
     writeFileSync(
       temporary,
-      JSON.stringify({ id: device.id, key: device.key, actions: specs }),
+      JSON.stringify({
+        id: device.id,
+        key: device.key,
+        actions: specs,
+        accounts: mappings,
+      }),
       { flag: "wx", mode: 0o600 },
     );
     renameSync(temporary, filename);
@@ -605,7 +625,8 @@ export async function runRunner(argv: string[]) {
     });
     save(device);
     console.log("Approve " + name + " (" + device.id + ") in Shed on " + url);
-  } else if (v.action && stored) save(stored);
+  } else if ((v.action || v.account || v["clear-accounts"]) && stored)
+    save(stored);
   if (!existsSync(filename))
     throw Error("Pair first using the one-time code in Shed.");
   const { key } = JSON.parse(readFileSync(filename, "utf8"));
@@ -656,6 +677,8 @@ export async function runRunner(argv: string[]) {
             actions,
             controller.signal,
             timeout,
+            response.sender,
+            accounts,
           );
           if (v.once) break;
         } else await delay(800);

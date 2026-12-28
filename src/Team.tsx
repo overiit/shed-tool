@@ -105,10 +105,13 @@ function OwnerTools({
     setLabel("");
     setCustom("");
   }
-  const copy = async (value: string) => {
+  const copy = async (
+    value: string,
+    message = "Copied. Share it privately.",
+  ) => {
     try {
       await navigator.clipboard.writeText(value);
-      notify("Copied. Share it privately.");
+      notify(message);
     } catch {
       setError("Clipboard unavailable. Select the code and copy it manually.");
     }
@@ -211,6 +214,12 @@ function OwnerTools({
           <span className="grow" style={{ overflowWrap: "anywhere" }}>
             {k.label} <small style={muted}>{k.id.slice(0, 8)}</small>
           </span>
+          <button
+            title={"Copy member ID for " + k.label}
+            onClick={() => void copy(k.id, "Member ID copied")}
+          >
+            <Clipboard />
+          </button>
           {confirm === k.id ? (
             <>
               <button onClick={() => setConfirm("")}>Cancel</button>

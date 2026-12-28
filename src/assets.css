@@ -1,0 +1,358 @@
+.folderTree .treePath {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.folderTree button {
+  min-width: 0;
+  gap: 6px;
+  min-height: 28px;
+}
+.folderTree .treePath button:last-child {
+  flex: 1;
+  padding-inline: 5px;
+}
+.folderTree .treePath i,
+.folderTree .treePath button.fold {
+  width: 20px;
+  flex: none;
+  padding: 0 !important;
+  margin: 0;
+  height: 26px;
+}
+.folderTree .fold svg {
+  width: 14px;
+}
+.shelfGrid nav.folderTree button:nth-child(2) {
+  margin: 0;
+}
+.shelfGrid nav.folderTree > button:nth-child(2) {
+  margin-bottom: 8px;
+}
+.folderTree .treePath small {
+  font-variant-numeric: tabular-nums;
+}
+@container (max-width:950px) {
+  .shelfGrid nav.folderTree {
+    align-items: center;
+    gap: 4px;
+  }
+  .shelfGrid nav.folderTree .treePath {
+    padding-left: 0 !important;
+    flex: none;
+  }
+  .shelfGrid nav.folderTree .treePath i {
+    display: none;
+  }
+  .shelfGrid nav.folderTree > button:nth-child(2) {
+    margin: 0;
+  }
+  .shelfGrid nav.folderTree .treePath button:last-child {
+    padding-inline: 6px !important;
+  }
+}
+.tagEdit {
+  display: grid;
+  gap: 9px;
+  padding-block: 16px;
+  border-block: 1px solid var(--line);
+  margin-block: 14px;
+  min-width: 0;
+}
+.tagEdit > div:first-child,
+.tagList,
+.tagList div,
+.pickActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tagEdit .tagSuggest,
+.fileGrid .tagSuggest,
+.pickActions .tagSuggest {
+  font-size: 12px;
+  color: var(--hint);
+  padding: 4px 6px;
+  gap: 5px;
+}
+.tagEdit strong {
+  font-size: 13px;
+  font-weight: 550;
+}
+.tagEdit .searchWell input,
+.repoPicker .searchWell input {
+  min-width: 0;
+}
+.tagList div {
+  gap: 0;
+  background: var(--raised);
+  border-radius: 5px;
+  max-width: 100%;
+  flex-wrap: nowrap;
+}
+.tagList button {
+  padding: 3px 6px;
+  min-height: 24px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: left;
+}
+.tagList button:last-child {
+  color: var(--hint);
+}
+.tagList svg {
+  width: 12px;
+}
+.reviewTags {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--side);
+  margin: 10px 0;
+  overflow-wrap: anywhere;
+}
+.reviewTags label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  cursor: pointer;
+}
+.reviewTags input,
+.pickerRow input {
+  accent-color: var(--accent);
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+}
+.reviewTags small {
+  display: block;
+  color: var(--hint);
+  font-size: 12px;
+}
+.reviewTags button {
+  justify-self: start;
+}
+
+dialog.repoPicker {
+  width: min(1020px, 95vw);
+  max-width: 95vw;
+  overflow: hidden;
+}
+dialog.repoPicker > section {
+  height: min(680px, 85vh);
+  padding: 16px 18px 0;
+  gap: 12px;
+}
+.repoPicker header small,
+.pickerRow button small,
+.pickerRow button span,
+.repoPicker .folderTree span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.repoPicker .folderTree span {
+  flex: 1;
+}
+.repoPicker header strong {
+  white-space: nowrap;
+}
+.repoPicker footer.row {
+  margin: 0 -18px;
+  height: auto;
+  min-height: unset;
+  flex: none;
+  padding: 11px 18px;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--side);
+  justify-content: flex-end;
+}
+.repoPicker .folderSource {
+  border-radius: 6px;
+  padding: 6px 8px;
+  cursor: pointer;
+}
+.repoPicker .fileBrowser {
+  flex: 1;
+  display: grid;
+  min-height: 0;
+  grid-template-columns: minmax(155px, 20%) minmax(0, 1fr) minmax(280px, 38%);
+  grid-template-rows: minmax(0, 1fr);
+  margin: 0 -18px;
+  border-top: 1px solid var(--line);
+}
+.repoPicker .folderTree,
+.pickerPreview,
+.repoPicker .pickScroll {
+  overflow: auto;
+  padding: 10px;
+  min-width: 0;
+}
+.repoPicker .folderTree,
+.repoPicker .pickScroll {
+  border-right: 1px solid var(--line);
+}
+.repoPicker .folderTree button {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  color: var(--hint);
+  font-size: 13px;
+}
+.repoPicker .folderTree button[aria-pressed="true"],
+.pickerRow[data-active="true"] {
+  background: var(--selected);
+  color: var(--accent);
+}
+.repoPicker .folderTree button:hover,
+.pickerRow:hover {
+  background: var(--raised);
+}
+.pickerRow {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding-left: 6px;
+  min-width: 0;
+  border-radius: 6px;
+  min-height: 50px;
+}
+.pickerRow button {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  justify-content: flex-start;
+  min-height: 48px;
+}
+.pickerRow small {
+  display: block;
+  max-width: 100%;
+  margin-top: 3px;
+}
+.pickerRow svg {
+  color: var(--hint);
+}
+.pickerPreview {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  overflow-wrap: anywhere;
+  background: var(--side);
+}
+.pickerPreview .gallery {
+  width: 100%;
+  max-width: none;
+  flex: none;
+}
+.pickerPreview .gallery .fileContents {
+  max-height: min(350px, 38vh);
+  font-size: 12px;
+}
+.pickerPreview .gallery video,
+.pickerPreview .gallery .still,
+.pickerPreview .gallery .modelview {
+  max-height: min(350px, 38vh);
+}
+.pickerPreview .returnToList {
+  display: none;
+}
+.repoPicker.fileDragging {
+  opacity: 0;
+  pointer-events: none;
+}
+body:has(.fileDragging) .composer {
+  outline: 2px solid var(--accent);
+}
+.modelThumb img {
+  object-fit: contain;
+}
+.mediaTabs .modelThumb,
+.pickerRow .modelThumb,
+.draftFile .modelThumb,
+.refMenu button .modelThumb,
+.mediaTabs button > img {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+}
+.draftFile .modelThumb img,
+.refMenu .modelThumb img,
+.pickerRow .modelThumb img,
+.mediaTabs .modelThumb img {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+}
+@media (max-width: 880px) {
+  .repoPicker .fileBrowser {
+    grid-template-columns: minmax(0, 1fr) minmax(265px, 44%);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .repoPicker .folderTree {
+    grid-column: 1/-1;
+    display: flex;
+    gap: 5px;
+    align-items: center;
+    padding: 6px;
+    border-bottom: 1px solid var(--line);
+  }
+  .repoPicker .folderTree button,
+  .repoPicker .treePath {
+    flex: none;
+    width: auto;
+    min-width: max-content;
+    padding-left: 0 !important;
+  }
+  .repoPicker .treePath i {
+    display: none;
+  }
+}
+@media (max-width: 620px) {
+  .repoPicker .fileBrowser {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .repoPicker .pickerPreview,
+  .repoPicker .peekFile .pickScroll {
+    display: none;
+  }
+  .repoPicker .peekFile .pickerPreview,
+  .pickerPreview .returnToList {
+    display: flex;
+  }
+  .repoPicker footer.row {
+    gap: 4px;
+    padding: 8px 10px;
+  }
+  .repoPicker footer.row button,
+  .repoPicker .folderSource {
+    font-size: 12px;
+    padding: 5px;
+  }
+  .repoPicker footer small {
+    display: none;
+  }
+  .repoPicker .folderSource {
+    margin-right: auto;
+  }
+}
+
+.fileGrid .shelfBar {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 40px;
+}
+.fileGrid .shelfBar small {
+  white-space: nowrap;
+  min-width: max-content;
+}

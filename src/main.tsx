@@ -1,3 +1,13 @@
+import {
+  General,
+  Preferences,
+  ProjectSetup,
+  Hints,
+  LaunchMenu,
+  ShareGuide,
+  isPreference,
+} from "./Preferences";
+import { Accounts } from "./Accounts";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { nextSuggestion } from "./suggestions";
 import { Runner, RunnerTarget } from "./Runner";
@@ -14,7 +24,6 @@ import {
   ArrowUpRight,
   BookOpen,
   Camera,
-  ChevronDown,
   ChevronRight,
   ChevronsUpDown,
   Files,
@@ -54,6 +63,7 @@ import {
   load,
   chatFor,
   addChat,
+  nameChat,
   newChat,
   entry,
   providers,
@@ -79,7 +89,7 @@ import { useExplorerSize } from "./explorer-size";
 const branchOf = (r: Repo) => r.branch || "detached-" + r.head.slice(0, 8);
 const recent = () =>
   JSON.parse(localStorage.getItem("projects") || "[]") as string[];
-const sections = ["Chat", "Changes", "Branches", "Assets", "Checkpoints"];
+const sections = ["Chat", "Changes", "Assets", "Checkpoints"];
 const gitPages = ["Changes", "Branches", "Checkpoints"];
 async function snapshot(a: Attachment) {
   if (a.folder) throw Error("Select files to transfer between projects.");
@@ -91,8 +101,11 @@ async function snapshot(a: Attachment) {
 }
 function App() {
   const [licensed, setLicensed] = useState(!!localStorage.getItem("shed.mode")),
-    [design, setDesign] = useState(location.hash === "#design"),
-    [ready, setReady] = useState<{ ws: Workspace; repo: Repo }>(),
+    [ready, setReady] = useState<{
+      ws: Workspace;
+      repo: Repo;
+      opened: number;
+    }>(),
     [note, setNote] = useState(""),
     [, invalidate] = useState(0);
   const timer = useRef(0),
@@ -155,7 +168,9 @@ function App() {
     if (
       resume &&
       ws.p.place &&
-      repo.worktrees.some((t) => t.path === ws!.p.place!.root)
+      repo.worktrees.some(
+        (t) => !t.prunable && !t.bare && t.path === ws!.p.place!.root,
+      )
     )
       repo = await git<Repo>(ws.p.place.root, "open");
     if (!resume) ws.p.place = undefined;
@@ -170,11 +185,16 @@ function App() {
       JSON.stringify([key, ...recent().filter((p) => p !== key)].slice(0, 15)),
     );
     localStorage.setItem("last", key);
-    setReady({ ws, repo });
+    const workspace = ws;
+    setReady((prev) => ({
+      ws: workspace,
+      repo,
+      opened: (prev?.opened ?? 0) + 1,
+    }));
   }
   useEffect(() => {
     const last = localStorage.getItem("last");
-    if (licensed && last && !design)
+    if (licensed && last)
       choose(last, "open", undefined, true).catch((e) => notify(String(e)));
     const flush = () => cache.current.forEach((w) => w.flush());
     const error = (ev: PromiseRejectionEvent) => notify(String(ev.reason));
@@ -187,12 +207,7 @@ function App() {
   }, [licensed]);
   return (
     <>
-      {design ? (
-        <main className="designPage">
-          <button onClick={() => setDesign(false)}>Back to Shed</button>
-          <Design />
-        </main>
-      ) : !licensed ? (
+      {!licensed ? (
         <License done={() => setLicensed(true)} />
       ) : !ready ? (
         <section className="welcome">
@@ -200,11 +215,10 @@ function App() {
           <h1>Open a project</h1>
           <p>Keep code, conversations and assets together on this device.</p>
           <Projects recent={recent()} choose={choose} />
-          <button onClick={() => setDesign(true)}>Design system</button>
         </section>
       ) : (
         <Workbench
-          key={ready.repo.root + ready.ws.key}
+          key={ready.opened}
           initial={ready.repo}
           ws={ready.ws}
           choose={choose}
@@ -239,7 +253,19 @@ function Workbench({
   const [repo, setRepo] = useState(initial),
     [page, setPage] = useState(p.place?.page || "Chat"),
     [item, setItem] = useState(p.place?.item),
-    [modal, setModal] = useState(""),
+    [modal, setModal] = useState(() =>
+      !localStorage.getItem("setup." + ws.key) &&
+      !p.entries.some((e) => !e.deleted && e.type === "action") &&
+      !p.messages.length
+        ? "Welcome to your project"
+        : "",
+    ),
+    [closing, askClose] = useState<Chat>(),
+    [skipAsk, skip] = useState(false),
+    [rename, setRename] = useState(""),
+    [editAction, setEditAction] = useState<Entry>(),
+    [group, setGroup] = useState(""),
+    [tags, setTags] = useState(""),
     [preview, setPreview] = useState<Attachment>(),
     [compare, setCompare] = useState<{ path: string; rev?: string }>(),
     [thread, setThread] = useState<Message>(),
@@ -282,6 +308,20 @@ function Workbench({
     }),
     current = useRef(root),
     version = useRef(0);
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent("shed-frame", {
+        detail:
+          leaf(ws.key) +
+          " / " +
+          (pages.includes(page)
+            ? page === "Docs"
+              ? "Project docs"
+              : "Tasks"
+            : branch),
+      }),
+    );
+  }, [ws.key, branch, page]);
   const [previous, setPrevious] = useState(0);
   const commitPlace = (): Place => ({
     root,
@@ -375,7 +415,10 @@ function Workbench({
     }
   }
   function openWorkspace(path: string) {
-    return jump({ root: path, page: "Chat", thread: "" });
+    return jump({ root: path, page: "Chat", thread: "" }).catch((e) => {
+      fail(e);
+      void refresh();
+    });
   }
   function newWorkspace(
     source?: Entry,
@@ -410,7 +453,7 @@ function Workbench({
   }
   async function send(c = chat, path = root, continueWork = false) {
     if (!c.draft.trim() && !c.attachments.length && !continueWork) return;
-    if (page !== "Chat" && path === root) go("Chat");
+    if (path === root && (page !== "Chat" || chat.id !== c.id)) await goChat(c);
     if (shelf === "page" && path === root)
       explorer.resize(() => setShelf("panel"));
     try {
@@ -744,10 +787,23 @@ function Workbench({
     const id = setInterval(publish, 750);
     return () => clearInterval(id);
   }, [root, chat, ws.client, repo]);
+  const accountVersion = useRef(0);
+  function refreshAccounts() {
+    const version = ++accountVersion.current;
+    return call("agent", root, "status")
+      .then((next) => {
+        if (accountVersion.current === version) setAccounts(next);
+      })
+      .catch((e) => {
+        if (accountVersion.current === version) fail(e);
+      });
+  }
   useEffect(() => {
-    if (modal === "AI accounts")
-      call("agent", root, "status").then(setAccounts).catch(fail);
-  }, [modal]);
+    if (modal === "AI accounts") void refreshAccounts();
+    return () => {
+      accountVersion.current++;
+    };
+  }, [modal, root]);
   const localTerms = terms.filter((t) => t.root === root);
   const term =
     localTerms.find((t) => t.id === selectedTerms[root]) ?? localTerms.at(-1);
@@ -769,7 +825,31 @@ function Workbench({
     activate(id);
     setModal("");
   }
-  function actions(name: string, cmd: string) {
+  function closeTerm(t: TerminalTab) {
+    const others = localTerms.filter((item) => item.id !== t.id);
+    setTerms((prev) => prev.filter((item) => item.id !== t.id));
+    if (term?.id === t.id) {
+      const next = others[Math.min(localTerms.indexOf(t), others.length - 1)];
+      if (next) activate(next.id);
+      else setTermOpen(false);
+    }
+  }
+  function closeChat(c: Chat, confirmed = false) {
+    if (!confirmed && localStorage.getItem("shed.closeWithoutAsking") !== "1") {
+      skip(false);
+      askClose(c);
+      return;
+    }
+    if (confirmed && skipAsk)
+      localStorage.setItem("shed.closeWithoutAsking", "1");
+    c.closed = true;
+    askClose(undefined);
+    save();
+  }
+  function actions(name: string, cmd: string, current?: Entry) {
+    setEditAction(current);
+    setGroup(current?.actionGroup || "");
+    setTags(current?.actionTags || "");
     setActionName(name);
     setRunCmd(cmd);
     setModal("Review action");
@@ -839,6 +919,8 @@ function Workbench({
   };
   const panel = (name: string) => setModal(name);
   const close = () => {
+    if (modal === "Welcome to your project")
+      localStorage.setItem("setup." + ws.key, "done");
     transfer.current = undefined;
     setModal("");
   };
@@ -968,16 +1050,27 @@ function Workbench({
 
   const overlay =
     modal === "Projects" ? (
-      <Projects
-        recent={recent()}
-        choose={async (...args) => {
-          const a = transfer.current;
-          const copy = a ? await snapshot(a) : undefined;
-          await choose(args[0], args[1], args[2], false, copy);
-          transfer.current = undefined;
-          close();
-        }}
-      />
+      <>
+        {" "}
+        {terms.some((t) => t.exit == null) && (
+          <p role="alert">
+            Switching projects ends all{" "}
+            {terms.filter((t) => t.exit == null).length} terminal sessions,
+            including any servers and runners started here. Finish important
+            work before switching.
+          </p>
+        )}
+        <Projects
+          recent={recent()}
+          choose={async (...args) => {
+            const a = transfer.current;
+            const copy = a ? await snapshot(a) : undefined;
+            await choose(args[0], args[1], args[2], false, copy);
+            transfer.current = undefined;
+            close();
+          }}
+        />
+      </>
     ) : modal === "Design system" ? (
       <Design />
     ) : modal === "Compare versions" && compare ? (
@@ -1001,33 +1094,79 @@ function Workbench({
         compare={review}
       />
     ) : modal === "Settings" ? (
-      <>
-        {[
-          "AI accounts",
-          "Team sync",
-          "Host sync",
-          "Runners",
-          "Files and assets",
-          "Archived items",
-          "Extensions",
-          "Design system",
-        ].map((s) => (
-          <button key={s} className="choice" onClick={() => setModal(s)}>
-            {s}
-            <ChevronRight />
-          </button>
-        ))}
-        <p>License selection: {localStorage.getItem("shed.mode")}</p>
-        <button onClick={() => setModal("Change license")}>
-          Change license
+      <General project={ws.key} />
+    ) : modal === "Welcome to your project" || modal === "Project setup" ? (
+      <ProjectSetup
+        project={leaf(ws.key)}
+        agent={providers[chat.agent]}
+        skip={close}
+        submit={(prompt) => {
+          localStorage.setItem("setup." + ws.key, "done");
+          const c = addChat(p, branch);
+          c.agent = chat.agent;
+          c.choices = { ...chat.choices };
+          c.readonly = true;
+          c.draft = prompt;
+          nameChat(p, c, "Project setup", true);
+          close();
+          void send(c);
+        }}
+      />
+    ) : modal === "Rename chat" ? (
+      <form
+        className="row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (rename.trim()) {
+            nameChat(p, chat, rename, true);
+            save();
+            close();
+          }
+        }}
+      >
+        <input
+          className="grow"
+          autoFocus
+          aria-label="Chat name"
+          value={rename}
+          onChange={(e) => setRename(e.target.value)}
+        />
+        <button className="primary" disabled={!rename.trim()}>
+          Rename
         </button>
-      </>
+      </form>
+    ) : modal === "Share project" ? (
+      <ShareGuide
+        connected={!!ws.client}
+        owner={!!ws.session?.owner}
+        select={setModal}
+      />
+    ) : modal === "Missing workspaces" ? (
+      <div className="missingTrees">
+        <p>
+          Git remembers these workspaces, but their folders are unavailable.
+          Reconnect a drive or restore a folder and refresh. No Git records have
+          been removed.
+        </p>
+        {repo.worktrees
+          .filter((t) => t.prunable)
+          .map((t) => (
+            <section key={t.path}>
+              <b>{t.branch || t.head.slice(0, 8)}</b>
+              <code>{t.path}</code>
+              <button onClick={() => go("Branches", t.head)}>
+                View commit
+              </button>
+            </section>
+          ))}
+      </div>
     ) : modal === "Archived items" ? (
       <Archive ws={ws} />
     ) : modal === "Change license" ? (
       <License done={() => setModal("Settings")} />
     ) : modal === "AI accounts" ? (
       <>
+        <Accounts root={root} refresh={refreshAccounts} />
         {accounts ? (
           ["codex", "claude"].map((id, i) => (
             <div key={id}>
@@ -1042,11 +1181,12 @@ function Workbench({
                   {accounts[id].missingFlags.join(", ")}
                 </p>
               )}
-              {!accounts[id]?.loggedIn && (
-                <code>
-                  {id === "codex" ? "codex login" : "claude auth login"}
-                </code>
-              )}
+              {!accounts[id]?.loggedIn &&
+                accounts[id]?.profile === "default" && (
+                  <code>
+                    {id === "codex" ? "codex login" : "claude auth login"}
+                  </code>
+                )}
             </div>
           ))
         ) : (
@@ -1116,6 +1256,8 @@ function Workbench({
       </>
     ) : modal === "Runners" ? (
       <Runner
+        projectRoot={primary?.bare ? root : (primary?.path ?? root)}
+        refresh={refresh}
         launch={(args) => program("Runner", { name: "runner", args })}
         ws={ws}
         root={root}
@@ -1139,11 +1281,18 @@ function Workbench({
       />
     ) : modal === "Team work" ? (
       <>
+        <div className="teamLead row">
+          <Users />
+          <strong className="grow">{leaf(ws.key)}</strong>
+          <button className="primary" onClick={() => setModal("Share project")}>
+            Share project
+          </button>
+        </div>
         <p>
           {ws.status} / {ws.peers.length} others online
         </p>
         {ws.peers.map((peer) => (
-          <p key={peer.keyId + "/" + peer.deviceId}>
+          <p className="teamMember" key={peer.keyId + "/" + peer.deviceId}>
             {peer.nickname} / {peer.branch}
           </p>
         ))}
@@ -1242,10 +1391,31 @@ function Workbench({
           onChange={(e) => setActionName(e.target.value)}
         />
         <textarea
+          aria-label="Shell command"
           placeholder="Shell command"
           value={runCmd}
           onChange={(e) => setRunCmd(e.target.value)}
         />
+        <div className="row actionFields">
+          <label>
+            Group
+            <input
+              placeholder="Build"
+              value={group}
+              onChange={(e) => setGroup(e.target.value)}
+              maxLength={60}
+            />
+          </label>
+          <label>
+            Tags
+            <input
+              placeholder="client, debug"
+              value={tags}
+              onChange={(e) => setTags(e.target.value)}
+              maxLength={180}
+            />
+          </label>
+        </div>
         <p>
           Review this command. It runs locally in {root} with your permissions.
         </p>
@@ -1253,7 +1423,13 @@ function Workbench({
           <button
             disabled={!actionName.trim() || !runCmd.trim()}
             onClick={() => {
-              ws.edit(entry("action", actionName, runCmd));
+              ws.edit({
+                ...(editAction || entry("action", actionName, runCmd)),
+                title: actionName.trim(),
+                body: runCmd,
+                actionGroup: group.trim(),
+                actionTags: tags.trim(),
+              });
               close();
             }}
           >
@@ -1336,9 +1512,12 @@ function Workbench({
             <div key={e.id} className="row">
               <button
                 className="choice grow"
-                onClick={() => actions(e.title, e.body)}
+                onClick={() => actions(e.title, e.body, e)}
               >
                 {e.title}
+                <small>
+                  {[e.actionGroup, e.actionTags].filter(Boolean).join(" / ")}
+                </small>
                 <code>{e.body}</code>
               </button>
               <button
@@ -1403,7 +1582,16 @@ function Workbench({
   return (
     <FilePrefs.Provider value={prefs}>
       <RepoFiles.Provider
-        value={{ branch, items: () => files, include, removeImports }}
+        value={{
+          branch,
+          scope: key,
+          draft,
+          publishTags: (title: string, body: string) =>
+            ws.edit(entry("doc", title, body)),
+          items: () => files,
+          include,
+          removeImports,
+        }}
       >
         <Routes.Provider
           value={(a, target) => {
@@ -1492,7 +1680,7 @@ function Workbench({
                     </button>
                     <div className="group">Workspaces</div>
                     {repo.worktrees
-                      .filter((t) => !t.bare)
+                      .filter((t) => !t.bare && !t.prunable)
                       .map((t) => (
                         <button
                           key={t.path}
@@ -1520,6 +1708,17 @@ function Workbench({
                           </small>
                         </button>
                       ))}
+                    {repo.worktrees.some((t) => t.prunable) && (
+                      <button
+                        className="sidebtn missingLink"
+                        onClick={() => setModal("Missing workspaces")}
+                      >
+                        Missing workspaces
+                        <small>
+                          {repo.worktrees.filter((t) => t.prunable).length}
+                        </small>
+                      </button>
+                    )}
                   </div>
                   <div className="bottom">
                     <button
@@ -1570,56 +1769,67 @@ function Workbench({
                 >
                   <ArrowRight />
                 </button>
-                <button
-                  title="Branch information"
-                  className="title"
-                  onClick={() => go("Branches")}
-                >
-                  <GitBranch />
-                  <strong>{branch}</strong>
-                </button>
-                <div className="grow" />
-                <button title="Refresh" onClick={() => refresh()}>
-                  <RefreshCw />
-                </button>
-                <button
-                  title="Capture feedback"
-                  onClick={() => setModal("Capture feedback")}
-                >
-                  <Camera />
-                  <span>Capture</span>
-                </button>
-                <GitActions {...gitProps} />
-                <div className="launch row">
-                  {godot !== undefined && (
+                {pages.includes(page) ? (
+                  <>
+                    <strong>
+                      {page === "Docs" ? "Project docs" : "Tasks"}
+                    </strong>
+                    <div className="grow" />
                     <button
-                      className="primary"
-                      onClick={() => launch("play", godot)}
+                      className="outline"
+                      onClick={() => setModal("Share project")}
                     >
-                      <Play />
-                      Playtest
+                      <Users />
+                      Share
                     </button>
-                  )}
-                  <button
-                    title="Project actions"
-                    className="primary"
-                    onClick={() => setModal("Project actions")}
-                  >
-                    {godot === undefined && "Actions"}
-                    <ChevronDown />
-                  </button>
-                </div>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      title="Branch information"
+                      className="title"
+                      onClick={() => go("Branches")}
+                    >
+                      <GitBranch />
+                      <strong>{branch}</strong>
+                    </button>
+                    <div className="grow" />
+                    <button title="Refresh" onClick={() => refresh()}>
+                      <RefreshCw />
+                    </button>
+                    <button
+                      title="Capture feedback"
+                      onClick={() => setModal("Capture feedback")}
+                    >
+                      <Camera />
+                      <span>Capture</span>
+                    </button>
+                    <GitActions {...gitProps} />
+                    <div className="launch row">
+                      {godot !== undefined && (
+                        <button
+                          className="primary"
+                          onClick={() => launch("play", godot)}
+                        >
+                          <Play />
+                          Playtest
+                        </button>
+                      )}
+                      <LaunchMenu
+                        godot={godot}
+                        items={entries}
+                        launch={launch}
+                        review={(e) => actions(e.title, e.body, e)}
+                        more={() => setModal("Project actions")}
+                      />
+                    </div>
+                  </>
+                )}
               </header>
               {!isNew && (
                 <div className="treeNav row">
-                  {sections.map((s, i) => {
-                    const Icon = [
-                      MessageSquare,
-                      Files,
-                      GitBranch,
-                      Images,
-                      History,
-                    ][i];
+                  {(pages.includes(page) ? ["Chat"] : sections).map((s, i) => {
+                    const Icon = [MessageSquare, Files, Images, History][i];
                     return (
                       <button
                         key={s}
@@ -1714,7 +1924,19 @@ function Workbench({
                         {p.chats
                           .filter((c) => c.branch === branch && !c.closed)
                           .map((c) => (
-                            <div className="row tabPair" key={c.id}>
+                            <div
+                              className="row tabPair"
+                              key={c.id}
+                              onMouseDown={(e) => {
+                                if (e.button === 1) e.preventDefault();
+                              }}
+                              onAuxClick={(e) => {
+                                if (e.button === 1) {
+                                  e.preventDefault();
+                                  closeChat(c);
+                                }
+                              }}
+                            >
                               <button
                                 aria-pressed={chat === c}
                                 onClick={() => goChat(c)}
@@ -1724,10 +1946,7 @@ function Workbench({
                               <button
                                 className="tabClose"
                                 title="Close chat"
-                                onClick={() => {
-                                  c.closed = true;
-                                  save();
-                                }}
+                                onClick={() => closeChat(c)}
                               >
                                 <X />
                               </button>
@@ -1741,6 +1960,15 @@ function Workbench({
                       <Pop title="Chat options" label={null}>
                         {(dismiss) => (
                           <>
+                            <button
+                              onClick={() => {
+                                dismiss();
+                                setRename(chat.title);
+                                setModal("Rename chat");
+                              }}
+                            >
+                              Rename chat
+                            </button>
                             <button
                               onClick={() => {
                                 dismiss();
@@ -1876,18 +2104,41 @@ function Workbench({
                       aria-label="Terminals"
                     >
                       {localTerms.map((t, i) => (
-                        <button
+                        <div
+                          className="terminalPair"
                           key={t.id}
-                          role="tab"
-                          aria-selected={t === term}
-                          title={t.name || t.cmd || branch}
-                          onClick={() => activate(t.id)}
+                          onMouseDown={(e) => {
+                            if (e.button === 1) e.preventDefault();
+                          }}
+                          onAuxClick={(e) => {
+                            if (e.button === 1) {
+                              e.preventDefault();
+                              closeTerm(t);
+                            }
+                          }}
                         >
-                          {t.name || t.cmd || "Shell " + (i + 1)}
-                          {t.exit != null
-                            ? " / " + (t.exit ? "Exit " + t.exit : "Done")
-                            : ""}
-                        </button>
+                          <button
+                            role="tab"
+                            aria-selected={t === term}
+                            title={t.name || t.cmd || branch}
+                            onClick={() => activate(t.id)}
+                          >
+                            {t.name || t.cmd || "Shell " + (i + 1)}
+                            {t.exit != null
+                              ? " / " + (t.exit ? "Exit " + t.exit : "Done")
+                              : ""}
+                          </button>
+                          <button
+                            className="endTab"
+                            title="End session"
+                            aria-label={
+                              "Close " + (t.name || t.cmd || "Shell " + (i + 1))
+                            }
+                            onClick={() => closeTerm(t)}
+                          >
+                            <X />
+                          </button>
+                        </div>
                       ))}
                     </div>
                     <button
@@ -1898,17 +2149,6 @@ function Workbench({
                     </button>
                     <div className="grow" />
                     <button onClick={() => setTermOpen(false)}>Hide</button>
-                    <button
-                      title="End session"
-                      onClick={() => {
-                        setTerms((items) => items.filter((t) => t !== session));
-                        setTermOpen(
-                          terms.filter((t) => t.root === root).length > 1,
-                        );
-                      }}
-                    >
-                      <X />
-                    </button>
                   </header>
                   <Shell
                     root={session.root}
@@ -1944,18 +2184,54 @@ function Workbench({
                 </button>
               </footer>
             </main>
+            {closing && (
+              <Modal title="Close chat?" close={() => askClose(undefined)}>
+                <p>
+                  Close {closing.title}? You can reopen it from Chat options.
+                  Active work will continue.
+                </p>
+                <label className="row">
+                  <input
+                    type="checkbox"
+                    checked={skipAsk}
+                    onChange={(e) => skip(e.target.checked)}
+                  />
+                  Always close chats without asking
+                </label>
+                <footer className="row">
+                  <div className="grow" />
+                  <button onClick={() => askClose(undefined)}>Cancel</button>
+                  <button
+                    className="primary"
+                    onClick={() => closeChat(closing, true)}
+                  >
+                    Close chat
+                  </button>
+                </footer>
+              </Modal>
+            )}
             {overlay && (
               <Modal
-                title={modal}
+                title={isPreference(modal) ? "Settings" : modal}
                 close={close}
-                wide={[
-                  "Design system",
-                  "Compare versions",
-                  "Capture feedback",
-                  "Team sync",
-                ].includes(modal)}
+                wide={
+                  isPreference(modal) ||
+                  [
+                    "Search",
+                    "Team work",
+                    "Compare versions",
+                    "Capture feedback",
+                    "Team sync",
+                  ].includes(modal)
+                }
               >
-                {overlay}
+                {isPreference(modal) ? (
+                  <Preferences page={modal} select={setModal}>
+                    {overlay}
+                  </Preferences>
+                ) : (
+                  overlay
+                )}
               </Modal>
             )}
             {preview && (
@@ -2021,6 +2297,7 @@ function Start() {
 createRoot(document.getElementById("root")!).render(
   <ProfileLock>
     <Frame />
+    <Hints />
     <Start />
   </ProfileLock>,
 );

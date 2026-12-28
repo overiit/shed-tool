@@ -63,10 +63,19 @@ async function loadGltf(data: ArrayBuffer, manager: LoadingManager) {
   }
   return gltf;
 }
-async function loadModel(item: Attachment) {
-  if ((item.file?.size ?? 0) > 100 * 1024 * 1024)
+async function loadModel(item: Attachment, limit = 100 * 1024 * 1024) {
+  if ((item.file?.size ?? 0) > limit)
     throw Error("Models over 100 MB need an external viewer.");
-  const data = await (item.file ?? (await fetch(item.url))).arrayBuffer();
+  const source = item.file ?? (await fetch(item.url));
+  if (
+    source instanceof Response &&
+    (!source.ok || Number(source.headers.get("content-length")) > limit)
+  ) {
+    await source.body?.cancel();
+    throw Error("Model unavailable or too large.");
+  }
+  const data = await source.arrayBuffer();
+  if (data.byteLength > limit) throw Error("Model too large.");
   const ext = item.name.split(".").pop()?.toLowerCase();
   const manager = embeddedManager();
   const decoder = new TextDecoder();
@@ -326,7 +335,7 @@ export function ModelTile({ item }: { item: Attachment }) {
   useEffect(() => {
     if (
       src ||
-      !/\.(glb|gltf)$/i.test(item.name) ||
+      !/\.(glb|gltf|obj|stl)$/i.test(item.name) ||
       (item.file?.size || 0) > 8000000
     )
       return;
@@ -342,11 +351,7 @@ export function ModelTile({ item }: { item: Attachment }) {
             S(cached);
             return;
           }
-          const data = await (
-            item.file ?? (await fetch(item.url))
-          ).arrayBuffer();
-          if (data.byteLength > 8000000) return;
-          const { scene } = await loadGltf(data, embeddedManager());
+          const { model: scene } = await loadModel(item, 8000000);
           try {
             if (!visible) return;
             const box = new Box3().setFromObject(scene),
@@ -394,5 +399,9 @@ export function ModelTile({ item }: { item: Attachment }) {
       obs.disconnect();
     };
   }, [item.url, src]);
-  return <span ref={ref}>{src ? <img alt="" src={src} /> : <Box />}</span>;
+  return (
+    <span className="modelThumb" ref={ref}>
+      {src ? <img draggable={false} alt="" src={src} /> : <Box />}
+    </span>
+  );
 }

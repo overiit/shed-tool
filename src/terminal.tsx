@@ -5,7 +5,7 @@ import { useEffect, useRef } from "react";
 import { call } from "./native";
 import { uuid } from "./state";
 export type Program = {
-  name: "runner" | "sync" | "play" | "editor";
+  name: "runner" | "sync" | "play" | "editor" | "auth";
   args: string[];
   engine?: string;
 };

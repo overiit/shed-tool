@@ -42,10 +42,13 @@ export function UsageSummary({ messages }: { messages: Message[] }) {
   const groups = new Map<string, unknown[]>();
   for (const m of messages) {
     if (m.role !== "assistant") continue;
-    const report = m.events.findLast((e) => e.usage)?.usage;
-    if (!report) continue;
-    if (!groups.has(m.author)) groups.set(m.author, []);
-    groups.get(m.author)!.push(report);
+    for (const e of m.events)
+      if (e.usage) {
+        const name =
+          /^(Codex|Claude Code) usage$/i.exec(e.text)?.[1] || m.author;
+        if (!groups.has(name)) groups.set(name, []);
+        groups.get(name)!.push(e.usage);
+      }
   }
   return (
     <>

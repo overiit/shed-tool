@@ -1,3 +1,7 @@
+import { RepoFiles, matchesFile } from "./files";
+import { useMetadata, assetId, labels } from "./asset-meta";
+import { kind, PreviewImage } from "./media";
+import { useContext, useMemo } from "react";
 import { useEffect, useState } from "react";
 import { confirmAction } from "./confirm";
 import {
@@ -95,47 +99,55 @@ function Editor({
           autoFocus
           aria-label="Title"
           value={draft.title}
-          placeholder="Title"
+          placeholder={
+            draft.type === "task" ? "What needs doing?" : "Document title"
+          }
           onChange={(e) => D({ ...draft, title: e.target.value })}
         />
         {draft.type === "task" && (
-          <select
-            value={draft.stage}
-            aria-label="Status"
-            onChange={(e) => D({ ...draft, stage: e.target.value })}
-          >
-            {lanes.map((l) => (
-              <option key={l}>{l}</option>
+          <div className="taskStates row" role="group" aria-label="Status">
+            {lanes.map((l, i) => (
+              <button
+                type="button"
+                key={l}
+                aria-pressed={(draft.stage || lanes[0]) === l}
+                onClick={() => D({ ...draft, stage: l })}
+              >
+                <i data-stage={i} />
+                {l}
+              </button>
             ))}
-          </select>
+          </div>
         )}
-        <Blocks
-          label="Description"
-          value={draft.body}
-          change={(body) => D((d) => ({ ...d, body }))}
-          files={(files) =>
-            D((d) => ({
-              ...d,
-              attachments: [...d.attachments, ...files.map(localFile)],
-            }))
-          }
-        />
-        {pending > 0 && (
-          <small>
-            {pending} shared attachments are unavailable locally. Saving keeps
-            them on the server.
-          </small>
-        )}
-        {overLimit && (
-          <p role="alert">
-            Remove extra files to stay within the 128 attachment limit.
-          </p>
-        )}
-        <Chips
-          items={items}
-          show={preview}
-          remove={(i) => remove(new Set(removed).add(items[i]))}
-        />
+        <div className="editContent">
+          <Blocks
+            label="Description"
+            value={draft.body}
+            change={(body) => D((d) => ({ ...d, body }))}
+            files={(files) =>
+              D((d) => ({
+                ...d,
+                attachments: [...d.attachments, ...files.map(localFile)],
+              }))
+            }
+          />
+          {pending > 0 && (
+            <small>
+              {pending} shared attachments are unavailable locally. Saving keeps
+              them on the server.
+            </small>
+          )}
+          {overLimit && (
+            <p role="alert">
+              Remove extra files to stay within the 128 attachment limit.
+            </p>
+          )}
+          <Chips
+            items={items}
+            show={preview}
+            remove={(i) => remove(new Set(removed).add(items[i]))}
+          />
+        </div>
         <footer className="row">
           <small className="grow">Type / to add a block</small>
           {!stale && ws.p.entries.includes(row) && (
@@ -236,7 +248,22 @@ export function Catalog({
       (e) =>
         !e.deleted &&
         e.type === (task ? "task" : "doc") &&
-        searchText(e.title + " " + e.body, q),
+        searchText(
+          [
+            e.title,
+            e.body,
+            e.stage,
+            e.branch,
+            ...e.attachments.map((a) => a.name),
+          ].join(" "),
+          q,
+          {
+            title: e.title,
+            stage: e.stage,
+            branch: e.branch,
+            file: e.attachments.map((a) => a.name).join(" "),
+          },
+        ),
     )
     .sort((a, b) => b.updated - a.updated);
   const current = rows.find((x) => x.id === selected) || rows[0];
@@ -270,7 +297,11 @@ export function Catalog({
       <label className="searchWell row">
         <Search />
         <input
-          placeholder={task ? "Find a task" : "Search documents"}
+          placeholder={
+            task
+              ? "Find a task, stage:review, branch:main"
+              : "Search documents, title:guide, file:png"
+          }
           value={q}
           onChange={(e) => Q(e.target.value)}
         />
@@ -564,9 +595,35 @@ export function Universal({
       .then(H)
       .catch((e) => ws.notify(String(e)));
   }, [repo.root]);
-  const rows: { type: string; name: string; go: () => void }[] = [];
-  function add(type: string, name: string, go: () => void) {
-    if (searchText(name, q)) rows.push({ type, name, go });
+  const [scope, setScope] = useState("All");
+  const metadata = useMetadata(useContext(RepoFiles).scope || "").data;
+  const filter = q.match(
+    /(?:^|\s)in:(files|tasks|docs|messages|chats|commits|workspaces|pages|licenses)\b/i,
+  );
+  const category = filter
+    ? filter[1].slice(0, 1).toUpperCase() + filter[1].slice(1).toLowerCase()
+    : scope;
+  const query = q.replace(filter?.[0] || "", "").trim();
+  type Match = {
+    type: string;
+    name: string;
+    info: string;
+    detail: string;
+    file?: Attachment;
+    go: () => void;
+  };
+  const rows: Match[] = [];
+  function add(
+    type: string,
+    name: string,
+    go: () => void,
+    info = "",
+    detail = "",
+    file?: Attachment,
+  ) {
+    if (category !== "All" && category !== type) return;
+    if (type === "Files" || searchText([name, info, detail].join(" "), query))
+      rows.push({ type, name, info, detail, file, go });
   }
   for (const page of [
     "Chat",
@@ -577,118 +634,295 @@ export function Universal({
     "Docs",
     "Checkpoints",
   ])
-    add("Go to", page, () => jump({ ...place, shelf: null, page }));
-  for (const w of repo.worktrees)
-    add("Workspace", w.branch || w.path, () =>
-      jump({ root: w.path, page: "Chat", thread: "" }),
+    add(
+      "Pages",
+      page,
+      () => jump({ ...place, shelf: null, page }),
+      repo.branch,
+    );
+  const trees = repo.worktrees.filter((t) => !t.prunable && !t.bare);
+  for (const w of trees)
+    add(
+      "Workspaces",
+      w.branch || w.head.slice(0, 8),
+      () => jump({ root: w.path, page: "Chat", thread: "" }),
+      w.path,
+      w.head,
     );
   for (const e of ws.p.entries.filter((e) => !e.deleted)) {
     if (e.type === "task" || e.type === "doc")
-      add(e.type, e.title + " " + e.body, () =>
-        jump({
-          ...place,
-          shelf: null,
-          page: e.type === "task" ? "Tasks" : "Docs",
-          item: e.id,
-        }),
+      add(
+        e.type === "task" ? "Tasks" : "Docs",
+        e.title,
+        () =>
+          jump({
+            ...place,
+            shelf: null,
+            page: e.type === "task" ? "Tasks" : "Docs",
+            item: e.id,
+          }),
+        [e.stage, e.branch].filter(Boolean).join(" / "),
+        e.body,
+        e.attachments[0],
       );
     if (e.type === "license" && e.path)
-      add("License", e.path + " " + e.body, () => compare(e.path!));
+      add("Licenses", e.path, () => compare(e.path!), e.title, e.body);
   }
-  for (const chat of ws.p.chats) {
-    const tree = repo.worktrees.find((t) => t.branch === chat.branch);
-    const go = (item?: string) => {
-      chat.closed = false;
-      jump({
-        page: "Chat",
-        root: tree?.path || place.root,
-        thread: chat.id,
-        item,
-      });
-    };
-    add("Chat", chat.title, () => go());
-    for (const m of ws.p.messages.filter((x) => x.thread === chat.id))
-      add(m.author, m.text, () => go(m.parent || m.id));
+  const chats = new Map(ws.p.chats.map((c) => [c.id, c]));
+  function openChat(c: (typeof ws.p.chats)[number], item?: string) {
+    const tree = trees.find(
+      (t) => (t.branch || "detached-" + t.head.slice(0, 8)) === c.branch,
+    );
+    jump({ page: "Chat", root: tree?.path || place.root, thread: c.id, item });
+  }
+  for (const c of chats.values())
+    add("Chats", c.title, () => openChat(c), c.branch, c.draft);
+  for (const m of ws.p.messages) {
+    const c = chats.get(m.thread);
+    if (c)
+      add(
+        "Messages",
+        m.author,
+        () => openChat(c, m.parent || m.id),
+        c.title + " / " + c.branch,
+        m.text,
+        m.attachments[0],
+      );
   }
   for (const commit of commits)
-    add("Commit", commit.message + " " + commit.author + " " + commit.id, () =>
-      jump({ ...place, shelf: null, page: "Branches", item: commit.id }),
+    add(
+      "Commits",
+      commit.message.split("\n")[0],
+      () => jump({ ...place, shelf: null, page: "Branches", item: commit.id }),
+      commit.author + " / " + commit.id,
+      commit.message,
     );
-  for (const file of files)
-    add("File", file.source || file.name, () => show(file));
-  const saved = ws.p.searches.includes(q);
+  const matches = useMemo(
+    () =>
+      category === "All" || category === "Files"
+        ? files.filter(
+            (f) => !query || matchesFile(f, query, metadata.get(assetId(f))),
+          )
+        : [],
+    [query, category, files, metadata],
+  );
+  for (const f of matches)
+    add(
+      "Files",
+      f.name,
+      () => show(f),
+      f.source || f.name,
+      labels(metadata.get(assetId(f))).join(" / "),
+      f,
+    );
+  if (query) {
+    const key = query.toLowerCase(),
+      rank = (r: Match) => {
+        const label = r.name.toLowerCase();
+        return label === key
+          ? 0
+          : label.startsWith(key)
+            ? 1
+            : label.includes(key)
+              ? 2
+              : 3;
+      };
+    rows.sort((a, b) => rank(a) - rank(b));
+  }
+  const [limit, more] = useState(100);
+  const index = Math.max(0, Math.min(cursor, rows.length - 1)),
+    current = rows[index];
+  const term =
+    scope === "All" || filter ? q : "in:" + scope.toLowerCase() + " " + q;
+  const saved = ws.p.searches.includes(term);
+  function change(text: string, next = scope) {
+    Q(text);
+    C(0);
+    setScope(next);
+    more(100);
+    document.querySelector(".paletteResults")?.scrollTo(0, 0);
+  }
   return (
-    <>
-      <div className="row">
+    <section className="palette">
+      <div className="row paletteInput">
+        <Search />
         <input
           autoFocus
+          type="search"
+          aria-label="Project search"
           placeholder="Search pages, files, tasks, docs, chat or commits"
           value={q}
-          onChange={(e) => {
-            Q(e.target.value);
-            C(0);
-          }}
+          onChange={(e) => change(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") rows[cursor]?.go();
-            if (e.key.startsWith("Arrow")) {
-              const delta =
-                e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
-              if (delta) {
-                e.preventDefault();
-                const n = Math.max(
-                  0,
-                  Math.min(cursor + delta, Math.min(149, rows.length - 1)),
-                );
-                C(n);
+            if (e.key === "Enter") current?.go();
+            if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+              e.preventDefault();
+              const n = Math.max(
+                0,
+                Math.min(
+                  index + (e.key === "ArrowDown" ? 1 : -1),
+                  rows.length - 1,
+                ),
+              );
+              C(n);
+              if (n >= limit) more(n + 100);
+              requestAnimationFrame(() =>
                 document
                   .getElementById("match-" + n)
-                  ?.scrollIntoView({ block: "nearest" });
-              }
+                  ?.scrollIntoView({ block: "nearest" }),
+              );
             }
           }}
         />
         <button
           title="Save search"
-          disabled={!q.trim()}
+          disabled={!term.trim()}
           aria-pressed={saved}
           onClick={() => {
             ws.p.searches = saved
-              ? ws.p.searches.filter((s) => s !== q)
-              : [q, ...ws.p.searches];
+              ? ws.p.searches.filter((s) => s !== term)
+              : [term, ...ws.p.searches];
             ws.save();
           }}
         >
           <Star />
         </button>
       </div>
-      <div className="row wrap">
-        {ws.p.searches.map((s) => (
+      <div className="row scopes">
+        {[
+          "All",
+          "Files",
+          "Tasks",
+          "Docs",
+          "Chats",
+          "Messages",
+          "Commits",
+          "Workspaces",
+          "Pages",
+          "Licenses",
+        ].map((s) => (
           <button
             key={s}
-            onClick={() => {
-              Q(s);
-              C(0);
-            }}
+            aria-pressed={category === s}
+            onClick={() => change(query, s)}
           >
-            <Star />
             {s}
           </button>
         ))}
       </div>
-      <div className="matches">
-        {!rows.length && <p>No results</p>}
-        {rows.slice(0, 150).map((r, i) => (
-          <button
-            key={i}
-            id={"match-" + i}
-            aria-pressed={i === cursor}
-            onClick={r.go}
-          >
-            <small>{r.type}</small>
-            <span>{r.name}</span>
-          </button>
-        ))}
+      {!!ws.p.searches.length && (
+        <div className="row scopes savedQueries">
+          {ws.p.searches.map((s) => (
+            <button key={s} onClick={() => change(s, "All")}>
+              <Star />
+              {s}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="paletteGrid">
+        <div
+          className="paletteResults"
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            if (
+              el.scrollTop + el.clientHeight > el.scrollHeight - 60 &&
+              limit < rows.length
+            )
+              more(limit + 100);
+          }}
+        >
+          {!rows.length && (
+            <p>No results. Try a different filter or a shorter search.</p>
+          )}
+          {rows.slice(0, limit).map((r, i) => (
+            <button
+              id={"match-" + i}
+              key={i}
+              aria-pressed={index === i}
+              onMouseMove={() => {
+                if (index !== i) C(i);
+              }}
+              onFocus={() => C(i)}
+              onClick={r.go}
+            >
+              <strong>{r.name}</strong>
+              <small>{r.type}</small>
+              <span>
+                {r.type === "Messages" ? r.detail : r.info || r.detail}
+              </span>
+            </button>
+          ))}
+        </div>
+        {current && (
+          <section className="matchPreview">
+            <small>{current.type}</small>
+            <h3>{current.name}</h3>
+            <small>{current.info}</small>
+            {current.file && (
+              <FileResult key={current.file.url} item={current.file} />
+            )}
+            {current.detail && <p>{current.detail.slice(0, 5500)}</p>}
+            <button className="outline" onClick={current.go}>
+              Open result
+            </button>
+          </section>
+        )}
       </div>
-    </>
+      <footer className="row">
+        <small className="grow">{rows.length} results</small>
+        <small>Try in:files ext:png or tag:prop</small>
+        <kbd>Enter</kbd> Open
+      </footer>
+    </section>
+  );
+}
+
+function FileResult({ item }: { item: Attachment }) {
+  const [snippet, S] = useState("");
+  useEffect(() => {
+    if (
+      !/\.(?:gd|ts|jsx?|tsx|rs|md|txt|json|cfg|toml|tscn|tres|css|html|py|cs|cpp|shader|gdshader|yml|xml|csv|uid|tscn|tres|godot|toml|ini|cfg|rs|go|java|lua|tsx|jsx|yaml)$/i.test(
+        item.name,
+      )
+    )
+      return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        if (item.file) {
+          S(await item.file.slice(0, 4096).text());
+          return;
+        }
+        const response = await fetch(item.url, {
+          signal: controller.signal,
+          headers: { Range: "bytes=0-4095" },
+        });
+        if (!response.ok) return;
+        const reader = response.body?.getReader();
+        if (reader) {
+          const chunk = await reader.read();
+          S(new TextDecoder().decode(chunk.value?.slice(0, 4096)));
+          await reader.cancel();
+        }
+      } catch {}
+    }, 160);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [item.url]);
+  return snippet ? (
+    <pre>{snippet}</pre>
+  ) : (
+    <div className="resultMedia">
+      {kind(item) === "Audio" ? (
+        <audio controls src={item.url} />
+      ) : kind(item) === "Video" ? (
+        <video preload="metadata" controls src={item.url} />
+      ) : (
+        <PreviewImage item={item} />
+      )}
+    </div>
   );
 }

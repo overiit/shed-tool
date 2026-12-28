@@ -127,6 +127,7 @@ try {
     assert.match(await a.label("Message").inputValue(), /Brightness = 1/);
     await snap("offline-handoff");
     await btn("Project actions");
+    await p.getByRole("button", { name: "More actions" }).click();
     await p.locator("dialog").getByText("Playtest").first().waitFor();
     console.log("Offline desktop handoff passed");
   });

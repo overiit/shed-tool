@@ -49,6 +49,7 @@ function fixture(tmp) {
     TEMP: tmp,
     CODEX_HOME: join(tmp, "codex"),
     CLAUDE_CONFIG_DIR: join(tmp, "claude"),
+    SHED_ACCOUNTS: join(tmp, "accounts"),
     SHED_FIXTURE: tmp,
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "NUL",
@@ -190,6 +191,9 @@ export async function desktop(name, run, liveReview = false, checkout) {
     await label("Project folder").fill(checkout ?? repo);
     await btn("Open project");
     await p.locator(".treeNav").waitFor();
+    if (name === "desktop") await snap("setup");
+    if (await p.getByRole("button", { name: "Skip setup" }).count())
+      await btn("Skip setup");
     await run({ p, btn, title, label, snap, git, repo, tmp, restart });
   } catch (e) {
     if (p && !p.isClosed()) {

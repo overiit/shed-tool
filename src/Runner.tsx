@@ -6,13 +6,16 @@ import { runnerCall, type Device } from "../sync/runner-api";
 import type { AccessKey } from "../sync/client";
 import { confirmAction } from "./confirm";
 import { Pop } from "./controls";
+import { RunnerAccounts } from "./Accounts";
 
 type Props = {
   ws: Workspace;
   root: string;
   chat: Chat;
   open?: () => void;
+  projectRoot?: string;
   launch?: (args: string[]) => void;
+  refresh?: () => void;
   showChat?: () => void;
 };
 
@@ -44,13 +47,23 @@ export function RunnerTarget(props: Props) {
   );
 }
 
-export function Runner({ ws, root, chat, launch, showChat }: Props) {
+export function Runner({
+  ws,
+  root,
+  chat,
+  projectRoot,
+  launch,
+  showChat,
+  refresh: refreshRepo,
+}: Props) {
   const client = ws.client;
   const owner = ws.session?.owner;
   const [devices, setDevices] = useState<Device[]>([]);
   const [error, setError] = useState("");
   const [pollError, setPollError] = useState("");
   const [keys, setKeys] = useState<AccessKey[]>([]);
+  const [clearMappings, setClearMappings] = useState(false);
+  const [mappings, setMappings] = useState<string[]>([]);
   const [pair, setPair] = useState("");
   const [grant, setGrant] = useState<Record<string, string>>({});
   const [tick, refresh] = useState(0);
@@ -59,6 +72,7 @@ export function Runner({ ws, root, chat, launch, showChat }: Props) {
   const locked = busy || ws.jobs.has(root);
   useEffect(() => {
     setPair("");
+    setMappings([]);
     setGrant({});
     setDevices([]);
   }, [client]);
@@ -105,6 +119,17 @@ export function Runner({ ws, root, chat, launch, showChat }: Props) {
       </p>
     );
   const connection = client.config;
+  const localArgs = [
+    "--server",
+    connection.url,
+    "--repo",
+    projectRoot ?? root,
+    ...(owner && clearMappings && !mappings.length
+      ? ["--clear-accounts"]
+      : owner
+        ? mappings.flatMap((spec) => ["--account", spec])
+        : []),
+  ];
   const run = async (fn: () => Promise<void>) => {
     wait(true);
     setError("");
@@ -265,7 +290,11 @@ export function Runner({ ws, root, chat, launch, showChat }: Props) {
                     )
                       return;
                     showChat?.();
-                    await ws.send(root, chat, false, action);
+                    try {
+                      await ws.send(root, chat, false, action, device);
+                    } finally {
+                      refreshRepo?.();
+                    }
                   })
                 }
               >
@@ -281,11 +310,24 @@ export function Runner({ ws, root, chat, launch, showChat }: Props) {
           computer.
         </p>
       )}
+      {launch && owner && (
+        <RunnerAccounts
+          root={root}
+          members={keys}
+          mappings={mappings}
+          change={(next) => {
+            setMappings(next);
+            setClearMappings(!next.length);
+          }}
+          clear={clearMappings}
+          onClear={setClearMappings}
+        />
+      )}
       {launch && (
         <button
           className="outline"
           disabled={busy}
-          onClick={() => launch(["--server", connection.url, "--repo", root])}
+          onClick={() => launch(localArgs)}
         >
           <Play /> Restart a paired runner on this computer
         </button>
@@ -337,16 +379,7 @@ export function Runner({ ws, root, chat, launch, showChat }: Props) {
                 {launch && (
                   <button
                     className="primary"
-                    onClick={() =>
-                      launch([
-                        "--server",
-                        connection.url,
-                        "--repo",
-                        root,
-                        "--pair",
-                        pair,
-                      ])
-                    }
+                    onClick={() => launch([...localArgs, "--pair", pair])}
                   >
                     Pair this computer
                   </button>

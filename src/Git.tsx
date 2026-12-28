@@ -8,6 +8,8 @@ import {
   ChevronRight,
   CircleAlert,
   Files,
+  Copy,
+  FileCode,
   GitBranch,
   GitCommitHorizontal,
   GitMerge,
@@ -20,8 +22,8 @@ import {
 } from "lucide-react";
 import { Pop } from "./controls";
 import { Modal, Resize } from "./ui";
-import { git, type Repo, type Commit } from "./native";
-import { searchText } from "./search";
+import { git, leaf, type Repo, type Commit } from "./native";
+import { searchPath } from "./search";
 
 type Props = {
   activeRoots?: string[];
@@ -157,7 +159,7 @@ function FileSearch({
     <label className="row searchWell">
       <Search />
       <input
-        placeholder="Filter files"
+        placeholder="Filter files, ext:gd, -path:test"
         aria-label="Filter files"
         value={query}
         onChange={(e) => set(e.target.value)}
@@ -281,7 +283,7 @@ function OperationDialog({
           (paths.length === 1 ? "file" : "files")
         : heading;
   const branches = r.branches.filter((b) => b.name !== r.branch);
-  const filtered = r.changes.filter((c) => searchText(c.path, query));
+  const filtered = r.changes.filter((c) => searchPath(c.path, query));
   async function execute() {
     if (blocked) return;
     fail("");
@@ -829,7 +831,7 @@ function Changes({ repo: r, review, begin, version }: ViewProps) {
     [focus, setFocus] = useState(""),
     [mode, choose] = useState("All edits");
   const [exclude, setExclude] = useState<string[]>([]);
-  const rows = r.changes.filter((c) => searchText(c.path, query));
+  const rows = r.changes.filter((c) => searchPath(c.path, query));
   const current =
     rows.find((c) => c.path === focus) || rows.find(conflict) || rows[0];
   const paths = r.changes
@@ -905,8 +907,29 @@ function Changes({ repo: r, review, begin, version }: ViewProps) {
       <section className="scDetail">
         {current ? (
           <>
-            <div className="row">
-              <strong className="grow">{current.path}</strong>
+            <div className="row diffHeading">
+              <FileCode />
+              <div className="grow">
+                <small>
+                  {current.path.slice(0, -leaf(current.path).length) ||
+                    r.branch ||
+                    "Project root"}
+                </small>
+                <strong>{leaf(current.path)}</strong>
+              </div>
+              <small>
+                {conflict(current)
+                  ? "Conflict"
+                  : changeLabels[current.index] ||
+                    changeLabels[current.work] ||
+                    "Changed"}
+              </small>
+              <button
+                title="Copy file path"
+                onClick={() => navigator.clipboard.writeText(current.path)}
+              >
+                <Copy />
+              </button>
               <button onClick={() => review(current.path)} className="outline">
                 <Files />
                 Compare
@@ -1384,7 +1407,7 @@ function Checkpoints({ repo: r, begin, review, version }: ViewProps) {
               <FileSearch query={query} set={setQuery} />
             </div>
             {files.value
-              ?.filter((p) => searchText(p, query))
+              ?.filter((p) => searchPath(p, query))
               .map((path) => (
                 <div className="scRestore row" key={path}>
                   <span className="grow">{path}</span>

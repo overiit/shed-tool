@@ -148,7 +148,14 @@ export function desktopEvent(event: SyncEvent) {
       !["doc", "task", "handoff", "action", "license", "setting"].includes(
         p.type,
       ) ||
-      !optionalStrings(p.stage, p.branch, p.path, p.thread) ||
+      !optionalStrings(
+        p.stage,
+        p.branch,
+        p.path,
+        p.thread,
+        p.actionGroup,
+        p.actionTags,
+      ) ||
       (p.revision !== undefined && !isId(p.revision)) ||
       (p.baseRevision !== undefined && !isId(p.baseRevision)) ||
       (p.deleted !== undefined && typeof p.deleted !== "boolean")

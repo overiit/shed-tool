@@ -161,10 +161,14 @@ export class RunnerRoutes {
               now + 60000,
               work.id,
             );
-            return JSON.parse(work.payload);
+            return { task: JSON.parse(work.payload), sender: work.sender };
           })
           .immediate();
-        return out({ approved: true, task });
+        return out({
+          approved: true,
+          task: task?.task ?? null,
+          sender: task?.sender,
+        });
       }
       const task = isId(data.id) && job(data.id);
       if (
@@ -287,6 +291,8 @@ export class RunnerRoutes {
         typeof data.request?.prompt !== "string"
       )
         return error("Invalid runner job.");
+      delete data.sender;
+      if (data.kind === "agent") delete data.request.accounts;
       expire();
       if (
         db

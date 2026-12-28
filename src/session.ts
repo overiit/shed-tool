@@ -18,6 +18,7 @@ import {
   type EventLine,
   type Chat,
   upsert,
+  nameChat,
   newChat,
   store,
   providers,
@@ -396,6 +397,8 @@ export class Workspace {
         updated: v.updated,
         deleted: !conflict && !!v.deleted,
         stage: v.stage,
+        actionGroup: v.actionGroup,
+        actionTags: v.actionTags,
         branch: v.branch,
         path: v.path,
         thread: v.thread,
@@ -861,7 +864,8 @@ export class Workspace {
       c.draft = "";
       c.attachments = [];
     }
-    if (c.title === "New chat") c.title = user.text.slice(0, 55);
+    if (!c.manualTitle && /^New chat(?: \d+)?$/.test(c.title))
+      nameChat(this.p, c, user.text.slice(0, 55));
     const m: Message = {
       ...user,
       id: uuid(),
@@ -897,6 +901,7 @@ export class Workspace {
     job.complete = this.run(root, job, user, action ? [] : prior, {
       provider: agent ? "claude" : "codex",
       ...choice,
+      specialist: c.choices[1 - agent],
       subagents: c.delegate,
       readOnly: action ? false : c.readonly,
     });
@@ -912,6 +917,7 @@ export class Workspace {
       provider: string;
       model?: string;
       effort?: string;
+      specialist?: import("./choices").Choice;
       subagents: boolean;
     },
   ) {
@@ -1020,6 +1026,24 @@ export class Workspace {
       release = undefined;
       job.started = false;
       m.text = result.text || m.text;
+      const title = m.text.match(/^SHED_TITLE:[ \t]*([^\r\n]{1,90})[ \t]*$/m);
+      if (
+        title &&
+        (m.text.slice(0, title.index).match(/^[ \t]*(?:```|~~~)/gm)?.length ??
+          0) %
+          2 ===
+          0
+      ) {
+        const thread = this.p.chats.find((x) => x.id === m.thread);
+        if (
+          thread &&
+          !thread.manualTitle &&
+          !prior.length &&
+          !job.remote?.action
+        )
+          nameChat(this.p, thread, title[1]);
+        m.text = m.text.replace(title[0], "").trim();
+      }
       for (const file of result.media ?? []) {
         try {
           const path = await call<string>("assets", root, "media", {

@@ -1,5 +1,9 @@
+#[path = "agents/accounts.rs"]
+pub(crate) mod accounts;
 #[path = "agents/context.rs"]
 mod context;
+#[path = "agents/delegation.rs"]
+mod delegation;
 #[path = "agents/events.rs"]
 mod events;
 #[path = "agents/process.rs"]
@@ -96,11 +100,15 @@ pub fn run(
     match op {
         "recover" => Ok(json!(cancel_all())),
         "stage" | "staged" | "unstage" => staging::run(root, op, args),
-        "status" => Ok(process::status()),
+        "accounts" => accounts::manage(&args),
+        "status" => Ok(process::status(accounts::selected()?)),
         "cancel" => Ok(json!({"cancelled":Job::cancel(args["id"].as_str().unwrap_or_default())})),
         "run" | "title" => {
             let mut req: Request =
                 serde_json::from_value(args).map_err(|e| format!("Invalid agent request: {e}"))?;
+            if req.accounts.is_none() {
+                req.accounts = Some(accounts::selected()?);
+            }
             if op == "title" {
                 req.prepare_title()?;
                 let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
@@ -133,25 +141,46 @@ fn launch(
     root: &Path,
     mut req: Request,
     emit: &dyn Fn(Value),
-    prepare: impl FnOnce(&mut Request, &AtomicBool) -> Result<std::process::Command, String>,
+    mut prepare: impl FnMut(&mut Request, &AtomicBool) -> Result<std::process::Command, String>,
 ) -> Result<Value, String> {
     let job = Job::register(&req.id)?;
     let workspace = root.canonicalize().map_err(|e| e.to_string())?;
     if !workspace.is_dir() {
         return Err("Select a workspace folder first".into());
     }
-    let prepared = prepare(&mut req, &job.stop);
-    let mut stream = Stream::new(&req.id, &workspace, req.read_only, emit);
+    delegation::run(
+        &workspace,
+        &mut req,
+        &job.stop,
+        emit,
+        |req, emit, preamble| {
+            let prepared = prepare(req, &job.stop);
+            invoke(&workspace, req, &job, prepared, emit, preamble)
+        },
+    )
+}
+
+fn invoke(
+    workspace: &Path,
+    req: &Request,
+    job: &Job,
+    prepared: Result<std::process::Command, String>,
+    emit: &dyn Fn(Value),
+    preamble: &str,
+) -> Result<Value, String> {
+    let mut stream = Stream::new(&req.id, workspace, req.read_only, emit);
+    stream.codex_home = req.codex_home.clone();
     if job.stop.load(Ordering::Acquire) {
         return Ok(stream.finish(true));
     }
     let cmd = prepared?;
-    let context = req.prepare_with_stop(&workspace, &job.stop);
+    let context = req.prepare_with_stop(workspace, &job.stop);
     if job.stop.load(Ordering::Acquire) {
         return Ok(stream.finish(true));
     }
-    let context = context?;
-    let cmd = process::command(cmd, &workspace, &req, &context)?;
+    let mut context = context?;
+    context.input.insert_str(0, preamble);
+    let cmd = process::command(cmd, workspace, req, &context)?;
     let result = process::execute(
         cmd,
         context.input,

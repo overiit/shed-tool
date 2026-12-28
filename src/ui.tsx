@@ -6,13 +6,7 @@ import { localFile } from "./files";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { X, Paperclip, FolderOpen } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
-import {
-  type Attachment,
-  kind,
-  FileIcon,
-  draggableFile,
-  PreviewImage,
-} from "./media";
+import { type Attachment, draggableFile, PreviewImage } from "./media";
 import { leaf } from "./native";
 export function Modal({
   title,
@@ -143,11 +137,7 @@ export function Chips({
             title={a.source || a.name}
             onClick={() => show(a)}
           >
-            {kind(a) === "Image" ? (
-              <PreviewImage item={a} />
-            ) : (
-              <FileIcon item={a} />
-            )}
+            <PreviewImage item={a} />
             <span>
               {a.name}
               {a.mark && (

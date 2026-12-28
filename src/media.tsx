@@ -14,7 +14,7 @@ import {
   Maximize2,
   X,
 } from "lucide-react";
-import { Model } from "./model";
+import { Model, ModelTile } from "./model";
 import { readAttachment } from "./native";
 import { usePreview } from "./media-version";
 export type Mark = {
@@ -62,18 +62,42 @@ export function dropped(
 function TextPreview({ item }: { item: Attachment }) {
   const [text, T] = useState("Loading...");
   useEffect(() => {
-    let active = true;
-    const body = item.file
-      ? item.file.slice(0, 128000).text()
-      : fetch(item.url).then((r) => r.text());
-    body
-      .then((t) => {
-        if (active) T(t);
-      })
-      .catch(() => T("Preview unavailable"));
-    return () => {
-      active = false;
+    const control = new AbortController();
+    const load = async () => {
+      const limit = 128000;
+      let text = "",
+        truncated = false;
+      if (item.file) {
+        text = await item.file.slice(0, limit).text();
+        truncated = item.file.size > limit;
+      } else {
+        const response = await fetch(item.url, { signal: control.signal });
+        if (!response.ok || !response.body) throw Error();
+        const reader = response.body.getReader(),
+          decoder = new TextDecoder();
+        let remaining = limit;
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          text += decoder.decode(value.subarray(0, remaining), {
+            stream: true,
+          });
+          remaining -= value.length;
+          if (remaining < 0) {
+            truncated = true;
+            await reader.cancel();
+            break;
+          }
+        }
+        text += decoder.decode();
+      }
+      if (!control.signal.aborted)
+        T(text + (truncated ? "\n[Preview limited to 128 KB]" : ""));
     };
+    load().catch(() => {
+      if (!control.signal.aborted) T("Preview unavailable");
+    });
+    return () => control.abort();
   }, [item.url]);
   return <pre className="fileContents">{text}</pre>;
 }
@@ -146,7 +170,11 @@ export function FileIcon({ item }: { item: Attachment }) {
 }
 export function PreviewImage({ item }: { item: Attachment }) {
   const preview = usePreview(item);
-  return preview ? <img src={preview.url} alt="" /> : <FileIcon item={item} />;
+  if (preview && kind(item) === "Image")
+    return <img draggable={false} src={preview.url} loading="lazy" alt="" />;
+  if (preview && kind(item) === "Model")
+    return <ModelTile key={preview.url} item={preview} />;
+  return <FileIcon item={item} />;
 }
 function Waveform({
   item,
@@ -412,7 +440,9 @@ function Player({
     default:
       if (item.folder) return <p>Folder reference / {item.source}</p>;
       if (
-        /\.(md|txt|gd|tscn|gdshader|json|rs|ts|css)$/i.test(item.name) &&
+        /\.(md|txt|gd|tscn|tres|godot|gdshader|json|rs|ts|tsx|js|jsx|html|xml|sh|cs|py|cpp|h|c|go|toml|ya?ml|css|csv|ini|cfg|log|sql)$/i.test(
+          item.name,
+        ) &&
         (item.file || item.url.startsWith("data:text/plain") || !!item.source)
       )
         return <TextPreview item={preview} />;
@@ -492,7 +522,7 @@ export function Gallery({ items, attach, open }: Props) {
                 );
               }}
             >
-              <FileIcon item={a} />
+              <PreviewImage item={a} />
               {kind(a)}
               {items.filter((x) => kind(x) === kind(a)).length > 1
                 ? " " + (i + 1)

@@ -23,9 +23,57 @@ fn generate(turn: u32, name: &str) {
 fn main() {
     let tmp = PathBuf::from(env::var_os("SHED_FIXTURE").unwrap());
     let args = env::args().skip(1).collect::<Vec<_>>();
-    let codex = env::current_exe().unwrap().ends_with("codex.exe");
+    let codex = env::current_exe().unwrap().file_stem().unwrap() == "codex";
+    if let Some(accounts) =
+        env::var_os("SHED_ACCOUNTS").filter(|_| args.last().is_some_and(|s| s == "login"))
+    {
+        let home = PathBuf::from(
+            env::var_os(if codex {
+                "CODEX_HOME"
+            } else {
+                "CLAUDE_CONFIG_DIR"
+            })
+            .unwrap(),
+        );
+        let provider = if codex { "codex" } else { "claude" };
+        assert_eq!(
+            home.parent().unwrap(),
+            PathBuf::from(accounts).join(provider)
+        );
+        fs::write(home.join("fixture-login"), provider).unwrap();
+    }
+    if let Some(profile) = env::var_os("SHED_EXPECT_PROFILE") {
+        let provider = if codex { "codex" } else { "claude" };
+        let home = tmp.join(provider).join(profile);
+        assert!(home.is_dir());
+        assert_eq!(
+            PathBuf::from(
+                env::var_os(if codex {
+                    "CODEX_HOME"
+                } else {
+                    "CLAUDE_CONFIG_DIR"
+                })
+                .unwrap()
+            ),
+            home
+        );
+        for key in [
+            "OPENAI_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+        ] {
+            assert!(env::var_os(key).is_none());
+        }
+        if args.last().is_some_and(|s| s == "login" || s == "logout") {
+            assert_eq!(args.len(), if codex { 1 } else { 2 });
+            if !codex {
+                assert_eq!(args[0], "auth");
+            }
+            return println!("Verified fixture");
+        }
+    }
     if args.iter().any(|a| a == "--help") {
-        return println!("--subagents --no-subagents --effort --ignore-user-config --no-read-memories --web-search --restricted --permission-prompts --strict-mcp-config --no-session-persistence --forward-subagent-text");
+        return println!("--subagents --no-subagents --effort --ignore-user-config --no-read-memories --web-search --restricted --permission-prompts --strict-mcp-config --no-session-persistence --forward-subagent-text --fallback-model");
     }
     match args[0].as_str() {
         "--version" => return println!("Shed test CLI"),
@@ -36,6 +84,27 @@ fn main() {
         other => panic!("Unexpected invocation: {other}"),
     }
     let text = io::read_to_string(io::stdin()).unwrap();
+    if codex && text.contains("Delegate lighting review") {
+        let reply = if text.contains("fixture-sunrise") {
+            r#"{"type":"item.completed","item":{"type":"agent_message","text":"Review came back."}}"#
+        } else {
+            r#"{"type":"item.completed","item":{"type":"agent_message","text":"SHED_DELEGATE {\"provider\":\"claude\",\"task\":\"Check lantern placement\",\"context\":\"By the counter\",\"attachments\":[0]}"}}"#
+        };
+        println!("{reply}");
+        return println!(
+            "{}",
+            r#"{"type":"turn.completed","usage":{"input_tokens":2}}"#
+        );
+    }
+    if !codex && text.contains("Check lantern placement") {
+        assert!(args.contains(&"plan".to_string()));
+        assert!(text.contains("By the counter") && text.contains("light.txt"));
+        assert!(!text.contains("agent-only-notes") && !text.contains("private.txt"));
+        return println!(
+            "{}",
+            r#"{"type":"result","result":"fixture-sunrise","usage":{"input_tokens":4}}"#
+        );
+    }
     if text.contains("Check the shared image") {
         return println!(
             "{}",

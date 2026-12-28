@@ -31,6 +31,22 @@ For automatic startup, first pair interactively. Use absolute paths and run unde
 - Linux systemd user services can set `ExecStart`, `WorkingDirectory`, `Restart=on-failure` and `WantedBy=default.target`. Enable each with `systemctl --user enable --now NAME.service`. A user service needs a login or lingering.
 - macOS LaunchAgents in `~/Library/LaunchAgents` use a separate `Label` and `ProgramArguments` array per service, with `RunAtLoad` and `KeepAlive`. Set PATH explicitly for tools installed by a package manager.
 
+## First project
+
+Open one checkout. Project setup can start a read-only conversation about launch commands, repository health, documentation and assets. You can skip it or revisit it in Settings. Review suggested actions before saving or running them. Use More actions to organize saved commands by group and tags.
+
+Use Ctrl+P to preview results across the project. Try `in:files card.gd -path:legacy`, `tag:food` or `ext:glb`. Task search accepts `stage:"in progress"`, `branch:main` and `file:png`. Asset tags and attributes are local. Review AI suggestions before applying them. A published documentation page is a snapshot, not a synchronized tag database.
+
+Use the branch in the status bar to see the graph. Missing workspaces are Git records for unavailable directories. Shed does not prune those records automatically. Middle-click a terminal tab to end its process. Closing a chat hides it and keeps its history. Change the confirmation preference in Settings.
+
+## Accounts and specialists
+
+Settings > AI accounts lists the provider CLIs. System CLI uses the existing device login. For separate sign-ins, add a named profile for each provider. New requests use the active profile across local projects. Profiles use separate CLI configuration directories under the same OS user. Use separate OS users for untrusted workloads.
+
+Enable subagents in the composer to let the lead ask the other signed-in provider for help. For example, ask Codex to fix an issue and have Claude review the change. Shed can make up to three sequential specialist calls per turn. The lead supplies the assignment, selected context and attachment references. Specialists can read the same checkout. A read-only parent cannot authorize edits. A follow-up on the same specialist thread gets its previous exchanges for that turn.
+
+Sign in separately on each runner. The [runner guide](sync/RUNNERS.md) explains how to map a team identity to a profile on that device. The client never sends provider credentials through team sync.
+
 ## Chat and playtesting
 
 Use the plus button in Terminal for independent shells. Hide preserves colors and scrollback until you close the session or leave the project. Open an activity row to see reported output, status and expandable data. Provider CLIs sometimes buffer output until a command finishes. Run a project action in the terminal for live output.

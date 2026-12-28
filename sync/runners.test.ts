@@ -1,4 +1,5 @@
 import { runGitProcess } from "./runner";
+import { runnerAccounts } from "./runner-accounts";
 import { afterEach, expect, test } from "bun:test";
 import {
   mkdtempSync,
@@ -8,6 +9,7 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
+  copyFileSync,
   statSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -32,6 +34,38 @@ function setup() {
 afterEach(async () => {
   await host.close();
   rmSync(dir, { recursive: true, force: true, maxRetries: 8 });
+});
+
+test("runner login mappings stay local and fail closed for unmapped providers", () => {
+  setup();
+  const member = crypto.randomUUID();
+  const profiles = runnerAccounts([
+    member + ":codex=art",
+    "owner:claude=studio",
+  ]);
+  const forged = {
+    provider: "codex",
+    accounts: { codex: "default", claude: "default" },
+  };
+  expect(profiles(member, forged).accounts).toEqual({ codex: "art" });
+  expect(() => profiles(crypto.randomUUID(), forged)).toThrow(
+    "No local account",
+  );
+  expect(() => profiles(member, { provider: "claude" })).toThrow(
+    "No local account",
+  );
+  expect(() => profiles("owner", forged)).toThrow("No local account");
+  expect(profiles("owner", { provider: "claude" }).accounts).toEqual({
+    claude: "studio",
+  });
+  expect(runnerAccounts([])("owner", forged).accounts).toEqual({
+    codex: "default",
+    claude: "default",
+  });
+  expect(() => runnerAccounts(["owner:codex=../other"])).toThrow();
+  expect(() =>
+    runnerAccounts(["owner:codex=foo", "owner:codex=bar"]),
+  ).toThrow();
 });
 
 test("one-use pairing, per-runner access and cancellation", async () => {
@@ -134,8 +168,22 @@ test("one-use pairing, per-runner access and cancellation", async () => {
   await runnerCall(owner, "cancel", status);
   expect((await runnerCall(runner, "progress", progress)).cancel).toBe(true);
   await runnerCall(owner, "approve", { id, access: member.id });
-  const second = { ...job, id: crypto.randomUUID() };
+  const second = {
+    ...job,
+    id: crypto.randomUUID(),
+    kind: "agent",
+    sender: "owner",
+    request: {
+      provider: "codex",
+      prompt: "Review this",
+      accounts: { codex: "default" },
+    },
+  };
   await runnerCall(guest, "submit", second);
+  const delivered = await runnerCall(runner, "next", {});
+  expect(delivered.sender).toBe(member.id);
+  expect(delivered.task.sender).toBeUndefined();
+  expect(delivered.task.request.accounts).toBeUndefined();
   await runnerCall(owner, "approve", { id });
   expect((await runnerCall(runner, "next", {})).task).toBeNull();
   expect((await runnerCall(owner, "status", { id: second.id })).state).toBe(
@@ -232,6 +280,58 @@ const worker = resolve(
 );
 if ((process.env.SHED_WORKER || live) && !existsSync(worker))
   throw Error("Build shed-agent first or set SHED_WORKER to its path.");
+test.skipIf(!existsSync(worker))(
+  "provider sign-ins, probes and sign-outs use separate local profile homes",
+  () => {
+    setup();
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    const extension = win ? ".exe" : "";
+    const codex = join(bin, "codex" + extension);
+    execFileSync(
+      "rustc",
+      ["--edition", "2021", "tests/provider.rs", "-o", codex],
+      { stdio: "pipe" },
+    );
+    copyFileSync(codex, join(bin, "claude" + extension));
+    const env = {
+      ...Object.fromEntries(
+        Object.entries(process.env).filter(([k]) => k.toUpperCase() !== "PATH"),
+      ),
+      SHED_FIXTURE: dir,
+      SHED_ACCOUNTS: dir,
+      SHED_EXPECT_PROFILE: "account-studio",
+      OPENAI_API_KEY: "fixture",
+      ANTHROPIC_API_KEY: "fixture",
+      CLAUDE_CODE_OAUTH_TOKEN: "fixture",
+      PATH: bin,
+    };
+    const run = (...args: string[]) =>
+      execFileSync(worker, args, { env, encoding: "utf8", stdio: "pipe" });
+    for (const name of ["codex", "claude"]) {
+      expect(run("--login", name, "--account", "studio")).toContain(
+        "Verified fixture",
+      );
+      expect(() => run("--login", name, "--account", "../other")).toThrow();
+    }
+    writeFileSync(
+      join(dir, "active.json"),
+      JSON.stringify({ codex: "studio", claude: "studio" }),
+    );
+    const status = JSON.parse(run("--status"));
+    for (const name of ["codex", "claude"]) {
+      expect(status[name]).toMatchObject({
+        profile: "studio",
+        loggedIn: true,
+        version: "Shed test CLI",
+      });
+      expect(run("--logout", name, "--account", "studio")).toContain(
+        "Verified fixture",
+      );
+    }
+  },
+  30000,
+);
 test.skipIf(!existsSync(worker))(
   "CLI runs an approved action against uncommitted changes and returns a checked patch",
   async () => {
@@ -564,6 +664,41 @@ test.skipIf(!existsSync(worker))(
         expect(readFileSync(join(dir, "input-1"), "utf8")).toContain(
           "notes.txt",
         );
+        const claude = join(bin, "claude.exe");
+        copyFileSync(codex, claude);
+        expect(Bun.which("claude", { PATH: env.PATH })?.toLowerCase()).toBe(
+          claude.toLowerCase(),
+        );
+        proc = run(env);
+        const delegation = crypto.randomUUID();
+        await runnerCall(owner, "submit", {
+          ...original,
+          id: delegation,
+          device: device.id,
+          kind: "agent",
+          request: {
+            provider: "codex",
+            prompt: "Delegate lighting review",
+            subagents: true,
+            history: [{ role: "user", text: "agent-only-notes" }],
+            attachments: [
+              { name: "light.txt", data: btoa("first") },
+              { name: "private.txt", data: btoa("second") },
+            ],
+          },
+        });
+        expect(await proc.exited).toBe(0);
+        const report = await runnerCall(owner, "status", { id: delegation });
+        expect(report.state, JSON.stringify(report)).toBe("done");
+        expect(report.result.text).toBe("Review came back.");
+        expect(report.events).toContainEqual(
+          expect.objectContaining({
+            type: "subagent",
+            status: "completed",
+            text: "Claude Code: fixture-sunrise",
+          }),
+        );
+        expect(JSON.stringify(report.events)).not.toContain("SHED_DELEGATE");
       }
     } finally {
       proc.kill();

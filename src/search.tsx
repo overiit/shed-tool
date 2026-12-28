@@ -35,25 +35,55 @@ export function fileGroup(name: string, p: Prefs) {
       ),
   )?.name;
 }
-export function searchText(text: string, query: string) {
+export function matchTerms(
+  query: string,
+  match: (term: string) => boolean | undefined,
+) {
+  return (query.toLowerCase().match(/-?(?:\w+:)?"[^"]*"|\S+/g) ?? []).every(
+    (token) => {
+      const exclude = token.startsWith("-") && token.length > 1;
+      const term = exclude ? token.slice(1) : token;
+      return Boolean(match(term)) !== exclude;
+    },
+  );
+}
+export function searchText(
+  text: string,
+  query: string,
+  fields?: Record<string, string | undefined>,
+) {
   const value = text.toLowerCase();
-  return query
-    .trim()
-    .toLowerCase()
-    .split(/\s+/)
-    .every((term) => {
-      if (value.includes(term)) return true;
-      const dot = term.indexOf(".");
-      if (dot > 0) {
-        const base = term.slice(0, dot),
-          tail = term.slice(dot);
-        return value.split(/[\s/\\]+/).some((part) => {
-          const at = part.indexOf(base);
-          return at >= 0 && part.includes(tail, at + base.length);
-        });
-      }
-      return value.replace(/[^\p{L}\p{N}]/gu, "").includes(term);
-    });
+  return matchTerms(query, (term) => {
+    const at = term.indexOf(":");
+    if (at > 0 && fields && Object.hasOwn(fields, term.slice(0, at))) {
+      const value = fields[term.slice(0, at)]?.toLowerCase() ?? "";
+      const needle = term.slice(at + 1).replace(/^"([^"]*)"$/, "$1");
+      return term.startsWith("ext:")
+        ? value === needle.replace(/^\./, "")
+        : value.includes(needle);
+    }
+    if (term.startsWith('"') && term.endsWith('"'))
+      return value.includes(term.slice(1, -1));
+    if (value.includes(term)) return true;
+    const dot = term.indexOf(".");
+    if (dot > 0) {
+      const base = term.slice(0, dot),
+        tail = term.slice(dot);
+      return value.split(/[\s/\\]+/).some((part) => {
+        const at = part.indexOf(base);
+        return at >= 0 && part.includes(tail, at + base.length);
+      });
+    }
+    return value.replace(/[^\p{L}\p{N}]/gu, "").includes(term);
+  });
+}
+export function searchPath(path: string, query: string) {
+  const name = path.split(/[\\/]/).pop() || path;
+  return searchText(path, query, {
+    path,
+    name,
+    ext: name.includes(".") ? name.split(".").pop() : "",
+  });
 }
 export function FileSettings({
   shared,

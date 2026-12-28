@@ -1,14 +1,7 @@
+import { Brand } from "./Brand";
 import { searchText } from "./search";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import {
-  ChevronDown,
-  Check,
-  Mic,
-  Search,
-  Square,
-  Flower,
-  Orbit,
-} from "lucide-react";
+import { ChevronDown, Check, Mic, Search, Square } from "lucide-react";
 import { models, efforts } from "./choices";
 import type { Chat as Thread } from "./state";
 export function Pop({
@@ -86,7 +79,7 @@ export function AgentControl({
       cls="agentPill"
       label={
         <>
-          {c.agent ? <Flower /> : <Orbit />}
+          <Brand agent={c.agent} />
           <span>{choice.model || agent}</span>
           <small>{choice.effort || "Auto"}</small>
         </>
@@ -94,9 +87,10 @@ export function AgentControl({
     >
       {(close) => (
         <>
-          <label className="row modelSearch">
+          <div className="row modelSearch">
             <Search />
             <input
+              aria-label="Find agent or model"
               placeholder="Find agent or model..."
               value={search}
               onChange={(e) => S(e.target.value)}
@@ -108,7 +102,7 @@ export function AgentControl({
                     ?.click();
               }}
             />
-          </label>
+          </div>
           <div className="modelList">
             {models.map((group, i) => {
               const provider = i ? "Claude Code" : "Codex",
@@ -118,7 +112,7 @@ export function AgentControl({
               return rows.length ? (
                 <section key={i}>
                   <strong className="row">
-                    {i ? <Flower /> : <Orbit />}
+                    <Brand agent={i} />
                     {provider}
                   </strong>
                   {rows.map((model) => (
@@ -147,9 +141,66 @@ export function AgentControl({
             })}
           </div>
           <div className="efforts">
+            <label className="modelSetting">
+              Custom model
+              <input
+                placeholder="CLI default"
+                key={c.agent + ":" + (choice.model || "")}
+                defaultValue={choice.model}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") e.currentTarget.blur();
+                }}
+                onBlur={(e) => {
+                  c.choices[c.agent] = {
+                    ...choice,
+                    model: e.target.value.trim(),
+                  };
+                  refresh();
+                }}
+              />
+            </label>
+            {c.agent === 0 ? (
+              <label className="modelSetting">
+                Web search
+                <select
+                  value={choice.webSearch || ""}
+                  onChange={(e) => {
+                    c.choices[0] = { ...choice, webSearch: e.target.value };
+                    refresh();
+                  }}
+                >
+                  <option value="">CLI default</option>
+                  <option value="disabled">Off</option>
+                  <option value="cached">Cached</option>
+                  <option value="live">Live</option>
+                </select>
+              </label>
+            ) : (
+              <label className="modelSetting">
+                Fallback model
+                <select
+                  value={choice.fallbackModel || ""}
+                  onChange={(e) => {
+                    c.choices[1] = { ...choice, fallbackModel: e.target.value };
+                    refresh();
+                  }}
+                >
+                  <option value="">None</option>
+                  {models[1]
+                    .filter((m) => m !== choice.model)
+                    .map((m) => (
+                      <option key={m}>{m}</option>
+                    ))}
+                </select>
+              </label>
+            )}
+
             <small>Reasoning effort / {agent}</small>
             <div className="row seg">
-              {["", ...efforts].map((effort, i) => (
+              {[
+                "",
+                ...(c.agent ? ["low", "medium", "high", "max"] : efforts),
+              ].map((effort, i) => (
                 <button
                   key={i}
                   aria-pressed={(choice.effort || "") === effort}
@@ -158,7 +209,15 @@ export function AgentControl({
                     refresh();
                   }}
                 >
-                  {["Auto", "Low", "Medium", "High", "XHigh"][i]}
+                  {
+                    [
+                      "Auto",
+                      "Low",
+                      "Medium",
+                      "High",
+                      c.agent ? "Max" : "XHigh",
+                    ][i]
+                  }
                 </button>
               ))}
             </div>

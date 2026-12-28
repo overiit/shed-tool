@@ -28,6 +28,46 @@ Set `SHED_GIT_TIMEOUT_SECONDS` to change the ten minute per-command Git timeout.
 `~/.shed/runners`. Keep that directory outside the checkout. Revoke a device
 from Runners to cancel jobs and invalidate its credential.
 
+## Assigning agent accounts
+
+On the machine doing the work, open **AI accounts**. Use **Add profile** for
+each provider and complete its normal CLI sign-in. The system profile uses
+the current CLI session. Named profiles use private directories under
+`~/.shed/accounts`, scoped with `CODEX_HOME` or `CLAUDE_CONFIG_DIR`. The app
+stores local profile names. It does not import provider credentials or send
+them to the sync server. Keep that directory outside your Git checkout.
+
+The desktop selection applies to subsequent local turns across projects.
+For a paired device, stop the runner and open **Runner accounts on this
+computer** under **Runners** on that device. Assign each member the local
+profiles they may use. Restart the runner there to apply changes. A different
+machine must sign in separately.
+
+For a headless runner, copy the public member ID beside the key in Team sync. Never put
+an API key in a mapping. For example, replace `MEMBER_ID` and the server and
+checkout paths in these commands.
+
+```sh
+shed-agent --login codex --account art
+shed-agent --login claude --account art
+shed-runner --server https://sync.example.org --repo "/path/to/project" --account MEMBER_ID:codex=art --account MEMBER_ID:claude=art
+```
+
+Use `owner` for the owner and `default` for a provider's system CLI session.
+Without an owner mapping, only the owner can use both system sessions by
+default. As soon as you assign one provider to an identity, any other
+provider for that identity must also be explicitly assigned. This includes
+cross-provider delegation. Other members without mappings can run approved
+actions but cannot use agent accounts. The sync server supplies the
+authenticated member ID. The runner ignores client profile selections.
+
+The runner saves mappings locally per server and checkout. Omitting
+`--account` reuses the saved list. Providing it replaces the entire list.
+Use `--clear-accounts` to return to the initial policy. To sign out locally,
+run `shed-agent --logout codex --account art` or use **Sign out** in the app.
+Profiles select the CLI session. Use separate operating system users or
+machines when users should have different filesystem permissions.
+
 ## Trust and data
 
 Use a dedicated, unprivileged user on a machine you control. A runner executes

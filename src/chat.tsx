@@ -132,6 +132,8 @@ export function Composer({
         <Voice c={chat} refresh={refresh} focus={() => ref.current?.focus()} />
         <button
           title="Allow subagents"
+          data-hint="Allow Codex and Claude to share selected context and work in this workspace. Up to three cross-provider requests per turn."
+          aria-description="Allow Codex and Claude to share selected context and work in this workspace. Up to three cross-provider requests per turn."
           aria-pressed={chat.delegate}
           onClick={() => {
             chat.delegate = !chat.delegate;
@@ -143,6 +145,8 @@ export function Composer({
         </button>
         <button
           title="Read-only review"
+          data-hint="Review files and suggest changes without editing the workspace."
+          aria-description="Review files and suggest changes without editing the workspace."
           aria-pressed={chat.readonly}
           onClick={() => {
             chat.readonly = !chat.readonly;
@@ -156,6 +160,8 @@ export function Composer({
           <button
             disabled={chat.readonly}
             title="Generate image with Codex"
+            data-hint="Use the signed-in Codex account to generate an image."
+            aria-description="Use the signed-in Codex account to generate an image."
             onClick={() => {
               chat.draft =
                 "Generate an image using image generation and save it in this workspace. " +

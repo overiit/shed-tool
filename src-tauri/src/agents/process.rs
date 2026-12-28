@@ -1,3 +1,4 @@
+use super::accounts::Profiles;
 use super::context::{display, Context, Provider, Request};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -34,7 +35,7 @@ fn executable(name: &str) -> Option<PathBuf> {
     None
 }
 
-fn cli(provider: Provider) -> Result<Command, String> {
+pub(super) fn cli(provider: Provider) -> Result<Command, String> {
     let name = if provider == Provider::Codex {
         "codex"
     } else {
@@ -66,7 +67,7 @@ fn cli(provider: Provider) -> Result<Command, String> {
     Ok(cmd)
 }
 
-fn configure(cmd: &mut Command) {
+pub(super) fn configure(cmd: &mut Command) {
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(cmd, 0x08000000);
     #[cfg(unix)]
@@ -82,11 +83,17 @@ fn configure(cmd: &mut Command) {
         .env_remove("CLAUDECODE");
 }
 
-fn probe(provider: Provider, args: &[&str], stop: &AtomicBool) -> Option<(bool, String)> {
+fn probe(
+    provider: Provider,
+    accounts: &Profiles,
+    args: &[&str],
+    stop: &AtomicBool,
+) -> Option<(bool, String)> {
     if stop.load(Ordering::Acquire) {
         return None;
     }
     let mut cmd = cli(provider).ok()?;
+    accounts.configure(&mut cmd, provider).ok()?;
     configure(&mut cmd);
     let mut child = cmd
         .args(args)
@@ -124,7 +131,11 @@ fn probe(provider: Provider, args: &[&str], stop: &AtomicBool) -> Option<(bool, 
     }
 }
 
-fn missing_flags(provider: Provider, stop: &AtomicBool) -> Result<Vec<String>, String> {
+fn missing_flags(
+    provider: Provider,
+    accounts: &Profiles,
+    stop: &AtomicBool,
+) -> Result<Vec<String>, String> {
     let (args, flags): (&[&str], &[&str]) = match provider {
         Provider::Codex => (
             &["exec", "--help"],
@@ -145,11 +156,12 @@ fn missing_flags(provider: Provider, stop: &AtomicBool) -> Result<Vec<String>, S
                 "--strict-mcp-config",
                 "--no-session-persistence",
                 "--forward-subagent-text",
+                "--fallback-model",
                 "--effort",
             ],
         ),
     };
-    let (_, help) = probe(provider, args, stop)
+    let (_, help) = probe(provider, accounts, args, stop)
         .filter(|(ok, help)| *ok && !help.is_empty())
         .ok_or("Could not read CLI capabilities. Check the local installation.")?;
     let advertised: std::collections::HashSet<_> = help
@@ -165,39 +177,50 @@ fn missing_flags(provider: Provider, stop: &AtomicBool) -> Result<Vec<String>, S
     Ok(missing)
 }
 
-fn details(provider: Provider) -> Value {
+fn details(provider: Provider, accounts: &Profiles) -> Value {
     let stop = &super::STOPPING;
-    let version = probe(provider, &["--version"], stop)
+    let version = probe(provider, accounts, &["--version"], stop)
         .filter(|p| p.0)
         .map(|p| p.1);
-    let logged_in = version.is_some() && logged_in(provider, stop);
+    let logged_in = version.is_some() && logged_in(provider, accounts, stop);
     let missing = version
         .as_ref()
-        .and_then(|_| missing_flags(provider, stop).ok());
-    json!({"installed":version.is_some(),"version":version.unwrap_or_default(),"loggedIn":logged_in,"missingFlags":missing})
+        .and_then(|_| missing_flags(provider, accounts, stop).ok());
+    json!({"profile":accounts.get(provider).ok(),"installed":version.is_some(),"version":version.unwrap_or_default(),"loggedIn":logged_in,"missingFlags":missing})
 }
 
-fn logged_in(provider: Provider, stop: &AtomicBool) -> bool {
+fn logged_in(provider: Provider, accounts: &Profiles, stop: &AtomicBool) -> bool {
     match provider {
-        Provider::Codex => probe(provider, &["login", "status"], stop).is_some_and(|p| p.0),
-        Provider::Claude => probe(provider, &["auth", "status", "--json"], stop)
+        Provider::Codex => {
+            probe(provider, accounts, &["login", "status"], stop).is_some_and(|p| p.0)
+        }
+        Provider::Claude => probe(provider, accounts, &["auth", "status", "--json"], stop)
             .and_then(|p| serde_json::from_str::<Value>(&p.1).ok())
             .is_some_and(|v| v["loggedIn"] == true),
     }
 }
 
 pub(super) fn prepare(req: &mut Request, stop: &AtomicBool) -> Result<Command, String> {
-    let cmd = cli(req.provider)?;
-    req.missing_flags = missing_flags(req.provider, stop)?;
-    if req.naming && !logged_in(req.provider, stop) {
-        return Err("Sign in to the local CLI before generating titles".into());
+    let mut cmd = cli(req.provider)?;
+    let profiles = req.accounts.clone().unwrap_or_default();
+    let home = profiles.configure(&mut cmd, req.provider)?;
+    let isolated = home.is_some();
+    req.codex_home = if req.provider == Provider::Codex {
+        home
+    } else {
+        None
+    };
+    req.missing_flags = missing_flags(req.provider, &profiles, stop)?;
+    if (req.naming || req.delegated || isolated) && !logged_in(req.provider, &profiles, stop) {
+        return Err("Sign in to the selected CLI account on this device first.".into());
     }
     Ok(cmd)
 }
 
-pub(super) fn status() -> Value {
-    let codex = thread::spawn(|| details(Provider::Codex));
-    let claude = details(Provider::Claude);
+pub(super) fn status(accounts: Profiles) -> Value {
+    let copy = accounts.clone();
+    let codex = thread::spawn(move || details(Provider::Codex, &copy));
+    let claude = details(Provider::Claude, &accounts);
     json!({"codex":codex.join().unwrap_or_default(),"claude":claude})
 }
 
@@ -261,9 +284,34 @@ pub(super) fn command(
                     "--web-search",
                     "disabled",
                 ]);
+            } else if let Some(mode) = req
+                .choice
+                .web_search
+                .as_deref()
+                .filter(|s| !matches!(*s, "" | "default" | "auto"))
+            {
+                if !matches!(mode, "disabled" | "cached" | "live") {
+                    return Err("Invalid web search mode".into());
+                }
+                require(&["--web-search"])?;
+                cmd.args(["--web-search", mode]);
             }
         }
         Provider::Claude => {
+            if let Some(model) = req
+                .choice
+                .fallback_model
+                .as_deref()
+                .filter(|s| !req.naming && !matches!(*s, "" | "default" | "none" | "auto"))
+            {
+                if !matches!(model, "haiku" | "sonnet" | "opus") {
+                    return Err("Invalid Claude fallback model".into());
+                }
+                if req.choice.model.as_deref() != Some(model) {
+                    require(&["--fallback-model"])?;
+                    cmd.args(["--fallback-model", model]);
+                }
+            }
             require(&[
                 "--restricted",
                 "--permission-prompts",
@@ -305,6 +353,7 @@ pub(super) fn command(
         }
     }
     if let Some(m) = req
+        .choice
         .model
         .as_deref()
         .filter(|s| !matches!(*s, "" | "auto" | "default"))
@@ -320,6 +369,7 @@ pub(super) fn command(
         cmd.args(["--model", m]);
     }
     if let Some(e) = req
+        .choice
         .effort
         .as_deref()
         .filter(|s| !matches!(*s, "" | "auto" | "default"))

@@ -1,0 +1,411 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  Archive,
+  Boxes,
+  Database,
+  Folder,
+  Keyboard,
+  LayoutGrid,
+  Monitor,
+  Palette,
+  Play,
+  Plug,
+  Server,
+  Settings2,
+  Share2,
+  ShieldCheck,
+  Users,
+} from "lucide-react";
+import { Pop } from "./controls";
+import type { Entry } from "./state";
+import { searchText } from "./search";
+
+const sections = [
+  ["Settings", Settings2, "Personal"],
+  ["AI accounts", Plug],
+  ["Change license", ShieldCheck],
+  ["Project setup", LayoutGrid, "Project"],
+  ["Files and assets", Folder],
+  ["Archived items", Archive],
+  ["Extensions", Boxes],
+  ["Team sync", Users, "Collaboration"],
+  ["Host sync", Database],
+  ["Runners", Server],
+  ["Design system", Palette, "Development"],
+] as const;
+export const isPreference = (page: string) =>
+  sections.some(([key]) => page === key);
+
+export function Preferences({
+  page,
+  select,
+  children,
+}: {
+  page: string;
+  select: (p: string) => void;
+  children: ReactNode;
+}) {
+  return (
+    <section className="settingsSplit">
+      <nav aria-label="Settings categories">
+        {sections.map(([key, Icon, group]) => (
+          <div key={key}>
+            {group && <small>{group}</small>}
+            <button
+              aria-current={page === key ? "page" : undefined}
+              onClick={() => select(key)}
+            >
+              <Icon />
+              {key === "Settings" ? "General" : key}
+            </button>
+          </div>
+        ))}
+      </nav>
+      <div key={page} className="prefBody">
+        <h2>{page === "Settings" ? "General" : page}</h2>
+        {children}
+      </div>
+    </section>
+  );
+}
+export function General({ project }: { project: string }) {
+  const [skip, setSkip] = useState(
+    localStorage.getItem("shed.closeWithoutAsking") === "1",
+  );
+  return (
+    <>
+      <div className="prefLine">
+        <Monitor />
+        <div>
+          <strong>Current project</strong>
+          <small>{project}</small>
+        </div>
+      </div>
+      <div className="prefLine">
+        <ShieldCheck />
+        <div>
+          <strong>Use of Shed</strong>
+          <small>{localStorage.getItem("shed.mode")}</small>
+        </div>
+      </div>
+      <label className="prefLine">
+        <Keyboard />
+        <div>
+          <strong>Close chats without asking</strong>
+          <small>
+            Applies to the close button and middle click. Closed chats remain in
+            Chat options.
+          </small>
+        </div>
+        <input
+          type="checkbox"
+          checked={skip}
+          onChange={(e) => {
+            setSkip(e.target.checked);
+            localStorage.setItem(
+              "shed.closeWithoutAsking",
+              e.target.checked ? "1" : "0",
+            );
+          }}
+        />
+      </label>
+    </>
+  );
+}
+const plans = [
+  [
+    "Project actions",
+    "Find how to launch, build, and test this project. For each verified command suggest a line SHED_ACTION: Title | command. Do not run these commands.",
+  ],
+  [
+    "Repository health",
+    "Check the Git configuration, remotes, ignored build outputs, LFS use and missing prerequisites. Suggest setup steps for my OS.",
+  ],
+  [
+    "Project guide",
+    "Draft a concise contributor guide covering folder conventions, project-specific practices and how to verify changes.",
+  ],
+  [
+    "Asset inventory",
+    "Identify important media folders, file types and any gaps in asset licensing records.",
+  ],
+];
+export function ProjectSetup({
+  project,
+  submit,
+  skip,
+  agent,
+}: {
+  project: string;
+  submit: (value: string) => void;
+  skip: () => void;
+  agent: string;
+}) {
+  const [picked, set] = useState([0, 1]);
+  return (
+    <section className="projectSetup">
+      <h3>Get started with {project}</h3>
+      <p>
+        Choose what {agent} should inspect. This starts a separate read-only
+        chat. You decide which suggestions to use.
+      </p>
+      {plans.map(([title], i) => (
+        <label className="prefLine" key={title}>
+          <input
+            type="checkbox"
+            checked={picked.includes(i)}
+            onChange={() =>
+              set(
+                picked.includes(i)
+                  ? picked.filter((x) => x !== i)
+                  : [...picked, i],
+              )
+            }
+          />
+          <strong>{title}</strong>
+        </label>
+      ))}
+      <footer className="row">
+        <button onClick={skip}>Skip setup</button>
+        <div className="grow" />
+        <button
+          className="primary"
+          disabled={!picked.length}
+          onClick={() =>
+            submit(
+              [
+                "Review this checkout without changing anything.",
+                ...picked.map((i) => plans[i][1]),
+              ].join("\n"),
+            )
+          }
+        >
+          Ask {agent}
+        </button>
+      </footer>
+    </section>
+  );
+}
+export function ShareGuide({
+  connected,
+  owner,
+  select,
+}: {
+  connected: boolean;
+  owner: boolean;
+  select: (page: string) => void;
+}) {
+  return (
+    <section className="shareGuide">
+      <h3>Share this project</h3>
+      <p>
+        Git carries committed changes. Team sync carries conversations, tasks,
+        documents and media.
+      </p>
+      <ol>
+        <li>
+          Push your branch and give your teammate access to the Git remote or a
+          copy of the repository.
+        </li>
+        <li>
+          {connected
+            ? owner
+              ? "In Team sync, create a one-time invitation. Send the code and server address privately."
+              : "Ask the server owner for a one-time invitation."
+            : "Connect to a sync server or host one. Other devices need an HTTPS address that reaches this server."}
+        </li>
+        <li>
+          Have them open the checkout in Shed, then join through Team sync. Use
+          Share pushed revision to hand over a specific chat.
+        </li>
+      </ol>
+      <div className="row wrap">
+        <button className="primary" onClick={() => select("Team sync")}>
+          <Share2 />
+          {connected && owner ? "Invite a teammate" : "Open Team sync"}
+        </button>
+        {!connected && (
+          <button className="outline" onClick={() => select("Host sync")}>
+            Host a server
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+export function LaunchMenu({
+  items,
+  godot,
+  launch,
+  review,
+  more,
+}: {
+  items: Entry[];
+  godot?: string;
+  launch: (mode: string, path?: string) => unknown;
+  review: (item: Entry) => void;
+  more: () => void;
+}) {
+  const [q, Q] = useState("");
+  const groups = new Map<string, Entry[]>();
+  for (const item of items)
+    if (
+      item.type === "action" &&
+      searchText(
+        [item.title, item.body, item.actionGroup, item.actionTags].join(" "),
+        q,
+      )
+    ) {
+      const group = item.actionGroup || "Commands";
+      groups.set(group, [...(groups.get(group) || []), item]);
+    }
+  return (
+    <Pop
+      title="Project actions"
+      label={godot === undefined ? "Actions" : null}
+      cls="primary launchMenu"
+    >
+      {(close) => (
+        <div className="launchList">
+          {items.filter((x) => x.type === "action").length > 4 && (
+            <input
+              className="filterField"
+              type="search"
+              placeholder="Find actions or tags"
+              value={q}
+              onChange={(e) => Q(e.target.value)}
+            />
+          )}
+          {!q && (
+            <>
+              {godot !== undefined && (
+                <>
+                  <button
+                    onClick={() => {
+                      close();
+                      launch("play", godot);
+                    }}
+                  >
+                    <Play />
+                    Playtest
+                  </button>
+                  <button
+                    onClick={() => {
+                      close();
+                      launch("godot", godot);
+                    }}
+                  >
+                    Open in Godot
+                  </button>
+                </>
+              )}
+              <button
+                onClick={() => {
+                  close();
+                  launch("folder");
+                }}
+              >
+                <Folder />
+                Open workspace folder
+              </button>
+              <button
+                onClick={() => {
+                  close();
+                  launch("editor");
+                }}
+              >
+                Open in editor
+              </button>
+            </>
+          )}
+          {[...groups].map(([group, list]) => (
+            <section key={group}>
+              <small>{group}</small>
+              {list.map((item) => (
+                <button
+                  key={item.id}
+                  title={item.body}
+                  onClick={() => {
+                    close();
+                    review(item);
+                  }}
+                >
+                  <Play />
+                  {item.title}
+                  <small>{item.actionTags}</small>
+                </button>
+              ))}
+            </section>
+          ))}
+          {q && !groups.size && <p>No actions found</p>}
+          <button
+            className="moreActions"
+            onClick={() => {
+              close();
+              Q("");
+              more();
+            }}
+          >
+            <Settings2 />
+            More actions
+          </button>
+        </div>
+      )}
+    </Pop>
+  );
+}
+
+export function Hints() {
+  const tip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const node = tip.current!;
+    let timer = 0,
+      active: HTMLElement | null = null;
+    const hide = () => {
+      clearTimeout(timer);
+      active = null;
+      if (node.matches(":popover-open")) node.hidePopover();
+    };
+    const enter = (e: Event) => {
+      const button = (e.target as HTMLElement)?.closest<HTMLElement>(
+        "[data-hint]",
+      );
+      if (button === active) return;
+      hide();
+      if (!button) return;
+      active = button;
+      timer = window.setTimeout(() => {
+        if (!button.isConnected) return;
+        node.textContent = button.dataset.hint || "";
+        node.showPopover();
+        const rect = button.getBoundingClientRect();
+        node.style.left =
+          Math.max(
+            8,
+            Math.min(
+              innerWidth - node.offsetWidth - 8,
+              rect.left + (rect.width - node.offsetWidth) / 2,
+            ),
+          ) + "px";
+        node.style.top =
+          (rect.top > node.offsetHeight + 12
+            ? rect.top - node.offsetHeight - 8
+            : rect.bottom + 8) + "px";
+      }, 330);
+    };
+    document.addEventListener("pointerover", enter);
+    document.addEventListener("focusin", enter);
+    document.addEventListener("pointerdown", hide);
+    window.addEventListener("blur", hide);
+    document.addEventListener("scroll", hide, true);
+    return () => {
+      hide();
+      document.removeEventListener("pointerover", enter);
+      document.removeEventListener("focusin", enter);
+      document.removeEventListener("pointerdown", hide);
+      window.removeEventListener("blur", hide);
+      document.removeEventListener("scroll", hide, true);
+    };
+  }, []);
+  return <div ref={tip} role="tooltip" className="shedHint" popover="manual" />;
+}

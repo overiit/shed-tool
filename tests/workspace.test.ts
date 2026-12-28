@@ -2,7 +2,7 @@ import { totals } from "../src/usage";
 import { MessageStream } from "../sync/stream";
 import { test, expect } from "bun:test";
 import { slug } from "../src/native";
-import { searchText, visibleFile, defaults } from "../src/search";
+import { searchPath, searchText, visibleFile, defaults } from "../src/search";
 import { chatFor, blank, addChat } from "../src/state";
 import { readFields } from "../src/suggestions";
 import { responseText } from "../src/response";
@@ -17,6 +17,15 @@ test("workspace names avoid branch and namespace collisions", () => {
 test("search respects extension order and hidden paths", () => {
   expect(searchText("src/card-asd.gd", "card.gd")).toBe(true);
   expect(searchText("card.gd.uid", "card.gd")).toBe(true);
+  expect(searchPath("art/card-asd.gd", "card.gd ext:gd -path:legacy")).toBe(
+    true,
+  );
+  expect(searchPath("legacy/card.gd", "card.gd -path:legacy")).toBe(false);
+  expect(
+    searchText("table service", 'stage:"in progress" -dinner', {
+      stage: "In progress",
+    }),
+  ).toBe(true);
   expect(searchText("guagd-card", "card.gd")).toBe(false);
   expect(
     visibleFile("card.gd.uid", {

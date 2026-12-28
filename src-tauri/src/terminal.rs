@@ -4,22 +4,24 @@ use std::{
     collections::HashMap,
     io::{Read, Write},
     path::Path,
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 use tauri::{AppHandle, Emitter};
 
 struct Session {
     master: Box<dyn MasterPty + Send>,
-    writer: Box<dyn Write + Send>,
-    killer: Box<dyn ChildKiller + Send + Sync>,
+    writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    killer: Option<Box<dyn ChildKiller + Send + Sync>>,
 }
 impl Drop for Session {
     fn drop(&mut self) {
-        let _ = self.killer.kill();
+        if let Some(mut killer) = self.killer.take() {
+            let _ = killer.kill();
+        }
     }
 }
 #[derive(Default)]
-pub struct Terminals(Mutex<HashMap<String, Session>>);
+pub struct Terminals(Arc<Mutex<HashMap<String, Session>>>);
 fn program(root: &Path, args: &Value) -> Result<CommandBuilder, String> {
     let service = &args["program"];
     let Some(name) = service["name"].as_str() else {
@@ -27,6 +29,23 @@ fn program(root: &Path, args: &Value) -> Result<CommandBuilder, String> {
     };
     let params: Vec<String> =
         serde_json::from_value(service["args"].clone()).map_err(|e| e.to_string())?;
+    if name == "auth" {
+        let [provider, profile, op] = params.as_slice() else {
+            return Err("Missing sign-in options.".into());
+        };
+        let login = crate::agents::accounts::auth(provider, profile, op)?;
+        let mut cmd = CommandBuilder::new(login.get_program());
+        cmd.args(login.get_args());
+        for (key, value) in login.get_envs() {
+            if let Some(value) = value {
+                cmd.env(key, value);
+            } else {
+                cmd.env_remove(key);
+            }
+        }
+        cmd.cwd(login.get_current_dir().ok_or("Missing sign-in directory")?);
+        return Ok(cmd);
+    }
     if name == "play" || name == "editor" {
         let engine = service["engine"]
             .as_str()
@@ -94,7 +113,9 @@ impl Terminals {
             pixel_width: 0,
         };
         if op == "close" {
-            sessions.remove(&id);
+            let old = sessions.remove(&id);
+            drop(sessions);
+            drop(old);
             return Ok(Value::Null);
         }
         if op == "start" {
@@ -102,42 +123,82 @@ impl Terminals {
                 .openpty(size)
                 .map_err(|e| e.to_string())?;
             let mut cmd = program(root, &args)?;
-            cmd.cwd(root);
+            if args["program"]["name"] != "auth" {
+                cmd.cwd(root);
+            }
             cmd.env("TERM", "xterm-256color");
             cmd.env("COLORTERM", "truecolor");
             cmd.env_remove("NO_COLOR");
             let mut child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
             drop(pair.slave);
             let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
-            let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+            let writer = Arc::new(Mutex::new(
+                pair.master.take_writer().map_err(|e| e.to_string())?,
+            ));
+            let token = Arc::downgrade(&writer);
             sessions.insert(
                 id.clone(),
                 Session {
                     master: pair.master,
                     writer,
-                    killer: child.clone_killer(),
+                    killer: Some(child.clone_killer()),
                 },
             );
+            drop(sessions);
+            let registry = Arc::downgrade(&self.0);
+            let sink = app.clone();
+            let channel = id.clone();
+            let (done, drained) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
                 let mut buf = [0; 8192];
                 while let Ok(n) = reader.read(&mut buf) {
                     if n == 0 {
                         break;
                     }
-                    if app.emit("pty", json!({"id":id,"data":&buf[..n]})).is_err() {
+                    if sink
+                        .emit("pty", json!({"id":channel,"data":&buf[..n]}))
+                        .is_err()
+                    {
                         break;
                     }
                 }
+                let _ = done.send(());
+            });
+            std::thread::spawn(move || {
                 let exit = child.wait().ok().map(|s| s.exit_code());
+                if let Some(map) = registry.upgrade() {
+                    let removed = map.lock().ok().and_then(|mut items| {
+                        if items
+                            .get(&id)
+                            .is_some_and(|s| token.ptr_eq(&Arc::downgrade(&s.writer)))
+                        {
+                            items.remove(&id)
+                        } else {
+                            None
+                        }
+                    });
+                    if let Some(mut session) = removed {
+                        if exit.is_some() {
+                            session.killer.take();
+                        }
+                        drop(session);
+                    }
+                }
+                let _ = drained.recv_timeout(std::time::Duration::from_secs(2));
                 let _ = app.emit("pty", json!({"id":id,"closed":true,"exit":exit}));
             });
         } else {
             let session = sessions.get_mut(&id).ok_or("Terminal closed")?;
             match op {
-                "input" => session
-                    .writer
-                    .write_all(args["data"].as_str().ok_or("Input required")?.as_bytes())
-                    .map_err(|e| e.to_string())?,
+                "input" => {
+                    let writer = session.writer.clone();
+                    drop(sessions);
+                    writer
+                        .lock()
+                        .map_err(|e| e.to_string())?
+                        .write_all(args["data"].as_str().ok_or("Input required")?.as_bytes())
+                        .map_err(|e| e.to_string())?;
+                }
                 "resize" => session.master.resize(size).map_err(|e| e.to_string())?,
                 _ => return Err("Unknown terminal request".into()),
             }

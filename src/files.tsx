@@ -1,11 +1,29 @@
-import { FilePrefs, searchText, visibleFile } from "./search";
-import { createContext, useContext, useState, useRef, useEffect } from "react";
+import { FilePrefs, matchTerms, searchText, visibleFile } from "./search";
+import { Folders, folderIndex, collator } from "./folders";
+import { assetId, labels, useMetadata, type Details } from "./asset-meta";
+import {
+  createContext,
+  useMemo,
+  useContext,
+  useState,
+  useRef,
+  useEffect,
+} from "react";
 import { Paperclip, FolderOpen, Monitor, Search, X } from "lucide-react";
 import { Pop } from "./controls";
 import { confirmAction } from "./confirm";
-import { kind, FileIcon, PreviewImage, type Attachment } from "./media";
+import {
+  kind,
+  draggableFile,
+  Gallery,
+  PreviewImage,
+  type Attachment,
+} from "./media";
 import { createPortal } from "react-dom";
 export const RepoFiles = createContext<{
+  scope?: string;
+  publishTags?: (title: string, body: string) => void;
+  draft?: (s: string) => void;
   branch: string;
   items: (branch: string) => Attachment[];
   include: (branch: string, items: Attachment[]) => void;
@@ -16,21 +34,33 @@ export const localFile = (file: File): Attachment => ({
   file,
   url: URL.createObjectURL(file),
 });
-export function matchesFile(a: Attachment, query: string) {
-  const path = (a.source || "").toLowerCase(),
+export function matchesFile(a: Attachment, query: string, meta?: Details) {
+  if (!query.trim()) return true;
+  const path = (a.source || a.name).toLowerCase(),
     name = a.name.toLowerCase(),
-    text = path + " " + name + " " + kind(a).toLowerCase();
-  return query
-    .toLowerCase()
-    .trim()
-    .split(/\s+/)
-    .every((q) => {
-      const [key, v] = q.split(":");
-      if (v && key === "type") return kind(a).toLowerCase().startsWith(v);
-      if (v && key === "path") return path.includes(v);
-      if (v && key === "ext") return name.endsWith("." + v.replace(/^\./, ""));
-      return searchText(text, q);
-    });
+    text = [path, name, kind(a), ...labels(meta)].join(" ");
+  return matchTerms(query, (q) => {
+    const at = q.indexOf(":"),
+      key = q.slice(0, at),
+      v = at >= 0 ? q.slice(at + 1).replace(/^"([^"]*)"$/, "$1") : "";
+    if (v && key === "tag") return meta?.tags.some((t) => searchText(t, v));
+    if (v && key === "attr")
+      return (
+        meta &&
+        Object.entries(meta.attributes).some(([k, x]) =>
+          searchText(k + "=" + x, v),
+        )
+      );
+    if (v && key === "name") return searchText(name, v);
+    if (v && key === "type")
+      return (
+        kind(a).toLowerCase().startsWith(v) ||
+        name.endsWith("." + v.replace(/^\./, ""))
+      );
+    if (v && key === "path") return searchText(path, v);
+    if (v && key === "ext") return name.endsWith("." + v.replace(/^\./, ""));
+    return searchText(text, q);
+  });
 }
 function Picker({
   items,
@@ -51,14 +81,72 @@ function Picker({
   const [snapshot, update] = useState(items),
     [importsOnly, showImports] = useState(false),
     [limit, more] = useState(100);
-  const list = snapshot
-    .filter(
-      (a) =>
-        (importsOnly ? !!a.file : visibleFile(a.source || a.name, prefs)) &&
-        matchesFile(a, q),
-    )
-    .sort((a, b) => a.name.localeCompare(b.name));
-  const imported = snapshot.filter((a) => a.file);
+  const [folder, choose] = useState(""),
+    [focus, inspect] = useState<Attachment>(),
+    [showPreview, preview] = useState(false);
+  const { data } = useMetadata(repo.scope || "");
+  const imported = useMemo(() => snapshot.filter((a) => a.file), [snapshot]);
+  const all = useMemo(
+    () =>
+      importsOnly
+        ? imported
+        : snapshot.filter((a) => visibleFile(a.source || a.name, prefs)),
+    [snapshot, prefs, importsOnly, imported],
+  );
+  const index = useMemo(() => folderIndex(all), [all]);
+  const list = useMemo(
+    () =>
+      all
+        .filter(
+          (a) =>
+            (!folder || a.source?.startsWith(folder + "/")) &&
+            (!q || matchesFile(a, q, data.get(assetId(a)))),
+        )
+        .sort((a, b) => collator.compare(a.name, b.name)),
+    [all, folder, q, data],
+  );
+  const current = focus && list.includes(focus) ? focus : list[0];
+  const scroll = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    more(100);
+    scroll.current?.scrollTo(0, 0);
+    preview(false);
+  }, [q, folder, importsOnly]);
+  function toggle(a: Attachment) {
+    P(picked.includes(a) ? picked.filter((i) => i !== a) : [...picked, a]);
+  }
+  function drag(a: Attachment) {
+    const files = draggableFile(a, picked.includes(a) ? picked : [a]);
+    let timer: number | undefined;
+    return {
+      ...files,
+      onDragStart: (e: React.DragEvent) => {
+        files.onDragStart(e);
+        const dialog = ref.current;
+        if (!dialog || !document.querySelector(".composer")) return;
+        timer = window.setTimeout(() => {
+          if (!dialog.open) return;
+          dialog.close();
+          dialog.show();
+          dialog.classList.add("fileDragging");
+        }, 0);
+      },
+      onDragEnd: (e: React.DragEvent) => {
+        clearTimeout(timer);
+        files.onDragEnd();
+        if (e.dataTransfer.dropEffect === "copy") {
+          close();
+          return;
+        }
+        const dialog = ref.current;
+        if (dialog?.classList.contains("fileDragging")) {
+          dialog.close();
+          dialog.classList.remove("fileDragging");
+          dialog.showModal();
+        }
+      },
+    };
+  }
   async function removeImports() {
     const removing = new Set(
       (picked.length ? picked : list).filter((a) => a.file),
@@ -77,6 +165,7 @@ function Picker({
     repo.removeImports(removing);
     update(snapshot.filter((a) => !removing.has(a)));
     P([]);
+    choose("");
     if (removing.size === imported.length) showImports(false);
   }
   useEffect(() => {
@@ -101,6 +190,7 @@ function Picker({
               aria-pressed={importsOnly}
               onClick={() => {
                 showImports(!importsOnly);
+                choose("");
                 P([]);
                 Q("");
                 more(100);
@@ -116,7 +206,7 @@ function Picker({
         <label className="row searchWell">
           <Search />
           <input
-            placeholder="Search files, path:game, ext:gd..."
+            placeholder="Search files, path:game, ext:gd, tag:food..."
             aria-label="Search worktree files"
             value={q}
             onChange={(e) => {
@@ -125,49 +215,82 @@ function Picker({
             }}
           />
         </label>
-        <small>
-          Imported copies stay on this device for this workspace. Manage them
-          under Imports.
-        </small>
-        <div className="pickScroll">
-          {list.slice(0, limit).map((a, i) => (
-            <label key={i} className="row">
-              <input
-                type="checkbox"
-                checked={picked.includes(a)}
-                onChange={(e) =>
-                  P(
-                    e.target.checked
-                      ? [...picked, a]
-                      : picked.filter((x) => x !== a),
-                  )
-                }
-              />
-              {kind(a) === "Image" ? (
-                <PreviewImage item={a} />
-              ) : (
-                <FileIcon item={a} />
-              )}
-              <span>
-                {a.name}
-                <small>
-                  {a.file
-                    ? "Imported" + (a.source ? " / " + a.source : "")
-                    : a.source}
-                </small>
-              </span>
-            </label>
-          ))}
-          {list.length > limit && (
-            <button onClick={() => more(limit + 100)}>Show more files</button>
-          )}
-          {!list.length && (
-            <p>
-              No indexed files match. Try a different name or attach from your
-              device.
-            </p>
-          )}
+        <div className={"fileBrowser" + (showPreview ? " peekFile" : "")}>
+          <Folders index={index} active={folder} choose={choose} />
+          <div className="pickScroll" ref={scroll}>
+            {list.slice(0, limit).map((a) => (
+              <div
+                key={a.url}
+                className="pickerRow"
+                data-active={current === a}
+              >
+                <input
+                  aria-label={"Select " + (a.source || a.name)}
+                  type="checkbox"
+                  checked={picked.includes(a)}
+                  onChange={() => toggle(a)}
+                />
+                <button
+                  type="button"
+                  {...drag(a)}
+                  title={"Preview " + (a.source || a.name)}
+                  onClick={() => {
+                    inspect(a);
+                    preview(true);
+                  }}
+                  onDoubleClick={() => toggle(a)}
+                >
+                  <PreviewImage item={a} />
+                  <span>
+                    {a.name}
+                    <small>
+                      {a.file
+                        ? "Imported" + (a.source ? " / " + a.source : "")
+                        : a.source}
+                    </small>
+                  </span>
+                </button>
+              </div>
+            ))}
+            {list.length > limit && (
+              <button onClick={() => more(limit + 100)}>Show more files</button>
+            )}
+            {!list.length && (
+              <p>No results. Check the folder or change your search.</p>
+            )}
+          </div>
+          <aside className="pickerPreview">
+            {current && (
+              <>
+                <button
+                  type="button"
+                  className="returnToList"
+                  onClick={() => preview(false)}
+                >
+                  Back to files
+                </button>
+                <Gallery key={current.url} items={[current]} />
+                <small>{current.source || current.name}</small>
+                <button
+                  type="button"
+                  className="outline"
+                  onClick={() => toggle(current)}
+                >
+                  {picked.includes(current) ? "Deselect file" : "Select file"}
+                </button>
+                {!!labels(data.get(assetId(current))).length && (
+                  <small>{labels(data.get(assetId(current))).join(", ")}</small>
+                )}
+              </>
+            )}
+          </aside>
         </div>
+        {importsOnly && (
+          <small>
+            Imported copies stay on this device. Removing them keeps originals
+            and attached copies.
+          </small>
+        )}
         <footer className="row">
           <label
             className="folderSource row"
@@ -202,6 +325,7 @@ function Picker({
                 update([...snapshot, ...added]);
                 if (added.length) {
                   showImports(true);
+                  choose("");
                   Q("");
                   P([]);
                 }
@@ -209,7 +333,9 @@ function Picker({
               }}
             />
           </label>
-          <small className="grow">{list.length} files</small>
+          <small className="grow">
+            {list.length} {list.length === 1 ? "file" : "files"}
+          </small>
           {importsOnly && (
             <button
               onClick={removeImports}
@@ -217,7 +343,7 @@ function Picker({
             >
               {picked.length
                 ? "Remove selected"
-                : q
+                : q || folder
                   ? "Remove matches"
                   : "Remove all"}
             </button>
@@ -308,6 +434,7 @@ export function Prompt({
 }) {
   const repo = useContext(RepoFiles),
     prefs = useContext(FilePrefs);
+  const { data } = useMetadata(repo.scope || "");
   const [range, R] = useState<{ start: number; end: number; q: string }>(),
     [warning, warn] = useState(""),
     [active, A] = useState(0);
@@ -343,7 +470,7 @@ export function Prompt({
         if (file.file) stats.imported++;
         dirs.set(dir, stats);
       }
-      if (matchesFile(file, range.q))
+      if (matchesFile(file, range.q, data.get(assetId(file))))
         entries.push({ file, path, name: file.name });
     }
     for (const [path, stats] of dirs)
@@ -440,13 +567,7 @@ export function Prompt({
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => pick(i)}
               >
-                {!file ? (
-                  <FolderOpen />
-                ) : kind(file) === "Image" ? (
-                  <PreviewImage item={file} />
-                ) : (
-                  <FileIcon item={file} />
-                )}
+                {!file ? <FolderOpen /> : <PreviewImage item={file} />}
                 <span>
                   {name}
                   <small>

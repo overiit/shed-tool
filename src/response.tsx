@@ -1,3 +1,4 @@
+import { ReviewTags } from "./asset-labels";
 import { confirmAction } from "./confirm";
 import { memo, Fragment, type ReactNode } from "react";
 import { marked, type Token } from "marked";
@@ -87,6 +88,8 @@ export const ResponseText = memo(function ResponseText({
       case "codespan":
         return <code>{t.text}</code>;
       case "code":
+        if (t.lang === "shed-tags" && count++ < 12)
+          return <ReviewTags text={t.text} />;
         if (
           /^shed-(?:graph|chart|html|canvas|scene|model|form)$/.test(t.lang) &&
           count++ < 12

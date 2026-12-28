@@ -18,6 +18,23 @@ fn execute() -> Result<(), String> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     if args.is_empty() || args.iter().any(|a| matches!(a.as_str(), "-h" | "--help")) {
         println!("shed-agent --repo PATH [--status | --git runnerSnapshot|runnerApply | --local --git OP]\nRead an agent request or Git arguments as one JSON line on stdin. Write a cancel:true JSON object on a second line to stop. Outputs JSON events followed by result or failure.");
+        println!("shed-agent --login codex|claude --account NAME\nshed-agent --logout codex|claude --account NAME");
+        return Ok(());
+    }
+    if let Some(auth) = args
+        .windows(2)
+        .find(|a| matches!(a[0].as_str(), "--login" | "--logout"))
+    {
+        let profile = args
+            .windows(2)
+            .find(|a| a[0] == "--account")
+            .ok_or("Supply --account NAME")?;
+        let status = agents::accounts::auth(&auth[1], &profile[1], &auth[0][2..])?
+            .status()
+            .map_err(|_| "Cannot start the provider sign-in.")?;
+        if !status.success() {
+            return Err("Account operation failed.".into());
+        }
         return Ok(());
     }
     let root = args

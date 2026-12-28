@@ -139,7 +139,7 @@ await desktop("media", async ({ p, title, btn, label, repo, snap }) => {
   await title("Refresh");
   await btn("Assets");
   await title("Expand to full page");
-  const filter = p.getByPlaceholder("Search files, folders", { exact: false });
+  const filter = p.getByPlaceholder("Search files, tag:", { exact: false });
   const inspector = p.locator(".inspectAsset");
   async function feedback(note) {
     await label("Feedback").fill(note);

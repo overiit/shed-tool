@@ -13,7 +13,7 @@ await desktop("desktop", async ({ p, btn, title, label, snap, git, repo }) => {
   await p.locator(".refMenu button").first().click();
   assert.match(await label("Message").inputValue(), /card-asd.gd/);
   await btn("Assets");
-  const assetSearch = p.getByPlaceholder("Search files, folders", {
+  const assetSearch = p.getByPlaceholder("Search files, tag:", {
     exact: false,
   });
   await assetSearch.fill("dish");
@@ -192,6 +192,8 @@ await desktop("desktop", async ({ p, btn, title, label, snap, git, repo }) => {
   await p.getByRole("tab", { name: "Shell 1" }).click();
   assert.match(await p.locator(".xterm-rows:visible").innerText(), /SHEDOK/);
   await snap("terminal-tabs");
+  await p.getByRole("tab", { name: "Shell 2" }).click({ button: "middle" });
+  assert.equal(await p.getByRole("tab", { name: /Shell/ }).count(), 1);
   await btn("Settings");
   await btn("Design system");
   await snap("design");
