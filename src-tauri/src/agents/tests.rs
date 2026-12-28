@@ -493,6 +493,11 @@ fn specialist_respects_opt_in_access_and_interruption() {
     })
     .unwrap();
     assert_eq!(interrupted["text"], "First pass done.");
+    let interrupted = delegation::run(dir.path(), &mut req, &stop, &|_| {}, |_, _, _| {
+        Ok(json!({"text":"~~~\nSHED_DELEGATE example\n~~~\nSHE","cancelled":true}))
+    })
+    .unwrap();
+    assert_eq!(interrupted["text"], "~~~\nSHED_DELEGATE example\n~~~");
     let mut calls = 0;
     let output = delegation::run(
         dir.path(),

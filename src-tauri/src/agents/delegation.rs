@@ -135,6 +135,30 @@ fn forward(mut event: Value, label: &str, emit: &dyn Fn(Value)) {
     emit(event)
 }
 
+fn directive_offset(text: &str, partial: bool) -> Option<usize> {
+    let mut fence: Option<&str> = None;
+    let mut offset = 0;
+    for fragment in text.split_inclusive('\n') {
+        let line = fragment.trim();
+        if let Some(marker) = fence {
+            if line.starts_with(marker) {
+                fence = None;
+            }
+        } else if line.starts_with("```") || line.starts_with("~~~") {
+            fence = Some(&line[..3]);
+        } else if line.starts_with(MARKER)
+            || (partial
+                && !line.is_empty()
+                && offset + fragment.len() == text.len()
+                && MARKER.starts_with(line))
+        {
+            return Some(offset);
+        }
+        offset += fragment.len();
+    }
+    None
+}
+
 pub(super) fn run(
     root: &Path,
     req: &mut Request,
@@ -213,11 +237,7 @@ pub(super) fn run(
         collect(root, &output, &mut media);
         if output["cancelled"] == true {
             if let Some(text) = output["text"].as_str() {
-                let message = text
-                    .lines()
-                    .take_while(|line| !line.trim_start().starts_with("SHED_DELEGATE"))
-                    .collect::<Vec<_>>()
-                    .join("\n");
+                let message = &text[..directive_offset(text, true).unwrap_or(text.len())];
                 output["text"] = json!(message.trim_end());
             }
             output["media"] = json!(media);
@@ -229,17 +249,13 @@ pub(super) fn run(
             .map(str::trim)
             .filter(|s| s.starts_with(MARKER))
             .unwrap_or_else(|| output["text"].as_str().unwrap_or_default().trim());
-        if !raw.starts_with(MARKER) && !output["error"].is_string() {
-            let mut fenced = false;
-            for line in raw.lines().map(str::trim) {
-                if line.starts_with("```") || line.starts_with("~~~") {
-                    fenced = !fenced;
-                } else if !fenced && line.starts_with(MARKER) {
-                    return Ok(
-                        json!({"id":req.id,"text":"","media":media,"error":"The lead mixed a specialist request with a regular reply. No specialist was started. Ask it to retry the handoff on its own."}),
-                    );
-                }
-            }
+        if !raw.starts_with(MARKER)
+            && !output["error"].is_string()
+            && directive_offset(raw, false).is_some()
+        {
+            return Ok(
+                json!({"id":req.id,"text":"","media":media,"error":"The lead mixed a specialist request with a regular reply. No specialist was started. Ask it to retry the handoff on its own."}),
+            );
         }
         if output["error"].is_string() || !raw.starts_with(MARKER) {
             output["media"] = json!(media);

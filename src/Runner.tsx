@@ -323,6 +323,13 @@ export function Runner({
           onClear={setClearMappings}
         />
       )}
+      {launch && !projectRoot && (
+        <p>
+          This project has a bare Git repository. Pair and restart the runner
+          from this same workspace each time. Pairing is saved for{" "}
+          <code>{root}</code>.
+        </p>
+      )}
       {launch && (
         <button
           className="outline"

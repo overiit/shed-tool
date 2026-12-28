@@ -1256,7 +1256,7 @@ function Workbench({
       </>
     ) : modal === "Runners" ? (
       <Runner
-        projectRoot={primary?.bare ? root : (primary?.path ?? root)}
+        projectRoot={primary?.bare ? undefined : (primary?.path ?? root)}
         refresh={refresh}
         launch={(args) => program("Runner", { name: "runner", args })}
         ws={ws}
