@@ -1,6 +1,5 @@
 import {
   spawn,
-  execFile,
   execFileSync,
   type ChildProcessWithoutNullStreams,
 } from "node:child_process";
@@ -59,30 +58,58 @@ const exec = (
   signal?: AbortSignal,
 ) =>
   new Promise<string>((resolve, reject) => {
-    const proc = execFile(
-      file,
-      args,
-      {
-        cwd,
-        encoding: "utf8",
-        windowsHide: true,
-        maxBuffer: max,
-        timeout:
-          Number.isSafeInteger(gitTimeout) &&
-          gitTimeout > 0 &&
-          gitTimeout <= 2147483647
-            ? gitTimeout
-            : 600000,
-        signal,
-        env: { ...environment, GIT_TERMINAL_PROMPT: "0" },
-      },
-      (error, stdout) =>
-        error
-          ? reject(Object.assign(error, { stdout }))
-          : resolve(stdout.trim()),
+    signal?.throwIfAborted();
+    const proc = spawn(file, args, {
+      cwd,
+      detached: !windows,
+      windowsHide: true,
+      env: { ...environment, GIT_TERMINAL_PROMPT: "0" },
+    });
+    let issue = "",
+      size = 0;
+    const chunks: Buffer[] = [];
+    const halt = (message: string) => {
+      if (!issue) {
+        issue = message;
+        stop(proc, false);
+      }
+    };
+    const abort = () => halt("Git cancelled");
+    const timer = setTimeout(
+      () => halt("Git timed out"),
+      Number.isSafeInteger(gitTimeout) &&
+        gitTimeout > 0 &&
+        gitTimeout <= 2147483647
+        ? gitTimeout
+        : 600000,
     );
-    proc.stdin?.on("error", () => {});
-    proc.stdin?.end(input);
+    signal?.addEventListener("abort", abort, { once: true });
+    proc.stdout.on("data", (data: Buffer) => {
+      size += data.length;
+      if (size > max) halt("Git output exceeded the limit");
+      else chunks.push(data);
+    });
+    proc.stderr.resume();
+    proc.once("error", (err) => {
+      issue = err.message;
+    });
+    proc.once("exit", () => {
+      if (issue) {
+        proc.stdout.destroy();
+        proc.stderr.destroy();
+        proc.stdin.destroy();
+      }
+    });
+    proc.once("close", (code) => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+      const stdout = Buffer.concat(chunks).toString().trim();
+      if (issue || code !== 0)
+        reject(Object.assign(Error(issue || "Git failed"), { stdout }));
+      else resolve(stdout);
+    });
+    proc.stdin.on("error", () => {});
+    proc.stdin.end(input);
   });
 const git = (cwd: string, ...args: string[]) => exec("git", args, cwd);
 const workerGit = async (
@@ -90,6 +117,7 @@ const workerGit = async (
   root: string,
   op: string,
   args: object = {},
+  signal?: AbortSignal,
 ) => {
   try {
     return JSON.parse(
@@ -98,6 +126,7 @@ const workerGit = async (
         ["--repo", root, "--git", op],
         root,
         JSON.stringify(args) + "\n",
+        signal,
       ),
     ) as Snapshot;
   } catch (e) {
@@ -369,12 +398,18 @@ async function runJob(
     added = true;
     await prepareGit("worktree", "add", "--detach", "--", root, work.head);
     signal.throwIfAborted();
-    let snapshot = await workerGit(worker, root, "runnerSnapshot");
+    let snapshot = await workerGit(worker, root, "runnerSnapshot", {}, signal);
     if (work.patch)
-      snapshot = await workerGit(worker, root, "runnerApply", {
-        ...snapshot,
-        patch: work.patch,
-      });
+      snapshot = await workerGit(
+        worker,
+        root,
+        "runnerApply",
+        {
+          ...snapshot,
+          patch: work.patch,
+        },
+        signal,
+      );
     if (snapshot.tree !== work.tree)
       throw Error(
         "Workspace snapshot differs on runner. Check LFS and line endings.",
@@ -423,9 +458,23 @@ async function runJob(
     clearInterval(timer);
     if (added && !retain) {
       try {
-        await git(repo, "worktree", "remove", "--force", "--", root);
+        await git(repo, "worktree", "remove", "--force", "--force", "--", root);
       } catch {
-        retain = true;
+        const paths = await git(
+          repo,
+          "worktree",
+          "list",
+          "--porcelain",
+          "-z",
+        ).catch(() => null);
+        retain =
+          paths === null ||
+          paths
+            .split("\0")
+            .some(
+              (p) =>
+                p.startsWith("worktree ") && relative(root, p.slice(9)) === "",
+            );
       }
     }
     if (retain) console.error("Workspace retained for recovery:", root);
@@ -511,7 +560,13 @@ export async function runRunner(argv: string[]) {
     renameSync(temporary, filename);
   }
   if (v.pair) {
-    const name = v.name || hostname();
+    const name =
+      v.name ||
+      hostname()
+        .replace(/[\x00-\x1f]/g, "")
+        .trim()
+        .slice(0, 64) ||
+      "Shed runner";
     const device = await runnerCall({ url, key: "" }, "redeem", {
       code: v.pair,
       name,

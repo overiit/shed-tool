@@ -321,7 +321,7 @@ test.skipIf(!existsSync(worker))(
           proxy.url.origin,
           "--repo",
           remote,
-          ...(env ? [] : ["--pair", code]),
+          ...(env ? [] : ["--pair", code, "--name", "Test computer"]),
           "--state-dir",
           join(dir, "keys"),
           "--worker",
@@ -393,6 +393,40 @@ test.skipIf(!existsSync(worker))(
       expect((await runnerCall(owner, "status", { id: resumed })).state).toBe(
         "done",
       );
+      const interrupted = crypto.randomUUID();
+      const attrs = join(remote, ".git", "info", "attributes");
+      const started = join(remote, ".git", "slow-checkout").replaceAll(
+        "\\",
+        "/",
+      );
+      writeFileSync(attrs, "seed.txt filter=slow\n");
+      git(
+        remote,
+        "config",
+        "filter.slow.smudge",
+        "echo ready > '" + started + "'; sleep 12; cat",
+      );
+      proc = run(process.env);
+      await runnerCall(owner, "submit", {
+        ...snapshot,
+        id: interrupted,
+        device: device.id,
+        kind: "action",
+        action: "Verify",
+      });
+      for (let i = 0; i < 100 && !existsSync(started); i++) await delay(100);
+      expect(existsSync(started)).toBe(true);
+      await runnerCall(owner, "cancel", { id: interrupted });
+      const stopped = await Promise.race([
+        proc.exited,
+        delay(8000).then(() => -1),
+      ]);
+      expect(stopped).toBe(0);
+      expect(
+        git(remote, "worktree", "list", "--porcelain").match(/^worktree /gm),
+      ).toHaveLength(1);
+      writeFileSync(attrs, "");
+      git(remote, "config", "--unset", "filter.slow.smudge");
       if (live) {
         const next = crypto.randomUUID();
         const original = operation("runnerSnapshot");
