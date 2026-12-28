@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -84,6 +90,22 @@ async function check(previous) {
 }
 
 try {
+  const meta = join(dir, "server.json");
+  execFileSync("bun", [
+    "build",
+    "sync/server.ts",
+    "--target=bun",
+    "--outfile=" + join(dir, "server.js"),
+    "--metafile=" + meta,
+  ]);
+  const allow = new Set(readFileSync(".dockerignore", "utf8").split(/\r?\n/));
+  for (const path of Object.keys(
+    JSON.parse(readFileSync(meta, "utf8")).inputs,
+  )) {
+    const source = path.replaceAll("\\", "/");
+    if (!source.startsWith("node_modules/"))
+      assert(allow.has("!" + source), "Missing Docker build input: " + source);
+  }
   hosted = true;
   const base = JSON.parse(compose("config", "--format", "json")).services.sync;
   assert(!base.secrets && !base.ports);

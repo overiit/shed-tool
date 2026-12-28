@@ -4,6 +4,7 @@
 !src-tauri/tauri.conf.json
 !sync/server.ts
 !sync/local-s3.ts
+!sync/playtests.ts
 !sync/protocol.ts
 !sync/release.ts
 !sync/runners.ts
