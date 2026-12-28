@@ -117,7 +117,7 @@ pub fn run(
                 output["text"] = json!(title);
                 return Ok(output);
             }
-            launch(root, req, &emit, process::prepare)
+            launch(root, req, &emit, process::prepare).map_err(events::hide_home)
         }
         _ => Err("Unknown agent command".into()),
     }
@@ -157,6 +157,7 @@ fn launch(
         return Ok(stream.finish(true));
     }
     if let Some(e) = stream.failure(result.err()) {
+        let e = events::hide_home(e);
         emit(json!({"id":req.id,"type":"error","text":e,"status":"failed"}));
         let mut output = stream.finish(false);
         if !req.naming

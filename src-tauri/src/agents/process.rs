@@ -141,7 +141,7 @@ fn missing_flags(provider: Provider, stop: &AtomicBool) -> Result<Vec<String>, S
         .ok_or("Could not read CLI capabilities. Check the local installation.")?;
     let advertised: std::collections::HashSet<_> = help
         .split_whitespace()
-        .map(|token| token.split(['=', ',']).next().unwrap_or_default())
+        .flat_map(|token| token.split(['=', ',']))
         .collect();
     let missing: Vec<String> = flags
         .iter()

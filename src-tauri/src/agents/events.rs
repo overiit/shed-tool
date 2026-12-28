@@ -4,25 +4,39 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
-fn hide_home(mut text: String, home: &str) -> String {
+fn home_pattern(home: &str) -> Option<regex::Regex> {
     if home.len() <= 3 {
-        return text;
+        return None;
     }
     let unix = home.replace('\\', "/");
     let mut aliases = vec![home.replace('\\', "\\\\"), home.to_owned(), unix.clone()];
-    if unix.as_bytes()[0].is_ascii_alphabetic() && unix[1..].starts_with(":/") {
-        for letter in [unix[..1].to_lowercase(), unix[..1].to_uppercase()] {
-            for mount in ["", "/mnt"] {
-                aliases.push(format!("{mount}/{letter}{}", &unix[2..]));
-            }
+    let drive = unix.as_bytes()[0].is_ascii_alphabetic() && unix[1..].starts_with(":/");
+    if drive {
+        for mount in ["", "/mnt"] {
+            aliases.push(format!("{mount}/{}{}", &unix[..1], &unix[2..]));
         }
     }
-    aliases.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    aliases.sort();
     aliases.dedup();
-    for path in aliases {
-        text = text.replace(&path, "~");
+    let paths = aliases
+        .iter()
+        .map(|s| regex::escape(s))
+        .collect::<Vec<_>>()
+        .join("|");
+    regex::RegexBuilder::new(&format!(r#"(^|[\s"'=(])(?:{paths})($|[\\/\s"':;,)])"#))
+        .case_insensitive(drive || cfg!(windows))
+        .build()
+        .ok()
+}
+
+pub(super) fn hide_home(text: String) -> String {
+    static HOME: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
+        std::env::home_dir().and_then(|path| home_pattern(&display(&path)))
+    });
+    match &*HOME {
+        Some(pattern) => pattern.replace_all(&text, "$1~$2").into_owned(),
+        None => text,
     }
-    text
 }
 
 fn activity_path(root: &Path, path: &str) -> String {
@@ -122,10 +136,7 @@ impl<'a> Stream<'a> {
         self.report(kind, text, status, detail);
     }
     fn report(&mut self, kind: &str, text: &str, status: &str, detail: &str) {
-        let mut summary = small(text);
-        if let Some(home) = std::env::home_dir() {
-            summary = hide_home(summary, &display(&home));
-        }
+        let summary = hide_home(small(text));
         let mut event = json!({"type":kind,"id":self.id,"text":summary,"status":small(status)});
         if self.remaining >= 64 && !detail.is_empty() {
             let result = super::redact::clean(detail, self.remaining.min(16 * 1024));
@@ -548,7 +559,11 @@ mod tests {
         let home = ["C:", "Users", "Example Person"].join("\\");
         let text =
             format!("cd {home} && cat /c/Users/Example Person/a /mnt/c/Users/Example Person/b");
-        assert_eq!(hide_home(text, &home), "cd ~ && cat ~/a ~/b");
+        let pattern = home_pattern(&home).unwrap();
+        assert_eq!(pattern.replace_all(&text, "$1~$2"), "cd ~ && cat ~/a ~/b");
+        let other = format!("{home}t/x");
+        assert_eq!(pattern.replace_all(&other, "$1~$2"), other);
+        assert_eq!(pattern.replace_all(&home.to_lowercase(), "$1~$2"), "~");
     }
     #[test]
     fn activity_uses_relative_file_labels() {
