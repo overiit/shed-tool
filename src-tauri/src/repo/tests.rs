@@ -616,6 +616,11 @@ fn suspend_roundtrip() {
     fs::write(side.join("note"), "untracked").unwrap();
     fs::create_dir_all(side.join(".godot/imported")).unwrap();
     fs::write(side.join(".godot/imported/art"), "ignored").unwrap();
+    run(side, "cancelUsage", json!({"id":"early"})).unwrap();
+    assert_eq!(
+        run(side, "workspaceUsage", json!({"id":"early"})).unwrap_err(),
+        "Scan cancelled"
+    );
     let usage = run(side, "workspaceUsage", json!({})).unwrap();
     assert_eq!(usage["caches"][0]["size"], 7);
     for path in [".godot/imported", "../.godot/imported", "dish"] {

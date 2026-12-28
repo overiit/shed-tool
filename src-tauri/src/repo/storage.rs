@@ -1,13 +1,26 @@
 use super::*;
-use std::{collections::HashSet, fs};
+use std::collections::{HashSet, VecDeque};
+use std::fs;
 
 use std::sync::{LazyLock, Mutex};
 
-static SCANS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
+static CANCELLED: LazyLock<Mutex<VecDeque<String>>> = LazyLock::new(Default::default);
 
 pub(super) fn cancel(id: &str) -> Result<Value> {
-    SCANS.lock().map_err(|_| "Scan unavailable")?.remove(id);
+    let mut ids = CANCELLED.lock().map_err(|_| "Scan unavailable")?;
+    ids.push_front(id.to_owned());
+    ids.truncate(64);
     Ok(Value::Null)
+}
+
+fn check_scan(id: Option<&str>) -> Result<()> {
+    if let Some(id) = id {
+        let ids = CANCELLED.lock().map_err(|_| "Scan unavailable")?;
+        if ids.iter().any(|key| key == id) {
+            return Err("Scan cancelled".into());
+        }
+    }
+    Ok(())
 }
 
 fn linked(meta: &fs::Metadata) -> bool {
@@ -81,11 +94,7 @@ struct Usage {
 }
 
 fn measure(root: &Path, dir: &Path, usage: &mut Usage, inside_cache: bool) -> Result<u64> {
-    if let Some(id) = &usage.scan {
-        if !SCANS.lock().map_err(|_| "Scan unavailable")?.contains(id) {
-            return Err("Scan cancelled".into());
-        }
-    }
+    check_scan(usage.scan.as_deref())?;
     let mut total = 0;
     for entry in fs::read_dir(dir).map_err(err)? {
         let entry = entry.map_err(err)?;
@@ -157,20 +166,7 @@ fn measure(root: &Path, dir: &Path, usage: &mut Usage, inside_cache: bool) -> Re
 }
 
 pub(super) fn usage(root: &Path, id: Option<&str>) -> Result<Value> {
-    if let Some(id) = id {
-        SCANS
-            .lock()
-            .map_err(|_| "Scan unavailable")?
-            .insert(id.to_owned());
-    }
-    let result = scan(root, id);
-    if let Some(id) = id {
-        cancel(id)?;
-    }
-    result
-}
-
-fn scan(root: &Path, id: Option<&str>) -> Result<Value> {
+    check_scan(id)?;
     let mut usage = Usage {
         scan: id.map(str::to_owned),
         ..Default::default()

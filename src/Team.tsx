@@ -506,8 +506,8 @@ export function Team({
                   Share local tasks, docs and licenses ({local.length})
                 </summary>
                 <p style={muted}>
-                  Only selected items and their attachments will be added to
-                  this project. All members can read them.
+                  Selected changes are shared with all members. Selecting a
+                  deletion removes the shared item for everyone.
                 </p>
                 <div style={{ maxHeight: 180, overflowY: "auto" }}>
                   {local.map((row) => (
@@ -524,6 +524,7 @@ export function Team({
                           )
                         }
                       />
+                      {row.deleted && <strong>Retry deletion</strong>}
                       {row.title} ({row.type}, {row.attachments.length} files)
                     </label>
                   ))}

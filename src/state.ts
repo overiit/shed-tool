@@ -109,7 +109,7 @@ export type Project = {
   taskView?: "board" | "list";
   replies: Record<string, { text: string; attachments: Attachment[] }>;
   cursorProject?: string;
-  deferredEntries?: Record<string, Entry>;
+  deferredEntries?: Record<string, Entry & { baseline?: boolean }>;
   entryHeads?: Record<string, string>;
   pending?: { chat: Chat; task?: string; base: string };
   chats: Chat[];
@@ -245,7 +245,7 @@ export async function load(key: string): Promise<Project> {
     cache.set(project, { messages: new Map(), blobs: new Set(blobIds) });
   } else project = data;
   for (const entry of project.entries) {
-    if (entry.type === "handoff" && entry.awaitingEcho && !entry.pendingEvent) {
+    if (entry.awaitingEcho && !entry.pendingEvent) {
       entry.localOnly = true;
       entry.awaitingEcho = false;
     }

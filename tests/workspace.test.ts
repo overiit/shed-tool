@@ -211,3 +211,182 @@ test("rejected handoff retries and edits stay local until shared", async () => {
     expect(row.body).toBe("retry");
   }
 });
+
+test("failed connection leaves edits available to share", async () => {
+  const p = blank();
+  const ws = new Workspace(
+    "root",
+    p,
+    () => {},
+    () => {},
+  );
+  ws.save = () => {};
+  const config = { projectId: "team" } as NonNullable<typeof p.config>;
+  p.config = config;
+  ws["opening"] = {
+    config,
+    start: async () => {
+      throw Error("Unauthorized");
+    },
+  } as unknown as NonNullable<Workspace["client"]>;
+  ws.edit({
+    id: "task",
+    type: "task",
+    title: "Test",
+    body: "draft",
+    updated: 0,
+    attachments: [],
+  });
+  await ws["pending"];
+  expect(ws.localEntries()[0]?.body).toBe("draft");
+  expect(p.entries[0].awaitingEcho).toBe(false);
+});
+
+for (const rejected of [true, false]) {
+  test(
+    "peer edit before " +
+      (rejected ? "rejection" : "acknowledgment") +
+      " preserves both versions",
+    async () => {
+      const p = blank();
+      const ws = new Workspace(
+        "root",
+        p,
+        () => {},
+        () => {},
+      );
+      ws.save = () => {};
+      const client = (ws.client = {
+        config: { projectId: "team" },
+        profile: { deviceId: "me" },
+        publish: async () => "outgoing",
+      } as unknown as NonNullable<Workspace["client"]>);
+      const task = {
+        id: "task",
+        type: "task" as const,
+        title: "Test",
+        body: "draft",
+        updated: 0,
+        attachments: [],
+        revision: "base",
+      };
+      p.entries.push({ ...task });
+      p.entryHeads = { "id:task": "base" };
+      ws.edit({ ...task });
+      await ws["pending"];
+      const payload = { ...p.entries[0], files: [] };
+      const receive = (mine: boolean) =>
+        ws["applyEvent"](client, {
+          kind: "entry",
+          deviceId: mine ? "me" : "peer",
+          seq: mine ? 2 : 1,
+          payload: mine
+            ? payload
+            : { ...payload, body: "remote", revision: "theirs" },
+        } as unknown as Parameters<Workspace["applyEvent"]>[1]);
+      receive(false);
+      ws["reconcile"](client);
+      expect(p.entries[0].body).toBe("draft");
+      if (rejected) ws["rejectEntry"]("outgoing");
+      else receive(true);
+      ws["reconcile"](client);
+      expect(p.entries.map((e) => e.body)).toEqual(["remote", "draft"]);
+      expect(p.entries[1].localOnly).toBe(rejected);
+      expect(p.entries.some((e) => e.awaitingEcho)).toBe(false);
+    },
+  );
+}
+
+test("changing keys releases queued handoffs and edits for retry", () => {
+  const p = blank();
+  const ws = new Workspace(
+    "root",
+    p,
+    () => {},
+    () => {},
+  );
+  p.config = {
+    projectId: "team",
+    key: "old",
+    url: "https://example.org",
+    nickname: "abc",
+  };
+  for (const type of ["handoff", "task"] as const)
+    p.entries.push({
+      type,
+      id: type,
+      title: type,
+      body: "draft",
+      updated: 0,
+      attachments: [],
+      sharedProject: "team",
+      awaitingEcho: true,
+      pendingEvent: type,
+    });
+  ws["recoverQueue"]({ ...p.config });
+  expect(p.entries.every((e) => e.awaitingEcho)).toBe(true);
+  ws["recoverQueue"]({ ...p.config, key: "new" });
+  expect(
+    p.entries.every((e) => e.localOnly && !e.pendingEvent && !e.awaitingEcho),
+  ).toBe(true);
+});
+
+test("rejection followed by an accepted edit restores the original and keeps the conflict", async () => {
+  const p = blank();
+  const ws = new Workspace(
+    "root",
+    p,
+    () => {},
+    () => {},
+  );
+  ws.save = () => {};
+  let seq = 0;
+  const client = (ws.client = {
+    config: { projectId: "team" },
+    profile: { deviceId: "me" },
+    publish: async () => String(++seq),
+  } as unknown as NonNullable<Workspace["client"]>);
+  const task = {
+    id: "task",
+    type: "task" as const,
+    title: "Test",
+    body: "original",
+    updated: 0,
+    attachments: [],
+    revision: "base",
+  };
+  p.entries.push({ ...task });
+  p.entryHeads = { "id:task": "base" };
+  p.config = { ...client.config, key: "old" };
+  for (const body of ["first draft", "edited draft"]) {
+    ws.edit({ ...p.entries[0], body });
+    await ws["pending"];
+  }
+  ws["recoverQueue"]({ ...p.config, key: "new" });
+  ws["reconcile"](client);
+  expect(p.entries.length).toBe(1);
+  expect(p.entries[0].baseRevision).toBe("base");
+  expect(p.entries[0].body).toBe("edited draft");
+  ws.edit({ ...p.entries[0], deleted: true });
+  await ws["pending"];
+  ws["rejectEntry"](String(seq));
+  expect(ws.localEntries()[0]?.deleted).toBe(true);
+  expect(ws.shareLocal(["task"])).toBe(1);
+  await ws["pending"];
+  expect(p.entries[0].baseRevision).toBe("base");
+  ws["rejectEntry"](String(seq));
+  for (const body of ["first", "second"]) {
+    ws.edit({ ...p.entries[0], deleted: false, body });
+    await ws["pending"];
+  }
+  ws["rejectEntry"](String(seq - 1));
+  ws["applyEvent"](client, {
+    kind: "entry",
+    deviceId: "me",
+    seq: 2,
+    payload: { ...p.entries[0], files: [] },
+  } as unknown as Parameters<Workspace["applyEvent"]>[1]);
+  ws["reconcile"](client);
+  expect(p.entries.map((e) => e.body)).toEqual(["original", "second"]);
+  expect(p.entries.some((e) => e.awaitingEcho)).toBe(false);
+});

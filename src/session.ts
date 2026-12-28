@@ -99,12 +99,31 @@ export class Workspace {
   private queuedMessages = new Map<string, string>();
   private interrupted = new Set<Message>();
   private stream = new MessageStream();
+  private recoverQueue(next?: Config) {
+    const old = this.p.config;
+    if (
+      old &&
+      next &&
+      old.key === next.key &&
+      old.url === next.url &&
+      old.projectId === next.projectId &&
+      old.deviceId === next.deviceId
+    )
+      return;
+    for (const row of this.p.entries) {
+      if (!row.awaitingEcho || row.sharedProject !== old?.projectId) continue;
+      row.localOnly = true;
+      row.awaitingEcho = false;
+      delete row.pendingEvent;
+    }
+  }
   private rejectEntry(eventId: string) {
     const row = this.p.entries.find((e) => e.pendingEvent === eventId);
     if (!row) return;
     row.localOnly = true;
     row.awaitingEcho = false;
     delete row.pendingEvent;
+    if (this.client) this.reconcile(this.client);
     this.save();
   }
   connect = async (config: Config) => {
@@ -164,9 +183,10 @@ export class Workspace {
         ),
       );
       this.targets.clear();
+      this.recoverQueue(client.config);
       this.client = client;
       this.status = status;
-      if (session.project.id !== cursorProject || !this.p.lastSeq) {
+      if (session.project.id !== cursorProject) {
         this.p.lastSeq = 0;
         this.p.entryHeads = {};
         this.p.deferredEntries = {};
@@ -191,6 +211,7 @@ export class Workspace {
     }
   };
   disconnect = () => {
+    this.recoverQueue();
     this.targets.clear();
     this.opening?.stop();
     this.opening = undefined;
@@ -375,6 +396,16 @@ export class Workspace {
         const head = heads["id:" + id];
         if (head === revision) return;
         if (head && v.revision && v.baseRevision !== head) {
+          const deferred = this.p.deferredEntries?.["id:" + id];
+          if (deferred) {
+            const local = this.p.entries.find((r) => r.id === id);
+            if (local && local.revision === revision) {
+              delete deferred.baseline;
+              this.p.entries[this.p.entries.indexOf(local)] = deferred;
+              delete this.p.deferredEntries!["id:" + id];
+              this.restoreMedia(client, deferred);
+            }
+          }
           conflict = true;
           id = "conflict-" + client.config.projectId + "-" + e.seq;
           this.notify("Kept a conflict copy of " + v.title);
@@ -383,15 +414,19 @@ export class Workspace {
       }
       const prior = this.p.entries.find((x) => x.id === id);
       if (prior && prior.type !== v.type) return;
-      if (mine && prior?.type === "handoff" && prior.updated === v.updated) {
+      if (
+        e.deviceId === client.profile.deviceId &&
+        prior?.type === "handoff" &&
+        prior.updated === v.updated
+      ) {
         delete prior.pendingEvent;
         prior.awaitingEcho = false;
         prior.localOnly = false;
         return;
       }
       if (tracked && prior) {
-        if (mine && prior.awaitingEcho && prior.revision !== revision) return;
-        if (prior.revision === revision && mine) {
+        if (prior.revision === revision) {
+          delete this.p.deferredEntries?.["id:" + id];
           delete prior.pendingEvent;
           prior.sharedProject = client.config.projectId;
           prior.localOnly = false;
@@ -428,9 +463,12 @@ export class Workspace {
         attachments: [],
         incoming,
       };
-      if (tracked && prior?.localOnly) {
+      if (tracked && (prior?.localOnly || prior?.awaitingEcho)) {
         const deferred = (this.p.deferredEntries ??= {});
-        deferred["id:" + id] = row;
+        deferred["id:" + id] = {
+          ...row,
+          baseline: mine || prior.baseRevision === revision,
+        };
         return;
       }
       upsert(this.p.entries, row);
@@ -440,13 +478,27 @@ export class Workspace {
   }
   private reconcile(client: SyncClient) {
     if (client !== this.client || !this.p.deferredEntries) return;
-    const rows = Object.values(this.p.deferredEntries);
-    delete this.p.deferredEntries;
-    for (const remote of rows) {
+    let changed = false;
+    for (const [key, remote] of Object.entries(this.p.deferredEntries)) {
       const local = this.p.entries.find((row) => row.id === remote.id);
-      if (!local?.localOnly || local.baseRevision === remote.revision) continue;
+      if (local?.awaitingEcho) continue;
+      if (
+        local?.localOnly &&
+        (remote.baseline || local.baseRevision === remote.revision)
+      ) {
+        if (local.baseRevision !== remote.revision) {
+          local.baseRevision = remote.revision;
+          changed = true;
+        }
+        continue;
+      }
+      delete this.p.deferredEntries[key];
+      changed = true;
+      if (!local?.localOnly) continue;
+      delete remote.baseline;
       this.p.entries.push({
         ...local,
+        deleted: false,
         id: uuid(),
         title: local.title + " (local copy)",
         revision: uuid(),
@@ -457,7 +509,7 @@ export class Workspace {
       Object.assign(local, remote);
       this.restoreMedia(client, local);
     }
-    if (rows.length) this.save();
+    if (changed) this.save();
   }
   waitingForMedia = (thread: string) =>
     this.p.messages.some(
@@ -590,15 +642,15 @@ export class Workspace {
     if (!client) return;
     const revision = "type" in row ? row.revision : undefined;
     const updated = "type" in row ? row.updated : undefined;
+    const project = client.config.projectId;
     const currentEntry = () =>
-      this.client === client
-        ? this.p.entries.find(
-            (e) =>
-              e.id === row.id &&
-              e.revision === revision &&
-              e.updated === updated,
-          )
-        : undefined;
+      this.p.entries.find(
+        (e) =>
+          e.id === row.id &&
+          e.sharedProject === project &&
+          e.revision === revision &&
+          e.updated === updated,
+      );
     const share = (item: Entry | SharedMessage) => {
       const title =
         "role" in item
@@ -662,7 +714,7 @@ export class Workspace {
           },
         );
         const current = "type" in item && currentEntry();
-        if (current && current.awaitingEcho) {
+        if (current && current.awaitingEcho && this.client === client) {
           current.pendingEvent = eventId;
           this.save();
         }
@@ -689,6 +741,7 @@ export class Workspace {
           if (current) {
             current.localOnly = true;
             current.awaitingEcho = false;
+            if (client === this.client) this.reconcile(client);
             this.save();
           }
         }
@@ -699,7 +752,7 @@ export class Workspace {
     this.p.entries.filter(
       (e) =>
         collaborative(e) &&
-        !e.deleted &&
+        (!e.deleted || !!e.sharedProject) &&
         (!e.sharedProject ||
           (e.localOnly && e.sharedProject === this.p.config?.projectId)),
     );
@@ -733,13 +786,27 @@ export class Workspace {
         this.notify("A newer version exists. Saved your changes as a copy.");
       } else {
         if (prior) {
+          if (
+            !prior.awaitingEcho &&
+            !prior.localOnly &&
+            prior.revision &&
+            this.p.entryHeads?.["id:" + row.id] === prior.revision
+          ) {
+            (this.p.deferredEntries ??= {})["id:" + row.id] = {
+              ...prior,
+              baseline: true,
+            };
+          }
           row.incoming = prior.incoming;
           row.attachments = Array.from(
             new Set([...prior.attachments, ...row.attachments]),
           ).filter((a) => !removed?.has(a));
         }
+        const deferred = this.p.deferredEntries?.["id:" + row.id];
         row.baseRevision = prior?.localOnly
-          ? prior.baseRevision
+          ? deferred?.baseline
+            ? deferred.revision
+            : prior.baseRevision
           : prior?.revision;
       }
       row.revision = uuid();
@@ -747,7 +814,12 @@ export class Workspace {
         this.client?.config.projectId ??
         this.p.config?.projectId ??
         prior?.sharedProject;
-      row.localOnly = !this.client && !this.opening;
+      row.localOnly =
+        !this.client &&
+        !(
+          this.p.config?.projectId &&
+          this.p.config.projectId === this.opening?.config.projectId
+        );
       row.awaitingEcho = !row.localOnly;
     }
     row.pendingEvent = undefined;
