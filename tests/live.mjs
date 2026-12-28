@@ -89,7 +89,7 @@ await desktop(
       const report = readFileSync(join(repo, "report.txt"), "utf8").trim();
       assert.equal(report, expected);
       assert((await row.locator(".prose").innerText()).includes(report));
-      assert.match(await row.locator("details").innerText(), /Bash/i);
+      assert.match(await row.locator("details").first().innerText(), /Bash/i);
       console.log("Claude Bash and Write passed");
       return;
     }
@@ -129,7 +129,10 @@ await desktop(
       console.log("Generated image decoded", size);
     } else {
       assert((await row.locator(".prose").innerText()).includes(secret));
-      assert.match(await row.locator("details").innerText(), /subagent/i);
+      assert.match(
+        await row.locator("details").first().innerText(),
+        /subagent/i,
+      );
       console.log(mode, "delegation and proof passed");
     }
   },
