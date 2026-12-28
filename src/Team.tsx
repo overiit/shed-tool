@@ -503,7 +503,7 @@ export function Team({
             {client && workspace && local.length > 0 && (
               <details>
                 <summary>
-                  Share local tasks, docs and licenses ({local.length})
+                  Share local changes ({local.length})
                 </summary>
                 <p style={muted}>
                   Selected changes are shared with all members. Selecting a

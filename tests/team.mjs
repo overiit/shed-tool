@@ -71,9 +71,7 @@ try {
     await btn("Save record");
     await title("Close assets");
     await connect(a, "Alice");
-    await p
-      .getByText("Share local tasks, docs and licenses", { exact: false })
-      .click();
+    await p.getByText("Share local changes", { exact: false }).click();
     await p.getByLabel(/dish.png \(license/).check();
     await btn("Share selected");
     await label("Member label").fill("Playtester");

@@ -185,7 +185,14 @@ test("rejected handoff retries and edits stay local until shared", async () => {
     config: { projectId: "team" },
     publish: async () => String(++sequence),
   } as unknown as NonNullable<Workspace["client"]>;
-  for (const type of ["handoff", "task", "doc", "license"] as const) {
+  for (const type of [
+    "handoff",
+    "task",
+    "doc",
+    "license",
+    "action",
+    "setting",
+  ] as const) {
     ws.edit({
       type,
       id: type,
@@ -209,6 +216,10 @@ test("rejected handoff retries and edits stay local until shared", async () => {
     expect(row.awaitingEcho).toBe(false);
     expect(row.pendingEvent).toBeUndefined();
     expect(row.body).toBe("retry");
+    if (type !== "handoff") {
+      p.config = ws.client.config;
+      expect(ws.localEntries()).toContain(row);
+    }
   }
 });
 
@@ -363,6 +374,7 @@ test("rejection followed by an accepted edit restores the original and keeps the
     await ws["pending"];
   }
   ws["recoverQueue"]({ ...p.config, key: "new" });
+  expect(p.entries[0].baseRevision).toBe("base");
   ws["reconcile"](client);
   expect(p.entries.length).toBe(1);
   expect(p.entries[0].baseRevision).toBe("base");
@@ -389,4 +401,77 @@ test("rejection followed by an accepted edit restores the original and keeps the
   ws["reconcile"](client);
   expect(p.entries.map((e) => e.body)).toEqual(["original", "second"]);
   expect(p.entries.some((e) => e.awaitingEcho)).toBe(false);
+  const deletion = {
+    ...p.entries[0],
+    files: [],
+    deleted: true,
+    baseRevision: "base",
+  };
+  for (const revision of ["delete1", "delete2"]) {
+    ws["applyEvent"](client, {
+      kind: "entry",
+      deviceId: "peer",
+      seq: revision === "delete1" ? 3 : 4,
+      payload: { ...deletion, revision },
+    } as unknown as Parameters<Workspace["applyEvent"]>[1]);
+  }
+  expect(p.entries).toHaveLength(2);
+  expect(p.entries[0].deleted).toBe(true);
+});
+
+test("disconnected actions and settings are opt-in after reconnecting", async () => {
+  const p = blank();
+  const ws = new Workspace(
+    "root",
+    p,
+    () => {},
+    () => {},
+  );
+  ws.save = () => {};
+  const config = {
+    projectId: "team",
+    key: "key",
+    url: "https://example.org",
+    nickname: "abc",
+  };
+  const client = {
+    config,
+    publish: async () => "retry",
+  } as unknown as NonNullable<Workspace["client"]>;
+  ws["opening"] = client;
+  ws.edit({
+    type: "action",
+    id: "play",
+    title: "Play",
+    body: "play",
+    updated: 0,
+    attachments: [],
+  });
+  p.entries.push({
+    type: "setting",
+    id: "prefs",
+    title: "Files",
+    body: "old",
+    updated: 0,
+    attachments: [],
+    sharedProject: "team",
+  });
+  ws.edit({
+    type: "setting",
+    id: "prefs",
+    title: "Files",
+    body: "new",
+    updated: 0,
+    attachments: [],
+  });
+  expect(p.entries.every((e) => e.localOnly && !e.awaitingEcho)).toBe(true);
+  expect(p.entries[1].sharedProject).toBe("team");
+  ws["opening"] = undefined;
+  ws.client = client;
+  p.config = config;
+  expect(ws.localEntries().map((e) => e.id)).toEqual(["play", "prefs"]);
+  expect(ws.shareLocal(["play"])).toBe(1);
+  await ws["pending"];
+  expect(p.entries[0].pendingEvent).toBe("retry");
+  expect(p.entries[1].localOnly).toBe(true);
 });

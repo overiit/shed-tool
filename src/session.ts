@@ -111,6 +111,9 @@ export class Workspace {
     )
       return;
     for (const row of this.p.entries) {
+      const saved = this.p.deferredEntries?.["id:" + row.id];
+      if (saved?.baseline && (row.localOnly || row.awaitingEcho))
+        row.baseRevision = saved.revision;
       if (!row.awaitingEcho || row.sharedProject !== old?.projectId) continue;
       row.localOnly = true;
       row.awaitingEcho = false;
@@ -406,6 +409,11 @@ export class Workspace {
               this.restoreMedia(client, deferred);
             }
           }
+          if (v.deleted) {
+            if (!this.p.entries.find((r) => r.id === id)?.deleted)
+              this.notify("Kept the newer shared version of " + v.title);
+            return;
+          }
           conflict = true;
           id = "conflict-" + client.config.projectId + "-" + e.seq;
           this.notify("Kept a conflict copy of " + v.title);
@@ -416,7 +424,8 @@ export class Workspace {
       if (prior && prior.type !== v.type) return;
       if (
         e.deviceId === client.profile.deviceId &&
-        prior?.type === "handoff" &&
+        !tracked &&
+        prior &&
         prior.updated === v.updated
       ) {
         delete prior.pendingEvent;
@@ -496,16 +505,19 @@ export class Workspace {
       changed = true;
       if (!local?.localOnly) continue;
       delete remote.baseline;
-      this.p.entries.push({
-        ...local,
-        deleted: false,
-        id: uuid(),
-        title: local.title + " (local copy)",
-        revision: uuid(),
-        baseRevision: undefined,
-        sharedProject: undefined,
-      });
-      this.notify("Kept a local copy of " + local.title);
+      if (!local.deleted) {
+        this.p.entries.push({
+          ...local,
+          id: uuid(),
+          title: local.title + " (local copy)",
+          revision: uuid(),
+          baseRevision: undefined,
+          sharedProject: undefined,
+        });
+        this.notify("Kept a local copy of " + local.title);
+      } else if (!remote.deleted) {
+        this.notify("Kept the newer shared version of " + remote.title);
+      }
       Object.assign(local, remote);
       this.restoreMedia(client, local);
     }
@@ -632,13 +644,17 @@ export class Workspace {
     if (a.file && this.client === client) this.media.set(a.file, id);
     return { ...file, hash: id, mime: blob.type };
   }
-  private publish(row: Entry | SharedMessage) {
-    const client =
+  private publishingClient() {
+    return (
       this.client ??
       (this.p.config?.projectId &&
       this.p.config.projectId === this.opening?.config.projectId
         ? this.opening
-        : undefined);
+        : undefined)
+    );
+  }
+  private publish(row: Entry | SharedMessage) {
+    const client = this.publishingClient();
     if (!client) return;
     const revision = "type" in row ? row.revision : undefined;
     const updated = "type" in row ? row.updated : undefined;
@@ -736,7 +752,7 @@ export class Workspace {
         await send();
       })
       .catch((e) => {
-        if ("type" in row && (collaborative(row) || row.type === "handoff")) {
+        if ("type" in row) {
           const current = currentEntry();
           if (current) {
             current.localOnly = true;
@@ -751,7 +767,7 @@ export class Workspace {
   localEntries = () =>
     this.p.entries.filter(
       (e) =>
-        collaborative(e) &&
+        e.type !== "handoff" &&
         (!e.deleted || !!e.sharedProject) &&
         (!e.sharedProject ||
           (e.localOnly && e.sharedProject === this.p.config?.projectId)),
@@ -765,15 +781,10 @@ export class Workspace {
   };
   edit = (row: Entry & RemoteRow, removed?: ReadonlySet<Attachment>) => {
     let copy = false;
-    if (row.type === "handoff") {
-      row.sharedProject = this.client?.config.projectId;
-      row.awaitingEcho = !!this.client;
-      row.localOnly = !this.client;
-    }
+    const prior: (Entry & RemoteRow) | undefined = this.p.entries.find(
+      (e) => e.id === row.id,
+    );
     if (collaborative(row)) {
-      const prior: (Entry & RemoteRow) | undefined = this.p.entries.find(
-        (e) => e.id === row.id,
-      );
       if (
         prior &&
         (row.revision !== prior.revision || row.updated !== prior.updated)
@@ -810,18 +821,14 @@ export class Workspace {
           : prior?.revision;
       }
       row.revision = uuid();
-      row.sharedProject =
-        this.client?.config.projectId ??
-        this.p.config?.projectId ??
-        prior?.sharedProject;
-      row.localOnly =
-        !this.client &&
-        !(
-          this.p.config?.projectId &&
-          this.p.config.projectId === this.opening?.config.projectId
-        );
-      row.awaitingEcho = !row.localOnly;
     }
+    row.sharedProject =
+      this.client?.config.projectId ??
+      this.p.config?.projectId ??
+      prior?.sharedProject ??
+      row.sharedProject;
+    row.awaitingEcho = !!this.publishingClient();
+    row.localOnly = !row.awaitingEcho;
     row.pendingEvent = undefined;
     row.updated = Date.now();
     upsert(this.p.entries, row);
