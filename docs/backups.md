@@ -23,7 +23,7 @@ Use a release with these commands on both hosts.
   tool excludes `owner.key` and environment secrets.
 - For S3 or R2, separately snapshot the bucket while writers are stopped.
   Retain the same object keys, endpoint, bucket and environment credentials.
-  Verification is offline and cannot check hosted objects. To move entirely
+  Check a saved copy or opt into read-only downloads below. To move entirely
   to local disk, use **Attachment storage** to migrate to server disk before
   stopping the original server. Wait for verification to finish.
 - Restore only your own trusted backups. Hashes catch damage, not deliberate
@@ -53,18 +53,74 @@ Repeat that flag for each known empty project. If there was ever project
 activity, recover the original database first. Keep copies of both the
 data directory and the backup until you have tested recovery.
 
-To restore, use an absent or empty folder with an existing parent. Use the
-original owner key and storage variables. Keep the previous server offline.
+## Check recovery before writing
+
+`verify-backup` reads the snapshot offline. It checks SQLite integrity,
+project histories, indexed attachment references, local bytes and the
+manifest. It lists event and attachment counts per project. Projects
+can share files. Playtest downloads may use additional objects. Keep
+the output private because it includes project names.
+
+Set `SHED_DATA` to an **unused** folder with an existing parent and run
+the dry run. This checks the destination without creating or changing it.
+It cannot test write permissions, free space, service startup or logins.
 
 ```powershell
 $env:SHED_DATA = Join-Path $HOME "ShedData/Recovered"
+shed-sync restore "$backup" --dry-run
+```
+
+With S3/R2 active, a successful offline `verify-backup` covers the local
+snapshot only. The dry run exits with an error if required bucket objects
+remain unchecked. Add **one** option to either check.
+
+- `--objects DIR` reads a separate, unpacked bucket copy. Point it at
+  the directory containing `shed/<server-project-id>/<object-hash>`.
+  For example, run
+  `shed-sync restore "$backup" --dry-run --objects "$vault/BucketCopy"`.
+- `--check-remote` downloads every indexed object from the original bucket,
+  including files also on disk. Allow for retrieval fees and time. Set
+  `SHED_ENDPOINT`, `SHED_BUCKET` and `SHED_REGION` (default `auto`) to the
+  original settings. Always specify the HTTPS endpoint explicitly for this
+  check, even when the running service infers an AWS endpoint. Supply a
+  dedicated, revocable **read-only** key pair through
+  `SHED_ACCESS_KEY_ID` and `SHED_SECRET_ACCESS_KEY` in a private maintenance
+  session. The check uses these variables even if runtime credentials are
+  sealed in the snapshot. It uses signed GET requests and refuses redirects.
+  Session tokens are unsupported. Close the session and revoke the key
+  after checking. Keep secrets out of command history.
+
+Both checks verify exact size and SHA-256, stop at the first failure and
+leave objects alone. They never upload, delete, copy or relink objects.
+The online check retries a throttled or failed server response once and
+allows two minutes of inactivity per download.
+An empty index provides no evidence of bucket access. If checking a saved
+copy, ensure the original bucket or its independently recovered contents
+are available before starting Shed. Do not start a recovery server against
+a live bucket for a test. Normal server cleanup can remove expired builds.
+
+## Restore to the checked folder
+
+Keep the previous server offline. Restore the original owner key and
+runtime environment settings first. Confirm the same `SHED_DATA` value
+and snapshot. The following command **writes files** and does not repeat
+the optional bucket check.
+
+```powershell
 shed-sync restore "$backup"
 if ($LASTEXITCODE -eq 0) { shed-sync }
 ```
 
 If verification fails, check disk space and permissions, then use a new
-destination and a known-good backup. An incomplete restore is marked and
+destination and a known-good backup. Choose a fresh directory even if an
+interruption left only a lock file. An incomplete restore is marked and
 will refuse startup. Never remove the marker to force startup.
+
+If a history check fails, keep the full stopped server directory and
+your last verified snapshot. Record the project ID and event sequence
+for diagnosis. Recover the matching database and attachments together
+from a known-good snapshot. Editing the inventory or dropping the event
+can hide lost files.
 
 ## First upgrade from an older image
 
@@ -175,6 +231,23 @@ docker run --rm --network none -v "$new:/data" -v "$vault:/backup:ro" --entrypoi
 Configure the stopped resource to use that exact volume at `/data`. Check
 the runtime secrets before starting. Never start a second copy pointed at
 the same active bucket.
+
+For an offline rehearsal in Docker or Coolify, mount the snapshot
+and any unpacked bucket copy **read-only**. Use the same image as
+the backup, no network and an unused destination. No server starts.
+This example uses the Coolify volume variables above. On Compose,
+set `image` to the matching sync image and use its snapshot volume.
+
+```sh
+docker run --rm --network none --read-only -e SHED_DATA=/rehearsal \
+  -v "$vault:/backup:ro" --entrypoint bun "$image" \
+  server.js restore "/backup/$stamp" --dry-run
+```
+
+For R2, add a read-only mount such as
+`-v "$bucket_copy:/objects:ro"` before `--entrypoint` and append
+`--objects /objects` to the command. Use the path to the saved copy
+on the Docker host. A rehearsal does not validate the eventual volume.
 
 ## Check the result
 

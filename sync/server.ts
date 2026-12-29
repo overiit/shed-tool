@@ -1169,7 +1169,7 @@ async function managedServer() {
   await lines.next();
   await service.close();
 }
-if (import.meta.main && process.argv.slice(2).includes("--managed")) {
+if (import.meta.main && process.argv[2] === "--managed") {
   managedServer()
     .then(() => process.exit(0))
     .catch((e) => {
@@ -1183,13 +1183,13 @@ if (import.meta.main && process.argv.slice(2).includes("--managed")) {
       process.exit(1);
     });
 } else if (import.meta.main) {
-  if (process.argv.slice(2).includes("--version")) {
+  if (process.argv[2] === "--version") {
     console.log("Shed sync " + APP_VERSION + " / protocol " + PROTOCOL);
     process.exit(0);
   }
   if (process.argv.length > 2) {
     try {
-      backupCommand(
+      await backupCommand(
         process.argv.slice(2),
         process.env.SHED_DATA || ".shed-sync",
       );
