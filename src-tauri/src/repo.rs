@@ -663,12 +663,7 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
         "clone" => {
             download::start(root, field(&args, "url")?, "local", |_, _| {})?;
         }
-        "cancelPreview" => {
-            return Ok(json!(crate::agents::Job::cancel(&format!(
-                "preview:{}",
-                field(&args, "id")?
-            ))))
-        }
+        "cancelPreview" => return primary::cancel(field(&args, "id")?),
         "cancelClone" => return Ok(download::cancel(field(&args, "id")?)),
         "cloneSpace" => return download::available(root),
         "bundleInstall" => return bundle::install(root, &args),

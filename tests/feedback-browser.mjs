@@ -40,6 +40,7 @@ await browserFixture("feedback-browser", async (a, open, origin) =>
     await b.evaluate(() => (window.pending = true));
     await click("Test pushed version");
     await b.waitForFunction(() => window.pendingPreview);
+    await b.getByText(/Downloading pushed version.*10 min limit/).waitFor();
     await click("Cancel download");
     await b.waitForFunction(() => window.cancelled);
     await b.evaluate(() => (window.pending = false));

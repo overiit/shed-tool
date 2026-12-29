@@ -21,6 +21,20 @@ type Info = {
 };
 export const previewTitle = "Test primary version";
 
+function DownloadStatus({ assets }: { assets: boolean }) {
+  const [seconds, tick] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => tick((t) => t + 1), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <small role="status">
+      {assets ? "Downloading Git LFS assets" : "Downloading pushed version"} /{" "}
+      {seconds}s / {assets ? 30 : 10} min limit
+    </small>
+  );
+}
+
 export function PrimaryTest({
   root,
   branch,
@@ -267,7 +281,11 @@ export function PrimaryTest({
           Your current workspace stays open. Local edits and installed
           dependencies are left out.
         </p>
-        {(busy || status) && <small role="status">{busy || status}</small>}
+        {busy && shared ? (
+          <DownloadStatus key={busy} assets={!!info} />
+        ) : (
+          (busy || status) && <small role="status">{busy || status}</small>
+        )}
         {error && <p role="alert">{error}</p>}
         {info && tip && (
           <>
