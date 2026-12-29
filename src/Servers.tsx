@@ -18,6 +18,9 @@ import {
 import {
   directory,
   updateProject,
+  HttpError,
+  sharedLinks,
+  type SharedLink,
   projects,
   projectUrl,
   type Config,
@@ -60,6 +63,8 @@ export function Servers({
     [emptyRoot, hideRoot] = useState<string>(),
     [loaded, ready] = useState(false),
     [archived, archiveList] = useState<DirectoryProject[]>(),
+    [hasArchives, showArchives] = useState(false),
+    [links, showLinks] = useState<{ id: string; links: SharedLink[] }>(),
     [edit, manageRow] = useState<string>(),
     [title, setTitle] = useState(""),
     [pending, createdRow] = useState<DirectoryProject>(),
@@ -112,14 +117,43 @@ export function Servers({
     )
       return;
     await run(async () => {
-      await updateProject(
-        host.url,
-        host.key,
-        row,
-        archived?.some((p) => p.id === row.id) ?? false,
-        update,
-      );
+      try {
+        await updateProject(
+          host.url,
+          host.key,
+          row,
+          archived?.some((p) => p.id === row.id) ?? false,
+          update,
+        );
+      } catch (error) {
+        if (error instanceof HttpError && error.code === 409) await load(host);
+        throw error;
+      }
       await load(host);
+    });
+  }
+  function reviewLinks(row: DirectoryProject, remove?: SharedLink) {
+    if (!host || busy) return;
+    if (!remove && links?.id === row.id) return showLinks(undefined);
+    void run(async () => {
+      if (
+        remove &&
+        !(await confirmAction(
+          "Revoke the " +
+            (remove.type === "invites" ? "invitation for " : "download for ") +
+            remove.name +
+            "? The link will stop working permanently.",
+        ))
+      )
+        return;
+      showLinks({
+        id: row.id,
+        links: await sharedLinks(
+          projectUrl(host.url, row.path),
+          host.key,
+          remove,
+        ),
+      });
     });
   }
   async function run(fn: () => Promise<unknown>) {
@@ -137,12 +171,16 @@ export function Servers({
     ready(false);
     manageRow(undefined);
     archiveList(undefined);
+    showLinks(undefined);
+    showArchives(false);
     const {
       projects: data,
       owner,
       emptyRoot,
       archived,
+      archivedCount,
     } = await directory(h.url, h.key);
+    showArchives(!!archivedCount);
     archiveList(owner ? archived : undefined);
     isOwner(owner);
     hideRoot(emptyRoot);
@@ -708,6 +746,12 @@ export function Servers({
                   </div>
                 );
               })}
+              {loaded && !owner && hasArchives && (
+                <small>
+                  Archived projects are hidden. Ask the owner to restore a
+                  missing project.
+                </small>
+              )}
               {loaded && hiddenRows.length > 0 && (
                 <details
                   className="sharedSpace"
@@ -720,25 +764,61 @@ export function Servers({
                 >
                   <summary>Archived ({hiddenRows.length})</summary>
                   {hiddenRows.map((row) => (
-                    <div key={row.id} className="row archivedProject">
-                      <Archive />
-                      <div className="grow">
-                        <strong>{row.name}</strong>
-                        <small>{row.repo || "Local copies only"}</small>
-                        {row === savedMatch && (
-                          <small>
-                            This repository is already here. Restore it to
-                            resume sharing.
-                          </small>
-                        )}
+                    <div key={row.id}>
+                      <div className="row wrap archivedProject">
+                        <Archive />
+                        <div className="grow">
+                          <strong>{row.name}</strong>
+                          <small>{row.repo || "Local copies only"}</small>
+                          {row === savedMatch && (
+                            <small>
+                              This repository is already here. Restore it to
+                              resume sharing.
+                            </small>
+                          )}
+                        </div>
+                        <button
+                          disabled={busy}
+                          aria-expanded={links?.id === row.id}
+                          onClick={() => reviewLinks(row)}
+                        >
+                          Review links
+                        </button>
+                        <button
+                          title={"Restore " + row.name}
+                          disabled={busy}
+                          onClick={() => change(row, { archived: false })}
+                        >
+                          Restore
+                        </button>
                       </div>
-                      <button
-                        title={"Restore " + row.name}
-                        disabled={busy}
-                        onClick={() => change(row, { archived: false })}
-                      >
-                        Restore
-                      </button>
+                      {links?.id === row.id && (
+                        <div className="directoryEdit">
+                          {!links.links.length && (
+                            <small>
+                              No pending invitations or shared downloads.
+                            </small>
+                          )}
+                          {links.links.map((link) => (
+                            <div key={link.id} className="row">
+                              <span className="grow">
+                                {link.type === "invites" ? "Invite" : "Build"} /{" "}
+                                {link.name}
+                                <small>
+                                  Expires{" "}
+                                  {new Date(link.expires).toLocaleString()}
+                                </small>
+                              </span>
+                              <button
+                                disabled={busy}
+                                onClick={() => reviewLinks(row, link)}
+                              >
+                                Revoke
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   ))}
                 </details>

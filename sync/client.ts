@@ -50,6 +50,7 @@ export type Handlers = {
   onRecovered?: () => void;
   onEvents?: (events: SyncEvent[]) => void | Promise<void>;
   onPeers?: (peers: Presence[]) => void;
+  onProjectName?: (name: string) => void;
   onStatus?: (status: string) => void;
 };
 
@@ -91,7 +92,21 @@ export type ServerDirectory = {
   projects: DirectoryProject[];
   emptyRoot?: string;
   archived?: DirectoryProject[];
+  archivedCount?: number;
 };
+function validDirectory(rows: unknown): rows is DirectoryProject[] {
+  return (
+    Array.isArray(rows) &&
+    rows.every(
+      (row) =>
+        isId(row?.id) &&
+        isText(row.name, 96) &&
+        typeof row.repo === "string" &&
+        row.repo.length <= 1024 &&
+        (row.path === "" || row.path === "/p/" + row.id),
+    )
+  );
+}
 export async function directory(
   url: string,
   key: string,
@@ -102,12 +117,66 @@ export async function directory(
     await request(base + "/v1/projects?view=directory", {}, key)
   ).json();
   if (Array.isArray(data)) {
+    if (!validDirectory(data)) throw Error("Invalid project directory.");
     const session = await (await request(base + "/v1/session", {}, key)).json();
     return { owner: session.owner === true, projects: data };
   }
-  if (!Array.isArray(data?.projects) || typeof data.owner !== "boolean")
+  if (
+    !validDirectory(data?.projects) ||
+    (data.archived !== undefined && !validDirectory(data.archived)) ||
+    typeof data.owner !== "boolean"
+  )
     throw Error("Invalid project directory.");
   return data;
+}
+export type SharedLink = {
+  type: "invites" | "playtests";
+  id: string;
+  name: string;
+  expires: number;
+};
+export async function sharedLinks(
+  url: string,
+  key: string,
+  remove?: SharedLink,
+) {
+  const base = endpoint(url);
+  await checkServer(base);
+  if (remove) {
+    if (!isId(remove.id)) throw Error("Invalid link.");
+    await (
+      await request(
+        base + "/v1/" + remove.type + "/" + remove.id,
+        { method: "DELETE" },
+        key,
+      )
+    ).json();
+  }
+  return (
+    await Promise.all(
+      (["invites", "playtests"] as const).map(async (type) => {
+        const rows = await (
+          await request(base + "/v1/" + type, {}, key)
+        ).json();
+        if (
+          !Array.isArray(rows) ||
+          !rows.every(
+            (row) =>
+              isId(row?.id) &&
+              isText(row.label || row.name, 256) &&
+              Number.isSafeInteger(row.expires),
+          )
+        )
+          throw Error("Invalid shared link.");
+        return rows.map(({ id, name, label, expires }) => ({
+          id,
+          type,
+          name: label || name,
+          expires,
+        }));
+      }),
+    )
+  ).flat();
 }
 export async function updateProject(
   url: string,
@@ -376,7 +445,7 @@ export class SyncClient {
       );
     if (
       !isId(state?.project?.id) ||
-      typeof state.project.name !== "string" ||
+      !isText(state.project.name, 96) ||
       typeof state.project.repo !== "string" ||
       typeof state.owner !== "boolean" ||
       typeof state.storage !== "string" ||
@@ -502,11 +571,10 @@ export class SyncClient {
           cursor = data.events[data.events.length - 1].seq;
         }
         if (this.signal.aborted) return;
-        if (
-          typeof data.projectName === "string" &&
-          data.projectName.length <= 96
-        )
+        if (isText(data.projectName, 96)) {
           state.project.name = data.projectName;
+          this.hooks.onProjectName?.(data.projectName);
+        }
         if (Array.isArray(data.peers))
           this.hooks.onPeers?.(
             data.peers.filter(

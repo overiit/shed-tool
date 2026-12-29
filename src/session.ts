@@ -1,3 +1,4 @@
+import { rememberName } from "./projects";
 import { inventory } from "./SharedWorkspaces";
 import { listen } from "@tauri-apps/api/event";
 import { recoverRunner, runRemote, type Target } from "./runner-client";
@@ -162,6 +163,15 @@ export class Workspace {
           this.peers = peers;
           this.render();
         }
+      },
+      onProjectName: (name) => {
+        if (this.client !== client) return;
+        try {
+          rememberName(client.config, name);
+        } catch {
+          this.notify("Unable to update recent project names.");
+        }
+        this.render();
       },
       onStatus: (s) => {
         status = s;

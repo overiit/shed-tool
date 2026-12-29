@@ -23,9 +23,11 @@ bun run sync
 
 ## Manage server projects
 
+Before upgrading to a server with archiving, stop the server and back up the complete data directory plus remote media. The first launch migrates the project table. Downgrading that database is unsupported. Older binaries ignore archives and may expose paused projects or fail to create new projects. To roll back, restore the pre-upgrade backup and matching media while stopped. Changes made after the backup will be absent.
+
 In **Server projects**, owners can open the menu next to a shared project to rename or archive it. Names and Git remotes remain reserved while archived. If the current folder matches an archive, choose **Restore** to reuse the existing project instead of sharing it again. Renaming a project changes its display name only. Project IDs, connection addresses, local folders, Git remotes and history stay the same.
 
-Archive pauses sync, invitations, public playtest downloads and runner access. Finish active transfers and runner jobs first. An archive does not delete data, revoke member keys or change copies already downloaded. The owner can restore the project from **Archived**. Existing invitations and playtest links work again until their original expiry. Revoke any unwanted links before archiving.
+Archive pauses sync, invitations, public playtest downloads and runner access. Finish uploads and finish or cancel runner jobs first. An archive does not delete data, revoke member keys or interrupt downloads already in progress. In **Archived**, the owner can choose **Review links** to revoke pending invitations or shared downloads without reopening the project. Restoring it reactivates remaining links until their original expiry.
 
 Linked clients keep queued edits on the device and retry automatically after restore, even across a restart. Keep the same server address, key and local profile. Older clients may report an offline or temporary connection error. To restore, use an updated desktop with the owner key. Old servers without archive support do not show these controls.
 
@@ -114,12 +116,14 @@ without headers are treated as protocol 1. Runners must send both headers.
 | --- | --- |
 | GET version | Public. Returns `{release,protocol,minimum}`. |
 | GET projects | Any member lists `{id,name,repo,path}` records. Append the selected path to the server URL before adding `/v1/` for project requests. |
-| GET projects?view=directory | Members get their owner flag, active projects and the unused root ID if present. Owners also get an `archived` array with the same project fields. Legacy servers return the original array. |
+| GET projects?view=directory | Members get their owner flag, active projects, archivedCount and the unused root ID if present. Owners also get an `archived` array with the same project fields. Legacy servers return the original array. |
 | POST projects | Owner only. Send a name and optional credential-free Git remote. Duplicate names and equivalent HTTPS/SSH remotes return 409. |
 | POST projects/:id/settings | Owner only. Send `previousName`, `previousArchived` and either `name` or `archived` (boolean). Returns project fields and `archived`. On 409 refresh before retrying. Archived project endpoints return 503 to preserve queued uploads. |
 | POST diagnostics | Test a temporary storage write and read. Returns backend, object count and bytes. |
 | POST playtests | Send `{name,revision,days,parts}` with ordered uploaded part hashes. Returns a single-use disclosure of the download token. |
 | GET playtests | List active links and download counts without tokens. |
+| GET invites | Owner lists unexpired invitations as `{id,label,expires}` without codes. |
+| DELETE invites/:id | Owner revokes an unredeemed invitation in this project. Owners can list and revoke invitations and playtests even during archive. |
 | DELETE playtests/:id | Revoke a playtest. |
 | GET playtests/:token | Public download page. Append `/download` for the ZIP stream. |
 | GET session | Returns `{project:{id,name,repo},owner,storage,version}`. Pin the project ID. |

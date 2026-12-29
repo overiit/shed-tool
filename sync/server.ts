@@ -52,30 +52,45 @@ class Failure extends Error {
   }
 }
 
-async function body(req: Request, limit = MAX_EVENT) {
+async function bytesFrom(req: Request, limit: number, timeout: number) {
   const reader = req.body?.getReader();
-  if (!reader) throw new Failure(400, "Expected a JSON body.");
+  if (!reader) return Buffer.alloc(0);
   const chunks: Uint8Array[] = [];
   let bytes = 0;
-  while (true) {
-    const part = await reader.read();
-    if (part.done) break;
-    bytes += part.value.byteLength;
-    if (bytes > limit) {
-      await reader.cancel();
-      throw new Failure(413, "Request too large.");
-    }
-    chunks.push(part.value);
-  }
+  let expired = false;
+  const timer = setTimeout(() => {
+    expired = true;
+    void reader.cancel().catch(() => {});
+  }, timeout);
   try {
-    const parsed = JSON.parse(Buffer.concat(chunks).toString());
+    while (true) {
+      const part = await reader.read();
+      if (expired)
+        throw new Failure(408, "Transfer timed out. Retry the upload.");
+      if (part.done) break;
+      bytes += part.value.byteLength;
+      if (bytes > limit) {
+        await reader.cancel();
+        throw new Failure(413, "Request too large.");
+      }
+      chunks.push(part.value);
+    }
+    return Buffer.concat(chunks);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function body(req: Request, limit = MAX_EVENT) {
+  const payload = await bytesFrom(req, limit, 30000);
+  try {
+    const parsed = JSON.parse(payload.toString());
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
       return parsed;
   } catch {}
   throw new Failure(400, "Expected a JSON object.");
 }
 
-export function startSync(env: Env) {
+export function startSync(env: Env, uploadTimeout = 180000) {
   const root = resolve(env.SHED_DATA || ".shed-sync");
   if (env.SHED_OWNER_KEY && !/^[\x21-\x7e]{24,256}$/.test(env.SHED_OWNER_KEY))
     throw Error(
@@ -258,6 +273,7 @@ export function startSync(env: Env) {
       path !== "projects/" + id + "/settings" &&
       (path === "session" ||
         path === "invites" ||
+        path.startsWith("invites/") ||
         path.startsWith("projects/") ||
         path.startsWith("runners") ||
         path.startsWith("playtests"))
@@ -356,7 +372,11 @@ export function startSync(env: Env) {
         const settings = path === "projects/" + project.id + "/settings";
         const blocked = () =>
           projectOperation(path, project.id) && archived.get(project.id);
-        if (blocked()) return error(paused, 503);
+        const linkAdmin =
+          (method === "GET" && ["invites", "playtests"].includes(path)) ||
+          (method === "DELETE" &&
+            /^(invites|playtests)\/[a-zA-Z0-9-]+$/.test(path));
+        if (!linkAdmin && blocked()) return error(paused, 503);
         if (
           method === "GET" &&
           /^playtests\/[\w-]{43}(\/download)?$/.test(path)
@@ -407,7 +427,8 @@ export function startSync(env: Env) {
               ? keyLookup.get(digest)
               : null;
             if (!key) throw new Failure(401, "Invalid or revoked key.");
-            if (blocked()) throw new Failure(503, paused);
+            if (blocked() && !(linkAdmin && key.owner))
+              throw new Failure(503, paused);
             return key;
           };
           if (path === "runners" || path.startsWith("runners/"))
@@ -445,12 +466,12 @@ export function startSync(env: Env) {
                   scopes.get(project.id)?.writes ||
                   db
                     .query(
-                      "SELECT 1 FROM runner_jobs WHERE state IN ('queued','running') AND updated>=? LIMIT 1",
+                      "SELECT 1 FROM runner_jobs WHERE state IN ('queued','running') LIMIT 1",
                     )
-                    .get(Date.now() - 60000)
+                    .get()
                 )
                   return error(
-                    "Wait for active transfers and runner jobs to finish before archiving.",
+                    "Finish active transfers and finish or cancel runner jobs before archiving.",
                     409,
                   );
                 peers.clear();
@@ -520,6 +541,7 @@ export function startSync(env: Env) {
               return out({
                 owner: !!key.owner,
                 projects,
+                archivedCount: hidden.size,
                 archived: key.owner
                   ? rows.filter((row) => hidden.has(row.id))
                   : undefined,
@@ -594,9 +616,28 @@ export function startSync(env: Env) {
           if (
             path === "keys" ||
             path.startsWith("keys/") ||
-            path === "invites"
+            path === "invites" ||
+            path.startsWith("invites/")
           ) {
             if (!key.owner) return error("Owner access required.", 403);
+            if (method === "GET" && path === "invites")
+              return out(
+                registry
+                  .query(
+                    "SELECT digest AS id,label,expires FROM invites WHERE coalesce(project_id,?)=? AND expires>? ORDER BY expires",
+                  )
+                  .all(readProject.get()!.id, project.id, Date.now()),
+              );
+            if (method === "DELETE" && path.startsWith("invites/")) {
+              const removed = registry
+                .query(
+                  "DELETE FROM invites WHERE digest=? AND coalesce(project_id,?)=?",
+                )
+                .run(path.slice(8), readProject.get()!.id, project.id);
+              return removed.changes
+                ? out({ removed: true })
+                : error("Unknown invitation.", 404);
+            }
             if (method === "GET" && path === "keys")
               return out(
                 registry
@@ -770,10 +811,12 @@ export function startSync(env: Env) {
                 return error("Storage is busy. Retry shortly.", 429);
               uploading++;
               try {
-                const bytes = new Uint8Array(await req.arrayBuffer());
+                const bytes = await bytesFrom(
+                  req,
+                  part ? 8388608 : MAX_FILE,
+                  uploadTimeout,
+                );
                 authorized();
-                if (bytes.byteLength > (part ? 8388608 : MAX_FILE))
-                  return error("File too large.", 413);
                 if (hash(bytes) !== id)
                   return error("File checksum mismatch.", 422);
                 if (!registry.query("SELECT 1 FROM files WHERE id=?").get(id))
@@ -852,7 +895,10 @@ export function startSync(env: Env) {
           scoped = openProject(selected);
           scopes.set(id, scoped);
         }
-        const write = method !== "GET" && projectOperation(path, id);
+        const write =
+          method !== "GET" &&
+          projectOperation(path, id) &&
+          !path.startsWith("projects/" + id + "/presence");
         if (write) scoped.writes++;
         scoped.active++;
         try {
