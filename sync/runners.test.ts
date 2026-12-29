@@ -1,7 +1,7 @@
 import { unzipSync } from "fflate";
 import { archiveOutput, freshOutput } from "./runner-build";
 import { request, uploadBuild } from "./client";
-import { runGitProcess, runRunner } from "./runner";
+import { runGitProcess, runRunner, sameDirectory } from "./runner";
 import { Database } from "bun:sqlite";
 import { runnerAccounts } from "./runner-accounts";
 import { VERSION, serverHeaders } from "./version";
@@ -17,7 +17,6 @@ import {
   copyFileSync,
   statSync,
   linkSync,
-  realpathSync,
   symlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -709,11 +708,7 @@ test.skipIf(!existsSync(worker))(
         .split("\n")
         .filter((x) => x.startsWith("worktree "))[1]
         ?.slice(9);
-      expect(
-        realpathSync(retained).startsWith(
-          realpathSync(dir) + (win ? "\\" : "/"),
-        ),
-      ).toBe(true);
+      expect(sameDirectory(dirname(dirname(retained)), dir)).toBe(true);
       expect(existsSync(join(retained, "release", "game.txt"))).toBe(true);
       git(remote, "worktree", "remove", "--force", retained);
       refuseBuild = false;
