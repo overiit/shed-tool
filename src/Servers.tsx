@@ -8,6 +8,7 @@ import type { Invitation } from "./ProjectStart";
 import { ConnectServer } from "./ConnectServer";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
+  CircleCheck,
   LaptopMinimal,
   RefreshCw,
   FolderOpen,
@@ -128,10 +129,7 @@ export function Servers({
   }, [selected, host]);
   const skipped =
     ws?.p.entries.filter(
-      (e) =>
-        !e.deleted &&
-        e.sharedProject &&
-        ["task", "doc"].includes(e.type),
+      (e) => !e.deleted && e.sharedProject && ["task", "doc"].includes(e.type),
     ).length || 0;
   const origin = remotes[current] || "";
   const matching = (repo: string) =>
@@ -381,10 +379,11 @@ export function Servers({
   const matchesFilter = (p: DirectoryProject) =>
     (p.name + " " + p.repo).toLowerCase().includes(filter.toLowerCase());
   const hiddenRows = archived?.filter(matchesFilter) || [];
-  const visible = rows.filter(
-    (p) =>
-      (p.id !== emptyRoot || config?.projectId === p.id) && matchesFilter(p),
+  const availableRows = rows.filter(
+    (p) => p.id !== emptyRoot || config?.projectId === p.id,
   );
+  const visible = availableRows.filter(matchesFilter);
+  const canShare = ws && !config && loaded && owner && !match && !savedMatch;
   return (
     <section
       className={incoming ? "projectBrowser acceptingTeam" : "projectBrowser"}
@@ -548,13 +547,7 @@ export function Servers({
                 project and will not be copied.
               </small>
             )}
-            <p>
-              Your private chats stay under This computer. The shared project
-              uses the same folder and starts with separate chats. Copied items
-              are independent. Server members see new chats, attachments and
-              workspace names and commit IDs, even before you push. Push code
-              with Git.
-            </p>
+            <SharingScope local remote={!!origin} />
             <div className="row">
               <button
                 className="primary"
@@ -741,18 +734,20 @@ export function Servers({
                 </button>
               </div>
             </label>
+            {!clone && candidates.includes(path) && (
+              <div className="matchedFolder">
+                <CircleCheck size={16} />{" "}
+                <span>Matching project found. No download needed.</span>
+              </div>
+            )}
             {transfer.indicator}
             {current && !config && !clone && current === path && copyChoice}
-            <p>
-              {!clone &&
-                recent.some((ref) => ref.path === path && !ref.server) &&
-                "Your local project keeps its chats and tasks. Both use the same files. "}
-              Server members see new team chats, attachments, tasks, branch
-              names and commit IDs, including unpushed IDs.{" "}
-              {selected.repo
-                ? "Push your code to share changes to project files."
-                : "Use a shared Git remote for ongoing code changes."}
-            </p>
+            <SharingScope
+              local={
+                !clone && recent.some((ref) => ref.path === path && !ref.server)
+              }
+              remote={!!selected.repo}
+            />
             {!transfer.active && (
               <div className="row">
                 <button
@@ -831,7 +826,7 @@ export function Servers({
                   </button>
                 </div>
               )}
-              {ws && !config && loaded && owner && !match && !savedMatch && (
+              {canShare && (
                 <div className="serverShare row">
                   <CloudUpload />
                   <div className="grow">
@@ -850,23 +845,25 @@ export function Servers({
                   </button>
                 </div>
               )}
-              <div className="row">
-                <strong className="grow">Projects</strong>
-                <input
-                  aria-label="Find a server project"
-                  type="search"
-                  placeholder="Find a project"
-                  value={filter}
-                  onChange={(e) => search(e.target.value)}
-                />
-              </div>
+              {(availableRows.length > 0 || !!archived?.length || filter) && (
+                <div className="row">
+                  <strong className="grow">Projects</strong>
+                  <input
+                    aria-label="Find a server project"
+                    type="search"
+                    placeholder="Find a project"
+                    value={filter}
+                    onChange={(e) => search(e.target.value)}
+                  />
+                </div>
+              )}
               {!visible.length && !hiddenRows.length && !busy && loaded && (
                 <p>
                   {filter
                     ? "No matching projects."
                     : owner
                       ? ws && !config
-                        ? "Share this project to start working together."
+                        ? "Share the open project first. Then invite teammates to join."
                         : "Open a repository to share it here."
                       : "No projects yet. Ask the owner to share one."}
                 </p>
@@ -1074,6 +1071,14 @@ export function Servers({
                     ? "Only you can add projects here."
                     : "Ask the server owner to share more projects."}
                 </small>
+              </div>
+              <details className="serverOptions" key={host.url}>
+                <summary>Connection options</summary>
+                {manage && (
+                  <button className="outline" onClick={manage}>
+                    {config ? "Manage project sync" : "Advanced connection"}
+                  </button>
+                )}
                 <button
                   disabled={busy}
                   onClick={() =>
@@ -1096,16 +1101,42 @@ export function Servers({
                 >
                   Forget server
                 </button>
-              </div>
+              </details>
             </>
           )
         )}
-        {manage && !localMode && !form && !creating && !selected && (
-          <button className="outline" onClick={manage}>
-            {config ? "Manage project sync" : "Advanced connection"}
-          </button>
-        )}
       </section>
     </section>
+  );
+}
+
+function SharingScope({ local, remote }: { local: boolean; remote: boolean }) {
+  return (
+    <div className="sharingScope">
+      {local && (
+        <p>
+          <b>This computer</b>
+          <span>
+            Your local project keeps its chats and tasks. Both projects use the
+            same files.
+          </span>
+        </p>
+      )}
+      <p>
+        <b>Team</b>
+        <span>
+          Members see new team chats, attachments, tasks, docs, workspace names
+          and commit IDs, even before you push.
+        </span>
+      </p>
+      <p>
+        <b>Files</b>
+        <span>
+          {remote
+            ? "Push changes with Git to share updated files."
+            : "Use a shared Git remote for ongoing code changes."}
+        </span>
+      </p>
+    </div>
   );
 }

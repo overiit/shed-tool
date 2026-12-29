@@ -244,7 +244,7 @@ export function Waveform({
       },
       { rootMargin: "200px" },
     );
-    observer.observe(audio);
+    observer.observe(audio.controls ? audio : (audio.parentElement ?? audio));
     return () => {
       closed = true;
       abort.abort();

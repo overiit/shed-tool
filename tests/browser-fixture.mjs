@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { chromium } from "playwright";
@@ -12,6 +13,14 @@ export async function browserFixture(name, run) {
     executablePath: process.env.CHROMIUM,
   });
   const server = createServer((req, res) => {
+    if (["/shed.svg", "/geist.woff2", "/geist-mono.woff2"].includes(req.url)) {
+      res.setHeader(
+        "Content-Type",
+        req.url.endsWith(".svg") ? "image/svg+xml" : "font/woff2",
+      );
+      res.end(readFileSync("dist" + req.url));
+      return;
+    }
     res.setHeader("Content-Type", "text/html");
     res.end("<!doctype html><body><div id=root></div></body>");
   });

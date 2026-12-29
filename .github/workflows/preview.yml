@@ -2,7 +2,7 @@ name: Check Shed
 
 on:
   pull_request:
-    branches: [main, studio-preview]
+    branches: [main, studio-preview, studio-next]
     paths:
       - ".github/workflows/preview.yml"
       - "src/**"
@@ -82,7 +82,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev build-essential
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev build-essential ffmpeg
       - run: bun install --frozen-lockfile
       - run: bun run verify
       - run: bun run build
@@ -106,7 +106,12 @@ jobs:
           $status = Get-MpComputerStatus -ErrorAction SilentlyContinue
           if ($status.AntivirusEnabled) {
             $status | Select-Object AntivirusSignatureVersion, AntivirusSignatureLastUpdated
-            & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File $app
+            $output = & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File $app 2>&1
+            $output
+            if ($output -match "skipped") {
+              Write-Output "::warning::Microsoft Defender skipped the Windows preview. No scan result for this binary."
+              "Windows preview antivirus check skipped by the host. No verdict." >> $env:GITHUB_STEP_SUMMARY
+            }
             if ($LASTEXITCODE -ne 0 -or !(Test-Path $app)) { throw "Windows scan failed." }
           } else {
             Write-Output "::warning::Microsoft Defender unavailable on this build host. Windows preview binary not scanned."
@@ -122,3 +127,7 @@ jobs:
           node tests/editor.mjs
           node tests/board-browser.mjs
           node tests/updates.mjs
+          node tests/join-browser.mjs
+          node tests/feedback-browser.mjs
+          node tests/asset-comparison.mjs
+          node tests/model-browser.mjs
