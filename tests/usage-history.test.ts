@@ -363,3 +363,16 @@ test("malformed fields never count as a price and tie breaks preserve interrupte
     ]),
   ).toEqual([]);
 });
+
+test("matching local chat links are stable across load order", () => {
+  const [own] = reports("here", [row]);
+  const other = { ...own, thread: "other" };
+  const original = {
+    ...own,
+    project: "archive",
+    usage: { ...own.usage, total_cost_usd: 0.33 },
+  };
+  const pick = (group: (typeof own)[]) =>
+    deduplicate(group, "", (r) => r.project === "here");
+  expect(pick([own, other, original])).toEqual(pick([original, other, own]));
+});

@@ -180,22 +180,20 @@ export function deduplicate(
   const links = new Map<string, Report>();
   const seen = new Map<string, Report>();
   const priority = { local: 2, runner: 1, shared: 0, private: 0 };
-  for (const row of rows) {
-    if (branch && row.branch !== branch) continue;
-    const id = row.source === "private" ? "private:" + row.id : row.id;
-    const was = seen.get(id);
-    const link = links.get(id);
-    if (
-      localTarget?.(row) &&
-      (!link || priority[row.source] > priority[link.source])
-    )
-      links.set(id, row);
+  function keep(map: Map<string, Report>, id: string, row: Report) {
+    const was = map.get(id);
     if (
       !was ||
       priority[row.source] > priority[was.source] ||
       (priority[row.source] === priority[was.source] && prefer(row, was))
     )
-      seen.set(id, row);
+      map.set(id, row);
+  }
+  for (const row of rows) {
+    if (branch && row.branch !== branch) continue;
+    const id = row.source === "private" ? "private:" + row.id : row.id;
+    if (localTarget?.(row)) keep(links, id, row);
+    keep(seen, id, row);
   }
   for (const [id, location] of links) {
     const row = seen.get(id)!;

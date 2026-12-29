@@ -124,6 +124,7 @@ await browserFixture("usage-browser", async (page, open, origin) => {
   const extra = await open(() => {
     window.multiple = true;
   }, context);
+  assert.equal(extra.context(), context);
   const summary = extra.locator(".usageStats");
   await extra.getByLabel("Usage period").selectOption("1");
   await summary.getByText("Known tokens").waitFor();
