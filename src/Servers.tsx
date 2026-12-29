@@ -15,7 +15,7 @@ import {
   ServerIdentity,
 } from "./ProjectLocations";
 import { saveServerName, useServerNames } from "./server-labels";
-import { HostGuide, type Setup } from "./HostGuide";
+import { HostGuide, clearSetup, type Setup } from "./HostGuide";
 import { LocalHost } from "./LocalHost";
 import type { Invitation } from "./ProjectStart";
 import { ConnectServer } from "./ConnectServer";
@@ -684,6 +684,10 @@ export function Servers({
                     setHosts(await savedHosts());
                   }
                   const rows = await load(h, !invited);
+                  if (details?.server === h.url) {
+                    clearSetup();
+                    rememberSetup(undefined);
+                  }
                   if (invited) offer(undefined);
                   const target =
                     invited &&

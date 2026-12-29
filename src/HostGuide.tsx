@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { APP_VERSION } from "../sync/version";
 import { VersionCheck } from "./ConnectionCheck";
@@ -10,8 +10,24 @@ import {
   resumeServer,
 } from "./hosting";
 
-const { tag, compose } = installServer(APP_VERSION);
+const { tag, release, compose } = installServer(APP_VERSION);
 export type Setup = { server: string; method: string };
+const setupKey = "shed.hostGuide";
+function restore() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(setupKey) || "null");
+    if (
+      typeof saved?.server === "string" &&
+      hostname(saved.server) &&
+      ["Coolify", "Docker Compose"].includes(saved.method) &&
+      [0, 1, 2].includes(saved.step)
+    )
+      return saved as Setup & { step: number };
+  } catch {}
+}
+export function clearSetup() {
+  localStorage.removeItem(setupKey);
+}
 function hostname(input: string) {
   const host = input
     .trim()
@@ -77,12 +93,20 @@ export function HostGuide({
   connect: (setup: Setup) => void;
   initial?: Setup;
 }) {
-  const [domain, set] = useState(initial?.server || "");
-  const [step, go] = useState(initial ? 2 : 0);
-  const [method, choose] = useState(initial?.method || "Coolify");
+  const [last] = useState(restore);
+  const [domain, set] = useState(initial?.server || last?.server || "");
+  const [step, go] = useState(initial ? 2 : (last?.step ?? 0));
+  const [method, choose] = useState(
+    initial?.method || last?.method || "Coolify",
+  );
   const host = hostname(domain);
   const server = host ? "https://" + host : "";
   const coolify = method === "Coolify";
+  useEffect(() => {
+    if (server)
+      localStorage.setItem(setupKey, JSON.stringify({ server, method, step }));
+    else clearSetup();
+  }, [server, method, step]);
   return (
     <section className="hostGuide">
       <div className="row wrap">
@@ -147,8 +171,9 @@ export function HostGuide({
                 <strong>Create a Compose application</strong>
                 <p>
                   In Coolify, select Docker Compose and use this Git repository
-                  {tag ? " at " + tag : ""}. Set the base directory to / and use
-                  only /compose.yaml.
+                  {" at " + tag}. Use / as the base directory and only
+                  /compose.yaml. Set the build argument SHED_VERSION to{" "}
+                  {release}.
                 </p>
                 <Snippet name="repository address" text={repository} />
 
@@ -168,12 +193,7 @@ export function HostGuide({
                   OpenSSL. Run once in a directory without a shed-tool folder.
                   For existing servers, use the backup and upgrade guide below.
                 </p>
-                {!tag && (
-                  <p>
-                    This preview installs the latest stable release. Verify
-                    compatibility before connecting.
-                  </p>
-                )}
+
                 <Snippet name="setup commands" text={compose} />
                 <p>
                   Keep the generated key from shed-tool/.shed-sync/docker/owner
