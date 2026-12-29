@@ -1,7 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
 import { Workspace } from "../src/session";
 import { blank, type Message } from "../src/state";
-import { runRemote, recoverRunner, type Target } from "../src/runner-client";
+import {
+  runRemote,
+  recoverRunner,
+  cancelRunner,
+  watchRunner,
+  type Target,
+} from "../src/runner-client";
 import { actionStatus } from "../src/RunnerProgress";
 import { VERSION, serverHeaders } from "../sync/version";
 
@@ -32,7 +38,7 @@ function fixture(
   options: {
     apply?: () => Promise<void>;
     submit?: () => void;
-    cancel?: string;
+    cancel?: string | number;
   } = {},
 ) {
   const device = {
@@ -88,6 +94,8 @@ function fixture(
         return json({});
       case "/v1/runners/cancel":
         calls.cancel++;
+        if (typeof options.cancel === "number")
+          return json({ error: "unavailable" }, options.cancel);
         return json({ state: options.cancel || "cancelled" });
       case "/v1/runners/status": {
         const page = status(++calls.status);
@@ -220,11 +228,57 @@ for (const state of ["cancelled", "done"]) {
         state === "cancelled" ? "cancelled" : "unknown",
       );
       expect(message.runnerOrigin).toEqual(
-        state === "cancelled" ? undefined : origin,
+        state === "cancelled" ? undefined : { ...origin, recovery: "done" },
       );
     },
   );
 }
+
+test("cancellation stays unconfirmed during an outage and does not resubmit", async () => {
+  const { run, job, message, calls } = fixture(true, () => ready, {
+    submit: () => job.preparation.abort(),
+    cancel: 503,
+  });
+  await expect(run()).rejects.toThrow();
+  expect(calls).toEqual({ submit: 1, cancel: 3, status: 0, apply: 0 });
+  expect(message.runnerOrigin).toEqual({ ...origin, recovery: "unconfirmed" });
+  expect(actionStatus(message, Date.now())).toBe("Cancellation unconfirmed");
+});
+test("lost access and missing jobs do not suggest repeating cancellation", async () => {
+  for (const cancel of [401, 404]) {
+    const { run, job, message, calls } = fixture(true, () => ready, {
+      submit: () => job.preparation.abort(),
+      cancel,
+    });
+    await expect(run()).rejects.toThrow();
+    expect(calls.cancel).toBe(1);
+    expect(actionStatus(message, Date.now())).toBe(
+      cancel === 404 ? "Job unavailable" : "Check server access",
+    );
+  }
+});
+test("an expired lease does not look like a completed job while watching", async () => {
+  const { calls } = fixture(true, () => ({ state: "failed", expired: true }));
+  const states: unknown[] = [];
+  await watchRunner(config, "job", new AbortController().signal, (state) =>
+    states.push(state),
+  );
+  expect(states).toEqual([{ end: "expired" }]);
+  expect(calls).toEqual({ submit: 0, cancel: 0, status: 1, apply: 0 });
+});
+test("recovery stops on access loss or a change of identity", async () => {
+  const { calls } = fixture(true, () => 403, { cancel: 403 });
+  await expect(cancelRunner(config, "job")).rejects.toThrow();
+  await watchRunner(config, "job", new AbortController().signal, (reading) =>
+    expect(reading).toMatchObject({ stopped: true }),
+  );
+  expect(calls).toEqual({ submit: 0, cancel: 1, status: 1, apply: 0 });
+  const transient = fixture(true, () => ready, { cancel: 503 });
+  await expect(
+    cancelRunner(config, "job", () => transient.calls.cancel === 0),
+  ).rejects.toThrow("account changed");
+  expect(transient.calls.cancel).toBe(1);
+});
 
 const edits = { ...ready, result: { ...ready.result, patch: btoa("changes") } };
 test("stop during local apply waits for the completed build without cancelling it", async () => {

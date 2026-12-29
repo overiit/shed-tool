@@ -9,6 +9,8 @@ import {
 import { inventory } from "./SharedWorkspaces";
 import { listen } from "@tauri-apps/api/event";
 import {
+  cancelRunner,
+  recordCancellation,
   recoverRunner,
   runRemote,
   resultFiles,
@@ -1263,17 +1265,38 @@ export class Workspace {
       this.canRecover(m);
     if (!client || !eligible()) return;
     if (cancel) {
-      const result = await runnerCall(client.config, "cancel", { id: m.id });
+      const state = await cancelRunner(client.config, m.id, eligible).catch(
+        (error) => {
+          if (eligible()) {
+            recordCancellation(m, error);
+            this.save();
+          }
+          throw error;
+        },
+      );
       if (!eligible()) return;
-      if (result.state === "cancelled") {
+      if (state === "cancelled") {
         if (m.remoteAction) m.remoteAction.contact = "cancelled";
+        m.state = "interrupted";
+        m.text = [
+          !m.remoteAction && m.text,
+          "Cancellation recorded by the server.",
+        ]
+          .filter(Boolean)
+          .join("\n\n");
         delete m.runnerOrigin;
+        this.save();
+      } else if (m.runnerOrigin) {
+        m.runnerOrigin = { ...m.runnerOrigin, recovery: state };
+        if (m.remoteAction) m.remoteAction.contact = "unknown";
         this.save();
       }
       this.notify(
-        result.state === "cancelled"
-          ? "Cancellation requested"
-          : "Job already finished. Retrieve its result.",
+        state === "cancelled"
+          ? "Cancellation recorded by the server"
+          : state === "expired"
+            ? "The runner stopped reporting. Check the device before retrying."
+            : "Job already finished. Retrieve its result.",
       );
       return;
     }
@@ -1286,11 +1309,11 @@ export class Workspace {
         : saved.expired
           ? "expired"
           : undefined;
-      m.remoteAction.ended = Date.now();
+      delete m.remoteAction.ended;
       if (saved.artifact) m.remoteAction.artifact = m.runnerOrigin;
     }
     delete m.runnerOrigin;
-    if (saved.text && saved.text !== m.text)
+    if ((saved.text || m.remoteAction) && saved.text !== m.text)
       m.text = wasFailed
         ? [m.text, saved.text].filter(Boolean).join("\n\n")
         : saved.text;
