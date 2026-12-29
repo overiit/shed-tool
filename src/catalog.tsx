@@ -22,6 +22,7 @@ import { searchText } from "./search";
 import type { Attachment } from "./media";
 import type { Workspace } from "./session";
 type Props = {
+  useReference: (row: Entry, item: Attachment) => void;
   investigate: (item?: Entry, resume?: string) => void;
   organize: () => void;
   ws: Workspace;
@@ -307,6 +308,7 @@ export function Archive({ ws }: Pick<Props, "ws">) {
   );
 }
 export function Catalog({
+  useReference,
   repo,
   investigate,
   organize,
@@ -500,6 +502,7 @@ export function Catalog({
       </div>
       {pool ? (
         <SuggestionPool
+          useReference={useReference}
           review={setReview}
           key={JSON.stringify([q, scope, past, inspect])}
           ws={ws}

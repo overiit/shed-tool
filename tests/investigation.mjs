@@ -38,9 +38,17 @@ await desktop(
       box("#f6cb68", 407, 176, 114, 11, 4);
       box("#87a253", 403, 166, 122, 12, 6);
       box("#eead55", 410, 133, 108, 32, [24, 24, 3, 3]);
-      return canvas.toDataURL().split(",")[1];
+      const first = canvas.toDataURL().split(",")[1];
+      box("#fff5d9", 102, 102, 428, 171);
+      ctx.fillStyle = "#352e26";
+      ctx.font = "bold 38px sans-serif";
+      ctx.fillText("Service complete", 116, 179);
+      ctx.font = "22px sans-serif";
+      ctx.fillText("Next round in 10 seconds", 116, 225);
+      return [first, canvas.toDataURL().split(",")[1]];
     });
-    writeFileSync(join(repo, "dish.png"), Buffer.from(ticket, "base64"));
+    writeFileSync(join(repo, "dish.png"), Buffer.from(ticket[0], "base64"));
+    writeFileSync(join(repo, "break.png"), Buffer.from(ticket[1], "base64"));
     const state = () => [
       git("worktree", "list", "--porcelain"),
       git("status", "--short"),
@@ -61,6 +69,7 @@ await desktop(
     await snap("investigation-empty");
     await btn("Start an investigation");
     await label("Concept images").check();
+    await label("Concept image limit").selectOption("2");
     await label("Message").fill(
       "How can the players tell when a dish is ready?",
     );
@@ -82,6 +91,44 @@ await desktop(
     await card(second).getByText("card-asd.gd").waitFor();
     await p.locator(".toast").waitFor({ state: "hidden" });
     await snap("investigation-pool");
+    await btn("Project docs");
+    for (const [name, text] of [
+      ["Review brief", "Order must be readable."],
+      ["Unrelated research", "Hold for legal"],
+    ]) {
+      await btn("New doc");
+      await label("Title").fill(name);
+      await label("Description").fill(text);
+      await btn("Save");
+    }
+    await tasks();
+    await card(preview).getByText("Use as reference").click();
+    await p
+      .locator(".composer .draftFile")
+      .getByText("concept-1.png")
+      .waitFor();
+    assert(!(await label("Concept images").isChecked()));
+    await btn("References");
+    await p.getByRole("checkbox", { name: "Review brief" }).check();
+    await p
+      .locator(".referenceImages img")
+      .nth(1)
+      .evaluate((el) => el.decode());
+    await p.getByRole("checkbox", { name: "concept-2.png" }).check();
+    await p.getByRole("checkbox", { name: "concept-2.png" }).uncheck();
+    assert(
+      await p.getByRole("checkbox", { name: "concept-1.png" }).isChecked(),
+    );
+    await snap("investigation-context");
+    await btn("Add to draft");
+    await label("Message").fill("Compare the ticket with the brief.");
+    assert.equal(await p.locator(".composer .draftFile").count(), 2);
+    await title("Send");
+    await p
+      .getByText("I checked the selected ticket and brief.", { exact: false })
+      .first()
+      .waitFor();
+    await pool();
     await title("Inspect suggestions");
     const detail = p.locator(".proposalDetail");
     const choice = (name) =>

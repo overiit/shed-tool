@@ -11,7 +11,7 @@ import {
   type Evidence,
 } from "./idea-review";
 import { inPool } from "./investigation";
-import { localFile } from "./files";
+import { documentSnapshot } from "./files";
 import { git, type Repo, type Commit } from "./native";
 import type { Attachment } from "./media";
 import type { Entry } from "./state";
@@ -181,14 +181,7 @@ export function IdeaReview({
         e.doc
           ? {
               ...e,
-              item: localFile(
-                new File(
-                  [e.description],
-                  (e.doc.title.replace(/[^\w -]/g, "_").slice(0, 80) ||
-                    "Document") + ".md",
-                  { type: "text/markdown" },
-                ),
-              ),
+              item: documentSnapshot(e.doc.title, e.description),
             }
           : e,
       );

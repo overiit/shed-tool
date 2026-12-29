@@ -3,6 +3,7 @@ import { summaryPrompt, unseen } from "./catchup";
 import { PhotoNotes } from "./PhotoNotes";
 import type { NoteView } from "./pins";
 import { ShareLocalWork, localSource } from "./ShareLocalWork";
+import { usable } from "./idea-review";
 import {
   useWorkspaceList,
   SharedWorkspaces,
@@ -1186,6 +1187,8 @@ function Workbench({
         (t) => t.branch === previous.branch && !t.prunable && !t.bare,
       );
     const existing = previous && source ? previous : undefined;
+    if (item && !usable(p, item))
+      return notify("This suggestion is not available in the active project.");
     if (item && !existing && !onCurrent) {
       inspectSource(item.id);
       setModal("Investigation transcript");
@@ -1923,6 +1926,22 @@ function Workbench({
   );
   const unread = unseen(p).length;
   const docsProps = {
+    useReference: (row: Entry, item: Attachment) => {
+      if (!usable(p, row) || !row.attachments.includes(item) || !item.file)
+        return notify("This reference is not available in this project.");
+      const current = chat.investigation && investigationChat(p, chat.id);
+      const target = current || addChat(p, branch);
+      if (!current) {
+        nameChat(p, target, "Study " + row.title);
+        target.agent = chat.agent;
+        target.choices = structuredClone(chat.choices);
+        target.investigation = { concepts: false };
+        target.readonly = true;
+      }
+      if (!addFiles(target.attachments, item)) notify("Already attached");
+      save();
+      void goChat(target);
+    },
     investigate,
     organize: () =>
       draft(

@@ -1,3 +1,4 @@
+import { InvestigationContext } from "./InvestigationContext";
 import { confirmAction as confirmRun } from "./confirm";
 import { Activity, activityLabel } from "./Activity";
 import { actionConsent } from "./runner-client";
@@ -169,7 +170,10 @@ export function Composer({
       chat.choices = item.choices;
       chat.delegate = item.delegate;
       chat.readonly = item.readonly;
-      if (chat.investigation) chat.investigation.concepts = !!item.concepts;
+      if (chat.investigation) {
+        chat.investigation.concepts = !!item.concepts;
+        chat.investigation.limit = item.conceptLimit;
+      }
       ref.current?.focus();
     }
     if (!chat.queue?.length) chat.queuePaused = false;
@@ -226,7 +230,6 @@ export function Composer({
         <div className="researchMode row">
           <Eye />
           <strong>Investigation</strong>
-          <small>Read only</small>
           <div className="grow" />
           {chat.agent === 0 && !(root && ws?.targets.has(root)) && (
             <label title="Allow Codex to generate concept images for this turn. May use image credits.">
@@ -244,6 +247,16 @@ export function Composer({
           <button type="button" onClick={openPool}>
             Suggestion pool
           </button>
+          {ws && (
+            <InvestigationContext
+              key={chat.id}
+              chat={chat}
+              project={ws.p}
+              refresh={refresh}
+              add={add}
+              local={!(root && ws.targets.has(root))}
+            />
+          )}
         </div>
       )}
       {current ? (
@@ -260,7 +273,12 @@ export function Composer({
           {chat.queue.map((item, i) => (
             <div key={item.id} className="queuedMessage">
               <div className="row">
-                <small>{providers[item.agent]}</small>
+                <small>
+                  {providers[item.agent]}
+                  {item.concepts
+                    ? " / Up to " + (item.conceptLimit || 1) + " concepts"
+                    : ""}
+                </small>
                 <span className="grow" title={item.draft}>
                   {item.draft || "Review attachments"}
                 </span>

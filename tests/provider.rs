@@ -103,7 +103,43 @@ fn main() {
     let text = io::read_to_string(io::stdin()).unwrap();
     if text.contains("This is a read-only investigation.") {
         assert!(args.windows(2).any(|s| s == ["--sandbox", "read-only"]));
-        if text.contains("Explore alternatives to this suggestion.") {
+        assert!(!text.contains("Keep generated assets in the workspace"));
+        if text.ends_with("Compare the ticket with the brief.") {
+            assert!(args
+                .windows(2)
+                .any(|s| s == ["--disable", "image_generation"]));
+            let images = args
+                .windows(2)
+                .filter(|s| s[0] == "--image")
+                .collect::<Vec<_>>();
+            assert_eq!(images.len(), 1);
+            let image = PathBuf::from(&images[0][1]);
+            assert_eq!(fs::read(&image).unwrap(), fs::read("dish.png").unwrap());
+            let files = fs::read_dir(image.parent().unwrap())
+                .unwrap()
+                .flatten()
+                .map(|f| f.path())
+                .collect::<Vec<_>>();
+            assert!(files
+                .iter()
+                .any(|file| file.to_string_lossy().ends_with("Review_brief.md")
+                    && fs::read_to_string(file)
+                        .unwrap()
+                        .contains("Order must be readable.")));
+            assert!(!files
+                .iter()
+                .any(|f| f.to_string_lossy().ends_with("card-asd.gd")));
+            assert!(
+                !text.contains("Unrelated research")
+                    && !text.contains("Hold for legal")
+                    && !text.contains("concept-2.png")
+            );
+            assert!(text.contains("Kitchen feedback could be easier to notice."));
+            println!(
+                "{}",
+                r#"{"type":"item.completed","item":{"type":"agent_message","text":"I checked the selected ticket and brief."}}"#
+            );
+        } else if text.contains("Explore alternatives to this suggestion.") {
             println!(
                 "{}",
                 r#"{"type":"item.completed","item":{"type":"agent_message","text":"One alternative.\nSHED_IDEA: {\"title\":\"Ring a service bell\",\"body\":\"Play a short cue when a ticket is ready. Test with the kitchen off screen.\"}"}}"#
@@ -112,10 +148,25 @@ fn main() {
             assert!(args
                 .windows(2)
                 .any(|s| s == ["--enable", "image_generation"]));
-            generate(8, "concept.png");
+            assert!(text.contains("Requested maximum for this turn: 2"));
+            let id = "00000000-0000-0000-0000-000000000008";
+            let folder = PathBuf::from(env::var_os("CODEX_HOME").unwrap())
+                .join("generated_images")
+                .join(id);
+            fs::create_dir_all(&folder).unwrap();
+            fs::copy("dish.png", folder.join("preview-a.png")).unwrap();
+            fs::copy("break.png", folder.join("preview-b.png")).unwrap();
+            println!(r#"{{"type":"thread.started","thread_id":"{id}"}}"#);
             println!(
                 "{}",
-                r#"{"type":"item.completed","item":{"type":"agent_message","text":"Kitchen feedback could be easier to notice.\nSHED_IDEA: {\"title\":\"Show the next order\",\"body\":\"Preview the next order by the serving counter. Check whether the player can read it while moving.\",\"image\":1}\nSHED_IDEA: {\"title\":\"Mark the pickup zone\",\"body\":\"Show a subtle floor marker as the chef approaches. Test with two players.\",\"reference\":1}\nSHED_IDEA: {\"title\":\"Pause between rounds\",\"body\":\"Give the team time to read the score before the next timer begins.\"}"}}"#
+                r#"{"type":"item.started","item":{"type":"image_generation","id":"a"}}
+{"type":"item.started","item":{"type":"image_generation","id":"b"}}
+{"type":"item.completed","item":{"type":"image_generation","id":"b","saved_path":"preview-b.png"}}
+{"type":"item.completed","item":{"type":"image_generation","id":"a","saved_path":"preview-a.png"}}"#
+            );
+            println!(
+                "{}",
+                r#"{"type":"item.completed","item":{"type":"agent_message","text":"Kitchen feedback could be easier to notice.\nSHED_IDEA: {\"title\":\"Show the next order\",\"body\":\"Preview the next order by the serving counter. Check whether the player can read it while moving.\",\"image\":1}\nSHED_IDEA: {\"title\":\"Mark the pickup zone\",\"body\":\"Show a subtle floor marker as the chef approaches. Test with two players.\",\"reference\":1}\nSHED_IDEA: {\"title\":\"Pause between rounds\",\"body\":\"Give the team time to read the score before the next timer begins.\",\"image\":2}"}}"#
             );
         }
         return println!(

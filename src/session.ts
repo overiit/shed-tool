@@ -14,7 +14,14 @@ import {
   resultFiles,
   type Target,
 } from "./runner-client";
-import { researchRequest, readProposals, inPool } from "./investigation";
+import {
+  requestedLimit,
+  visible,
+  investigationHistory,
+  researchRequest,
+  readProposals,
+  inPool,
+} from "./investigation";
 import { runnerCall, type Device } from "../sync/runner-api";
 import { allowed } from "../sync/runner-scope";
 import {
@@ -1213,6 +1220,7 @@ export class Workspace {
       delegate: chat.delegate,
       readonly: chat.readonly,
       concepts: chat.investigation?.concepts,
+      conceptLimit: chat.investigation?.limit,
       target: chat.privateChat ? undefined : this.targets.get(root)?.id,
       server: this.client?.config.url,
       project: this.client?.config.projectId,
@@ -1232,7 +1240,7 @@ export class Workspace {
       item.branch !== chat.branch ||
       item.target !==
         (chat.privateChat ? undefined : this.targets.get(root)?.id) ||
-      (item.target != null &&
+      ((item.target != null || !!chat.investigation) &&
         (item.server !== this.client?.config.url ||
           item.project !== this.client?.config.projectId ||
           item.member !== this.session?.keyId))
@@ -1274,6 +1282,17 @@ export class Workspace {
     if (!request || m.state !== "done" || this.restricted(m)) return;
     const user = this.p.messages.find((row) => row.id === request.id);
     const images = request.concepts ? resultFiles({ media: result }) : [];
+    if (
+      !visible(m) ||
+      !user ||
+      !visible(user) ||
+      !user.attachments.every(visible) ||
+      this.p.chats.some((c) => c.id === m.thread && !visible(c))
+    ) {
+      m.attachments.push(...images);
+      delete m.investigationRequest;
+      return;
+    }
     const { ideas, answer } = readProposals(
       m.text,
       m.thread,
@@ -1404,7 +1423,7 @@ export class Workspace {
       throw Error("Select an approved runner action.");
     if (device && !this.client)
       throw Error("Connect to your runner server first.");
-    if (this.waitingForMedia(c.id))
+    if (!c.investigation && this.waitingForMedia(c.id))
       throw Error(
         "Open Team sync to retry the download or continue without the file.",
       );
@@ -1421,9 +1440,13 @@ export class Workspace {
       !input.attachments.length
     )
       return;
-    const prior = this.p.messages.filter(
-      (m) => m.thread === c.id && m.role !== "comment",
-    );
+    if (c.investigation && !input.attachments.every(visible))
+      throw Error("Remove private files before sending this investigation.");
+    const prior = c.investigation
+      ? investigationHistory(this.p, c.id)
+      : this.p.messages.filter(
+          (m) => m.thread === c.id && m.role !== "comment",
+        );
     const at = Date.now(),
       thread = c.id,
       branch = c.branch,
@@ -1525,6 +1548,9 @@ export class Workspace {
       subagents: !c.investigation && input.delegate,
       investigation: !!c.investigation,
       concepts,
+      conceptLimit: requestedLimit(
+        queued ? queued.conceptLimit : c.investigation?.limit,
+      ),
       readOnly: !!c.investigation || (!action && input.readonly),
     });
     await job.complete;
@@ -1553,6 +1579,7 @@ export class Workspace {
       readOnly: boolean;
       investigation: boolean;
       concepts: boolean;
+      conceptLimit: number;
       provider: string;
       model?: string;
       effort?: string;
@@ -1573,11 +1600,15 @@ export class Workspace {
         history.push({
           role: row.role,
           author: row.author,
-          text: withPrompts(row.text, row.attachments),
+          text: options.investigation
+            ? row.text
+            : withPrompts(row.text, row.attachments),
           continuation: row.role === "user" && !!row.continuation,
           state: row.state,
           tools: row.events,
-          attachments: await files.prepare(row.attachments),
+          attachments: options.investigation
+            ? []
+            : await files.prepare(row.attachments),
         });
         if (job.stop) return;
       }
@@ -1604,9 +1635,10 @@ export class Workspace {
             attachments: [],
           });
       }
-      const docs = job.remote?.action
-        ? []
-        : this.p.entries.filter((e) => e.type === "doc" && !e.deleted);
+      const docs =
+        options.investigation || job.remote?.action
+          ? []
+          : this.p.entries.filter((e) => e.type === "doc" && !e.deleted);
       if (docs.length)
         history.unshift({
           role: "user",
@@ -1659,14 +1691,14 @@ export class Workspace {
       if (job.stop) return;
       job.started = true;
       const question = withPrompts(user.text, user.attachments);
-      const { investigation, concepts, ...settings } = options;
+      const { investigation, concepts, conceptLimit, ...settings } = options;
       const request = {
         ...settings,
         ...(concepts ? { concepts: true } : {}),
         id: m.id,
         history,
         prompt: investigation
-          ? researchRequest(question, concepts, this.p.entries)
+          ? researchRequest(question, concepts, [], conceptLimit)
           : question,
         attachments,
       };

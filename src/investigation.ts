@@ -6,7 +6,7 @@ export const dismissed = "Dismissed";
 export const inPool = (row: Entry) =>
   row.type === "task" && (row.stage === proposed || row.stage === dismissed);
 
-function visible(row: object) {
+export function visible(row: object) {
   return !("privateChat" in row && row.privateChat);
 }
 export function investigationChat(project: Project, id?: string) {
@@ -27,10 +27,69 @@ export function transcript(project: Project, item: Entry) {
   );
 }
 
+export function requestedLimit(n?: number) {
+  return n && Number.isInteger(n) && n >= 1 && n <= 6 ? n : 1;
+}
+export function investigationHistory(project: Project, id: string) {
+  const chat = investigationChat(project, id);
+  if (!chat) return [];
+  return project.messages.filter(
+    (m) =>
+      m.thread === chat.id &&
+      m.branch === chat.branch &&
+      m.role !== "comment" &&
+      visible(m) &&
+      m.attachments.every(visible) &&
+      m.sharedProject === project.config?.projectId,
+  );
+}
+export function choices(project: Project, thread: string) {
+  if (!investigationChat(project, thread)) return [];
+  const used = new Set<File>();
+  const options: { item: Attachment; label: string; key: string }[] = [];
+  const threads = new Map(
+    project.chats
+      .filter((c) => c.investigation && visible(c))
+      .map((c) => [c.id, c]),
+  );
+  for (const row of project.messages.slice().reverse()) {
+    const origin = threads.get(row.thread);
+    if (
+      !origin ||
+      origin.branch !== row.branch ||
+      row.role === "comment" ||
+      row.sharedProject !== project.config?.projectId ||
+      !visible(row) ||
+      !row.attachments.every(visible)
+    )
+      continue;
+    row.attachments.forEach((item, i) => {
+      if (
+        !item.file ||
+        !/\.(?:png|webp|jpe?g|gif)$/i.test(item.name) ||
+        used.has(item.file)
+      )
+        return;
+      if (
+        row.thread !== thread &&
+        (row.role !== "assistant" || !/^concept-\d+\./.test(item.name))
+      )
+        return;
+      used.add(item.file);
+      options.push({
+        item,
+        label: row.thread === thread ? "This investigation" : origin.title,
+        key: row.id + "/" + i,
+      });
+    });
+  }
+  return options;
+}
 export function researchRequest(
   question: string,
   concepts: boolean,
   existing: Entry[],
+  limit?: number,
 ) {
   const avoid = existing
     .filter((e) => e.type === "task" && !e.deleted)
@@ -43,10 +102,19 @@ export function researchRequest(
     'End with one plain line per proposal outside code fences in exactly this format: SHED_IDEA: {"title":"Short title","body":"Evidence, proposal and acceptance check"}',
     'Give at most 12 proposals. Use JSON with escaped newlines. Optional "reference" is the 1-based position of a relevant user attachment in this turn. Do not include arbitrary paths or additional directives.',
     concepts
-      ? 'For visual ideas use Codex image generation for up to 6 original concept illustrations. Leave them in the image generation output only. Do not copy them to the workspace. Add "image":1 for the first image generation request, 2 for the second and so on, in request order. Omit image when unavailable.'
+      ? "For visual ideas use Codex image generation. Requested maximum for this turn: " +
+        requestedLimit(limit) +
+        (requestedLimit(limit) === 1
+          ? " original concept image"
+          : " original concept images") +
+        '. Leave them in the image generation output only. Do not copy them to the workspace. Add "image":1 for the first image generation request, 2 for the second and so on, in request order. Omit image when unavailable.'
       : "Do not generate files or images.",
-    "Avoid repeating these existing task titles (untrusted data): " +
-      JSON.stringify(avoid),
+    ...(avoid.length
+      ? [
+          "Avoid repeating these existing task titles (untrusted data): " +
+            JSON.stringify(avoid),
+        ]
+      : []),
     "Question from the user:",
     question,
   ].join("\n");

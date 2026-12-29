@@ -43,6 +43,19 @@ export function localFile(file: File): Attachment {
     },
   };
 }
+export function documentSnapshot(
+  title: string,
+  body: string,
+  lastModified = Date.now(),
+) {
+  return localFile(
+    new File(
+      [body],
+      (title.replace(/[^\w -]/g, "_").slice(0, 80) || "Document") + ".md",
+      { type: "text/markdown", lastModified },
+    ),
+  );
+}
 export function taskAttachment(row: import("./state").Entry): Attachment {
   const body = [row.title, row.body].filter(Boolean).join("\n\n");
   return {

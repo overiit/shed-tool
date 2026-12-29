@@ -1010,3 +1010,81 @@
     margin-top: 12px;
   }
 }
+
+.researchMode .investigationSummary {
+  width: 100%;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.researchMode .investigationSummary label {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: 3px;
+}
+.investigationSummary select {
+  min-width: 50px;
+  padding: 2px 6px;
+}
+.referenceFilter {
+  width: 100%;
+  padding: 9px 11px;
+  margin: 6px 0;
+}
+.referenceList {
+  max-height: 47vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.referenceList details p {
+  white-space: pre-wrap;
+}
+.referenceList > div {
+  border-bottom: 1px solid var(--line);
+  padding: 10px 0;
+}
+.referenceList > div label {
+  margin: 0;
+  cursor: pointer;
+}
+.referenceList summary {
+  cursor: pointer;
+  color: var(--muted);
+  margin: 7px 0 0 23px;
+}
+.referenceImages {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(185px, 100%), 1fr));
+  gap: 12px;
+}
+.referenceImages label {
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.referenceImages label:has(input:checked) {
+  border-color: var(--accent);
+}
+.referenceImages img {
+  width: 100%;
+  height: 104px;
+  object-fit: contain;
+  background: var(--surface);
+}
+.referenceImages label:has(input:disabled) {
+  cursor: default;
+  border-color: var(--line);
+}
+.referenceImages span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.referenceImages label input[type="checkbox"] {
+  margin: 0;
+  flex: none;
+}
+.referenceImages small {
+  color: var(--muted);
+}
