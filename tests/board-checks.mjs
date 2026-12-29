@@ -61,6 +61,30 @@ export async function exerciseBoard({ p, btn, label, title, snap }) {
     .getByText("Review table lighting")
     .waitFor();
   await snap("board-filled");
+  await create("Discard this task", "To do");
+  const discard = p.getByRole("button", {
+    name: "Discard this task",
+    exact: true,
+  });
+  const trash = p.locator(".taskTrash");
+  const dropInTrash = async () => {
+    await discard.hover();
+    await p.mouse.down();
+    await discard.hover({ position: { x: 12, y: 12 } });
+    await trash.hover({ position: { x: 16, y: 16 } });
+    await trash.hover();
+    await p.locator('.taskTrash[data-over="true"]').waitFor();
+    await p.mouse.up();
+    await trash.waitFor({ state: "hidden" });
+  };
+  await dropInTrash();
+  await btn("Cancel");
+  await dropInTrash();
+  await p
+    .locator("dialog[open]")
+    .getByText("Continue", { exact: true })
+    .click();
+  await discard.waitFor({ state: "detached" });
   await btn("List");
   await p.locator(".listBoard").waitFor();
   await snap("board-list");

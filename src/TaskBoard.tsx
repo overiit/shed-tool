@@ -1,5 +1,5 @@
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Ellipsis, Paperclip, Plus } from "lucide-react";
+import { Ellipsis, Paperclip, Plus, Trash2 } from "lucide-react";
 import { Pop } from "./controls";
 import { RightClick } from "./Navigation";
 import { kind, PreviewImage } from "./media";
@@ -95,7 +95,7 @@ export function TaskBoard({
 }) {
   const menu = useContext(RightClick);
   const board = useRef<HTMLDivElement>(null);
-  const drag = useRef<HTMLElement | null>(null);
+  const [drag, setDrag] = useState<Entry>();
   const [over, highlight] = useState<string>();
   const [status, announce] = useState("");
   const [compact, density] = useState(
@@ -144,9 +144,19 @@ export function TaskBoard({
       });
   };
   const reset = () => {
-    if (drag.current) delete drag.current.dataset.dragging;
-    drag.current = null;
+    setDrag(undefined);
     highlight(undefined);
+  };
+  const remove = async (task: Entry) => {
+    const { revision, updated } = task;
+    if (!(await confirmRemoveTask())) return;
+    const current = ws.p.entries.find((item) => item.id === task.id);
+    if (!current || current.deleted) return;
+    if (current.revision !== revision || current.updated !== updated) {
+      ws.notify("This task changed. Review it before removing.");
+      return;
+    }
+    ws.edit({ ...current, deleted: true });
   };
   const rendered = useMemo(
     () =>
@@ -172,30 +182,13 @@ export function TaskBoard({
                 laneIndex: lanes.indexOf(l),
                 run: () => move(task, l, true),
               })),
-            {
-              name: "Remove task",
-              run: async () => {
-                const { revision, updated } = task;
-                if (!(await confirmRemoveTask())) return;
-                const current = ws.p.entries.find(
-                  (item) => item.id === task.id,
-                );
-                if (!current || current.deleted) return;
-                if (
-                  current.revision !== revision ||
-                  current.updated !== updated
-                ) {
-                  ws.notify("This task changed. Review it before removing.");
-                  return;
-                }
-                ws.edit({ ...current, deleted: true });
-              },
-            },
+            { name: "Remove task", run: () => remove(task) },
           ];
           return (
             <div
               key={task.id}
               className="taskCard"
+              data-dragging={drag?.id === task.id}
               onKeyDown={(event) => {
                 if (event.key !== "Escape") return;
                 const popup = event.currentTarget.querySelector<HTMLElement>(
@@ -270,8 +263,7 @@ export function TaskBoard({
                 onDragStart={(e) => {
                   e.dataTransfer.setData(mime, task.id);
                   e.dataTransfer.effectAllowed = "move";
-                  drag.current = e.currentTarget.parentElement;
-                  if (drag.current) drag.current.dataset.dragging = "true";
+                  setDrag({ ...task });
                 }}
                 onDragEnd={reset}
                 onClick={() => edit(task)}
@@ -355,7 +347,7 @@ export function TaskBoard({
           );
         });
       }),
-    [rows, scope, compact, list, ws, menu, edit, start, focusSearch],
+    [rows, scope, compact, list, ws, menu, edit, start, focusSearch, drag],
   );
   useLayoutEffect(() => {
     for (const lane of board.current?.querySelectorAll("section") ?? []) {
@@ -513,6 +505,29 @@ export function TaskBoard({
           );
         })}
       </div>
+      {!list && drag && (
+        <div
+          className="taskTrash row"
+          data-over={over === "trash"}
+          onDragOver={(event) => {
+            if (!event.dataTransfer.types.includes(mime)) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "move";
+            highlight("trash");
+          }}
+          onDragLeave={() => highlight(undefined)}
+          onDrop={(event) => {
+            if (event.dataTransfer.getData(mime) !== drag.id) return;
+            event.preventDefault();
+            event.stopPropagation();
+            reset();
+            void remove(drag);
+          }}
+        >
+          <Trash2 aria-hidden />
+          Remove task
+        </div>
+      )}
     </>
   );
 }

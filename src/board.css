@@ -198,6 +198,32 @@
   height: 16px;
   flex: none;
 }
+.taskPage {
+  position: relative;
+}
+.taskTrash {
+  position: absolute;
+  z-index: 4;
+  bottom: 32px;
+  left: 50%;
+  transform: translateX(-50%);
+  gap: 8px;
+  padding: 14px 22px;
+  border: 1px solid currentColor;
+  border-radius: 14px;
+  color: var(--error, #ee9388);
+  background: var(--surface);
+  box-shadow: 0 4px 16px #0003;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.taskTrash svg {
+  pointer-events: none;
+}
+.taskTrash[data-over="true"] {
+  background: color-mix(in srgb, currentColor 20%, var(--surface));
+  outline: 2px solid currentColor;
+}
 .taskBoard {
   display: grid;
   grid-template-columns: repeat(4, minmax(210px, 1fr));
