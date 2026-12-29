@@ -41,13 +41,35 @@ export function usable(project: Project, row: Entry) {
   );
 }
 export function linked(project: Project) {
-  return new Set(
+  const claimed = new Set(
     project.entries.flatMap((task) =>
       task.type === "task" && !inPool(task) && usable(project, task)
         ? (task.ideaIds ?? [])
         : [],
     ),
   );
+  return new Set(
+    project.entries
+      .filter(
+        (row) => inPool(row) && claimed.has(row.id) && usable(project, row),
+      )
+      .map((row) => row.id),
+  );
+}
+export function competing(project: Project, row: Entry) {
+  if (inPool(row) || row.type !== "task") return [];
+  const related = new Set([row.id, ...(row.ideaIds ?? [])]);
+  return project.entries.filter(
+    (task) =>
+      task.type === "task" &&
+      task.id !== row.id &&
+      !inPool(task) &&
+      usable(project, task) &&
+      (related.has(task.id) || task.ideaIds?.some((id) => related.has(id))),
+  );
+}
+export function openTask(row: Entry) {
+  return row.type === "task" && !inPool(row) && row.stage !== "Done";
 }
 export function available(project: Project) {
   const covered = linked(project);
@@ -62,7 +84,7 @@ export function duplicate(project: Project, row: Entry) {
   return available(project).find(
     (task) =>
       task.id !== row.id &&
-      !inPool(task) &&
+      openTask(task) &&
       titleKey(row.title) === titleKey(task.title),
   );
 }
@@ -133,7 +155,18 @@ export function assemble(
   title: string,
   keep = false,
 ) {
-  const sources = ideas.filter((i) => i.id !== target.id);
+  const sources = ideas.filter(
+    (i) => i.id !== target.id && !target.ideaIds?.includes(i.id),
+  );
+  const evidenceIds = new Set([
+    ...(target.evidenceIds ?? []),
+    ...sources.flatMap((e) => e.evidenceIds ?? []),
+  ]);
+  const fresh = evidence.filter((e) => {
+    if (evidenceIds.has(e.id)) return false;
+    evidenceIds.add(e.id);
+    return true;
+  });
   const attachments = target.attachments.slice();
   const add = (a: Attachment) => {
     if (
@@ -148,11 +181,11 @@ export function assemble(
       attachments.push(a);
   };
   for (const row of sources) row.attachments.forEach(add);
-  for (const e of evidence) if (e.item) add(e.item);
+  for (const e of fresh) if (e.item) add(e.item);
   const body = [
     target.body,
     ...sources.map((e) => "## " + e.title + "\n\n" + e.body),
-    ...evidence.map((e) => e.label + (e.doc ? "" : "\n" + e.description)),
+    ...fresh.map((e) => e.label + (e.doc ? "" : "\n" + e.description)),
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -161,6 +194,7 @@ export function assemble(
   ];
   if (
     ideaIds.length > 128 ||
+    evidenceIds.size > 128 ||
     attachments.length > 128 ||
     attachments.some((a) => (a.file?.size ?? 0) > MAX_FILE)
   )
@@ -173,6 +207,7 @@ export function assemble(
         title,
         body,
         ideaIds,
+        [...evidenceIds],
         attachments.map((a) => [a.name, a.source, a.mark]),
       ]),
     ]).size >
@@ -185,6 +220,7 @@ export function assemble(
     body,
     attachments,
     ideaIds,
+    evidenceIds: [...evidenceIds],
     stage: !keep && inPool(target) ? lanes[0] : target.stage,
   };
 }

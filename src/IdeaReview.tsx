@@ -5,6 +5,7 @@ import {
   available,
   duplicate,
   likelyMatch,
+  openTask,
   photoEvidence,
   usable,
   type Evidence,
@@ -29,17 +30,17 @@ export function IdeaReview({
   close: () => void;
   preview: (a: Attachment) => void;
 }) {
-  const [snapshot] = useState(() =>
+  const capture = () =>
     available(ws.p).map((e) => ({
       ...ws.entryDraft(e),
       attachments: e.attachments.slice(),
-    })),
-  );
+    }));
+  const [snapshot, reset] = useState(capture);
   const similar = (task: Entry) => likelyMatch(row.title, task.title);
   const ordered = snapshot
     .filter((e) => e.id !== row.id)
     .sort((a, b) => Number(similar(b)) - Number(similar(a)));
-  const tasks = ordered.filter((e) => !inPool(e));
+  const tasks = ordered.filter(openTask);
   const ideas = ordered.filter(inPool);
   const [mode, setMode] = useState<"new" | "link" | "keep">(
     tasks.some(similar) ? "link" : "new",
@@ -66,34 +67,75 @@ export function IdeaReview({
       active = false;
     };
   }, [branch]);
-  const [docs] = useState(() =>
+  const documents = () =>
     ws.p.entries
       .filter((e) => e.type === "doc" && usable(ws.p, e))
       .map((doc) => ({
-        id: "doc/" + doc.id,
+        id: "doc/" + doc.id + "/" + (doc.revision || doc.updated),
         label: "Document / " + doc.title,
         description: doc.body,
         doc: { ...doc },
-      })),
-  );
-  const [photos] = useState(() => photoEvidence(ws.p));
+      }));
+  const [docs, redraw] = useState(documents);
+  const [photos, retake] = useState(() => photoEvidence(ws.p));
   const history =
     commits?.map((c) => ({
       id: "git/" + c.id,
       label: "Commit " + c.id.slice(0, 8) + " / " + c.message.split("\n")[0],
       description: c.id,
     })) || [];
-  const evidence: Evidence[] = [...docs, ...photos, ...history].filter((e) =>
-    ids.includes(e.id),
-  );
   const source = snapshot.find((e) => e.id === row.id);
   const target =
     mode === "link" ? tasks.find((t) => t.id === destination) : source;
   const extras =
     mode === "keep" ? [] : ideas.filter((e) => ids.includes("Include/" + e.id));
+  const used = new Set([
+    ...(target?.evidenceIds ?? []),
+    ...extras.flatMap((e) => e.evidenceIds ?? []),
+    ...(source?.evidenceIds ?? []),
+  ]);
+  const evidence: Evidence[] = [...docs, ...photos, ...history].filter(
+    (e) => ids.includes(e.id) && !used.has(e.id),
+  );
+  const [partial, allowPartial] = useState(false);
   const current = available(ws.p);
+  const missing = current.filter(
+    (e) =>
+      (source?.id === e.id ||
+        extras.some((item) => item.id === e.id) ||
+        target?.id === e.id) &&
+      ws.missingCount(e) > 0,
+  );
+  const pending = missing.length
+    ? ws
+        .pendingMedia()
+        .filter((e) => missing.some((x) => x.id === e.id) && !!e.retry)
+    : [];
+  const omitted = missing.some((e) => e.id !== target?.id);
+  const key = JSON.stringify([
+    title,
+    mode,
+    ids,
+    destination,
+    missing.map((e) => e.id),
+  ]);
+  useEffect(() => {
+    fail("");
+    allowPartial(false);
+  }, [key]);
+  function refresh() {
+    const next = capture();
+    const newer = next.find((item) => item.id === row.id);
+    if (newer && source?.title === title) rename(newer.title);
+    reset(next);
+    redraw(documents());
+    retake(photoEvidence(ws.p));
+    allowPartial(false);
+    fail("");
+  }
   const stale =
     !source ||
+    !inPool(source) ||
     [source, ...extras, ...(target ? [target] : [])].some((e) => {
       const now = current.find((x) => x.id === e.id);
       return (
@@ -101,7 +143,6 @@ export function IdeaReview({
         now.revision !== e.revision ||
         now.updated !== e.updated ||
         now.stage !== e.stage ||
-        ws.missingCount(now) > 0 ||
         now.attachments.length !== e.attachments.length
       );
     }) ||
@@ -125,10 +166,14 @@ export function IdeaReview({
     });
   const collision = mode === "new" && duplicate(ws.p, { ...row, title });
   const problem = stale
-    ? "A source has changed or is still downloading. Reopen this review."
-    : collision
-      ? "A task already has this title. Link it or choose a different title."
-      : "";
+    ? !source || !inPool(source)
+      ? "This idea is no longer available in the pool."
+      : "A source has changed. Refresh and check your selection."
+    : omitted && !partial
+      ? "Some files are not on this device."
+      : collision
+        ? "A task already has this title. Link it or choose a different title."
+        : "";
   function submit() {
     if (!source || !target || problem) return;
     try {
@@ -173,7 +218,8 @@ export function IdeaReview({
       <input
         type="checkbox"
         aria-label={label}
-        checked={ids.includes(id)}
+        checked={ids.includes(id) && !used.has(id)}
+        disabled={used.has(id)}
         onChange={(e) =>
           pick(
             e.target.checked
@@ -189,7 +235,10 @@ export function IdeaReview({
       <div key={e.id}>
         <label>
           {checkbox(e.id, e.label)}
-          <span>{e.label}</span>
+          <span>
+            {e.label}
+            {used.has(e.id) && <small> / Already included</small>}
+          </span>
         </label>
         {!e.id.startsWith("git/") && (
           <details>
@@ -205,9 +254,9 @@ export function IdeaReview({
     <Modal title="Review suggestion" close={close} wide>
       <section className="ideaReview">
         <div>
-          <strong>{row.title}</strong>
-          <p>{row.body}</p>
-          <Chips items={row.attachments} show={preview} />
+          <strong>{source?.title}</strong>
+          <p>{source?.body}</p>
+          <Chips items={source?.attachments ?? []} show={preview} />
           {mode !== "keep" && !!ideas.length && (
             <>
               <h3>Combine ideas</h3>
@@ -320,7 +369,40 @@ export function IdeaReview({
           )}
         </div>
       </section>
-      {(problem || error) && <p role="alert">{problem || error}</p>}
+      {!!missing.length && (
+        <div>
+          <small>
+            Waiting for files from{" "}
+            {missing.map((item) => item.title).join(", ")}. Existing task files
+            stay on the server.
+          </small>
+          {pending.map((e) => (
+            <button key={e.id} onClick={e.retry}>
+              Retry {e.label}
+            </button>
+          ))}
+          {omitted && (
+            <label className="row">
+              <input
+                type="checkbox"
+                checked={partial}
+                onChange={(e) => allowPartial(e.target.checked)}
+              />
+              Include only downloaded files from linked ideas
+            </label>
+          )}
+        </div>
+      )}
+      {(problem || error) && (
+        <p role="alert">
+          {problem || error}{" "}
+          {stale && !!source && inPool(source) && (
+            <button className="outline" onClick={refresh}>
+              Refresh review
+            </button>
+          )}
+        </p>
+      )}
       <footer className="row">
         <small className="grow">
           {extras.length + 1} {extras.length ? "ideas" : "idea"} /{" "}

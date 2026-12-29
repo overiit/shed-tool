@@ -267,6 +267,16 @@ await desktop(
       .getByText("Pickup rules.md", { exact: true })
       .waitFor();
     assert.equal(await p.locator(".proposal").count(), 1);
+    await card("Pause between rounds").getByText("Review & combine").click();
+    await btn("Evidence only");
+    await p.getByText(/^Project docs \(/).click();
+    assert(
+      await p
+        .getByRole("checkbox", { name: "Document / Pickup rules" })
+        .isDisabled(),
+    );
+    assert(await p.getByRole("button", { name: "Add evidence" }).isDisabled());
+    await btn("Cancel");
     console.log(
       "Investigation, concepts, refinement, promotion, dismissal, restart and clean Git state passed",
     );

@@ -1,5 +1,5 @@
 import { IdeaReview } from "./IdeaReview";
-import { available, linked, duplicate, usable } from "./idea-review";
+import { available, linked, duplicate, usable, competing } from "./idea-review";
 import { TaskBoard, confirmRemoveTask } from "./TaskBoard";
 import {
   proposed,
@@ -63,6 +63,7 @@ function Editor({
   const items = Array.from(
     new Set([...(stale ? [] : row.attachments), ...draft.attachments]),
   ).filter((a) => !removed.has(a));
+  const related = competing(ws.p, row);
   const sources = [
     row,
     ...ws.p.entries.filter((e) => row.ideaIds?.includes(e.id) && inPool(e)),
@@ -172,6 +173,12 @@ function Editor({
             show={preview}
             remove={(i) => remove(new Set(removed).add(items[i]))}
           />
+          {!!related.length && (
+            <p role="status">
+              Also linked to this work: {related.map((e) => e.title).join(", ")}
+              . Check the other tasks before starting.
+            </p>
+          )}
           {exists && (
             <small>
               Matching task: {exists.title}. Use Review &amp; combine in the
@@ -507,7 +514,7 @@ export function Catalog({
           searched={!!q.trim()}
           edit={(row) =>
             E(
-              covered.has(row.id)
+              inPool(row) && covered.has(row.id)
                 ? available(ws.p).find(
                     (e) => !inPool(e) && e.ideaIds?.includes(row.id),
                   )
@@ -533,15 +540,7 @@ export function Catalog({
           filtered={!!q.trim()}
           list={list}
           create={create}
-          edit={(row) =>
-            E(
-              covered.has(row.id)
-                ? available(ws.p).find(
-                    (e) => !inPool(e) && e.ideaIds?.includes(row.id),
-                  )
-                : row,
-            )
-          }
+          edit={E}
           start={(row) => (row.thread ? open(row) : choose(row))}
         />
       ) : !current ? (

@@ -75,6 +75,7 @@ export type Message = {
 };
 export type Entry = {
   ideaIds?: string[];
+  evidenceIds?: string[];
   investigation?: string;
   parentSuggestion?: string;
   creator?: string;

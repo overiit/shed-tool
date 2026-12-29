@@ -1,4 +1,4 @@
-import { available, likelyMatch } from "./idea-review";
+import { available, likelyMatch, openTask } from "./idea-review";
 import {
   ArrowUpRight,
   Check,
@@ -10,7 +10,7 @@ import {
   RotateCcw,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useMemo } from "react";
 import { Pop } from "./controls";
 import {
   dismissed,
@@ -152,7 +152,23 @@ export function SuggestionPool({
     ws.edit({ ...row, stage });
     if (stage === lanes[0]) ws.notify("Added to the task board");
   };
-  const choices = available(ws.p);
+  const choices = available(ws.p).filter((row) => inPool(row) || openTask(row));
+  const titles = JSON.stringify(choices.map((e) => [e.id, e.title, e.stage]));
+  const matches = useMemo(() => {
+    const ordered = choices
+      .slice()
+      .sort((a, b) => Number(inPool(a)) - Number(inPool(b)));
+    return new Map(
+      choices
+        .filter(inPool)
+        .map((row) => [
+          row.id,
+          ordered.find(
+            (e) => e.id !== row.id && likelyMatch(e.title, row.title),
+          ),
+        ]),
+    );
+  }, [titles]);
   const actions = (row: Entry, similar?: Entry) => (
     <div className="row wrap proposalFoot">
       {past ? (
@@ -165,7 +181,7 @@ export function SuggestionPool({
             className={inspect ? "primary" : "outline"}
             onClick={() => (similar ? review(row) : move(row, lanes[0]))}
           >
-            <Plus /> Accept as task
+            <Plus /> {similar ? "Review match" : "Accept as task"}
           </button>
           <button onClick={() => investigate(row)}>Refine in chat</button>
           <div className="grow" />
@@ -181,13 +197,7 @@ export function SuggestionPool({
     </div>
   );
   function content(row: Entry) {
-    const similar =
-      choices.find(
-        (task) => !inPool(task) && likelyMatch(task.title, row.title),
-      ) ||
-      choices.find(
-        (task) => task.id !== row.id && likelyMatch(task.title, row.title),
-      );
+    const similar = matches.get(row.id);
     const parent =
       row.parentSuggestion &&
       ws.p.entries.find(

@@ -1,3 +1,4 @@
+import { linked, competing } from "../src/idea-review";
 import { test, expect } from "bun:test";
 import { entry } from "../src/state";
 import {
@@ -131,6 +132,70 @@ test("legacy feeds see only accepted tasks and current clients receive read-only
     { ...events[2], seq: 4 },
   ]);
   expect(third.p.entries.map((e) => e.stage)).toEqual(["To do"]);
+  const legacy = workspace("legacy");
+  await legacy["receive"](legacy.client!, events.slice(0, 3));
+  const edit = {
+    ...events[2],
+    id: "from-legacy",
+    seq: 4,
+    payload: {
+      ...events[2].payload,
+      ideaIds: undefined,
+      baseRevision: events[2].payload.revision,
+      revision: "legacy",
+      title: "Old client edit",
+    },
+  };
+  await legacy["receive"](legacy.client!, [edit]);
+  expect(legacy.p.entries[0].title).toBe("Old client edit");
+  expect(legacy.p.entries[0].ideaIds).toEqual(["idea-earlier"]);
+  await legacy["receive"](legacy.client!, [
+    {
+      ...edit,
+      id: "clear",
+      seq: 5,
+      payload: {
+        ...edit.payload,
+        ideaIds: [],
+        baseRevision: "legacy",
+        revision: "clear",
+      },
+    },
+  ]);
+  expect(legacy.p.entries[0].ideaIds).toEqual([]);
+  for (const reciprocal of [false, true]) {
+    const a = events[2],
+      b = {
+        ...a,
+        id: "other",
+        deviceId: "another",
+        payload: {
+          ...a.payload,
+          title: "Older idea",
+          id: "idea-earlier",
+          ideaIds: reciprocal ? [a.payload.id] : [],
+          revision: "independent",
+        },
+      };
+    for (const order of [
+      [a, b],
+      [b, a],
+    ]) {
+      const peer = workspace("reader");
+      await peer["receive"](peer.client!, [
+        events[0],
+        events[1],
+        ...order.map((e, i) => ({ ...e, seq: i + 3 })),
+      ]);
+      expect(peer.p.entries).toHaveLength(2);
+      peer.p.config = peer.client!.config;
+      expect(linked(peer.p).size).toBe(0);
+      for (const row of peer.p.entries)
+        expect(competing(peer.p, row).map((r) => r.id)).toEqual(
+          peer.p.entries.filter((e) => e.id !== row.id).map((e) => e.id),
+        );
+    }
+  }
   const change = {
     ...events[3],
     payload: {

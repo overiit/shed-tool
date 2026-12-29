@@ -1,3 +1,4 @@
+import { Workspace } from "../src/session";
 import { test, expect } from "bun:test";
 import { blank, entry, addChat } from "../src/state";
 import {
@@ -141,4 +142,91 @@ test("only notes from this project's visible messages can be included", () => {
   ]);
   Object.assign(chat, { privateChat: true });
   expect(photoEvidence(p)).toEqual([]);
+});
+
+test("done tasks permit follow-ups and evidence is idempotent by revision", () => {
+  const p = blank();
+  const task = { ...entry("task", "Ring a bell"), stage: "Done" };
+  const idea = { ...entry("task", task.title), stage: proposed };
+  p.entries.push(task, idea);
+  expect(duplicate(p, idea)).toBeUndefined();
+  const doc = entry("doc", "Counter", "First draft");
+  const item = {
+    url: "",
+    name: "Counter.md",
+    file: new File([doc.body], "Counter.md"),
+  };
+  const evidence = {
+    id: "doc/1/rev1",
+    label: doc.title,
+    description: doc.body,
+    doc,
+    item,
+  };
+  const prior = assemble(idea, [idea], [evidence], idea.title, true);
+  const repeated = assemble(
+    prior,
+    [prior],
+    [
+      {
+        ...evidence,
+        item: { ...item, file: new File([doc.body], "Counter.md") },
+      },
+    ],
+    idea.title,
+    true,
+  );
+  expect(repeated.body).toBe(prior.body);
+  expect(repeated.attachments).toHaveLength(1);
+  const updated = assemble(
+    repeated,
+    [repeated],
+    [
+      {
+        ...evidence,
+        id: "doc/1/rev2",
+        item: { ...item, file: new File(["edited"], "Counter.md") },
+      },
+    ],
+    idea.title,
+    true,
+  );
+  expect(updated.attachments).toHaveLength(2);
+  expect(() =>
+    assemble({ ...task, body: "x".repeat(1024 * 1024) }, [], [], task.title),
+  ).toThrow();
+  expect(() =>
+    assemble(
+      { ...task, ideaIds: Array.from({ length: 129 }, (_, i) => String(i)) },
+      [],
+      [],
+      task.title,
+    ),
+  ).toThrow();
+});
+
+test("a missing photo remains linked to its source and target after a partial merge", () => {
+  const ws = new Workspace(
+    "demo",
+    blank(),
+    () => {},
+    () => {},
+  );
+  ws.save = () => {};
+  const source = {
+    ...entry("task", "Counter"),
+    stage: proposed,
+    incoming: { files: [{ name: "counter.png" }], skipped: true },
+  };
+  const target = {
+    ...entry("task", "Counter details"),
+    incoming: { files: [{ name: "counter.md" }], skipped: true },
+  };
+  ws.p.entries.push(source, target);
+  const copy = assemble(ws.entryDraft(target), [source], [], target.title);
+  ws.edit(copy);
+  expect(ws.missingCount(source)).toBe(1);
+  expect(ws.missingCount(target)).toBe(1);
+  expect(ws.p.entries[1].ideaIds).toEqual([source.id]);
+  expect(available(ws.p)).toEqual([target]);
 });
