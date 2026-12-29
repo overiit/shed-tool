@@ -173,6 +173,14 @@ For automatic startup, first pair interactively. Use absolute paths and run unde
 - Linux systemd user services can set `ExecStart`, `WorkingDirectory`, `Restart=on-failure` and `WantedBy=default.target`. Enable each with `systemctl --user enable --now NAME.service`. A user service needs a login or lingering.
 - macOS LaunchAgents in `~/Library/LaunchAgents` use a separate `Label` and `ProgramArguments` array per service, with `RunAtLoad` and `KeepAlive`. Set PATH explicitly for tools installed by a package manager.
 
+### Send a revision to the team
+
+Open **Send to team** from the Git menu or **Team work / Revisions** in a connected team project. Save editor drafts first. Select whole files, enter a commit message and review the local commit. The selected files include edits made after staging. Unchecked edits stay local. **Use last commit** skips the local save.
+
+**Check Git** compares the current branch with the same branch on the remote. It may download Git objects and refresh tracking information. A clean workspace can pull a newer team version after review. If both sides have new commits, review and merge them separately. Before pushing, check the destination, commit history and touched files. A new branch includes earlier history. Anyone with repository access can read the pushed commits. Git hooks, including Git LFS uploads, still run.
+
+After Git confirms the pushed version, **Share revision** queues a revision note through team sync. Including a synced team chat is optional. Private chats cannot be sent. A teammate can select **Test this revision** in **Team work / Revisions**. If the branch has moved, Shed blocks that launch. To deliberately try a later commit, choose **Test pushed version** from the workspace instead. A source revision does not include installed dependencies, ignored files or a packaged build. Everyone needs access to the same Git repository, submodules and any Git LFS storage.
+
 ## First project
 
 On the welcome screen, **On this computer** finds common commands from project files without starting an agent. For example, a Bun project can offer `bun run check` and `bun run verify` when those scripts exist. Tauri projects with a Rust manifest and a Tauri configuration under `src-tauri` also offer desktop checks and tests. Select commands and choose **Save selected**. They stay local in **Project actions**. You can repeat this from Settings or **Find project actions locally** when setting up a shortcut.

@@ -1375,3 +1375,184 @@ fn shared_test_only_prepares_the_pushed_version() {
         .contains("verify the pushed version"));
     assert_eq!(load(b, "scene"), "keep draft");
 }
+
+#[test]
+fn send_selected_revision_to_a_bare_remote() {
+    let (temp, root) = repo();
+    let remote = temp.path().join("shared.git");
+    query(
+        &root,
+        &["init", "--bare", "-b", "main", remote.to_str().unwrap()],
+    )
+    .unwrap();
+    query(
+        &root,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    )
+    .unwrap();
+    fs::write(root.join("scene.gd"), "test").unwrap();
+    fs::write(root.join("draft.txt"), "draft").unwrap();
+    query(&root, &["add", "draft.txt"]).unwrap();
+    let inspect = || run(&root, "sendInspect", json!({"branch":"main"})).unwrap();
+    let s = inspect();
+    let mut args = json!({"branch":"main","stamp":s["stamp"],"paths":["scene.gd"],"message":"Adjust lamps","id":"send-revision-test"});
+    let selection = run(&root, "sendSelection", args.clone()).unwrap();
+    args["token"] = selection["token"].clone();
+    assert!(run(&root, "sendCommit", args.clone()).is_err());
+    args["approved"] = json!(true);
+    fs::write(root.join("scene.gd"), "edit").unwrap();
+    assert!(run(&root, "sendCommit", args.clone()).is_err());
+    fs::write(root.join("scene.gd"), "test").unwrap();
+    run(&root, "sendCommit", args.clone()).unwrap();
+    assert_eq!(
+        query(&root, &["diff", "--cached", "--name-only"]).unwrap(),
+        "draft.txt"
+    );
+    let scope = inspect();
+    args["stamp"] = scope["stamp"].clone();
+    let review = run(&root, "sendReview", args.clone()).unwrap();
+    assert_eq!(review["state"], "new");
+    assert_eq!(review["files"], json!(["scene.gd"]));
+    assert!(run(&root, "sendVerify", args.clone()).is_err());
+    assert!(run(&root, "sendPush", args.clone()).is_err());
+    args["target"] = review["target"].clone();
+    primary::cancel("send-revision-test").unwrap();
+    assert!(run(&root, "sendPush", args.clone()).is_err());
+    run(&root, "sendPush", args.clone()).unwrap();
+    assert_eq!(
+        run(&root, "status", json!({})).unwrap()["upstream"],
+        "origin/main"
+    );
+    assert_eq!(
+        query(&remote, &["ls-tree", "--name-only", "HEAD"]).unwrap(),
+        "scene.gd"
+    );
+    args["stamp"] = inspect()["stamp"].clone();
+    run(&root, "sendVerify", args.clone()).unwrap();
+    assert_eq!(load(&root, "draft.txt"), "draft");
+    let peer = temp.path().join("peer");
+    query(
+        &root,
+        &["clone", remote.to_str().unwrap(), peer.to_str().unwrap()],
+    )
+    .unwrap();
+    identity(&peer);
+    save(&peer, "scene.gd", "other");
+    query(&peer, &["push"]).unwrap();
+    assert!(run(&root, "sendVerify", args.clone()).is_err());
+    assert!(run(&root, "sendPush", args.clone()).is_err());
+    let review = run(&root, "sendReview", args.clone()).unwrap();
+    assert_eq!(review["state"], "behind");
+    args["target"] = review["target"].clone();
+    assert!(run(&root, "sendPull", args.clone()).is_err());
+    assert_eq!(load(&root, "scene.gd"), "test");
+    save(&root, "scene.gd", "local");
+    assert!(run(&root, "sendPush", args.clone()).is_err());
+    args["stamp"] = inspect()["stamp"].clone();
+    assert_eq!(
+        run(&root, "sendReview", args.clone()).unwrap()["state"],
+        "different"
+    );
+    assert!(run(&root, "sendPush", args).is_err());
+    assert_eq!(query(&remote, &["show", "HEAD:scene.gd"]).unwrap(), "other");
+    query(
+        &root,
+        &[
+            "remote",
+            "set-url",
+            "--push",
+            "origin",
+            "https://secret@demo.invalid/other.git",
+        ],
+    )
+    .unwrap();
+    let failure = run(&root, "sendInspect", json!({"branch":"main"})).unwrap_err();
+    assert!(!failure.contains("secret"));
+}
+
+#[test]
+fn send_new_branch_only_reviews_new_history_and_renames() {
+    let (temp, root) = repo();
+    let remote = temp.path().join("team.git");
+    query(
+        &root,
+        &["init", "--bare", "-b", "main", remote.to_str().unwrap()],
+    )
+    .unwrap();
+    query(
+        &root,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    )
+    .unwrap();
+    save(&root, "scene.gd", "day");
+    save(&root, "unchanged.tscn", "restaurant");
+    query(&root, &["push", "-u", "origin", "main"]).unwrap();
+    let peer = temp.path().join("peer");
+    query(
+        &root,
+        &["clone", remote.to_str().unwrap(), peer.to_str().unwrap()],
+    )
+    .unwrap();
+    identity(&peer);
+    save(&peer, "new.tscn", "additional kitchen");
+    query(&peer, &["push"]).unwrap();
+    query(&root, &["switch", "-c", "lamps"]).unwrap();
+    query(&root, &["mv", "scene.gd", "lighting.gd"]).unwrap();
+    let inspect = || run(&root, "sendInspect", json!({"branch":"lamps"})).unwrap();
+    let mut args = json!({"branch":"lamps","stamp":inspect()["stamp"],"paths":["lighting.gd"],"message":"Rename scene","approved":true});
+    args["token"] = run(&root, "sendSelection", args.clone()).unwrap()["token"].clone();
+    fs::write(root.join("scene.gd"), "new scene").unwrap();
+    assert!(run(&root, "sendCommit", args.clone()).is_err());
+    fs::remove_file(root.join("scene.gd")).unwrap();
+    run(&root, "sendCommit", args.clone()).unwrap();
+    args["stamp"] = inspect()["stamp"].clone();
+    let review = run(&root, "sendReview", args).unwrap();
+    assert_eq!(review["state"], "new");
+    assert_eq!(review["commits"].as_array().unwrap().len(), 1);
+    assert_eq!(review["files"], json!(["lighting.gd", "scene.gd"]));
+}
+
+#[test]
+fn send_updates_clean_workspace_but_preserves_ignored_files() {
+    let (temp, root) = repo();
+    let remote = temp.path().join("team.git");
+    query(
+        &root,
+        &["init", "--bare", "-b", "main", remote.to_str().unwrap()],
+    )
+    .unwrap();
+    query(
+        &root,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    )
+    .unwrap();
+    save(&root, ".gitignore", "cache.dat");
+    save(&root, "scene", "day");
+    query(&root, &["push", "-u", "origin", "main"]).unwrap();
+    let peer = temp.path().join("peer");
+    query(
+        &root,
+        &["clone", remote.to_str().unwrap(), peer.to_str().unwrap()],
+    )
+    .unwrap();
+    identity(&peer);
+    let pull = || {
+        let scope = run(&root, "sendInspect", json!({"branch":"main"})).unwrap();
+        let mut args = json!({"branch":"main","stamp":scope["stamp"],"approved":true});
+        let review = run(&root, "sendReview", args.clone()).unwrap();
+        assert_eq!(review["state"], "behind");
+        args["target"] = review["target"].clone();
+        run(&root, "sendPull", args)
+    };
+    save(&peer, "scene", "evening");
+    query(&peer, &["push"]).unwrap();
+    pull().unwrap();
+    assert_eq!(load(&root, "scene"), "evening");
+    fs::write(root.join("cache.dat"), "local").unwrap();
+    fs::write(peer.join("cache.dat"), "other").unwrap();
+    query(&peer, &["add", "-f", "cache.dat"]).unwrap();
+    query(&peer, &["commit", "-m", "Add cache"]).unwrap();
+    query(&peer, &["push"]).unwrap();
+    assert!(pull().is_err());
+    assert_eq!(load(&root, "cache.dat"), "local");
+}

@@ -355,7 +355,7 @@ try {
     await p.locator(".teamView nav").getByText("Revisions").click();
     assert(
       await p
-        .getByRole("button", { name: "Share pushed revision" })
+        .getByRole("button", { name: "Send to team", exact: true })
         .isDisabled(),
     );
     await btn("Revision notes");

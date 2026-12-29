@@ -56,7 +56,8 @@ window.display = (page) => {
         <PrimaryTest
           root="/work"
           branch="main"
-          shared={page === "shared" ? [] : undefined}
+          shared={page === "shared" || page === "mismatch" ? [] : undefined}
+          expected={page === "mismatch" ? "abc456" : undefined}
           engine="/tools/godot"
           start={(preview, cmd, program) =>
             (window.launch = { preview, cmd, program })

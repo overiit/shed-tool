@@ -19,6 +19,7 @@ import {
   Layers,
   RefreshCw,
   Search,
+  Send,
   X,
 } from "lucide-react";
 import { Pop } from "./controls";
@@ -33,6 +34,7 @@ import {
 import { searchPath } from "./search";
 
 type Props = {
+  sendRevision?: () => void;
   activeRoots?: string[];
   running?: boolean;
   focusCommit?: string;
@@ -779,6 +781,17 @@ export function GitActions(props: Props) {
       <Pop title="Git quick actions" label={null} cls="outline">
         {(close) => (
           <>
+            {props.sendRevision && (
+              <button
+                onClick={() => {
+                  close();
+                  props.sendRevision?.();
+                }}
+              >
+                <Send />
+                Send to team
+              </button>
+            )}
             <button
               onClick={() => {
                 close();
@@ -820,7 +833,7 @@ export function GitActions(props: Props) {
 
 type ViewProps = Props & { begin: Begin; version: Repo };
 type Patch = { text: string; binary: boolean };
-const changeLabels: Record<string, string> = {
+export const changeLabels: Record<string, string> = {
   A: "Added",
   D: "Deleted",
   M: "Edited",
