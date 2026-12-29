@@ -59,15 +59,23 @@ export function repositoryOptions(repo: string) {
   return [own, alternate];
 }
 
+export type CheckoutAddresses = Record<string, string | string[] | null>;
+
 export function matchingFolders(
   repo: string,
   folders: string[],
-  remotes: Record<string, string>,
+  remotes: CheckoutAddresses,
 ) {
   const id = repositoryId(repo);
   return id
-    ? [...new Set(folders)].filter(
-        (path) => path && repositoryId(remotes[path] || "") === id,
-      )
+    ? [...new Set(folders)].filter((path) => {
+        const addresses = remotes[path];
+        return (
+          path &&
+          (Array.isArray(addresses)
+            ? addresses.some((url) => repositoryId(url) === id)
+            : repositoryId(addresses || "") === id)
+        );
+      })
     : [];
 }
