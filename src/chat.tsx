@@ -1,3 +1,4 @@
+import { requestsFor, question } from "./feedback";
 import { confirmAction as confirmRun } from "./confirm";
 import { Activity, activityLabel } from "./Activity";
 import { ResponseText, responseText } from "./response";
@@ -829,6 +830,13 @@ export function Discussion({
   preview: (a: Attachment) => void;
   attachBatch: (items: Attachment[]) => void;
 }) {
+  const canRequest =
+    !!ws.client &&
+    !chat.privateChat &&
+    parent.role !== "comment" &&
+    !!parent.sharedProject &&
+    parent.sharedProject === ws.client.config.projectId;
+  const [request, ask] = useState(false);
   const draft = ws.p.replies[parent.id];
   const [files, F] = useState<Attachment[]>(draft?.attachments ?? []),
     [text, T] = useState(draft?.text ?? ""),
@@ -849,6 +857,7 @@ export function Discussion({
       (x) => x.thread === chat.id && x.parent === parent.id && !x.pin,
     ),
   ];
+  const active = requestsFor(rows);
   const addReplyFiles = (items: Attachment[]) => {
     if (!chat.privateChat && items.some((a) => a.privateChat))
       return ws.notify(
@@ -890,7 +899,36 @@ export function Discussion({
               />
             )}
             <strong>{row.author}</strong>
-            <p>{row.text}</p>
+            {row.feedback === "requested" ? (
+              <div className="feedbackRequest">
+                <small>
+                  {active.some((a) => a.request === row)
+                    ? "Ready for feedback"
+                    : "Feedback closed"}
+                </small>
+                <p>{question(row)}</p>
+                {canRequest &&
+                  !sharing &&
+                  active.some((a) => a.request === row) && (
+                    <button
+                      className="outline"
+                      onClick={() =>
+                        ws.postComment(
+                          chat,
+                          parent.id,
+                          "Feedback closed: " + question(row).slice(0, 120),
+                          [],
+                          { feedback: { close: row.id } },
+                        )
+                      }
+                    >
+                      Close request
+                    </button>
+                  )}
+              </div>
+            ) : (
+              <p>{row.text}</p>
+            )}
             <Chips items={row.attachments} show={preview} />
           </div>
         ))}
@@ -934,12 +972,30 @@ export function Discussion({
               ))}
             </div>
           )}
+          {canRequest && (!active.length || request) && (
+            <label className="requestToggle row">
+              <input
+                type="checkbox"
+                checked={request}
+                onChange={(e) => ask(e.target.checked)}
+              />
+              Ask for feedback
+            </label>
+          )}
+          {request && (
+            <small>
+              This will pin your question in Team work. Only this message and
+              its attachments are under review.
+            </small>
+          )}
           <textarea
             {...fileDrop(addReplyFiles)}
             placeholder={
               chat.privateChat
                 ? "Add a private note"
-                : "Reply to teammates only"
+                : request
+                  ? "What should teammates check?"
+                  : "Reply to teammates only"
             }
             onPaste={(e) => {
               if (e.clipboardData.files.length) {
@@ -958,15 +1014,32 @@ export function Discussion({
             </button>
             <div className="grow" />
             <button
-              disabled={!text.trim() && !files.length}
+              disabled={
+                request
+                  ? !canRequest || !text.trim()
+                  : !text.trim() && !files.length
+              }
               onClick={() => {
-                if (!ws.comment(chat, parent.id, text, files)) return;
+                if (request) {
+                  if (
+                    !canRequest ||
+                    !ws.postComment(
+                      chat,
+                      parent.id,
+                      "Feedback requested: " + text.trim(),
+                      files,
+                      { feedback: "requested" },
+                    )
+                  )
+                    return;
+                  ask(false);
+                } else if (!ws.comment(chat, parent.id, text, files)) return;
                 T("");
                 F([]);
               }}
               className="primary"
             >
-              Reply
+              {request ? "Request feedback" : "Reply"}
             </button>
           </div>
         </>

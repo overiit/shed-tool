@@ -1,3 +1,4 @@
+import { readFeedback } from "./feedback";
 import { rememberName } from "./projects";
 import {
   activityFor,
@@ -79,7 +80,7 @@ type RemoteRow = {
     skipped?: boolean;
   };
 };
-type Downloaded = Attachment & { sharedIndex?: number; originalSlot?:number };
+type Downloaded = Attachment & { sharedIndex?: number; originalSlot?: number };
 const sharedPosition = (a: Downloaded) =>
   a.sharedIndex ?? Number.MAX_SAFE_INTEGER;
 const pendingFiles = ({ incoming }: RemoteRow) =>
@@ -519,6 +520,10 @@ export class Workspace {
         text: v.text + (unavailable ? "\n\n[Attachment unavailable]" : ""),
         author: v.role === "assistant" ? v.author || "Agent" : e.nickname,
         parent: v.parent,
+        feedback:
+          v.role === "comment" && v.parent
+            ? readFeedback(v.feedback)
+            : undefined,
         pin: v.role === "comment" && v.parent ? readPin(v.pin) : undefined,
         resolved:
           v.role === "comment" && v.parent && typeof v.resolved === "boolean"
@@ -1132,7 +1137,7 @@ export class Workspace {
     parent: string,
     text: string,
     attachments: Attachment[] = [],
-    note?: Pick<Message, "pin" | "resolved">,
+    note?: Pick<Message, "pin" | "resolved" | "feedback">,
   ) => {
     const source = this.p.messages.find((m) => m.id === parent);
     if (
@@ -1142,6 +1147,20 @@ export class Workspace {
     ) {
       this.notify(
         "This message is no longer in this chat. Copy your draft before leaving.",
+      );
+      return false;
+    }
+    if (
+      note?.feedback &&
+      (source.role === "comment" ||
+        !this.client ||
+        chat.privateChat ||
+        !source.sharedProject ||
+        source.sharedProject !== this.client.config.projectId ||
+        !!note.pin)
+    ) {
+      this.notify(
+        "Connect and select a shared message before requesting feedback.",
       );
       return false;
     }
@@ -1157,6 +1176,7 @@ export class Workspace {
       id: uuid(),
       role: "comment",
       pin: note?.pin,
+      feedback: note?.feedback,
       resolved: note?.resolved,
       branch: chat.branch,
       thread: chat.id,

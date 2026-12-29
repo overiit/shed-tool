@@ -720,3 +720,63 @@
     display: none;
   }
 }
+
+.teamQuestions {
+  margin: 0 20px 10px;
+  overflow: auto;
+  max-height: 24%;
+  border-block: 1px solid var(--line);
+  flex-shrink: 0;
+}
+.teamQuestions button {
+  width: 100%;
+  height: auto;
+  align-items: flex-start;
+  text-align: left;
+  justify-content: flex-start;
+  padding: 10px 0;
+}
+.teamQuestions svg {
+  margin-top: 3px;
+}
+.teamQuestions span {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.teamQuestions strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.teamQuestions small,
+.feedbackRequest small,
+.teamView .sharedSpace .requestLabel,
+.requestFilter[aria-pressed="true"] {
+  color: var(--accent);
+}
+.requestFilter {
+  gap: 7px;
+  justify-content: flex-start;
+  margin: 0 6px 6px;
+}
+.requestFilter[aria-pressed="true"] {
+  background: var(--hover);
+}
+.requestToggle {
+  font-size: 12px;
+  gap: 6px;
+  cursor: pointer;
+  margin-top: 8px;
+}
+.requestToggle input {
+  accent-color: var(--accent);
+}
+.feedbackRequest {
+  margin: 6px 0;
+  padding-left: 9px;
+  border-left: 2px solid var(--accent);
+}
