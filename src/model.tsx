@@ -1,9 +1,18 @@
+import {
+  modelDigest,
+  objectPath,
+  readPart,
+  type ModelPart,
+} from "./model-part";
 import { useEffect, useRef, useState } from "react";
 import {
   AnimationMixer,
   Raycaster,
   Vector2,
-  BoxHelper,
+  Box3Helper,
+  InstancedMesh,
+  Matrix4,
+  SkinnedMesh,
   Box3,
   DirectionalLight,
   HemisphereLight,
@@ -94,17 +103,57 @@ async function loadModel(item: Attachment, limit = 100 * 1024 * 1024) {
           new MeshStandardMaterial({ color: 0xc2cec9 }),
         ));
 
-  return { model, animations: gltf?.animations };
+  return {
+    model,
+    animations: gltf?.animations,
+    parser: gltf?.parser,
+    digest:
+      gltf && limit === 100 * 1024 * 1024 ? await modelDigest(data) : undefined,
+  };
+}
+export function ChatModel(props: Parameters<typeof Model>[0]) {
+  const panel = useRef<HTMLDivElement>(null);
+  const [visible, set] = useState(false);
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      ([entry]) => set(entry.isIntersecting),
+      { rootMargin: "200px" },
+    );
+    observer.observe(panel.current!);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <div ref={panel}>
+      {visible || props.focus ? (
+        <Model {...props} />
+      ) : (
+        <div className="modelview">
+          <div className="viewport" />
+          <div className="row modeltools">
+            <small>3D preview</small>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 export function Model({
   item,
   pick,
+  focus,
   build,
 }: {
-  pick?: (part: string) => void;
+  pick?: (part: string, object?: ModelPart) => void;
+  focus?: { object: ModelPart; view: unknown };
 } & (
   { item: Attachment; build?: never } | { item?: never; build: () => Object3D }
 )) {
+  const selected = useRef(focus?.object);
+  selected.current = focus?.object;
+  const reveal = useRef<(part?: ModelPart) => void>(() => {});
+  const [unavailable, missing] = useState(false);
+  const [caption, show] = useState("");
+  useEffect(() => reveal.current(focus?.object), [focus?.view]);
   const picked = useRef(pick);
   picked.current = pick;
   const host = useRef<HTMLDivElement>(null);
@@ -123,8 +172,13 @@ export function Model({
       resize: ResizeObserver | undefined;
     const scene = new Scene();
     async function start() {
-      const { model, animations } = build
-        ? { model: build(), animations: undefined }
+      const { model, animations, parser, digest } = build
+        ? {
+            model: build(),
+            animations: undefined,
+            parser: undefined,
+            digest: undefined,
+          }
         : await loadModel(item);
       if (disposed) {
         dispose(model);
@@ -176,19 +230,129 @@ export function Model({
       });
       const label = (o: Mesh) =>
         (o.name || o.parent?.name || "Mesh") + " #" + (meshes.indexOf(o) + 1);
-      let helper: BoxHelper | undefined;
-      function highlight(o: Mesh) {
+      let helper: Box3Helper | undefined;
+      let tracked: (() => void) | undefined;
+      function clear() {
         if (helper) {
           scene.remove(helper);
-          helper.geometry.dispose();
-          helper.material.dispose();
+          helper.dispose();
+          helper = undefined;
         }
-        helper = new BoxHelper(o, 0x80ffbe);
+        tracked = undefined;
+        show("");
+        missing(false);
+      }
+      function identity(mesh: Mesh, instance?: number) {
+        if (!digest || !parser) return;
+        const indices: number[] = [];
+        let node: Object3D = mesh;
+        let index: number | undefined;
+        while (node !== model && node.parent) {
+          index ??= parser.associations.get(node)?.nodes;
+          indices.unshift(node.parent.children.indexOf(node));
+          node = node.parent;
+        }
+        const original =
+          index !== undefined ? parser.json.nodes?.[index]?.name : undefined;
+        const title =
+          String(
+            typeof original === "string"
+              ? original
+              : mesh.name || mesh.parent?.name || "Object",
+          )
+            .replace(/[\x00-\x1f]/g, " ")
+            .trim()
+            .slice(0, 92) || "Object";
+        const part =
+          title +
+          " #" +
+          (meshes.indexOf(mesh) + 1) +
+          (instance !== undefined ? " / instance " + (instance + 1) : "");
+        return readPart({
+          path: "scene/" + indices.join("/"),
+          label: part,
+          digest,
+          instance,
+        });
+      }
+      function highlight(mesh: Mesh, part?: ModelPart, focus = false) {
+        clear();
+        const box = new Box3();
+        const matrix = new Matrix4();
+        tracked = () => {
+          mesh.updateWorldMatrix(true, false);
+          if (mesh instanceof SkinnedMesh) {
+            mesh.computeBoundingBox();
+            if (mesh.boundingBox)
+              box.copy(mesh.boundingBox).applyMatrix4(mesh.matrixWorld);
+          } else {
+            if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+            if (!mesh.geometry.boundingBox) return;
+            if (mesh instanceof InstancedMesh && part?.instance !== undefined) {
+              mesh.getMatrixAt(part.instance, matrix);
+              matrix.premultiply(mesh.matrixWorld);
+            } else matrix.copy(mesh.matrixWorld);
+            box.copy(mesh.geometry.boundingBox).applyMatrix4(matrix);
+          }
+        };
+        tracked();
+        const span = box.getSize(new Vector3()).length();
+        if (!Number.isFinite(span) || !span) return;
+        helper = new Box3Helper(box, 0xf2ba62);
+        for (const m of [helper.material].flat()) m.depthTest = false;
+        helper.renderOrder = 10;
         scene.add(helper);
+        show(part?.label ?? label(mesh));
+        if (focus && orbit) {
+          const direction = camera.position
+            .clone()
+            .sub(orbit.target)
+            .normalize();
+          box.getCenter(orbit.target);
+          orbit.minDistance = size * 0.0015;
+          camera.position
+            .copy(orbit.target)
+            .addScaledVector(direction, Math.max(span * 2.4, size * 0.01));
+          orbit.update();
+        }
         draw();
       }
-      const prior = meshes.find((o) => label(o) === item?.mark?.part);
-      if (prior) highlight(prior);
+      reveal.current = (point) => {
+        const value = point ?? item?.mark?.object;
+        if (!value) {
+          clear();
+          const prior = meshes.find((o) => label(o) === item?.mark?.part);
+          if (prior) highlight(prior);
+          draw();
+          return;
+        }
+        const part = readPart(value);
+        if (part && part.digest === digest) {
+          let node: Object3D | undefined = model;
+          for (const step of part.path.split("/").slice(1))
+            node = node?.children[Number(step)];
+          if (
+            node instanceof Mesh &&
+            (node instanceof InstancedMesh
+              ? part.instance !== undefined && part.instance < node.count
+              : part.instance === undefined)
+          ) {
+            const exact = identity(node, part.instance);
+            if (
+              exact &&
+              exact.label === part.label &&
+              objectPath(exact) === objectPath(part)
+            ) {
+              highlight(node, part, true);
+              return;
+            }
+          }
+        }
+        clear();
+        missing(true);
+        draw();
+      };
+      reveal.current(selected.current);
       let start = [0, 0];
       canvas.onpointerdown = (e) => {
         start = [e.clientX, e.clientY];
@@ -209,10 +373,11 @@ export function Model({
           ),
           camera,
         );
-        const hit = ray.intersectObjects(meshes, false)[0]?.object;
-        if (hit instanceof Mesh) {
-          highlight(hit);
-          picked.current(label(hit));
+        const hit = ray.intersectObjects(meshes, false)[0];
+        if (hit?.object instanceof Mesh) {
+          const part = identity(hit.object, hit.instanceId);
+          highlight(hit.object, part);
+          picked.current(part?.label ?? label(hit.object), part);
         }
       };
       orbit.addEventListener("change", draw);
@@ -235,6 +400,7 @@ export function Model({
         if (!running || disposed) return;
         mixer.update(Math.min((time - previous) / 1000, 0.1));
         previous = time;
+        tracked?.();
         draw();
         frame = requestAnimationFrame(tick);
       }
@@ -277,11 +443,16 @@ export function Model({
     });
     return () => {
       disposed = true;
+      reveal.current = () => {};
+      scene.traverse((o) => {
+        if (o instanceof Box3Helper) o.dispose();
+      });
       cancelAnimationFrame(frame);
       resize?.disconnect();
       orbit?.dispose();
       dispose(scene);
       renderer?.dispose();
+      renderer?.forceContextLoss();
       renderer?.domElement.remove();
     };
   }, [item, build]);
@@ -290,8 +461,16 @@ export function Model({
   ) : (
     <div className="modelview">
       <div ref={host} className="viewport" />
+      {unavailable && (
+        <p role="status">
+          This note belongs to a different model version. Open the original to
+          find the object.
+        </p>
+      )}
       <div className="row modeltools">
-        <small>{info}</small>
+        <small className="selectedObject" title={info}>
+          {caption || info}
+        </small>
         <div className="grow" />
         {animated && (
           <button

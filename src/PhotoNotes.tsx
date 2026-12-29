@@ -1,3 +1,5 @@
+import { localFile } from "./files";
+import { verifyModel, objectPath, type ModelPart } from "./model-part";
 import { useEffect, useRef, useState } from "react";
 import { Check, GitBranch, Square, X } from "lucide-react";
 import { AttachIcon } from "./chat-actions";
@@ -9,6 +11,7 @@ import {
   draftKey,
   imageFor,
   type NoteView,
+  type Pin,
   noteMark,
   pinLabel,
 } from "./pins";
@@ -45,8 +48,9 @@ export function NoteLinks({
       {drafts.map((view) => (
         <button key={draftKey(view)} onClick={() => select(view)}>
           {view.active ? "Resume reply" : "Resume note"}
-          {view.draft?.time !== undefined &&
-            " at " + pinLabel(view.draft)} / {view.name}
+          {(view.draft?.object || view.draft?.time !== undefined) &&
+            " at " + pinLabel(view.draft)}{" "}
+          / {view.name}
         </button>
       ))}
       {[...views.values()].map((view) => {
@@ -87,9 +91,34 @@ export function photoNotes(
       ? (current.draft?.time ??
         timed.find((entry) => entry.row.id === current.active)?.time)
       : undefined;
+    const part = active
+      ? (
+          current.draft ??
+          entries.find((e) => e.row.id === current.active)?.point
+        )?.object
+      : undefined;
     const choose = (id: string) => select({ ...view, active: id });
     return {
       active,
+      placeObject: (object: ModelPart) =>
+        select({ ...view, draft: { object, image, name } }),
+      focus: active && part ? { object: part, view: current } : undefined,
+      objects: entries.map(
+        ({ point, row, done }) =>
+          point.object && (
+            <button
+              type="button"
+              className="timePin partChip"
+              title={objectPath(point.object) + " / " + row.text}
+              aria-current={active && current.active === row.id}
+              key={row.id}
+              onClick={() => choose(row.id)}
+            >
+              {done && <Check />}
+              {pinLabel(point)}
+            </button>
+          ),
+      ),
       seek: active && time !== undefined ? { time, view: current } : undefined,
       placeTime: (time: number) =>
         select({ ...view, draft: { time, image, name } }),
@@ -114,7 +143,8 @@ export function photoNotes(
         <>
           {entries.map(
             ({ row, point, done }, i) =>
-              point.time === undefined && (
+              point.time === undefined &&
+              !point.object && (
                 <button
                   type="button"
                   className="photoMarker"
@@ -138,7 +168,7 @@ export function photoNotes(
                 </button>
               ),
           )}
-          {draft && draft.time === undefined && (
+          {draft && draft.time === undefined && !draft.object && (
             <span
               className="photoMarker"
               style={{ left: draft.x * 100 + "%", top: draft.y * 100 + "%" }}
@@ -184,7 +214,7 @@ export function PhotoNotes({
   attach: (items: Attachment[]) => void;
 }) {
   const image = imageFor(parent, view);
-  const timed = image && ["Audio", "Video"].includes(kind(image));
+  const timed = image && ["Audio", "Video", "Model"].includes(kind(image));
   const [small, narrow] = useState(
     () => matchMedia("(max-width:760px)").matches,
   );
@@ -226,6 +256,46 @@ export function PhotoNotes({
       requestAnimationFrame(() =>
         focused.current?.scrollIntoView({ block: "nearest" }),
       );
+    }
+  }
+  const revision = useRef<NoteView | undefined>(view);
+  revision.current = view;
+  useEffect(() => {
+    revision.current = view;
+    return () => {
+      if (revision.current === view) revision.current = undefined;
+    };
+  }, [view]);
+  async function include(point: Pin, note: string, discussion?: Message[]) {
+    if (!image) return;
+    try {
+      const snapshot = point.object
+        ? await verifyModel(image, point.object)
+        : undefined;
+      if (revision.current !== view || imageFor(parent, view) !== image) return;
+      const marked = {
+        ...(snapshot && !image.file ? localFile(snapshot) : image),
+        mark: noteMark(point, note),
+        privateChat: chat.privateChat || image.privateChat,
+      };
+      if (discussion)
+        attach(
+          chipsForThread(
+            chat,
+            discussion.map((r, i) => ({
+              ...r,
+              attachments: i ? [] : [marked],
+            })),
+          ),
+        );
+      else {
+        if (note !== (ws.p.replies[key]?.text ?? "").trim()) return;
+        attach([marked]);
+        edit("");
+        select();
+      }
+    } catch (error) {
+      ws.notify(String(error));
     }
   }
   return (
@@ -292,6 +362,16 @@ export function PhotoNotes({
                 {point.time !== undefined ? label : i + 1}
               </button>
               <div className="grow">
+                {point.object && (
+                  <button
+                    className="objectLink"
+                    title={"Focus " + objectPath(point.object)}
+                    onClick={choose}
+                  >
+                    {point.object.label}
+                    <small>{objectPath(point.object)}</small>
+                  </button>
+                )}
                 <div onClick={choose}>
                   <Line row={row} />
                 </div>
@@ -316,21 +396,9 @@ export function PhotoNotes({
                   {current && image ? (
                     <button
                       title="Attach this note, replies and media to the composer"
-                      onClick={() => {
-                        const marked = {
-                          ...image,
-                          mark: noteMark(point, row.text),
-                        };
-                        attach(
-                          chipsForThread(chat, [
-                            { ...row, attachments: [marked] },
-                            ...replies.map((reply) => ({
-                              ...reply,
-                              attachments: [],
-                            })),
-                          ]),
-                        );
-                      }}
+                      onClick={() =>
+                        include(point, row.text, [row, ...replies])
+                      }
                     >
                       <AttachIcon />
                       Attach to chat
@@ -348,9 +416,11 @@ export function PhotoNotes({
         <div className="photoForm">
           <label htmlFor="noteEntry">
             {view.draft
-              ? view.draft.time === undefined
-                ? "New note"
-                : "New note at " + pinLabel(view.draft)
+              ? view.draft.object
+                ? "New note on " + pinLabel(view.draft)
+                : view.draft.time === undefined
+                  ? "New note"
+                  : "New note at " + pinLabel(view.draft)
               : "Reply to note " + (entries.indexOf(selected!) + 1)}
           </label>
           <textarea
@@ -392,18 +462,7 @@ export function PhotoNotes({
           {image && view.draft && (
             <button
               title="Attach to the composer without posting a note"
-              onClick={() => {
-                if (!view.draft) return;
-                attach([
-                  {
-                    ...image,
-                    privateChat: chat.privateChat || image.privateChat,
-                    mark: noteMark(view.draft, value.trim()),
-                  },
-                ]);
-                edit("");
-                select();
-              }}
+              onClick={() => view.draft && include(view.draft, value.trim())}
             >
               <AttachIcon />
               Add to draft only

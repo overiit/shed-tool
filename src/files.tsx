@@ -96,6 +96,9 @@ function sameFile(a: Attachment, b: Attachment) {
     a.mark?.y !== b.mark?.y ||
     a.mark?.time !== b.mark?.time ||
     a.mark?.part !== b.mark?.part ||
+    a.mark?.object?.digest !== b.mark?.object?.digest ||
+    a.mark?.object?.path !== b.mark?.object?.path ||
+    a.mark?.object?.instance !== b.mark?.object?.instance ||
     a.mark?.note !== b.mark?.note
   )
     return false;

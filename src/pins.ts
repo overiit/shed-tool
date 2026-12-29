@@ -1,9 +1,11 @@
+import { readPart, objectPath, type ModelPart } from "./model-part";
 import type { Message } from "./state";
 import type { Attachment, Mark } from "./media";
 
 export type Pin = { image: number; name: string } & (
-  | { x: number; y: number; time?: never }
-  | { time: number; x?: never; y?: never }
+  | { x: number; y: number; time?: never; object?: never }
+  | { time: number; x?: never; y?: never; object?: never }
+  | { object: ModelPart; time?: never; x?: never; y?: never }
 );
 export function timecode(seconds: number) {
   const units = Math.round(seconds * 100);
@@ -16,17 +18,18 @@ export function timecode(seconds: number) {
   );
 }
 export function pinLabel(pin: Pin) {
+  if (pin.object) return pin.object.label;
   return pin.time !== undefined
     ? timecode(pin.time)
     : Math.round(pin.x * 100) + "%, " + Math.round(pin.y * 100) + "%";
 }
 export function legacyTime(pin?: Pin) {
-  return pin?.time === undefined
+  return !pin || (pin.time === undefined && !pin.object)
     ? ""
     : "[" +
         pin.name.replace(/[\x00-\x1f]/g, " ").slice(-240) +
         " @ " +
-        timecode(pin.time) +
+        pinLabel(pin) +
         "]\n";
 }
 export function localNote(text: string, pin?: Pin) {
@@ -37,7 +40,11 @@ export function noteMark(pin: Pin, note: string): Mark {
   return {
     label: pinLabel(pin),
     note,
-    ...(pin.time !== undefined ? { time: pin.time } : { x: pin.x, y: pin.y }),
+    ...(pin.object
+      ? { object: pin.object, part: pin.object.label }
+      : pin.time !== undefined
+        ? { time: pin.time }
+        : { x: pin.x, y: pin.y }),
   };
 }
 export type NoteView = {
@@ -50,9 +57,21 @@ export type NoteView = {
 };
 export function readPin(value: unknown): Pin | undefined {
   if (!value || typeof value !== "object") return;
-  const { x, y, name, image, time } = value as Pin;
+  const { x, y, name, image, time, object } = value as Pin;
   if (typeof name !== "string" || !Number.isSafeInteger(image) || image < 0)
     return;
+  if (object !== undefined) {
+    const part = readPart(object);
+    if (
+      part &&
+      time === undefined &&
+      x === undefined &&
+      y === undefined &&
+      /\.gl(?:b|tf)$/i.test(name)
+    )
+      return { name, image, object: part };
+    return;
+  }
   if (time !== undefined)
     return x === undefined &&
       y === undefined &&
@@ -100,6 +119,9 @@ export const draftKey = (view: NoteView) =>
     view.image,
     view.name,
     view.active,
+    ...(view.draft?.object
+      ? [view.draft.object.digest, objectPath(view.draft.object)]
+      : []),
     ...(view.draft?.time !== undefined ? [timecode(view.draft.time)] : []),
   ]);
 const order = (a: Message, b: Message) =>
