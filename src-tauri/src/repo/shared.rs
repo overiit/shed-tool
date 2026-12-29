@@ -121,6 +121,16 @@ pub(super) fn remote_head(root: &Path, remote: &str, name: &str) -> Result<Optio
 }
 
 pub(super) fn check(root: &Path, name: &str, remote: &str) -> (&'static str, Option<String>) {
+    check_tip(root, name, remote, 90, true)
+}
+
+pub(super) fn check_tip(
+    root: &Path,
+    name: &str,
+    remote: &str,
+    seconds: u64,
+    retry: bool,
+) -> (&'static str, Option<String>) {
     if remote.is_empty() {
         return ("unconfigured", None);
     }
@@ -156,12 +166,15 @@ pub(super) fn check(root: &Path, name: &str, remote: &str) -> (&'static str, Opt
             remote,
             &spec,
         ],
-        90,
+        seconds,
     ) {
         return (issue(&e), cached());
     }
     let downloaded = cached();
     if downloaded.as_deref() != Some(&head) {
+        if retry {
+            return check_tip(root, name, remote, seconds, false);
+        }
         return ("refs", downloaded);
     }
     ("live", downloaded)
