@@ -97,7 +97,6 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  direction: rtl;
   text-align: left;
   display: block;
 }
@@ -360,4 +359,24 @@
 }
 .agentMenu small {
   color: var(--muted);
+}
+.desktop .switcher:has(.currentProject) {
+  height: 48px;
+  gap: 8px;
+  align-items: center;
+}
+.switcher .currentProject {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  flex: 1;
+  text-align: left;
+}
+.switcher .currentProject small {
+  font-size: 11px;
+  font-weight: 450;
+  color: var(--hint);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
 }

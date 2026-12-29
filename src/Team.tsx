@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { confirmAction } from "./confirm";
 import { call } from "./native";
+import { inviteLink } from "./hosts";
 import { Storage } from "./Storage";
 import { Diagnostics, Playtests } from "./ServerTools";
 import { describeVersion, compatible } from "../sync/version";
@@ -12,6 +13,7 @@ import {
   checkServer,
   VersionUnavailable,
   projects,
+  directory as readDirectory,
   projectUrl,
   HttpError,
   type DirectoryProject,
@@ -121,10 +123,12 @@ function SharingOptions({
   );
 }
 
-function OwnerTools({
+export function OwnerTools({
   client,
   notify,
+  compact = false,
 }: {
+  compact?: boolean;
   client: SyncClient;
   notify: Props["notify"];
 }) {
@@ -136,10 +140,12 @@ function OwnerTools({
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const refresh = async () => setKeys(await client.keys());
+  const refresh = async () => {
+    if (!compact) setKeys(await client.keys());
+  };
   useEffect(() => {
     void refresh().catch((e) => setError(errorText(e)));
-  }, [client]);
+  }, [client, compact]);
   async function run(action: () => Promise<void>) {
     setError("");
     setBusy(true);
@@ -175,14 +181,30 @@ function OwnerTools({
     }
   };
   return (
-    <section style={{ borderTop: "1px solid var(--line)", paddingTop: 16 }}>
+    <section
+      className="inviteMember"
+      style={
+        compact
+          ? undefined
+          : { borderTop: "1px solid var(--line)", paddingTop: 16 }
+      }
+    >
       <h3 className="row">
         <Users />
         Invite a teammate
       </h3>
       <p style={muted}>
-        Members can view, create and update all projects on this server.
+        Members can view and update every project on this server. Only the owner
+        can add a project.
       </p>
+      {["127.0.0.1", "localhost", "[::1]"].includes(
+        new URL(client.config.url).hostname,
+      ) && (
+        <p className="localWarning">
+          This address works only on this computer. Connect through your
+          server's HTTPS address before inviting another device.
+        </p>
+      )}
       {issued ? (
         <div>
           <p>
@@ -193,15 +215,34 @@ function OwnerTools({
           </p>
           <code style={{ userSelect: "all" }}>{issued.value}</code>
           <p style={muted}>
-            Send the server address and this {issued.kind.toLowerCase()}{" "}
-            privately. Save it before leaving this screen.
+            {issued.expires
+              ? "Send the link privately. Paste it in Server projects on the receiving device."
+              : "Save the key and server address privately before leaving this screen."}
           </p>
-          <div className="row">
-            <button className="outline" onClick={() => copy(client.config.url)}>
-              <Clipboard />
-              Address
-            </button>
-            <button className="primary" onClick={() => copy(issued.value)}>
+          <div className="row wrap">
+            {!compact && (
+              <button
+                className="outline"
+                onClick={() => copy(client.config.url)}
+              >
+                <Clipboard />
+                Address
+              </button>
+            )}
+            {issued.expires && (
+              <button
+                className="primary"
+                onClick={() =>
+                  copy(inviteLink(client.config.url, issued.value))
+                }
+              >
+                <Link2 /> Copy invitation link
+              </button>
+            )}
+            <button
+              className={issued.expires ? "" : "primary"}
+              onClick={() => copy(issued.value)}
+            >
               <Clipboard />
               Copy {issued.expires ? "code" : "key"}
             </button>
@@ -225,18 +266,20 @@ function OwnerTools({
               onChange={(e) => setLabel(e.target.value)}
             />
           </label>
-          <label>
-            Access method
-            <select
-              value={mode}
-              onChange={(e) => setMode(e.target.value as Grant["kind"])}
-            >
-              <option value="Invitation">
-                Single-use code, valid for 24 hours
-              </option>
-              <option value="API key">Member API key</option>
-            </select>
-          </label>
+          {!compact && (
+            <label>
+              Access method
+              <select
+                value={mode}
+                onChange={(e) => setMode(e.target.value as Grant["kind"])}
+              >
+                <option value="Invitation">
+                  Single-use code, valid for 24 hours
+                </option>
+                <option value="API key">Member API key</option>
+              </select>
+            </label>
+          )}
           {mode === "API key" && (
             <label>
               Custom key (optional)
@@ -257,51 +300,55 @@ function OwnerTools({
           </button>
         </form>
       )}
-      <div className="row" style={{ marginTop: 16 }}>
-        <strong className="grow">Member keys ({keys.length})</strong>
-        <button
-          title="Refresh keys"
-          disabled={busy}
-          onClick={() => run(async () => {})}
-        >
-          <RefreshCw />
-        </button>
-      </div>
-      {keys.map((k) => (
-        <div key={k.id} className="row">
-          <span className="grow" style={{ overflowWrap: "anywhere" }}>
-            {k.label} <small style={muted}>{k.id.slice(0, 8)}</small>
-          </span>
-          <button
-            title={"Copy member ID for " + k.label}
-            onClick={() => void copy(k.id, "Member ID copied")}
-          >
-            <Clipboard />
-          </button>
-          {confirm === k.id ? (
-            <>
-              <button onClick={() => setConfirm("")}>Cancel</button>
-              <button
-                className="outline"
-                disabled={busy}
-                onClick={() =>
-                  run(async () => {
-                    await client.revoke(k.id);
-                    setConfirm("");
-                    notify("Member key revoked");
-                  })
-                }
-              >
-                Confirm revoke
-              </button>
-            </>
-          ) : (
-            <button disabled={busy} onClick={() => setConfirm(k.id)}>
-              Revoke
+      {!compact && (
+        <>
+          <div className="row" style={{ marginTop: 16 }}>
+            <strong className="grow">Member keys ({keys.length})</strong>
+            <button
+              title="Refresh keys"
+              disabled={busy}
+              onClick={() => run(async () => {})}
+            >
+              <RefreshCw />
             </button>
-          )}
-        </div>
-      ))}
+          </div>
+          {keys.map((k) => (
+            <div key={k.id} className="row">
+              <span className="grow" style={{ overflowWrap: "anywhere" }}>
+                {k.label} <small style={muted}>{k.id.slice(0, 8)}</small>
+              </span>
+              <button
+                title={"Copy member ID for " + k.label}
+                onClick={() => void copy(k.id, "Member ID copied")}
+              >
+                <Clipboard />
+              </button>
+              {confirm === k.id ? (
+                <>
+                  <button onClick={() => setConfirm("")}>Cancel</button>
+                  <button
+                    className="outline"
+                    disabled={busy}
+                    onClick={() =>
+                      run(async () => {
+                        await client.revoke(k.id);
+                        setConfirm("");
+                        notify("Member key revoked");
+                      })
+                    }
+                  >
+                    Confirm revoke
+                  </button>
+                </>
+              ) : (
+                <button disabled={busy} onClick={() => setConfirm(k.id)}>
+                  Revoke
+                </button>
+              )}
+            </div>
+          ))}
+        </>
+      )}
       {error && <p role="alert">{error}</p>}
     </section>
   );
@@ -329,6 +376,7 @@ export function Team({
   >({ shareTyping: config?.shareTyping, shareCursor: config?.shareCursor });
   const [auth, setAuth] = useState<"key" | "code">("key");
   const [secret, setSecret] = useState("");
+  const [owner, isOwner] = useState(false);
   const [directory, list] = useState<DirectoryProject[]>();
   const [target, choose] = useState("");
   const [name, rename] = useState(projectName || "");
@@ -399,12 +447,17 @@ export function Team({
         } else {
           if (!directory) {
             try {
-              const rows = await projects(address, secret.trim());
+              const {
+                projects: all,
+                owner,
+                emptyRoot,
+              } = await readDirectory(address, secret.trim());
+              const rows = all.filter((p) => p.id !== emptyRoot);
+              isOwner(owner);
               list(rows);
               choose(
                 rows.find((p) => p.path && address.endsWith(p.path))?.id ||
-                  rows.find((p) => p.name === name)?.id ||
-                  "new",
+                  (owner ? "new" : ""),
               );
               return;
             } catch (e) {
@@ -773,7 +826,14 @@ export function Team({
                   value={target}
                   onChange={(e) => choose(e.target.value)}
                 >
-                  <option value="new">Create a new project</option>
+                  {!owner && (
+                    <option value="" disabled>
+                      {directory.length
+                        ? "Select a project"
+                        : "Ask the owner to share a project"}
+                    </option>
+                  )}
+                  {owner && <option value="new">Create a new project</option>}
                   {directory.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name}
@@ -810,13 +870,16 @@ export function Team({
             </>
           )}
           <p style={muted}>
-            Share new messages, agent activity, attached files, tasks, actions,
-            docs, handoffs, asset license notes, preferences and presence with
-            this server. Sharing a revision also sends the selected conversation
-            and its attachments, including earlier messages. Shared history is
-            visible to everyone with a server key. Messages and command output
-            can include local paths and personal information. Your API key is
-            stored on this device in IndexedDB to reconnect.
+            This advanced connection converts the current profile to a shared
+            project. To keep a separate personal profile, use Server projects
+            instead. Share new messages, agent activity, attached files, tasks,
+            actions, docs, handoffs, asset license notes, preferences and
+            presence with this server. Sharing a revision also sends the
+            selected conversation and its attachments, including earlier
+            messages. Shared history is visible to everyone with a server key.
+            Messages and command output can include local paths and personal
+            information. Your API key is stored on this device in IndexedDB to
+            reconnect.
           </p>
           <label className="row">
             <input

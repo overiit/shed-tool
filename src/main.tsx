@@ -24,7 +24,10 @@ import {
   ShareGuide,
   isPreference,
 } from "./Preferences";
-import { Servers, type LinkProject, remember } from "./Servers";
+import { LocalHost, restoreLocalHost, hostStarted } from "./LocalHost";
+import { Servers, type LinkProject } from "./Servers";
+import { remember, base as serverBase } from "./hosts";
+import { storedConfig } from "./state";
 import { Accounts } from "./Accounts";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { nextSuggestion } from "./suggestions";
@@ -42,6 +45,8 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
+  ArrowLeftRight,
+  FolderGit2,
   BookOpen,
   FileCode2,
   ChevronRight,
@@ -56,7 +61,6 @@ import {
   PanelLeft,
   Pin,
   Archive as ArchiveIcon,
-  Play,
   Plus,
   RefreshCw,
   Search,
@@ -68,6 +72,7 @@ import {
 } from "lucide-react";
 import {
   readAttachment,
+  primaryBranch,
   asset,
   call,
   git,
@@ -94,6 +99,7 @@ import {
   chatFor,
   addChat,
   nameChat,
+  reopenChat,
   newChat,
   entry,
   providers,
@@ -111,7 +117,7 @@ import { preferences, FilePrefs, FileSettings, visibleFile } from "./search";
 import { Pop } from "./controls";
 import { Composer, Feed, Discussion } from "./chat";
 import { Archive, Catalog, Universal, Inspector } from "./catalog";
-import { Team } from "./Team";
+import { Team, OwnerTools } from "./Team";
 import { Compare } from "./Compare";
 import {
   TerminalDock,
@@ -121,11 +127,28 @@ import {
   type Program,
 } from "./terminal";
 import { GitActions, GitPage } from "./Git";
+import {
+  useCurrentVersion,
+  ChooseShortcut,
+  ShortcutField,
+} from "./PlayCurrent";
+import {
+  assignShortcut,
+  forgetShortcuts,
+  replacements,
+  type Shortcut,
+} from "./play-shortcuts";
 import { useExplorerSize } from "./explorer-size";
 
+import {
+  recent,
+  profileFor,
+  selectProject,
+  forgetProject,
+  lastProject,
+  projectLabel,
+} from "./projects";
 const branchOf = (r: Repo) => r.branch || "detached-" + r.head.slice(0, 8);
-const recent = () =>
-  JSON.parse(localStorage.getItem("projects") || "[]") as string[];
 const sections = ["Chat", "Changes", "Files", "Checkpoints"];
 const gitPages = ["Changes", "Branches", "Checkpoints"];
 async function snapshot(a: Attachment) {
@@ -228,11 +251,14 @@ function App() {
   const tabsRef = useRef(terminals.tabs);
   tabsRef.current = terminals.tabs;
   async function removeProject(path: string) {
+    const info = recent().find((ref) => ref.id === path);
     const project = cache.current.get(path);
     if (
       !(await confirmAction(
         "Remove " +
-          leaf(path) +
+          (info
+            ? leaf(info.path) + " (" + projectLabel(info) + ")"
+            : leaf(path)) +
           " from Shed? Your files, chat history and shared project will stay intact. You can reopen this folder later.",
       ))
     )
@@ -255,15 +281,11 @@ function App() {
       await project?.flush(true);
       ensureIdle();
       project?.stopSync();
+      forgetShortcuts(path);
       cache.current.delete(path);
       if (project)
         terminals.update((prev) => prev.filter((t) => t.project !== project));
-      localStorage.setItem(
-        "projects",
-        JSON.stringify(recent().filter((p) => p !== path)),
-      );
-      if (localStorage.getItem("last") === path)
-        localStorage.removeItem("last");
+      forgetProject(path);
       if (ready?.ws === project) setReady(undefined);
       invalidate((n) => n + 1);
     } finally {
@@ -292,17 +314,41 @@ function App() {
       throw Error(
         "Launch the desktop build with bun start to access projects.",
       );
-    let repo = await git<Repo>(path, op, { url });
+    const saved =
+      op === "profile" ? recent().find((p) => p.id === path) : undefined;
+    let repo = await git<Repo>(
+      saved?.path || path,
+      op === "profile" ? "open" : op,
+      { url },
+    );
     const key = repo.worktrees[0]?.path || repo.root;
     if (focus && focus.ws.key !== key)
       throw Error("This folder no longer belongs to the project.");
-    let ws = cache.current.get(key);
+    const cached = cache.current.get(key)?.p;
+    const legacy =
+      !saved && !focus
+        ? cached
+          ? cached.config || cached.previousLink
+          : await storedConfig(key)
+        : undefined;
+    const id =
+      focus?.ws.id ??
+      saved?.id ??
+      profileFor(key, joining?.config, recent(), legacy);
+    if (saved && saved.path !== key)
+      throw Error("This folder no longer belongs to the saved checkout.");
+    let ws = cache.current.get(id);
     if (!ws) {
       ws = new Workspace(
         key,
-        await load(key),
+        await load(id),
         () => invalidate((n) => n + 1),
         notify,
+        id,
+        (root) =>
+          Array.from(cache.current.values()).some(
+            (w) => w.id !== id && w.jobs.has(root),
+          ),
       );
       const project = ws.p;
       const references = repoReferences(project);
@@ -312,7 +358,7 @@ function App() {
           notify("Attachments: " + e),
         );
       }
-      if (!joining) cache.current.set(key, ws);
+      if (!joining) cache.current.set(id, ws);
       if (ws.p.config && !joining)
         ws.connect(ws.p.config).catch((e) => notify("Sync: " + e));
     }
@@ -326,17 +372,12 @@ function App() {
         throw Error(
           "This repository is linked to another project. Disconnect it under Team sync first.",
         );
-      await ws.connect(config);
-      cache.current.set(key, ws);
-      if (include)
-        ws.shareLocal(
-          ws
-            .localEntries()
-            .filter(
-              (e) => ["task", "doc", "action"].includes(e.type) && !e.deleted,
-            )
-            .map((e) => e.id),
-        );
+      const local = include ? ready?.ws : undefined;
+      if (include && (!local || local.key !== key || local.p.config))
+        throw Error("Reopen the local project before sharing its tasks.");
+      await ws.connect({ ...config, deviceId: prior?.deviceId || uuid() });
+      cache.current.set(id, ws);
+      if (local) ws.copyToTeam(local);
       await ws.flush(true);
       notify("Linked " + leaf(key) + " to " + ws.session?.project.name);
     }
@@ -352,7 +393,7 @@ function App() {
       const target = ws.p.chats.find((c) => c.id === focus.thread);
       if (!target || target.branch !== branchOf(repo))
         throw Error("This chat's workspace has changed.");
-      target.closed = false;
+      reopenChat(ws.p, target, notify);
       ws.p.active[target.branch] = target.id;
       ws.p.place = { root: repo.root, page: "Chat", thread: target.id };
     } else if (!resume) ws.p.place = undefined;
@@ -362,11 +403,7 @@ function App() {
       ws.save();
       notify(transfer.name + " attached to " + leaf(key));
     }
-    localStorage.setItem(
-      "projects",
-      JSON.stringify([key, ...recent().filter((p) => p !== key)].slice(0, 15)),
-    );
-    localStorage.setItem("last", key);
+    selectProject(ws);
     const workspace = ws;
     setReady((prev) => ({
       ws: workspace,
@@ -376,16 +413,29 @@ function App() {
   }
   useEffect(() => {
     const last = localStorage.getItem("last");
+    if (licensed) void restoreLocalHost().catch((e) => notify(String(e)));
     if (licensed && last)
-      choose(last, "open", undefined, true)
+      choose(last, "profile", undefined, true)
         .catch((e) => notify(String(e)))
         .finally(() => restore(false));
     const flush = () => cache.current.forEach((w) => w.flush());
+    const reconnect = (e: Event) => {
+      for (const w of cache.current.values()) {
+        if (
+          w.p.config &&
+          w.p.config.key === (e as CustomEvent).detail &&
+          !w.client
+        )
+          w.connect(w.p.config).catch((e) => notify(String(e)));
+      }
+    };
+    window.addEventListener(hostStarted, reconnect);
     const error = (ev: PromiseRejectionEvent) => notify(String(ev.reason));
     window.addEventListener("pagehide", flush);
     window.addEventListener("unhandledrejection", error);
     return () => {
       window.removeEventListener("pagehide", flush);
+      window.removeEventListener(hostStarted, reconnect);
       window.removeEventListener("unhandledrejection", error);
     };
   }, [licensed]);
@@ -394,9 +444,7 @@ function App() {
       {!licensed ? (
         <License done={() => setLicensed(true)} />
       ) : restoring ? (
-        <Loading
-          label={"Opening " + leaf(localStorage.getItem("last") || "project")}
-        />
+        <Loading label={"Opening " + leaf(lastProject()?.path || "project")} />
       ) : !ready ? (
         <section className="welcome">
           <img src="/shed.svg" width="48" />
@@ -408,7 +456,14 @@ function App() {
           </button>{" "}
           {directory && (
             <Modal title="Server projects" close={() => showDirectory(false)}>
-              <Servers recent={recent()} link={link} />
+              <Servers
+                recent={recent()}
+                link={link}
+                openProject={async (id) => {
+                  await choose(id, "profile", undefined, true);
+                  showDirectory(false);
+                }}
+              />
             </Modal>
           )}
           <Projects remove={removeProject} recent={recent()} choose={choose} />
@@ -514,9 +569,12 @@ function Workbench({
     [task, setTask] = useState<Entry | undefined>(
       p.entries.find((e) => e.id === p.pending?.task),
     ),
-    [base, setBase] = useState(p.pending?.base || ""),
+    [manualBase, setBase] = useState(p.pending?.manualBase || ""),
     [creating, setCreating] = useState(false),
     [named, setNamed] = useState(false),
+    [shortcut, setShortcut] = useState<Shortcut | "">(""),
+    [shortcutError, setShortcutError] = useState(""),
+    [choice, setChoice] = useState<Shortcut>("run"),
     [runCmd, setRunCmd] = useState(""),
     [actionName, setActionName] = useState("");
   const menu = useContext(RightClick),
@@ -610,7 +668,7 @@ function Workbench({
   );
   const [locked, lock] = useState(false);
   const activeTree = (path: string) =>
-    ws.jobs.has(path) ||
+    projects.some((project) => project.jobs.has(path)) ||
     liveTerms.current.some((t) => t.root === path && t.exit == null);
   function closed(tree: Tree, suspended?: Tree) {
     closeWorkspace(undefined);
@@ -619,6 +677,7 @@ function Workbench({
         ...new Set([...(p.closedBranches ?? []), tree.branch]),
       ];
     if (!suspended) {
+      forgetShortcuts(ws.key, tree.path);
       delete modes[tree.path];
       (p.closedPaths ??= {})["branch:" + tree.branch] = tree.path;
     }
@@ -740,6 +799,17 @@ function Workbench({
   const modes = (p.workspaceModes ??= {});
   const trees = repo.worktrees.filter((t) => !t.bare && !t.prunable);
   const home = trees[0];
+  const defaultBase = primary?.bare
+    ? ""
+    : primaryBranch(repo) || home?.head || "";
+  const base = manualBase || defaultBase;
+  const bases = new Set([
+    defaultBase,
+    repo.branch || repo.head,
+    ...repo.branches.map((b) => b.name),
+  ]);
+  const missingBase = !bases.has(base);
+  const needsBase = missingBase || (!base && primary?.bare);
   const buildLabel =
     (repo.branch || "Detached").slice(0, 110) +
     " @ " +
@@ -761,6 +831,12 @@ function Workbench({
         Number(mode(b.path) === "pinned") - Number(mode(a.path) === "pinned"),
     );
   useWorkspaceList(ws, visible);
+  const previousWorkspace =
+    p.recentTrees
+      ?.map((path) =>
+        visible.find((tree) => tree.path === path && path !== root),
+      )
+      .find(Boolean) ?? visible.find((tree) => tree.path !== root);
   const remoteTrees = ws.client
     ? [...sharedTrees(ws)].filter(
         ([name]) => !trees.some((t) => t.branch === name),
@@ -853,7 +929,7 @@ function Workbench({
     if (!remember && place.page === "Files" && place.file)
       editor.restore(place.root, place.file);
     if (wanted) {
-      wanted.closed = false;
+      reopenChat(p, wanted, notify);
       p.active[target] = wanted.id;
     }
     if (!pages.includes(here.page) && here.page !== "New workspace")
@@ -964,7 +1040,7 @@ function Workbench({
     c.draft = prompt;
     setTask(source);
     setWork(c);
-    setBase(repo.branch || repo.head);
+    setBase("");
     go("New workspace");
   }
   function startChat(a?: Attachment) {
@@ -999,7 +1075,7 @@ function Workbench({
     if (jobHere) await send(chat, root, true);
   }
   async function create(empty = false) {
-    if (creating) return;
+    if (creating || needsBase) return;
     const prompt = work.draft.trim();
     if (!empty && !prompt && !work.attachments.length) return;
     setCreating(true);
@@ -1034,7 +1110,7 @@ function Workbench({
       );
       const sources = work.attachments.some((a) => a.source && !a.file);
       const tracked = new Set(
-        sources && base === repo.branch
+        sources && base === repo.branch && work.branch === branch
           ? await git<string[]>(root, "tracked")
           : [],
       );
@@ -1057,6 +1133,12 @@ function Workbench({
           );
           continue;
         }
+        if (work.branch && work.branch !== branch)
+          throw Error(
+            "Return to " +
+              work.branch +
+              " or reattach this folder from the current workspace.",
+          );
         const prefix = a.source.replace(/\/?$/, "/");
         if (
           [...tracked].some((path) => path.startsWith(prefix)) &&
@@ -1100,7 +1182,7 @@ function Workbench({
       }
       const created = await git(root, "worktree", {
         name,
-        base: base || "HEAD",
+        base: manualBase || undefined,
       });
       const paths = refs.flatMap((a) =>
         a.source && !a.file && !a.folder ? [a.source] : [],
@@ -1119,7 +1201,7 @@ function Workbench({
       p.chats.unshift(work);
       setWork(newChat(branch));
       setTask(undefined);
-      setBase(repo.branch || repo.head);
+      setBase("");
       if (task && work.attachments.some((a) => a.task?.id === task.id))
         ws.edit({
           ...(p.entries.find((e) => e.id === task.id) ?? task),
@@ -1169,7 +1251,7 @@ function Workbench({
   }, [root, previous]);
   useEffect(() => {
     if (page === "New workspace")
-      p.pending = { chat: work, task: task?.id, base };
+      p.pending = { chat: work, task: task?.id, manualBase };
     p.place = commitPlace();
     ws.flush();
     if (item && page === "Chat")
@@ -1178,7 +1260,7 @@ function Workbench({
           .getElementById("msg-" + item)
           ?.scrollIntoView({ block: "center" }),
       );
-  }, [root, chat.id, page, item, shelf, base, work, task]);
+  }, [root, chat.id, page, item, shelf, manualBase, work, task]);
   useEffect(() => setThread(undefined), [root, chat.id]);
   useEffect(() => {
     if (page !== "Chat" || shelf === "page") return;
@@ -1287,7 +1369,8 @@ function Workbench({
       });
   }
   useEffect(() => {
-    if (modal === "AI accounts") void refreshAccounts();
+    if (modal === "AI accounts" || modal === "Usage history")
+      void refreshAccounts();
     return () => {
       accountVersion.current++;
     };
@@ -1300,12 +1383,14 @@ function Workbench({
     setTermOpen(true);
   }
   function terminal(cmd?: string, create = false, name?: string) {
+    setModal("");
     if (cmd || !term || create) {
       const id = uuid();
       terminals.start(ws, { id, root, cmd, name });
       activate(id);
-    } else setTermOpen(!termOpen);
-    setModal("");
+      return id;
+    }
+    setTermOpen(!termOpen);
   }
   const playing = localTerms.find(
     (t) => t.program?.name === "play" && t.exit == null,
@@ -1387,7 +1472,21 @@ function Workbench({
     askClose(undefined);
     save();
   }
-  function actions(name: string, cmd: string, current?: Entry) {
+  function actions(
+    name: string,
+    cmd: string,
+    current?: Entry,
+    slot?: Shortcut,
+  ) {
+    setShortcutError("");
+    setShortcut(
+      slot ??
+        (current
+          ? (Object.keys(play.saved) as Shortcut[]).find(
+              (k) => play.saved[k]?.id === current.id,
+            ) || ""
+          : ""),
+    );
     setEditAction(current);
     setGroup(current?.actionGroup || "");
     setTags(current?.actionTags || "");
@@ -1448,6 +1547,7 @@ function Workbench({
   }, [root, godot, engine, modal === "Project actions"]);
   const launching = useRef(new Set<string>());
   const launch = async (mode: string, path = "") => {
+    if (mode === "terminal") return terminal(undefined, true);
     if (mode !== "play" && mode !== "godot")
       return call("assets", root, mode, { path }).catch(fail);
     if (mode === "play" && playing) return stop(playing);
@@ -1493,28 +1593,7 @@ function Workbench({
     (lastPlay.program?.engine === engine ||
       (!engine && lastPlay.program?.engine === detected?.path))
   );
-  const readyToPlay = !!(
-    playing ||
-    (!failedPlay && (engine || detected?.path))
-  );
-  const playButton = godot !== undefined && (
-    <button
-      className={playing ? "primary stopRun" : "primary"}
-      onClick={() => launch("play", godot)}
-    >
-      {playing ? (
-        <>
-          <Square />
-          Stop playtest
-        </>
-      ) : (
-        <>
-          <Play />
-          Playtest
-        </>
-      )}
-    </button>
-  );
+  const readyToPlay = !!(playing || engine || detected?.path);
   const peers = ws.peers.filter((x) => x.thread === chat.id);
   const collisions = ws.peers.flatMap((peer) =>
     repo.changes
@@ -1524,10 +1603,10 @@ function Workbench({
   const gitProps = {
     repo,
     page,
-    running: !!busy,
+    running: projects.some((project) => project.jobs.has(root)),
     activeRoots: [
       ...suspended.map((tree) => tree.path),
-      ...ws.jobs.keys(),
+      ...projects.flatMap((project) => Array.from(project.jobs.keys())),
       ...terms
         .filter(
           (t) =>
@@ -1607,7 +1686,35 @@ function Workbench({
     setModal("Team work");
   }
   const entries = p.entries.filter((x) => !x.deleted);
+  const play = useCurrentVersion({
+    root,
+    project: ws.key,
+    notify,
+    failedPlay,
+    branch,
+    items: entries,
+    tabs: localTerms,
+    godot,
+    ready: readyToPlay,
+    setup: (slot) => {
+      setChoice(slot);
+      setModal(
+        slot === "run"
+          ? "Set up run"
+          : slot === "prepare"
+            ? "Build before playing"
+            : "Set up build",
+      );
+    },
+    review: (item) => actions(item.title, item.body, item),
+    launch,
+    terminal,
+    activate,
+    stop,
+    more: () => setModal("Project actions"),
+  });
   const isNew = page === "New workspace";
+  const showWorkspaceTabs = !isNew && !pages.includes(page);
   const composer = (c: Chat, start = false) => (
     <Composer
       onSettled={() => {
@@ -1757,7 +1864,7 @@ function Workbench({
               path,
               op,
               url,
-              recent && path !== ws.key && !copy,
+              recent && path !== ws.id && !copy,
               copy,
             );
             transfer.current = undefined;
@@ -1802,6 +1909,31 @@ function Workbench({
       <General project={ws.key} />
     ) : modal === "Welcome to your project" || modal === "Project setup" ? (
       <ProjectSetup
+        key={root}
+        local={{
+          root,
+          paths,
+          entries,
+          save: async (items) => {
+            const added: Entry[] = items.map((item) => ({
+              ...entry("action", item.title, item.command),
+              localOnly: true,
+              privateAction: true,
+              actionGroup: "Project scripts",
+            }));
+            p.entries.push(...added);
+            try {
+              await ws.flush(true);
+            } catch (error) {
+              p.entries = p.entries.filter((row) => !added.includes(row));
+              ws.render();
+              throw error;
+            }
+            ws.render();
+            close();
+            notify("Saved in Project actions. Nothing was run.");
+          },
+        }}
         project={leaf(ws.key)}
         skip={close}
         submit={(item) => {
@@ -1842,18 +1974,27 @@ function Workbench({
         recent={recent()}
         ws={ws}
         link={link}
+        openProject={async (id) => {
+          await choose(id, "profile", undefined, id !== ws.id);
+          close();
+        }}
+        invite={() => panel("Share project")}
         manage={() => panel("Team sync")}
       />
     ) : modal === "Share project" ? (
       <>
+        {ws.client && ws.session?.owner ? (
+          <OwnerTools compact client={ws.client} notify={notify} />
+        ) : (
+          <ShareGuide connected={!!ws.client} owner={false} select={setModal} />
+        )}
+        <p>
+          Give teammates Git access or a copy of the folder. Push the branch
+          when you want others to run your changes.
+        </p>
         {ws.client && (
           <Playtests client={ws.client} revision={buildLabel} notify={notify} />
         )}
-        <ShareGuide
-          connected={!!ws.client}
-          owner={!!ws.session?.owner}
-          select={setModal}
-        />
       </>
     ) : modal === "Resuming workspace" || modal === "Suspending workspace" ? (
       <p role="status">
@@ -1957,6 +2098,25 @@ function Workbench({
       <Archive ws={ws} />
     ) : modal === "Change license" ? (
       <License done={() => setModal("Settings")} />
+    ) : modal === "Usage history" ? (
+      <>
+        <UsageSummary
+          revision={ws.usageRevision}
+          messages={p.messages}
+          project={ws.key}
+          projects={recent()}
+        />
+        <div className="row wrap">
+          <button onClick={() => setModal("AI accounts")}>
+            Manage accounts
+          </button>
+          <small>
+            {[accounts?.codex?.version, accounts?.claude?.version]
+              .filter(Boolean)
+              .join(" / ")}
+          </small>
+        </div>
+      </>
     ) : modal === "AI accounts" ? (
       <>
         <Accounts root={root} refresh={refreshAccounts} />
@@ -2013,7 +2173,9 @@ function Workbench({
           are blocked. Review those commands and run them in the workspace
           terminal.
         </p>
-        <UsageSummary messages={p.messages} />
+        <button className="outline" onClick={() => setModal("Usage history")}>
+          View usage history
+        </button>
       </>
     ) : modal === "Extensions" ? (
       <Extensions
@@ -2043,32 +2205,44 @@ function Workbench({
       />
     ) : modal === "Host sync" ? (
       <>
-        <p>
-          Start a private server on this computer. Your data stays in
-          ~/.shed/servers under this port. Keep the terminal open while using
-          it.
-        </p>
-        <label>
-          Port
-          <input
-            type="number"
-            value={port}
-            onChange={(e) => setPort(e.target.value)}
-          />
-        </label>
-        <p>
-          Connect through Team sync at http://127.0.0.1:{port}. Save the owner
-          key printed on first launch. Use an HTTPS reverse proxy for remote
-          access.
-        </p>
-        <button
-          className="primary"
-          onClick={() =>
-            program("Sync " + port, { name: "sync", args: [port] })
-          }
-        >
-          Start sync server
-        </button>
+        <LocalHost
+          connect={async (host) => {
+            await remember(
+              { ...host, nickname: ws.p.config?.nickname || "You" },
+              true,
+            );
+            panel("Server projects");
+          }}
+        />
+        <details className="manualHost">
+          <summary>Manual terminal server</summary>
+          <p>
+            Start a private server on this computer. Your data stays in
+            ~/.shed/servers under this port. Keep the terminal open while using
+            it.
+          </p>
+          <label>
+            Port
+            <input
+              type="number"
+              value={port}
+              onChange={(e) => setPort(e.target.value)}
+            />
+          </label>
+          <p>
+            Connect through Team sync at http://127.0.0.1:{port}. Save the owner
+            key printed on first launch. Use an HTTPS reverse proxy for remote
+            access.
+          </p>
+          <button
+            className="primary"
+            onClick={() =>
+              program("Sync " + port, { name: "sync", args: [port] })
+            }
+          >
+            Start sync server
+          </button>
+        </details>
       </>
     ) : modal === "Runners" ? (
       <Runner
@@ -2094,10 +2268,24 @@ function Workbench({
         status={ws.status}
         peers={ws.peers}
         connect={async (config, explicitKey) => {
+          const scope = recent().find((p) => p.id === ws.id);
+          if (
+            (ws.id !== ws.key || scope?.server) &&
+            (!scope ||
+              scope.server !== serverBase(config.url) ||
+              scope.projectId !== config.projectId)
+          )
+            throw Error(
+              "Use Server projects to open a different project separately.",
+            );
           await ws.connect(config);
+          selectProject(ws);
           if (ws.p.config) await remember(ws.p.config, explicitKey);
         }}
-        disconnect={ws.disconnect}
+        disconnect={() => {
+          ws.disconnect();
+          selectProject(ws);
+        }}
         notify={notify}
       />
     ) : modal === "Open shared work" && shared ? (
@@ -2116,6 +2304,11 @@ function Workbench({
         recent={recent()}
         ws={ws}
         link={link}
+        openProject={async (id) => {
+          await choose(id, "profile", undefined, id !== ws.id);
+          close();
+        }}
+        invite={() => panel("Share project")}
         manage={() => panel("Team sync")}
       />
     ) : modal === "Team work" ? (
@@ -2226,6 +2419,40 @@ function Workbench({
         </button>
         <button onClick={() => setModal("Team sync")}>Manage sync</button>
       </>
+    ) : ["Set up run", "Set up build", "Build before playing"].includes(
+        modal,
+      ) ? (
+      <ChooseShortcut
+        slot={choice}
+        reset={
+          play.lapsed === choice
+            ? () => {
+                try {
+                  if (play.invalid) forgetShortcuts(ws.key, root);
+                  else assignShortcut(root, ws.key, play.stored[choice]!, "");
+                  close();
+                } catch (e) {
+                  fail(e);
+                }
+              }
+            : undefined
+        }
+        items={entries}
+        choose={(item) =>
+          actions(item?.title || "", item?.body || "", item, choice)
+        }
+        ask={() =>
+          draft(
+            "Find the right command to " +
+              (choice === "run"
+                ? "run this app locally in development mode"
+                : choice === "build"
+                  ? "create a full release build"
+                  : "prepare the game before Godot starts, including any native code or asset imports") +
+              " in this workspace. Check the available tools and project instructions. Do not execute it. Suggest one line: SHED_ACTION: Title | command",
+          )
+        }
+      />
     ) : modal === "Review action" ? (
       <>
         <input
@@ -2260,6 +2487,15 @@ function Workbench({
             />
           </label>
         </div>
+        <ShortcutField
+          game={godot !== undefined}
+          value={shortcut}
+          set={setShortcut}
+        />
+        {replacements(play.stored, shortcut, editAction?.id).map((title, i) => (
+          <small key={i}>Saving replaces the shortcut for {title}.</small>
+        ))}
+        {shortcutError && <p role="alert">{shortcutError}</p>}
         <p>
           Review this command. It runs locally in {root} with your permissions.
           {/Windows/i.test(navigator.userAgent) &&
@@ -2268,30 +2504,54 @@ function Workbench({
         </p>
         <footer className="row">
           <button
+            className={shortcut ? "primary" : ""}
             disabled={!actionName.trim() || !runCmd.trim()}
             onClick={() => {
-              ws.edit({
+              const item = {
                 ...(editAction || entry("action", actionName, runCmd)),
                 title: actionName.trim(),
                 body: runCmd,
                 actionGroup: group.trim(),
                 actionTags: tags.trim(),
-              });
-              close();
+              };
+              if (
+                !editAction ||
+                item.title !== editAction.title ||
+                item.body !== editAction.body ||
+                item.actionGroup !== (editAction.actionGroup || "") ||
+                item.actionTags !== (editAction.actionTags || "")
+              )
+                ws.edit(item);
+              try {
+                assignShortcut(root, ws.key, item, shortcut);
+                close();
+              } catch {
+                setEditAction(item);
+                setShortcutError(
+                  "Action saved. Could not store the shortcut on this computer. Free up storage and retry.",
+                );
+              }
             }}
           >
-            Save action
+            {shortcut ? "Save shortcut" : "Save action"}
           </button>
           <button
-            className="primary"
-            disabled={!runCmd.trim()}
+            className={shortcut ? "" : "primary"}
+            disabled={
+              !runCmd.trim() ||
+              (!runningCommand(runCmd) && play.blocked(runCmd))
+            }
             onClick={() => {
               const active = runningCommand(runCmd);
               if (active) stop(active);
               else terminal(runCmd, false, actionName);
             }}
           >
-            {runningCommand(runCmd) ? "Stop action" : "Run in terminal"}
+            {runningCommand(runCmd)
+              ? "Stop action"
+              : shortcut
+                ? "Run once"
+                : "Run in terminal"}
           </button>
         </footer>
       </>
@@ -2304,8 +2564,8 @@ function Workbench({
         <div className="actionGrid">
           {godot !== undefined && (
             <>
-              {readyToPlay || failedPlay ? (
-                playButton
+              {readyToPlay || play.saved.run ? (
+                play.button
               ) : (
                 <small>
                   Choose the Godot executable below to enable playtesting, or
@@ -2328,6 +2588,9 @@ function Workbench({
           </button>
           <button className="choice" onClick={() => launch("editor")}>
             Open in editor
+          </button>
+          <button className="choice" onClick={() => launch("terminal")}>
+            Open in terminal
           </button>
         </div>
         {godot !== undefined && (
@@ -2383,7 +2646,16 @@ function Workbench({
               </button>
               <button
                 title="Remove action"
-                onClick={() => ws.edit({ ...e, deleted: true })}
+                onClick={() => {
+                  ws.edit({ ...e, deleted: true });
+                  try {
+                    assignShortcut(root, ws.key, e, "");
+                  } catch {
+                    notify(
+                      "Action removed. Review its shortcut before playing.",
+                    );
+                  }
+                }}
               >
                 <X />
               </button>
@@ -2538,7 +2810,7 @@ function Workbench({
                       </button>
                     </div>
                     <Switcher
-                      project={ws.key}
+                      project={ws.id}
                       projects={projects}
                       items={recent()}
                       servers={() => panel("Server projects")}
@@ -2547,9 +2819,9 @@ function Workbench({
                         try {
                           await choose(
                             path,
-                            "open",
+                            "profile",
                             undefined,
-                            path !== ws.key,
+                            path !== ws.id,
                           );
                         } catch (e) {
                           fail(e);
@@ -2644,10 +2916,28 @@ function Workbench({
                         onClick={() => panel("Team work")}
                       >
                         <Users />
-                        Team work<small>{ws.peers.length}</small>
+                        Team work
+                        {ws.peers.length > 0 && (
+                          <small>{ws.peers.length}</small>
+                        )}
                       </button>
                       <div className="group row">
                         <span className="grow">Workspaces</span>
+                        {previousWorkspace && (
+                          <button
+                            title={
+                              "Switch to " +
+                              titleOf(previousWorkspace) +
+                              " (Ctrl+Tab)"
+                            }
+                            aria-label={
+                              "Switch to " + titleOf(previousWorkspace)
+                            }
+                            onClick={() => quickOpen(previousWorkspace.path)}
+                          >
+                            <ArrowLeftRight />
+                          </button>
+                        )}
                         <button
                           title="Workspace storage"
                           onClick={() => panel("Workspace storage")}
@@ -2749,12 +3039,18 @@ function Workbench({
                             ])
                           }
                           className={
-                            "branchrow " +
-                            (t.path === (opening || root) &&
-                            !isNew &&
-                            !pages.includes(page)
+                            "branchrow workspaceLink " +
+                            (t.path === (opening || root) && showWorkspaceTabs
                               ? "here"
                               : "")
+                          }
+                          aria-current={
+                            t.path === (opening || root) && showWorkspaceTabs
+                              ? "page"
+                              : undefined
+                          }
+                          aria-keyshortcuts={
+                            index < 9 ? "Control+" + (index + 1) : undefined
                           }
                           onAuxClick={(e) => {
                             if (e.button === 1 && t !== home)
@@ -2768,17 +3064,30 @@ function Workbench({
                           }
                           onClick={() => openWorkspace(t.path)}
                         >
-                          {mode(t.path) === "pinned" ? <Pin /> : <GitBranch />}
-                          <strong>
-                            {t === primary ? "Main workspace" : titleOf(t)}
-                          </strong>
-                          <small>
-                            {ws.jobs.has(t.path)
-                              ? "Working"
-                              : t === primary
-                                ? t.branch || "Detached"
-                                : ""}
-                          </small>
+                          {t === home ? (
+                            <FolderGit2 />
+                          ) : mode(t.path) === "pinned" ? (
+                            <Pin />
+                          ) : (
+                            <GitBranch />
+                          )}
+                          <span className="workspaceName">
+                            <strong>
+                              {t === home ? "Main workspace" : titleOf(t)}
+                            </strong>
+                            {(t === home || titleOf(t) !== t.branch) && (
+                              <small>
+                                {t.branch || "Detached " + t.head.slice(0, 8)}
+                              </small>
+                            )}
+                          </span>
+                          {ws.jobs.has(t.path) ? (
+                            <small className="workingLabel">Working</small>
+                          ) : (
+                            index < 9 && (
+                              <kbd aria-hidden="true">Ctrl {index + 1}</kbd>
+                            )
+                          )}
                         </button>
                       ))}
                       {remoteTrees.length > 0 && (
@@ -2997,35 +3306,24 @@ function Workbench({
                         <GitActions {...gitProps} />
                       )}
                       <div className="launch row">
-                        {godot !== undefined && !readyToPlay ? (
-                          <button
-                            className="primary"
-                            onClick={() => setModal("Project actions")}
-                          >
-                            Set up playtest
-                          </button>
-                        ) : (
-                          playButton
-                        )}
+                        {play.button}
                         <LaunchMenu
-                          ready={readyToPlay}
-                          playing={!!playing}
+                          standalone={!play.button}
+                          trusted={(item) =>
+                            Object.values(play.saved).includes(item)
+                          }
                           running={(item) => !!runningCommand(item.body)}
                           godot={godot}
                           items={entries}
                           launch={launch}
-                          review={(e) => {
-                            const active = runningCommand(e.body);
-                            if (active) stop(active);
-                            else actions(e.title, e.body, e);
-                          }}
+                          review={play.run}
                           more={() => setModal("Project actions")}
                         />
                       </div>
                     </>
                   )}
                 </header>
-                {!isNew && !pages.includes(page) && (
+                {showWorkspaceTabs && (
                   <div className="treeNav row">
                     {sections.map((s, i) => {
                       const Icon = [MessageSquare, Files, FileCode2, History][
@@ -3060,6 +3358,14 @@ function Workbench({
                       <h1>What would you like to work on?</h1>
                       <div className="kickoff">
                         {composer(work, true)}
+                        {needsBase && (
+                          <p role="alert">
+                            {missingBase
+                              ? "The selected base " + base + " is unavailable."
+                              : "This repository has no primary checkout."}{" "}
+                            Choose a branch in Advanced.
+                          </p>
+                        )}
                         <details className="workspaceAdvanced">
                           <summary>Advanced</summary>
                           <div className="row branchPath">
@@ -3067,16 +3373,23 @@ function Workbench({
                             <select
                               aria-label="Start from"
                               value={base}
-                              onChange={(e) => setBase(e.target.value)}
+                              onChange={(e) =>
+                                setBase(
+                                  e.target.value === defaultBase
+                                    ? ""
+                                    : e.target.value,
+                                )
+                              }
                             >
-                              {Array.from(
-                                new Set([
-                                  repo.branch || repo.head,
-                                  ...repo.branches.map((b) => b.name),
-                                ]),
-                              ).map((b) => (
+                              {missingBase && (
+                                <option disabled value={base}>
+                                  {base} (unavailable)
+                                </option>
+                              )}
+                              {Array.from(bases).map((b) => (
                                 <option key={b} value={b}>
-                                  {b || "First commit required"}
+                                  {b || "Choose a branch"}
+                                  {b && b === defaultBase ? " (primary)" : ""}
                                 </option>
                               ))}
                             </select>
@@ -3105,6 +3418,7 @@ function Workbench({
                             className="primary"
                             disabled={
                               creating ||
+                              needsBase ||
                               (!work.draft.trim() && !work.attachments.length)
                             }
                             onClick={() => create()}
@@ -3115,7 +3429,7 @@ function Workbench({
                           </button>
                           <button
                             className="outline"
-                            disabled={creating}
+                            disabled={creating || needsBase}
                             onClick={() => create(true)}
                           >
                             Create empty workspace
@@ -3188,7 +3502,7 @@ function Workbench({
                               </button>
                               {p.chats
                                 .filter((c) => c.branch === branch && c.closed)
-                                .map((c) => (
+                                .map((c, i, closed) => (
                                   <button
                                     key={c.id}
                                     onClick={() => {
@@ -3197,6 +3511,15 @@ function Workbench({
                                     }}
                                   >
                                     Reopen {c.title}
+                                    {closed.some(
+                                      (other) =>
+                                        other !== c && other.title === c.title,
+                                    ) && (
+                                      <small>
+                                        #{closed.length - i}{" "}
+                                        {c.draft.trim().slice(0, 35)}
+                                      </small>
+                                    )}
                                   </button>
                                 ))}
                             </>
@@ -3213,6 +3536,7 @@ function Workbench({
                       {page === "Chat" && shelf !== "page" && (
                         <section className="conversation channel flexcol grow">
                           <Feed
+                            currentVersion={play.inline}
                             suggestWorkspace={(prompt) =>
                               newWorkspace(undefined, [], prompt)
                             }
@@ -3271,22 +3595,27 @@ function Workbench({
                     </div>
                     <section className="chatDock channel">
                       <div className="compose measure">
-                        {entries
-                          .filter(
-                            (e) => e.type === "task" && e.thread === chat.id,
-                          )
-                          .map((e) => (
-                            <button
-                              key={e.id}
-                              className="taskJump"
-                              onClick={() => go("Tasks", e.id)}
-                            >
-                              <LayoutList /> {e.title}{" "}
-                              <small>
-                                {e.stage} / {e.creator}
-                              </small>
-                            </button>
-                          ))}
+                        {page !== "Tasks" && (
+                          <div className="linkedTasks">
+                            {entries
+                              .filter(
+                                (e) =>
+                                  e.type === "task" && e.thread === chat.id,
+                              )
+                              .map((e) => (
+                                <button
+                                  key={e.id}
+                                  className="taskJump"
+                                  onClick={() => go("Tasks", e.id)}
+                                >
+                                  <LayoutList /> {e.title}{" "}
+                                  <small>
+                                    {e.stage} / {e.creator}
+                                  </small>
+                                </button>
+                              ))}
+                          </div>
+                        )}
                         {peers
                           .filter((x) => x.typing)
                           .map((x) => (
@@ -3414,14 +3743,19 @@ function Workbench({
                 )}
                 {find && <FindBar close={() => setFind(false)} />}
                 <footer className="row statusBar">
-                  <button onClick={() => go("Branches")}>
+                  <button
+                    title="Branches and history"
+                    onClick={() => go("Branches")}
+                  >
                     <GitBranch />
                     {branch}
                   </button>
-                  <button onClick={() => go("Changes")}>
-                    {repo.changes.length}{" "}
-                    {repo.changes.length === 1 ? "change" : "changes"}
-                  </button>
+                  {!showWorkspaceTabs && (
+                    <button onClick={() => go("Changes")}>
+                      {repo.changes.length}{" "}
+                      {repo.changes.length === 1 ? "change" : "changes"}
+                    </button>
+                  )}
                   <button title="Terminal" onClick={() => terminal()}>
                     <Terminal />
                     Terminal{" "}
@@ -3430,7 +3764,7 @@ function Workbench({
                     )}
                   </button>
                   <div className="grow" />
-                  <button onClick={() => setModal("AI accounts")}>
+                  <button onClick={() => setModal("Usage history")}>
                     {providers[chat.agent]} / Usage
                   </button>
                   <button
