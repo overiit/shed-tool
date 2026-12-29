@@ -27,7 +27,12 @@ export function projectLabel(ref: ProjectRef) {
   );
 }
 
-export function profileFor(path: string, config?: Config, list = recent()) {
+export function profileFor(
+  path: string,
+  config?: Config,
+  list = recent(),
+  legacy?: Config,
+) {
   if (!config) {
     const local = list.find((p) => p.path === path && !p.server);
     return (
@@ -38,6 +43,12 @@ export function profileFor(path: string, config?: Config, list = recent()) {
     );
   }
   const server = projectUrl(config.url, "");
+  if (
+    legacy?.projectId === config.projectId &&
+    legacy &&
+    projectUrl(legacy.url, "") === server
+  )
+    return path;
   return (
     list.find(
       (p) =>

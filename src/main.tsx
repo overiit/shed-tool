@@ -23,7 +23,9 @@ import {
   ShareGuide,
   isPreference,
 } from "./Preferences";
-import { Servers, type LinkProject, remember } from "./Servers";
+import { Servers, type LinkProject } from "./Servers";
+import { remember, base as serverBase } from "./hosts";
+import { storedConfig } from "./state";
 import { Accounts } from "./Accounts";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { nextSuggestion } from "./suggestions";
@@ -303,7 +305,15 @@ function App() {
     const key = repo.worktrees[0]?.path || repo.root;
     if (focus && focus.ws.key !== key)
       throw Error("This folder no longer belongs to the project.");
-    const id = focus?.ws.id ?? saved?.id ?? profileFor(key, joining?.config);
+    const legacy = joining
+      ? cache.current.has(key)
+        ? cache.current.get(key)!.p.config
+        : await storedConfig(key)
+      : undefined;
+    const id =
+      focus?.ws.id ??
+      saved?.id ??
+      profileFor(key, joining?.config, recent(), legacy);
     if (saved && saved.path !== key)
       throw Error("This folder no longer belongs to the saved checkout.");
     let ws = cache.current.get(id);
@@ -2179,6 +2189,16 @@ function Workbench({
         status={ws.status}
         peers={ws.peers}
         connect={async (config, explicitKey) => {
+          const scope = recent().find((p) => p.id === ws.id);
+          if (
+            ws.id !== ws.key &&
+            (!scope ||
+              scope.server !== serverBase(config.url) ||
+              scope.projectId !== config.projectId)
+          )
+            throw Error(
+              "Use Server projects to open a different project separately.",
+            );
           await ws.connect(config);
           selectProject(ws);
           if (ws.p.config) await remember(ws.p.config, explicitKey);

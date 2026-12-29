@@ -1,6 +1,7 @@
 import type { ProjectRef } from "./projects";
 import { useEffect, useState } from "react";
-import { get, update } from "idb-keyval";
+import { savedHosts, forgetHost, remember, base, type Host } from "./hosts";
+import { ConnectServer } from "./ConnectServer";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   Plus,
@@ -24,21 +25,6 @@ import { connectionError } from "./Team";
 import type { Workspace } from "./session";
 import { confirmAction } from "./confirm";
 
-type Host = Pick<Config, "key" | "nickname" | "url">;
-const store = "shed.hosts.v1";
-const base = (url: string) => projectUrl(url, "");
-export async function remember(config: Config, replace = false) {
-  const host = {
-    url: base(config.url),
-    nickname: config.nickname,
-    key: config.key,
-  };
-  await update<Host[]>(store, (previous = []) =>
-    !replace && previous.some((h) => h.url === host.url)
-      ? previous
-      : [host, ...previous.filter((h) => h.url !== host.url)],
-  );
-}
 export type LinkProject = (
   path: string,
   clone: string,
@@ -67,8 +53,6 @@ export function Servers({
     [pending, createdRow] = useState<DirectoryProject>(),
     [rows, list] = useState<DirectoryProject[]>([]),
     [url, address] = useState(""),
-    [secret, key] = useState(""),
-    [nick, nickname] = useState(ws?.p.config?.nickname || ""),
     [selected, pick] = useState<DirectoryProject>(),
     [path, folder] = useState(""),
     [clone, copy] = useState(false),
@@ -96,7 +80,7 @@ export function Servers({
   const match = rows.find(
     (p) => identity(origin) && identity(p.repo) === identity(origin),
   );
-  async function run(fn: () => Promise<void>) {
+  async function run(fn: () => Promise<unknown>) {
     wait(true);
     fail("");
     try {
@@ -114,25 +98,24 @@ export function Servers({
     hideRoot(emptyRoot);
     if (save) {
       await remember(h, true);
-      setHosts((await get(store)) || []);
+      setHosts(await savedHosts());
     }
     ready(true);
     createdRow(undefined);
     list(data);
     select(h);
     show(false);
-    key("");
     pick(undefined);
     create(false);
     search("");
+    return data;
   }
   useEffect(() => {
     void run(async () => {
-      const previous = await get<Host[]>(store);
-      let saved = previous || [];
-      if (config && !previous) {
+      let saved = await savedHosts();
+      if (config && !saved.length) {
         await remember(config);
-        saved = (await get(store)) || [];
+        saved = await savedHosts();
       }
       setHosts(saved);
       const first =
@@ -210,8 +193,6 @@ export function Servers({
     pick(undefined);
     create(false);
     address("");
-    key("");
-    nickname(host?.nickname || "");
     fail("");
   };
   const visible = rows.filter(
@@ -260,67 +241,39 @@ export function Servers({
       {error && <p role="alert">{error}</p>}
       {busy && <small role="status">Connecting...</small>}
       {form ? (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void run(() =>
-              load(
-                { url: base(url), key: secret.trim(), nickname: nick.trim() },
-                true,
-              ),
-            );
-          }}
-        >
-          <h3>Add a sync server</h3>
-          <p>
-            Save a connection on this device. Choose which projects to link
-            afterwards.
-          </p>
-          <label>
-            Server address
-            <input
-              required
-              type="url"
-              placeholder="https://sync.example.org"
-              value={url}
-              onChange={(e) => address(e.target.value)}
-            />
-          </label>
-          <div className="row">
-            <label className="grow">
-              API key
-              <input
-                required
-                autoComplete="off"
-                type="password"
-                value={secret}
-                onChange={(e) => key(e.target.value)}
-              />
-            </label>
-            <label>
-              Nickname
-              <input
-                maxLength={64}
-                required
-                value={nick}
-                onChange={(e) => nickname(e.target.value)}
-              />
-            </label>
-          </div>
-          <div className="row">
-            <button
-              className="primary"
-              disabled={busy || !secret.trim() || !nick.trim()}
-            >
-              Connect server
-            </button>
-            {host && (
-              <button type="button" onClick={() => show(false)}>
-                Cancel
-              </button>
-            )}
-          </div>
-        </form>
+        <ConnectServer
+          key={url}
+          initial={{ url, nickname: host?.nickname || config?.nickname || "" }}
+          hosts={hosts}
+          busy={busy}
+          cancel={host ? () => show(false) : undefined}
+          submit={(connect, invited) =>
+            run(async () => {
+              const config = await connect();
+              const h = {
+                url: base(config.url),
+                nickname: config.nickname,
+                key: config.key,
+              };
+              if (invited) {
+                await remember(h);
+                setHosts(await savedHosts());
+                select(h);
+                list([]);
+                show(false);
+              }
+              const rows = await load(h, !invited);
+              const target =
+                invited && rows.find((row) => row.id === config.projectId);
+              if (target) {
+                const local = matching(target.repo);
+                pick(target);
+                folder(local || "");
+                copy(!local && !!target.repo);
+              }
+            })
+          }
+        />
       ) : creating ? (
         <>
           <h3>Share with server</h3>
@@ -351,8 +304,10 @@ export function Servers({
             </small>
           )}
           <p>
-            Server members see workspace names, future messages, files and
-            project updates. Push code with Git. Uncommitted files stay local.
+            Your private chats stay under This computer. The shared project uses
+            the same folder and starts with separate chats. Copied items are
+            independent. Server members see new chats, attachments and workspace
+            names. Push code with Git.
           </p>
           <div className="row">
             <button
@@ -364,7 +319,8 @@ export function Servers({
                   const fresh = await projects(host!.url, host!.key);
                   list(fresh);
                   const existing = fresh.find(
-                    (p) => origin && identity(p.repo) === identity(origin),
+                    (p) =>
+                      identity(origin) && identity(p.repo) === identity(origin),
                   );
                   if (existing) {
                     create(false);
@@ -572,9 +528,7 @@ export function Servers({
                       ))
                     )
                       return;
-                    await update<Host[]>(store, (prev = []) =>
-                      prev.filter((h) => h.url !== host.url),
-                    );
+                    await forgetHost(host.url);
                     const next = hosts.filter((h) => h.url !== host.url);
                     setHosts(next);
                     select(next[0]);

@@ -185,7 +185,7 @@ export function Switcher({
       cls="switcher"
       label={
         <>
-          <>{current?.server ? <Server /> : <LaptopMinimal />}</>
+          {current?.server ? <Server /> : <LaptopMinimal />}
           <span className="currentProject">
             <strong>{leaf(current?.path || project)}</strong>
             <small>{current ? projectLabel(current) : "This computer"}</small>
@@ -220,8 +220,16 @@ export function Switcher({
               >
                 {ref.server ? <Server /> : <LaptopMinimal />}
                 <span className="grow">
-                  {leaf(ref.path)}
-                  <small>{projectLabel(ref)}</small>
+                  {(ref.server && ref.title) || leaf(ref.path)}
+                  <small>
+                    {projectLabel(ref)}
+                    {items.some(
+                      (other) =>
+                        other.path !== ref.path &&
+                        other.server === ref.server &&
+                        leaf(other.path) === leaf(ref.path),
+                    ) && " / " + ref.path}
+                  </small>
                 </span>
                 {projects.some(
                   (ws) => ws.id === ref.id && ws.jobs.size > 0,

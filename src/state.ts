@@ -218,6 +218,9 @@ const projectKey = (key: string) => "project:" + key;
 const messageKey = (key: string, id: string) =>
   JSON.stringify(["message", key, id]);
 const blobKey = (key: string, id: string) => JSON.stringify(["file", key, id]);
+export async function storedConfig(key: string) {
+  return (await get<Index | Project>(projectKey(key), db))?.config;
+}
 export async function load(key: string): Promise<Project> {
   const data = await get<Index | Project>(projectKey(key), db);
   if (!data) return blank();

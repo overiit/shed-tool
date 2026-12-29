@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { confirmAction } from "./confirm";
 import { call } from "./native";
+import { inviteLink } from "./hosts";
 import { Storage } from "./Storage";
 import { Diagnostics, Playtests } from "./ServerTools";
 import { describeVersion, compatible } from "../sync/version";
@@ -203,7 +204,20 @@ function OwnerTools({
               <Clipboard />
               Address
             </button>
-            <button className="primary" onClick={() => copy(issued.value)}>
+            {issued.expires && (
+              <button
+                className="primary"
+                onClick={() =>
+                  copy(inviteLink(client.config.url, issued.value))
+                }
+              >
+                <Link2 /> Copy invitation link
+              </button>
+            )}
+            <button
+              className={issued.expires ? "" : "primary"}
+              onClick={() => copy(issued.value)}
+            >
               <Clipboard />
               Copy {issued.expires ? "code" : "key"}
             </button>
@@ -402,16 +416,17 @@ export function Team({
         } else {
           if (!directory) {
             try {
-              const { projects: rows, owner } = await readDirectory(
-                address,
-                secret.trim(),
-              );
+              const {
+                projects: all,
+                owner,
+                emptyRoot,
+              } = await readDirectory(address, secret.trim());
+              const rows = all.filter((p) => p.id !== emptyRoot);
               isOwner(owner);
               list(rows);
               choose(
                 rows.find((p) => p.path && address.endsWith(p.path))?.id ||
-                  rows.find((p) => p.name === name)?.id ||
-                  (owner ? "new" : rows[0]?.id || ""),
+                  (owner ? "new" : ""),
               );
               return;
             } catch (e) {
@@ -780,6 +795,13 @@ export function Team({
                   value={target}
                   onChange={(e) => choose(e.target.value)}
                 >
+                  {!owner && (
+                    <option value="" disabled>
+                      {directory.length
+                        ? "Select a project"
+                        : "Ask the owner to share a project"}
+                    </option>
+                  )}
                   {owner && <option value="new">Create a new project</option>}
                   {directory.map((p) => (
                     <option key={p.id} value={p.id}>

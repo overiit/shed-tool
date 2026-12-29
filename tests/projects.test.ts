@@ -1,0 +1,42 @@
+import { expect, test } from "bun:test";
+import { profileFor, projectLabel } from "../src/projects";
+import { parseInvite, inviteLink } from "../src/hosts";
+
+const path = "/games/kitchen";
+const a = {
+  projectId: "abc",
+  url: "https://studio.example.org",
+  nickname: "A",
+  key: "test",
+};
+const b = { ...a, url: "https://team.example.org" };
+test("separate profiles for each server and a local checkout", () => {
+  const team = profileFor(path, a, []);
+  expect(profileFor(path, b, [])).not.toBe(team);
+  expect(profileFor(path, undefined, [])).toBe(path);
+  expect(
+    profileFor(path, a, [
+      { id: team, path, server: a.url, projectId: a.projectId },
+    ]),
+  ).toBe(team);
+  expect(projectLabel({ id: team, path, server: a.url, offline: true })).toBe(
+    "studio.example.org (offline)",
+  );
+});
+test("an older linked project still uses its path key after removal from recents", () => {
+  expect(profileFor(path, a, [], a)).toBe(path);
+  expect(profileFor(path, b, [], a)).not.toBe(path);
+  expect(
+    profileFor(path, undefined, [{ path, id: path, server: a.url }]),
+  ).not.toBe(path);
+});
+test("invitation links do not send codes as request parameters", () => {
+  const code = "fixture-invite-1234";
+  const link = inviteLink(a.url, code);
+  expect(link.split("#")[0]).toBe(a.url);
+  expect(parseInvite(link)).toEqual({ url: a.url, code });
+  expect(parseInvite(a.url)).toBeUndefined();
+  expect(() => parseInvite(link.replace("https:", "http:"))).toThrow();
+  expect(() => parseInvite(link.replace("#", "?x=y#"))).toThrow();
+  expect(() => parseInvite(link.replace(code, ""))).toThrow();
+});
