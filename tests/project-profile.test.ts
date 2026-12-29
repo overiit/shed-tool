@@ -1,5 +1,11 @@
 import { test, expect } from "bun:test";
-import { profiles, suggestions } from "../src/project-profile";
+import {
+  profiles,
+  suggestions,
+  canDiscover,
+  scriptKey,
+  previewScript,
+} from "../src/project-profile";
 const detect = (files: string[], data: unknown) => {
   const paths = ["package.json", ...files];
   return suggestions(profiles(paths)[0], paths, JSON.stringify(data));
@@ -69,4 +75,65 @@ test("game projects keep agent workflows and root manifests stay scoped", () => 
     "cargo check",
   ]);
   expect(suggestions("Python", ["requirements.txt"])).toEqual([]);
+});
+
+test("desktop commands require a conventional Tauri manifest and Rust package", () => {
+  const paths = [
+    "package.json",
+    "src-tauri/Cargo.toml",
+    "src-tauri/tauri.conf.json",
+  ];
+  expect(profiles(paths)).toEqual(["JavaScript", "Tauri"]);
+  expect(profiles(paths.slice(0, 2))).toEqual(["JavaScript"]);
+  expect(canDiscover(profiles(paths))).toBe(true);
+  expect(canDiscover(profiles(["project.godot"]))).toBe(false);
+  expect(suggestions("Tauri", paths).map((a) => a.command)).toEqual([
+    "cargo check --manifest-path src-tauri/Cargo.toml",
+    "cargo test --manifest-path src-tauri/Cargo.toml",
+  ]);
+});
+test("safe fixed script names and simple wrappers expose the local command and hooks", () => {
+  const scripts = {
+    verify: "check",
+    preverify: "before",
+    postverify: "after",
+    preview: "dev",
+    "test:ci": "run",
+    "verify && other": "ignored",
+  };
+  expect(detect(["bun.lock"], { scripts }).map((r) => r.command)).toEqual([
+    "bun run verify",
+    "bun run preview",
+    "bun run test:ci",
+  ]);
+  expect(scriptKey("bun run test:ci")).toBe("test:ci");
+  for (const bad of [
+    "bun run x && echo",
+    "npm run x;",
+    "bun run x\nnew",
+    "other run bad",
+    "npm run --foo",
+  ])
+    expect(scriptKey(bad)).toBeUndefined();
+  expect(previewScript("verify", JSON.stringify({ scripts }))).toEqual(
+    detect([], { scripts })[0].scripts!,
+  );
+  expect(() => previewScript("missing", JSON.stringify({ scripts }))).toThrow(
+    "No matching",
+  );
+});
+
+test("long script definitions cannot hide hooks in a truncated preview", () => {
+  expect(() =>
+    previewScript(
+      "dev",
+      JSON.stringify({ scripts: { dev: "x".repeat(8193) } }),
+    ),
+  ).toThrow("too long");
+  expect(
+    previewScript(
+      "dev",
+      JSON.stringify({ scripts: { dev: "check\u202e" } }),
+    )[0],
+  ).toContain("\\u202e");
 });

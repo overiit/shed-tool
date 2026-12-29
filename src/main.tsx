@@ -1,3 +1,4 @@
+import { canDiscover, profiles as projectKinds } from "./project-profile";
 import { SyncStatus } from "./SyncStatus";
 import { summaryPrompt, unseen } from "./catchup";
 import { PhotoNotes } from "./PhotoNotes";
@@ -27,6 +28,7 @@ import {
   General,
   Preferences,
   ProjectSetup,
+  ScriptReview,
   Hints,
   LaunchMenu,
   WorkspaceTools,
@@ -2349,13 +2351,16 @@ function Workbench({
       />
     ) : modal === "Settings" ? (
       <General project={ws.key} />
-    ) : modal === "Welcome to your project" || modal === "Project setup" ? (
+    ) : modal === "Welcome to your project" ||
+      modal === "Project setup" ||
+      modal === "Find project actions" ? (
       <ProjectSetup
         key={root}
         local={{
           root,
           paths,
           entries,
+          back: modal === "Find project actions",
           save: async (items) => {
             const added: Entry[] = items.map((item) => ({
               ...entry("action", item.title, item.command),
@@ -2363,6 +2368,18 @@ function Workbench({
               privateAction: true,
               actionGroup: "Project scripts",
             }));
+            if (
+              current.current !== root ||
+              added.some((item) =>
+                p.entries.some(
+                  (row) =>
+                    row.type === "action" &&
+                    !row.deleted &&
+                    row.body.trim() === item.body,
+                ),
+              )
+            )
+              throw Error("The project changed. Check again.");
             p.entries.push(...added);
             try {
               await ws.flush(true);
@@ -2372,12 +2389,25 @@ function Workbench({
               throw error;
             }
             ws.render();
-            close();
+            if (current.current !== root) return;
+            if (modal === "Welcome to your project")
+              localStorage.setItem("setup." + ws.key, "done");
+            setModal((old) =>
+              old !== modal
+                ? old
+                : modal === "Find project actions"
+                  ? shortcutTitles[choice]
+                  : "",
+            );
             notify("Saved in Project actions. Nothing was run.");
           },
         }}
         project={projectTitle}
-        skip={close}
+        skip={
+          modal === "Find project actions"
+            ? () => setModal(shortcutTitles[choice])
+            : close
+        }
         submit={(item) => {
           void newWorkspace(
             undefined,
@@ -2781,6 +2811,11 @@ function Workbench({
     ) : Object.values(shortcutTitles).includes(modal) ? (
       <ChooseShortcut
         slot={choice}
+        discover={
+          canDiscover(projectKinds(paths))
+            ? () => setModal("Find project actions")
+            : undefined
+        }
         reset={
           play.invalid ||
           play.lapsed === choice ||
@@ -2828,6 +2863,7 @@ function Workbench({
           value={runCmd}
           onChange={(e) => setRunCmd(e.target.value)}
         />
+        <ScriptReview command={runCmd} root={root} branch={branch} />
         <div className="row actionFields">
           <label>
             Group
@@ -3055,6 +3091,11 @@ function Workbench({
               </button>
             </div>
           ))}
+        {canDiscover(projectKinds(paths)) && (
+          <button className="choice" onClick={() => setModal("Project setup")}>
+            Find project actions locally
+          </button>
+        )}
         <button className="choice" onClick={() => actions("", "")}>
           <Plus />
           Add action
