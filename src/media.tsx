@@ -192,15 +192,19 @@ export function Waveform({
   item,
   audio,
   jump,
+  progress,
   label = "Seek waveform",
 }: {
   item: Attachment;
   audio: HTMLAudioElement | null;
   jump?: (time: number) => void;
+  progress?: number;
   label?: string;
 }) {
   const [peaks, set] = useState<number[]>([]),
-    [time, seek] = useState(0);
+    [position, seek] = useState(0);
+  const time = progress ?? position;
+  const linked = progress !== undefined;
   useEffect(() => {
     let closed = false;
     async function read() {
@@ -252,11 +256,11 @@ export function Waveform({
     };
   }, [audio, item.url, item.file]);
   useEffect(() => {
-    if (!audio) return;
+    if (!audio || linked) return;
     const update = () => seek((100 * audio.currentTime) / audio.duration || 0);
     audio.addEventListener("timeupdate", update);
     return () => audio.removeEventListener("timeupdate", update);
-  }, [audio]);
+  }, [audio, linked]);
   return peaks.length ? (
     <div className="peaks row">
       <b style={{ left: time + "%" }} />
@@ -278,7 +282,7 @@ export function Waveform({
         value={time}
         onChange={(e) => {
           if (audio && Number.isFinite(audio.duration)) {
-            seek(+e.target.value);
+            if (!linked) seek(+e.target.value);
             const target = (+e.target.value / 100) * audio.duration;
             if (jump) jump(target);
             else audio.currentTime = target;
