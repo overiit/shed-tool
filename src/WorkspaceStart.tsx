@@ -77,7 +77,7 @@ export async function createWorkspace(
   const { head } = workspaceSource(fresh, manualBase);
   return git<Tree>(repo.root, "worktree", {
     name,
-    base: head && !/^0+$/.test(head) ? head : undefined,
+    base: head && !/^0+$/.test(head) ? head : manualBase || undefined,
   });
 }
 export function workspaceTitle(work: Chat) {

@@ -112,6 +112,13 @@ await browserFixture("workspace-start", async (p) => {
   });
   await text(/No commits/);
   assert.equal((await start({})).base, undefined);
+  await change({ branches: [main], branch: "fresh", head: "", changes: [] });
+  await p.locator(".workspaceAdvanced summary").click();
+  await base.selectOption("fresh");
+  await text(/No commits/);
+  assert.equal((await start({})).base, "fresh");
+  await base.selectOption("main");
+  await p.locator(".workspaceAdvanced summary").click();
   await change({ worktrees: [{ bare: true }] });
   await text(/no primary checkout/);
   assert(await button("Start in new workspace").isDisabled());
