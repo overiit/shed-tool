@@ -102,6 +102,7 @@ export class RunnerRoutes {
  CREATE TABLE IF NOT EXISTS runner_exports(job TEXT PRIMARY KEY,action TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS runner_parts(job TEXT,hash TEXT,size INTEGER,touched INTEGER,PRIMARY KEY(job,hash));
  CREATE TABLE IF NOT EXISTS runner_codes(digest TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS runner_invites(digest TEXT PRIMARY KEY, expires INTEGER NOT NULL, device TEXT NOT NULL, scope TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS runner_scope(device TEXT PRIMARY KEY, ceiling TEXT NOT NULL, scope TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS runner_versions(device TEXT PRIMARY KEY, release TEXT NOT NULL, protocol INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS runners(id TEXT PRIMARY KEY, digest TEXT UNIQUE NOT NULL, name TEXT NOT NULL, platform TEXT NOT NULL, actions TEXT NOT NULL, seen INTEGER NOT NULL, approved INTEGER NOT NULL DEFAULT 0, access TEXT NOT NULL DEFAULT '');
@@ -174,16 +175,25 @@ export class RunnerRoutes {
         !validActions(actions, builds)
       )
         return error("Invalid runner registration.");
-      const id = randomUUID(),
-        key = "device_" + issue();
+      const key = "device_" + issue(),
+        hash = digest(code);
       const accepted = db
         .transaction(() => {
-          if (
+          const invite = db
+            .query<{ device: string; scope: string }, [string, number]>(
+              "SELECT device,scope FROM runner_invites WHERE digest=? AND expires>?",
+            )
+            .get(hash, Date.now());
+          if (invite) {
+            if (invite.scope !== limit) return "mismatch";
+            db.query("DELETE FROM runner_invites WHERE digest=?").run(hash);
+          } else if (
             !db
               .query("DELETE FROM runner_codes WHERE digest=? AND expires>?")
-              .run(digest(code), Date.now()).changes
+              .run(hash, Date.now()).changes
           )
             return false;
+          const id = invite?.device ?? randomUUID();
           db.query(
             "INSERT INTO runners(id,digest,name,platform,actions,seen) VALUES(?,?,?,?,?,?)",
           ).run(id, digest(key), name, platform, JSON.stringify(actions), now);
@@ -197,11 +207,16 @@ export class RunnerRoutes {
             limit,
             limit,
           );
-          return true;
+          return id;
         })
         .immediate();
+      if (accepted === "mismatch")
+        return error(
+          "The device permissions differ from the pairing code. Use the command shown in Set up.",
+          403,
+        );
       return accepted
-        ? out({ id, key, project })
+        ? out({ id: accepted, key, project })
         : error("Pairing code expired or already used.", 403);
     }
     const expire = () => {
@@ -223,6 +238,7 @@ export class RunnerRoutes {
         "DELETE FROM runner_builds WHERE job NOT IN (SELECT id FROM runner_jobs);DELETE FROM runner_parts WHERE job NOT IN (SELECT job FROM runner_builds);DELETE FROM runner_exports WHERE job NOT IN (SELECT job FROM runner_builds)",
       );
       db.query("DELETE FROM runner_codes WHERE expires<?").run(now);
+      db.query("DELETE FROM runner_invites WHERE expires<?").run(now);
     };
     const previous = (id: string) =>
       db
@@ -749,18 +765,34 @@ export class RunnerRoutes {
       const removed = db
         .query("DELETE FROM runner_codes WHERE digest=?")
         .run(digest(data.code)).changes;
-      return out({ removed: !!removed });
+      const invite = db
+        .query("DELETE FROM runner_invites WHERE digest=?")
+        .run(digest(data.code)).changes;
+      return out({ removed: !!removed || !!invite });
     }
     if (action === "pair") {
       expire();
       const code = "pair_" + issue(),
         expires = Date.now() + 600000;
-      db.query("INSERT INTO runner_codes VALUES(?,?)").run(
-        digest(code),
-        expires,
-      );
+      const deviceId = data.scope === undefined ? undefined : randomUUID();
+      if (deviceId) {
+        if (!validScope(data.scope))
+          return error("Choose a device capability.");
+        db.query("INSERT INTO runner_invites VALUES(?,?,?,?)").run(
+          digest(code),
+          expires,
+          deviceId,
+          data.scope,
+        );
+      } else {
+        db.query("INSERT INTO runner_codes VALUES(?,?)").run(
+          digest(code),
+          expires,
+        );
+      }
       return out({
         code,
+        deviceId,
         expires,
         ttlMs: expires - Date.now(),
         project: project.id,
