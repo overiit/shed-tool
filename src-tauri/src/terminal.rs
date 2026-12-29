@@ -8,12 +8,14 @@ use std::{
 };
 use tauri::{AppHandle, Emitter};
 mod engine;
+mod services;
 
 struct Session {
     master: Box<dyn MasterPty + Send>,
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     killer: Option<Box<dyn ChildKiller + Send + Sync>>,
     pid: Option<u32>,
+    origins: Arc<Mutex<Vec<String>>>,
 }
 impl Drop for Session {
     fn drop(&mut self) {
@@ -148,6 +150,41 @@ impl Terminals {
             return engine::detect(root, args["path"].as_str().unwrap_or("."));
         }
         let id = args["id"].as_str().ok_or("Missing terminal ID")?.to_owned();
+        if op == "openService" {
+            let origin = args["origin"]
+                .as_str()
+                .ok_or("Missing local server address.")?;
+            let observed = self
+                .0
+                .lock()
+                .map_err(|e| e.to_string())?
+                .get(&id)
+                .ok_or("This terminal has closed.")?
+                .origins
+                .clone();
+            let current = observed
+                .lock()
+                .map_err(|e| e.to_string())?
+                .iter()
+                .any(|url| url == origin);
+            services::open(origin, current.then_some(origin), |address| {
+                let sessions = self.0.lock().map_err(|e| e.to_string())?;
+                if !sessions
+                    .get(&id)
+                    .is_some_and(|s| Arc::ptr_eq(&s.origins, &observed))
+                    || !observed
+                        .lock()
+                        .map_err(|e| e.to_string())?
+                        .iter()
+                        .any(|url| url == address)
+                {
+                    return Err("The terminal or address changed. Check the latest output.".into());
+                }
+                drop(sessions);
+                open::that_detached(address).map_err(|_| "Could not open your browser.".to_string())
+            })?;
+            return Ok(Value::Null);
+        }
         let size = PtySize {
             rows: args["rows"].as_u64().unwrap_or(22).clamp(2, 500) as u16,
             cols: args["cols"].as_u64().unwrap_or(100).clamp(2, 1000) as u16,
@@ -181,6 +218,8 @@ impl Terminals {
             let mut child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
             drop(pair.slave);
             let token = Arc::downgrade(&writer);
+            let origins = Arc::new(Mutex::new(Vec::new()));
+            let mut detector = args["program"].is_null().then(services::Detector::default);
             sessions.insert(
                 id.clone(),
                 Session {
@@ -188,6 +227,7 @@ impl Terminals {
                     writer,
                     killer: Some(child.clone_killer()),
                     pid: child.process_id(),
+                    origins: origins.clone(),
                 },
             );
             drop(sessions);
@@ -200,6 +240,18 @@ impl Terminals {
                 while let Ok(n) = reader.read(&mut buf) {
                     if n == 0 {
                         break;
+                    }
+                    if let Some(d) = detector.as_mut() {
+                        if d.feed(&buf[..n]).is_some() {
+                            if let Ok(mut previous) = origins.lock() {
+                                if *previous != d.origins {
+                                    previous.clone_from(&d.origins);
+                                    drop(previous);
+                                    let _ =
+                                        sink.emit("pty", json!({"id":channel,"origins":d.origins}));
+                                }
+                            }
+                        }
                     }
                     if sink
                         .emit("pty", json!({"id":channel,"data":&buf[..n]}))

@@ -8,6 +8,7 @@ import { createPortal } from "react-dom";
 import type { Workspace } from "./session";
 import { powerShellScript } from "../sync/action-shell";
 import { call } from "./native";
+import { useChecks } from "./DevServices";
 export type Program = {
   name: "runner" | "sync" | "play" | "editor" | "auth";
   args: string[];
@@ -27,9 +28,11 @@ export type TerminalTab = {
   finished?: number;
   launchFailed?: boolean;
   report?: RunDetails;
+  origins?: string[];
 };
 export function useTerminalPool() {
   const [tabs, update] = useState<TerminalTab[]>([]);
+  const checks = useChecks(tabs);
   const start = (
     project: Workspace,
     tab: Omit<TerminalTab, "project" | "mount">,
@@ -46,7 +49,20 @@ export function useTerminalPool() {
         command={t.cmd}
         program={t.program}
         report={t.report}
-        ended={(exit, launchFailed) => {
+        service={(origins) =>
+          update((prev) =>
+            prev.map((row) =>
+              row.id === t.id && row.exit == null ? { ...row, origins } : row,
+            ),
+          )
+        }
+        saveLog={
+          t.shortcut && t.shortcut !== "run"
+            ? (log) => checks.attach(t, log)
+            : undefined
+        }
+        ended={(exit, launchFailed, log) => {
+          checks.finished(t.id, exit, log || "");
           t.project.changedRoots.add(t.root);
           update((prev) =>
             prev.map((row) =>
@@ -61,7 +77,7 @@ export function useTerminalPool() {
       t.id,
     ),
   );
-  return { tabs, update, start, hosts };
+  return { tabs, update, start, hosts, checks: checks.results };
 }
 export function TerminalDock({ mount }: { mount: HTMLDivElement }) {
   return (
@@ -79,6 +95,8 @@ export async function stopTerminal({ root, id }: TerminalTab) {
   await call("pty", root, "stop", { id });
 }
 export function Shell({
+  saveLog,
+  service,
   id,
   root,
   command,
@@ -91,7 +109,9 @@ export function Shell({
   command?: string;
   program?: Program;
   report?: RunDetails;
-  ended: (code: number, launchFailed?: boolean) => void;
+  service?: (origins: string[]) => void;
+  saveLog?: (log: string) => void;
+  ended: (code: number, launchFailed?: boolean, log?: string) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const instance = useRef<Terminal | null>(null);
@@ -125,6 +145,7 @@ export function Shell({
       ready = false,
       off: (() => void) | undefined;
     let visible = false;
+    let draining = false;
     const obs = new ResizeObserver(() => {
       const shown = node.clientWidth > 0;
       if (shown && ready) {
@@ -135,21 +156,49 @@ export function Shell({
     });
     obs.observe(node);
     const fail = (e: unknown) => term.writeln(String(e));
+    const tail = () => {
+      const buffer = term.buffer.active;
+      const lines: string[] = [];
+      for (let i = Math.max(0, buffer.length - 100); i < buffer.length; i++) {
+        const row = buffer.getLine(i);
+        if (!row) continue;
+        const text = row.translateToString(!buffer.getLine(i + 1)?.isWrapped);
+        if (row.isWrapped && lines.length) lines[lines.length - 1] += text;
+        else lines.push(text);
+      }
+      if (lines[0]?.startsWith("Microsoft Windows") && command) {
+        const prompt = lines.findIndex((line) =>
+          line.endsWith(">" + command.trimEnd() + " & exit"),
+        );
+        if (prompt >= 0) lines.splice(0, prompt + 1);
+      }
+      return lines.join("\n").trim().slice(-12000);
+    };
     async function start() {
       off = await listen<{
         id: string;
         data: number[];
+        origins?: string[];
         closed?: boolean;
         exit?: number;
       }>("pty", ({ payload: e }) => {
         if (e.id === id) {
-          if (e.closed) {
+          if (e.origins) service?.(e.origins);
+          else if (e.closed) {
             ready = false;
             finished = true;
+            draining = !!saveLog && e.exit !== 0;
+            ended(e.exit ?? -1, false, draining ? tail() : "");
             term.writeln(
               "\r\nProcess exited with code " + (e.exit ?? "unknown"),
+              () => {
+                if (draining) {
+                  draining = false;
+                  saveLog?.(tail());
+                  if (stopped) term.dispose();
+                }
+              },
             );
-            ended(e.exit ?? 1);
           } else term.write(new Uint8Array(e.data));
         }
       });
@@ -189,7 +238,7 @@ export function Shell({
       .catch((e) => {
         if (stopped) return;
         fail(e);
-        ended(1, true);
+        ended(1, true, String(e).slice(-12000));
       })
       .finally(() => {
         if (starting.get(id) === pending) starting.delete(id);
@@ -200,7 +249,7 @@ export function Shell({
       off?.();
       obs.disconnect();
       instance.current = null;
-      term.dispose();
+      if (!draining) term.dispose();
       void send("close").catch(() => {});
     };
   }, [id, root, command, program]);
