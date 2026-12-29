@@ -218,7 +218,11 @@ fn creation_base(root: &Path, args: &Value) -> Result<Option<String>> {
         }
         return revision(root, from).map(Some);
     }
-    let primary = status::trees(root)?
+    let trees = status::trees(root)?;
+    if trees.first().is_some_and(|tree| tree["bare"] == true) {
+        return Err("Choose a base branch for this bare repository".into());
+    }
+    let primary = trees
         .into_iter()
         .find(|tree| tree["bare"] != true && tree["prunable"] != true)
         .ok_or("Primary workspace unavailable")?;

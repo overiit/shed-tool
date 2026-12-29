@@ -354,7 +354,7 @@ function App() {
       const target = ws.p.chats.find((c) => c.id === focus.thread);
       if (!target || target.branch !== branchOf(repo))
         throw Error("This chat's workspace has changed.");
-      reopenChat(ws.p, target);
+      reopenChat(ws.p, target, notify);
       ws.p.active[target.branch] = target.id;
       ws.p.place = { root: repo.root, page: "Chat", thread: target.id };
     } else if (!resume) ws.p.place = undefined;
@@ -516,7 +516,7 @@ function Workbench({
     [task, setTask] = useState<Entry | undefined>(
       p.entries.find((e) => e.id === p.pending?.task),
     ),
-    [manualBase, setBase] = useState(p.pending?.base || ""),
+    [manualBase, setBase] = useState(p.pending?.manualBase || ""),
     [creating, setCreating] = useState(false),
     [named, setNamed] = useState(false),
     [runCmd, setRunCmd] = useState(""),
@@ -742,8 +742,15 @@ function Workbench({
   const modes = (p.workspaceModes ??= {});
   const trees = repo.worktrees.filter((t) => !t.bare && !t.prunable);
   const home = trees[0];
-  const defaultBase = home?.branch || home?.head || "";
+  const defaultBase = primary?.bare ? "" : home?.branch || home?.head || "";
   const base = manualBase || defaultBase;
+  const bases = new Set([
+    defaultBase,
+    repo.branch || repo.head,
+    ...repo.branches.map((b) => b.name),
+  ]);
+  const missingBase = !bases.has(base);
+  const needsBase = missingBase || (!base && primary?.bare);
   const buildLabel =
     (repo.branch || "Detached").slice(0, 110) +
     " @ " +
@@ -863,7 +870,7 @@ function Workbench({
     if (!remember && place.page === "Files" && place.file)
       editor.restore(place.root, place.file);
     if (wanted) {
-      reopenChat(p, wanted);
+      reopenChat(p, wanted, notify);
       p.active[target] = wanted.id;
     }
     if (!pages.includes(here.page) && here.page !== "New workspace")
@@ -1009,7 +1016,7 @@ function Workbench({
     if (jobHere) await send(chat, root, true);
   }
   async function create(empty = false) {
-    if (creating) return;
+    if (creating || needsBase) return;
     const prompt = work.draft.trim();
     if (!empty && !prompt && !work.attachments.length) return;
     setCreating(true);
@@ -1044,7 +1051,7 @@ function Workbench({
       );
       const sources = work.attachments.some((a) => a.source && !a.file);
       const tracked = new Set(
-        sources && base === repo.branch
+        sources && base === repo.branch && work.branch === branch
           ? await git<string[]>(root, "tracked")
           : [],
       );
@@ -1067,6 +1074,12 @@ function Workbench({
           );
           continue;
         }
+        if (work.branch && work.branch !== branch)
+          throw Error(
+            "Return to " +
+              work.branch +
+              " or reattach this folder from the current workspace.",
+          );
         const prefix = a.source.replace(/\/?$/, "/");
         if (
           [...tracked].some((path) => path.startsWith(prefix)) &&
@@ -1268,7 +1281,7 @@ function Workbench({
   }, [root, previous]);
   useEffect(() => {
     if (page === "New workspace")
-      p.pending = { chat: work, task: task?.id, base: manualBase };
+      p.pending = { chat: work, task: task?.id, manualBase };
     p.place = commitPlace();
     ws.flush();
     if (item && page === "Chat")
@@ -2739,7 +2752,9 @@ function Workbench({
                               titleOf(previousWorkspace) +
                               " (Ctrl+Tab)"
                             }
-                            aria-label="Switch to previous workspace"
+                            aria-label={
+                              "Switch to " + titleOf(previousWorkspace)
+                            }
                             onClick={() => quickOpen(previousWorkspace.path)}
                           >
                             <ArrowLeftRight />
@@ -3176,6 +3191,14 @@ function Workbench({
                       <h1>What would you like to work on?</h1>
                       <div className="kickoff">
                         {composer(work, true)}
+                        {needsBase && (
+                          <p role="alert">
+                            {missingBase
+                              ? "The selected base " + base + " is unavailable."
+                              : "This repository has no primary checkout."}{" "}
+                            Choose a branch in Advanced.
+                          </p>
+                        )}
                         <details className="workspaceAdvanced">
                           <summary>Advanced</summary>
                           <div className="row branchPath">
@@ -3191,16 +3214,15 @@ function Workbench({
                                 )
                               }
                             >
-                              {Array.from(
-                                new Set([
-                                  defaultBase,
-                                  repo.branch || repo.head,
-                                  ...repo.branches.map((b) => b.name),
-                                ]),
-                              ).map((b) => (
+                              {missingBase && (
+                                <option disabled value={base}>
+                                  {base} (unavailable)
+                                </option>
+                              )}
+                              {Array.from(bases).map((b) => (
                                 <option key={b} value={b}>
-                                  {b || "First commit required"}
-                                  {b === defaultBase ? " (primary)" : ""}
+                                  {b || "Choose a branch"}
+                                  {b && b === defaultBase ? " (primary)" : ""}
                                 </option>
                               ))}
                             </select>
@@ -3229,6 +3251,7 @@ function Workbench({
                             className="primary"
                             disabled={
                               creating ||
+                              needsBase ||
                               (!work.draft.trim() && !work.attachments.length)
                             }
                             onClick={() => create()}
@@ -3239,7 +3262,7 @@ function Workbench({
                           </button>
                           <button
                             className="outline"
-                            disabled={creating}
+                            disabled={creating || needsBase}
                             onClick={() => create(true)}
                           >
                             Create empty workspace
@@ -3312,7 +3335,7 @@ function Workbench({
                               </button>
                               {p.chats
                                 .filter((c) => c.branch === branch && c.closed)
-                                .map((c) => (
+                                .map((c, i, closed) => (
                                   <button
                                     key={c.id}
                                     onClick={() => {
@@ -3321,6 +3344,15 @@ function Workbench({
                                     }}
                                   >
                                     Reopen {c.title}
+                                    {closed.some(
+                                      (other) =>
+                                        other !== c && other.title === c.title,
+                                    ) && (
+                                      <small>
+                                        #{closed.length - i}{" "}
+                                        {c.draft.trim().slice(0, 35)}
+                                      </small>
+                                    )}
                                   </button>
                                 ))}
                             </>

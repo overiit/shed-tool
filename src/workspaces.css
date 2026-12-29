@@ -199,10 +199,10 @@
   font: inherit;
   font-size: 11px;
   color: var(--muted);
-  display: none;
+  visibility: hidden;
 }
 .workspaceLink:is(:hover, :focus-visible) kbd {
-  display: block;
+  visibility: visible;
 }
 @media (max-height: 740px) {
   .shell .navscroll > .group {

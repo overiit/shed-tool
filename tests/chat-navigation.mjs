@@ -71,6 +71,17 @@ await desktop(
     const base = label("Start from");
     await p.locator(".workspaceAdvanced summary").click();
     assert.equal(await base.inputValue(), "main");
+    await base.selectOption("dessert");
+    git("branch", "-d", "dessert");
+    await title("Refresh");
+    await p.getByText(/The selected base dessert is unavailable/).waitFor();
+    assert.equal(
+      await p
+        .getByRole("button", { name: "Create empty workspace" })
+        .isDisabled(),
+      true,
+    );
+    await base.selectOption("main");
     await btn("Create empty workspace");
     await current("evening-menu");
     assert.equal(head("evening-menu"), head("main"));
@@ -82,7 +93,7 @@ await desktop(
     await btn("Create empty workspace");
     await current("cafe-lighting");
     assert.equal(head("cafe-lighting"), head("cafe"));
-    await btn("Switch to previous workspace");
+    await btn("Switch to Evening menu");
     await current("evening-menu");
     await label("Message").fill(
       "Review the dinner menu and suggest two ways to make the prices easier to read.",
