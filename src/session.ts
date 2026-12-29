@@ -445,16 +445,37 @@ export class Workspace {
       const current = this.p.entries.find((r) => r.id === id);
       const pending = this.p.deferredEntries?.["id:" + id];
       const accepted = (row?: Entry) => row?.type === "task" && !inPool(row);
-      if (inPool(v) && (accepted(current) || accepted(pending))) return;
+      const late = inPool(v) && (accepted(current) || accepted(pending));
+      const diverged = (row: Entry & RemoteRow) =>
+        row.title !== v.title ||
+        row.body !== v.body ||
+        !!row.attachments.length ||
+        !!row.incoming ||
+        !!incoming;
+      if (
+        late &&
+        (!current ||
+          current.baseRevision === revision ||
+          pending?.revision === revision ||
+          !diverged(current))
+      )
+        return;
+      const conflictId = (rev: string) =>
+        "conflict-" + client.config.projectId + "-" + rev;
+      if (late && this.p.entries.some((row) => row.id === conflictId(revision)))
+        return;
       const promotion =
         v.investigation && accepted(v) && !accepted(pending ?? current);
       if (tracked) {
         const heads = (this.p.entryHeads ??= {});
         const head = heads["id:" + id];
         if (head === revision) return;
-        if (!promotion && head && v.revision && v.baseRevision !== head) {
+        if (
+          late ||
+          (!promotion && head && v.revision && v.baseRevision !== head)
+        ) {
           const deferred = this.p.deferredEntries?.["id:" + id];
-          if (deferred) {
+          if (deferred && !late) {
             const local = this.p.entries.find((r) => r.id === id);
             if (local && local.revision === revision) {
               delete deferred.baseline;
@@ -469,7 +490,7 @@ export class Workspace {
             return;
           }
           conflict = true;
-          id = "conflict-" + client.config.projectId + "-" + e.seq;
+          id = late ? conflictId(revision) : conflictId(String(e.seq));
           this.notify("Kept a conflict copy of " + v.title);
         }
         heads["id:" + id] = revision;
@@ -518,6 +539,7 @@ export class Workspace {
         deleted: !conflict && !!v.deleted,
         stage: v.stage,
         investigation: v.investigation,
+        parentSuggestion: v.parentSuggestion,
         creator:
           v.type === "task"
             ? prior?.creator && prior.creator !== "You"
@@ -536,6 +558,26 @@ export class Workspace {
         incoming,
       };
       if (promotion && prior && inPool(prior)) {
+        if (
+          prior.revision &&
+          prior.revision !== v.baseRevision &&
+          !prior.deleted &&
+          diverged(prior)
+        ) {
+          const copy = {
+            ...this.entryDraft(prior),
+            id: conflictId(prior.revision),
+            title: prior.title + " (conflict copy)",
+            pendingEvent: undefined,
+            awaitingEcho: false,
+            localOnly: prior.localOnly || prior.awaitingEcho,
+          };
+          if (!this.p.entries.some((e) => e.id === copy.id)) {
+            this.p.entries.push(copy);
+            this.restoreMedia(client, copy);
+            this.notify("Kept a conflict copy of " + prior.title);
+          }
+        }
         delete this.p.deferredEntries?.["id:" + id];
       } else if (tracked && (prior?.localOnly || prior?.awaitingEcho)) {
         const deferred = (this.p.deferredEntries ??= {});

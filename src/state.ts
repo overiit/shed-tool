@@ -75,6 +75,7 @@ export type Message = {
 };
 export type Entry = {
   investigation?: string;
+  parentSuggestion?: string;
   creator?: string;
   handoffNote?: string;
   pendingEvent?: string;

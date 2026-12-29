@@ -50,7 +50,10 @@ await desktop(
     const tasks = () => p.locator("aside").getByText("Tasks").first().click();
     const pool = () =>
       p.locator(".researchMode").getByText("Suggestion pool").click();
-    const card = (name) => p.locator(".proposal").filter({ hasText: name });
+    const card = (name) =>
+      p
+        .locator(".proposal")
+        .filter({ has: p.locator(".proposalText").filter({ hasText: name }) });
     const preview = "Show the next order";
     const second = "Mark the pickup zone";
     await tasks();
@@ -77,7 +80,51 @@ await desktop(
       .evaluate((el) => el.decode());
     assert.equal(await p.locator(".proposal").count(), 3);
     await card(second).getByText("card-asd.gd").waitFor();
+    await p.locator(".toast").waitFor({ state: "hidden" });
     await snap("investigation-pool");
+    await title("Inspect suggestions");
+    const detail = p.locator(".proposalDetail");
+    const choice = (name) =>
+      p.locator(".proposalList").getByRole("button", { name, exact: true });
+    await choice(preview).click();
+    await detail.locator("img").evaluate((el) => el.decode());
+    await snap("investigation-inspect");
+    await detail.getByTitle("Preview " + preview).click();
+    await p.locator("dialog.mediaDialog img").first().waitFor();
+    await p.keyboard.press("Escape");
+    await choice(preview).focus();
+    await p.keyboard.press("Home");
+    const titles = await p.locator(".proposalList strong").allTextContents();
+    await detail.getByText(titles[0]).waitFor();
+    await p.keyboard.press("ArrowDown");
+    await detail.getByText(titles[1]).waitFor();
+    await p.keyboard.press("End");
+    await detail.getByText(titles.at(-1)).waitFor();
+    await label("Find a suggestion").fill("pickup");
+    assert.equal(await p.locator(".proposalList button").count(), 1);
+    await detail.getByText("card-asd.gd").click();
+    await p.locator("dialog[open]").first().waitFor();
+    await p.keyboard.press("Escape");
+    await title("Clear search");
+    await title("Source investigation");
+    await p.locator(".threadOption").filter({ hasText: "All threads" }).click();
+    const cdp = await p.context().newCDPSession(p);
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 760,
+      height: 740,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await choice(second).click();
+    await snap("investigation-compact");
+    assert(await detail.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    await cdp.send("Emulation.clearDeviceMetricsOverride");
+    await detail.getByTitle("Dismiss suggestion").click();
+    assert.equal(await p.locator(".proposalList button").count(), 2);
+    await btn("Dismissed");
+    await detail.getByText("Restore").click();
+    await btn("Back to suggestions");
+    await title("Suggestion cards");
     await btn("Board");
     assert.equal(await p.locator(".boardItem").count(), 0);
     await btn("Suggestion pool");
@@ -119,6 +166,34 @@ await desktop(
     await btn("Suggestion pool");
     await card("Ring a service bell").waitFor();
     assert.equal(await p.locator(".proposal").count(), 3);
+    await card("Ring a service bell")
+      .locator(".proposalParent")
+      .getByText(second)
+      .waitFor();
+    await p.locator(".branchrow").first().click();
+    await p.locator(".treeNav").waitFor();
+    await p.waitForTimeout(500);
+    git("switch", "-c", "service");
+    p = await restart();
+    await tasks();
+    await btn("Suggestion pool");
+    await card(second).getByTitle("Open investigation").click();
+    await p
+      .locator("dialog .teamPreview")
+      .getByText(/Kitchen feedback/)
+      .waitFor();
+    await p.keyboard.press("Escape");
+    await card(second).getByText("Refine in chat").click();
+    await p.getByText("service", { exact: true }).last().waitFor();
+    await snap("investigation-transcript");
+    await btn("Refine on this workspace");
+    assert.match(await label("Message").inputValue(), /Explore alternatives/);
+    await p
+      .locator(".composer")
+      .getByText(second, { exact: false })
+      .first()
+      .waitFor();
+    assert.equal(git("branch", "--show-current").trim(), "service");
     console.log(
       "Investigation, concepts, refinement, promotion, dismissal, restart and clean Git state passed",
     );

@@ -1,9 +1,50 @@
 import { test, expect } from "bun:test";
 import { entry } from "../src/state";
-import { readProposals, researchRequest, inPool } from "../src/investigation";
+import {
+  readProposals,
+  researchRequest,
+  inPool,
+  transcript,
+} from "../src/investigation";
 import { Workspace } from "../src/session";
 import { blank, addChat } from "../src/state";
 import { validEvent, type SyncEvent } from "../sync/protocol";
+
+test("an investigation transcript never includes private, unrelated or different-project messages", () => {
+  const project = blank();
+  const chat = addChat(project, "old");
+  chat.investigation = { concepts: false };
+  const proposal = {
+    ...entry("task", "Idea"),
+    investigation: chat.id,
+    sharedProject: "team",
+  };
+  const m = {
+    thread: chat.id,
+    id: "q",
+    branch: "old",
+    role: "user" as const,
+    events: [],
+    attachments: [],
+    at: 1,
+    author: "Me",
+    text: "Explore",
+    sharedProject: "team",
+  };
+  project.messages.push(
+    m,
+    { ...m, branch: "main" },
+    { ...m, sharedProject: "other" },
+    Object.assign({}, m, { privateChat: true }),
+    {
+      ...m,
+      attachments: [{ url: "", name: "file.txt", ...{ privateChat: true } }],
+    },
+  );
+  expect(transcript(project, proposal)).toEqual([m]);
+  Object.assign(chat, { privateChat: true });
+  expect(transcript(project, proposal)).toEqual([]);
+});
 
 test("legacy feeds see only accepted tasks and current clients receive read-only investigations", async () => {
   const events: SyncEvent[] = [];
@@ -83,6 +124,44 @@ test("legacy feeds see only accepted tasks and current clients receive read-only
     { ...events[2], seq: 4 },
   ]);
   expect(third.p.entries.map((e) => e.stage)).toEqual(["To do"]);
+  const change = {
+    ...events[3],
+    payload: {
+      ...events[3].payload,
+      title: "Edited pickup zone",
+      body: "Move left",
+    },
+  };
+  for (const pair of [
+    [events[2], change],
+    [change, events[2]],
+  ]) {
+    const peer = workspace("reviewer");
+    await peer["receive"](peer.client!, [
+      ...events.slice(0, 2),
+      ...pair.map((e, i) => ({ ...e, seq: i + 3 })),
+    ]);
+    expect(
+      peer.p.entries.map((row) => [row.title, row.stage, row.body]),
+    ).toEqual([
+      ["Idea", "To do", row.body],
+      ["Edited pickup zone (conflict copy)", "Dismissed", "Move left"],
+    ]);
+  }
+  const offline = workspace("artist");
+  await offline["receive"](offline.client!, events.slice(0, 2));
+  offline.p.entries[0] = {
+    ...offline.p.entries[0],
+    localOnly: true,
+    revision: "draft",
+    body: "My own notes",
+  };
+  await offline["receive"](offline.client!, events.slice(2, 3));
+  expect(offline.p.entries.map((row) => row.body)).toEqual([
+    row.body,
+    "My own notes",
+  ]);
+  expect(offline.p.entries[1].localOnly).toBe(true);
   const message = {
     thread: chat.id,
     id: "agentReply",

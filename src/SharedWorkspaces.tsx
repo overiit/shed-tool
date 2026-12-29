@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { GitBranch, MessageSquare, ArrowRight } from "lucide-react";
 import type { Workspace } from "./session";
 import type { Tree } from "./native";
-import { entry, type Entry } from "./state";
+import { entry, type Entry, type Message } from "./state";
 
 export type SharedTree = { branch: string; title: string };
 export type Inventory = {
@@ -156,26 +156,9 @@ export function SharedWorkspaces({
                     <MessageSquare />
                     {c.title}
                   </summary>
-                  <div className="teamPreview">
-                    {messages
-                      .filter((m) => m.thread === c.id)
-                      .map((m) => (
-                        <div key={m.id}>
-                          <strong>{m.author}</strong>
-                          {m.state && (
-                            <small>
-                              {m.state === "working" ? "In progress" : m.state}
-                            </small>
-                          )}
-                          <p>
-                            {m.text ||
-                              m.events.filter((e) => e.type === "update").at(-1)
-                                ?.text}
-                          </p>
-                          {m.attachments.map((a) => a.name).join(", ")}
-                        </div>
-                      ))}
-                  </div>
+                  <Transcript
+                    messages={messages.filter((m) => m.thread === c.id)}
+                  />
                   <button
                     className="outline"
                     onClick={() => jump(branch, c.id)}
@@ -187,6 +170,27 @@ export function SharedWorkspaces({
             </section>
           );
         })}
+    </div>
+  );
+}
+
+export function Transcript({ messages }: { messages: Message[] }) {
+  return (
+    <div className="teamPreview">
+      {messages.map((m) => (
+        <div key={m.id}>
+          <strong>{m.author}</strong>
+          {m.state && (
+            <small>{m.state === "working" ? "In progress" : m.state}</small>
+          )}
+          <p>
+            {m.text || m.events.filter((e) => e.type === "update").at(-1)?.text}
+          </p>
+          {!!m.attachments.length && (
+            <small>Files: {m.attachments.map((a) => a.name).join(", ")}</small>
+          )}
+        </div>
+      ))}
     </div>
   );
 }
