@@ -5,7 +5,7 @@ import {
   type Result as RemoteCheck,
 } from "./checkout-scan";
 import type { Destination } from "./AvailableProjects";
-import { useDownload, downloadFolder, useSuggestedFolder } from "./Download";
+import { useDownload, useSuggestedFolder } from "./Download";
 import type { ProjectRef } from "./projects";
 import { useEffect, useState } from "react";
 import { savedHosts, forgetHost, remember, base, type Host } from "./hosts";
@@ -19,9 +19,11 @@ import { HostGuide, clearSetup, type Setup } from "./HostGuide";
 import { LocalHost } from "./LocalHost";
 import type { Invitation } from "./ProjectStart";
 import { ConnectServer } from "./ConnectServer";
-import { open } from "@tauri-apps/plugin-dialog";
+import { ProjectFolder } from "./ProjectFolder";
 import {
-  CircleCheck,
+  Server,
+  LockKeyhole,
+  Users,
   UserPlus,
   ArrowLeft,
   LaptopMinimal,
@@ -539,12 +541,25 @@ export function Servers({
     (p) => p.id !== emptyRoot || config?.projectId === p.id || p === match,
   );
   const visible = availableRows.filter(matchesFilter);
+  const choosing = !form && !localMode && !!selected;
+  const matched =
+    !clone && candidates.length === 1 && candidates.includes(path);
+  function download() {
+    copy(true);
+    folder(undefined);
+  }
   const canShare = ws && !config && loaded && owner && !match && !savedMatch;
   return (
     <section
-      className={incoming ? "projectBrowser acceptingTeam" : "projectBrowser"}
+      className={
+        choosing
+          ? "projectBrowser joinProject"
+          : incoming
+            ? "projectBrowser acceptingTeam"
+            : "projectBrowser"
+      }
     >
-      {!incoming && (
+      {!incoming && !choosing && (
         <ProjectLocations
           hosts={hosts}
           active={localMode ? "" : form ? undefined : host?.url}
@@ -880,7 +895,17 @@ export function Servers({
           </>
         ) : selected ? (
           <>
-            <h3>{selected.name}</h3>
+            <div className="projectSource">
+              <Server />
+              <div>
+                <h3>
+                  <span>Join </span>
+                  <bdi>{selected.name}</bdi>
+                </h3>
+                <ServerIdentity url={host!.url} />
+                {selected.repo && <small dir="ltr">{selected.repo}</small>}
+              </div>
+            </div>
             {(incomplete ||
               (destination?.incomplete &&
                 selected.id === destination.projectId)) &&
@@ -890,14 +915,7 @@ export function Servers({
                   this project, choose I have the folder.
                 </small>
               )}
-            <ServerIdentity url={host!.url} />
-            {selected.repo ? (
-              <small>
-                {clone && options.length > 1
-                  ? "Use the same Git account you use for this repository."
-                  : selected.repo}
-              </small>
-            ) : available ? (
+            {selected.repo ? null : available ? (
               <div className="copyPanel">
                 <strong>Copy from the owner</strong>
                 <code>{description(available)}</code>
@@ -915,30 +933,29 @@ export function Servers({
                     : "Checking for a project copy...")}
               </small>
             )}
-            <div className="seg row">
-              <button
-                aria-pressed={!clone}
-                disabled={busy}
-                onClick={() => {
-                  copy(false);
-                  folder(candidates.length ? automatic : current);
-                }}
-              >
-                I have the folder
-              </button>
-              {(selected.repo || available) && (
+            {!matched && (
+              <div className="seg row">
                 <button
-                  aria-pressed={clone}
+                  aria-pressed={!clone}
                   disabled={busy}
                   onClick={() => {
-                    copy(true);
-                    folder(undefined);
+                    copy(false);
+                    folder(candidates.length ? automatic : current);
                   }}
                 >
-                  Download a copy
+                  I have the folder
                 </button>
-              )}
-            </div>
+                {(selected.repo || available) && (
+                  <button
+                    aria-pressed={clone}
+                    disabled={busy}
+                    onClick={download}
+                  >
+                    Download a copy
+                  </button>
+                )}
+              </div>
+            )}
             {clone && selected.repo && !source && (
               <p role="alert">
                 This address cannot be downloaded here. Get a local copy with
@@ -960,73 +977,21 @@ export function Servers({
                     </option>
                   ))}
                 </select>
-                <small>{source.url}</small>
+                {source.url !== selected.repo && <small>{source.url}</small>}
               </label>
             )}
-            {!clone &&
-            (candidates.length > 1 || (candidates.length && !path)) ? (
-              <div className="folderMatches">
-                <strong>Matching folders</strong>
-                {candidates.map((dir) => (
-                  <button
-                    type="button"
-                    className="serverProject"
-                    key={dir}
-                    aria-pressed={path === dir}
-                    onClick={() => folder(dir)}
-                  >
-                    <FolderOpen />
-                    <span className="grow">
-                      <strong>{leaf(dir)}</strong>
-                      <small>{dir}</small>
-                    </span>
-                    {dir === current && <small>Open now</small>}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-            <label>
-              {clone ? "Save to a new folder" : "Project folder"}
-              <div className="row">
-                <input
-                  className="grow"
-                  aria-label="Local checkout"
-                  disabled={busy}
-                  value={path}
-                  onChange={(e) => folder(e.target.value)}
-                />
-                <button
-                  title="Choose local folder"
-                  disabled={busy}
-                  onClick={async () => {
-                    const dir = await open({ directory: true });
-                    if (dir)
-                      folder(
-                        clone
-                          ? downloadFolder(
-                              dir,
-                              selected.repo || slug(selected.name, []),
-                            )
-                          : dir,
-                      );
-                  }}
-                >
-                  <FolderOpen />
-                </button>
-              </div>
-            </label>
-            {clone && proposed && (
-              <small>
-                Shed will create this folder when you start the download. You
-                can change its name or location.
-              </small>
-            )}
-            {!clone && candidates.includes(path) && (
-              <div className="matchedFolder">
-                <CircleCheck size={16} />{" "}
-                <span>Matching project found. No download needed.</span>
-              </div>
-            )}
+            <ProjectFolder
+              key={selected.id + String(clone)}
+              clone={!!clone}
+              path={path}
+              name={selected.repo || slug(selected.name, [])}
+              current={current}
+              candidates={candidates}
+              proposed={proposed}
+              folder={folder}
+              busy={busy}
+              download={selected.repo || available ? download : undefined}
+            />
             {transfer.indicator}
             {current && !config && !clone && current === path && copyChoice}
             <SharingScope
@@ -1036,7 +1001,7 @@ export function Servers({
               remote={!!selected.repo}
             />
             {!transfer.active && (
-              <div className="row">
+              <div className="row joinActions">
                 <button
                   className="primary"
                   disabled={
@@ -1549,7 +1514,10 @@ function SharingScope({ local, remote }: { local: boolean; remote: boolean }) {
     <div className="sharingScope">
       {local && (
         <p>
-          <b>This computer</b>
+          <b>
+            <LockKeyhole />
+            This computer
+          </b>
           <span>
             Your local project keeps its chats and tasks. Both spaces use the
             same files.
@@ -1557,7 +1525,10 @@ function SharingScope({ local, remote }: { local: boolean; remote: boolean }) {
         </p>
       )}
       <p>
-        <b>Team</b>
+        <b>
+          <Users />
+          Team
+        </b>
         <span>
           Everyone on this server can see new team chats, agent activity,
           attachments, tasks and docs. Messages and command output can include
@@ -1565,7 +1536,10 @@ function SharingScope({ local, remote }: { local: boolean; remote: boolean }) {
         </span>
       </p>
       <p>
-        <b>Files</b>
+        <b>
+          <GitBranch />
+          Files
+        </b>
         <span>
           {remote
             ? "Push changes with Git to share updated files."

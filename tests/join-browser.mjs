@@ -719,6 +719,6 @@ async function redeemPublicLink(page, url, link, btn) {
   await page.getByText(/Matching project found/).waitFor();
   assert(joined);
   await page
-    .getByRole("heading", { name: "Kitchen Studio", exact: true })
+    .getByRole("heading", { name: "Join Kitchen Studio", exact: true })
     .waitFor();
 }

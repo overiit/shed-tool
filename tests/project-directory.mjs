@@ -163,6 +163,21 @@ await browserFixture("join-browser", async (p, open, origin) =>
     await available.getByText("Link folder").click();
     await p.getByText(/Matching project found/).waitFor();
     assert.equal(await label("Local checkout").inputValue(), "/studio/kitchen");
+    assert.equal(await label("Local checkout").isEditable(), false);
+    assert.equal(await p.locator(".projectLocations").count(), 0);
+    await p.locator(".joinActions button.primary").waitFor();
+    assert(
+      await p.locator(".joinActions").evaluate((e) => {
+        const rect = e.getBoundingClientRect();
+        return (
+          rect.bottom <= innerHeight &&
+          e.contains(document.elementFromPoint(rect.x + 15, rect.y + 22))
+        );
+      }),
+    );
+    await snap("join-project-narrow");
+    await click("Change folder");
+    assert(await label("Local checkout").isEditable());
     await click("Link and open");
     await p.locator("dialog[open]").waitFor({ state: "hidden" });
     await p
@@ -193,7 +208,10 @@ await browserFixture("join-browser", async (p, open, origin) =>
       "Team",
     );
     await spaces.getByText("Only me").waitFor();
-    await p.locator(".chatVisibility strong").getByText("Visible to team").waitFor();
+    await p
+      .locator(".chatVisibility strong")
+      .getByText("Visible to team")
+      .waitFor();
     await snap("project-spaces");
     await p.keyboard.press("Escape");
     await search.waitFor({ state: "hidden" });
