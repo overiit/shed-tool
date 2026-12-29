@@ -1,13 +1,14 @@
 import { strict as assert } from "node:assert";
 import { execFileSync, spawn } from "node:child_process";
 import { join, resolve } from "node:path";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import {
   mkdirSync,
   writeFileSync,
   readFileSync,
   mkdtempSync,
-  rmSync,
+  existsSync,
 } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { freePort } from "./harness.mjs";
@@ -72,13 +73,30 @@ export async function linuxTest(run) {
     process.exitCode = 1;
   } finally {
     for (const client of clients.splice(0).reverse()) await client.close();
-    if (home)
+    if (home) {
       try {
-        rmSync(home, { recursive: true, force: true, maxRetries: 3 });
-      } catch {
-        console.error("Could not remove temporary fixture");
+        await wait(
+          "temporary profile cleanup",
+          async () => {
+            try {
+              await rm(home, { recursive: true, force: true });
+            } catch (e) {
+              if (!["EBUSY", "ENOTEMPTY", "ENOENT"].includes(e.code)) throw e;
+              return false;
+            }
+            await delay(250);
+            return !existsSync(home);
+          },
+          5000,
+        );
+      } catch (e) {
+        console.error(
+          "Could not remove temporary fixture",
+          e.code || "timeout",
+        );
         process.exitCode = 1;
       }
+    }
   }
 }
 
