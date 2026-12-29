@@ -142,19 +142,36 @@ export async function savedReports(
   }
 }
 
-export function deduplicate(rows: Report[], branch = "") {
+export function deduplicate(
+  rows: Report[],
+  branch = "",
+  localTarget?: (row: Report) => boolean,
+) {
+  const links = new Map<string, Report>();
   const seen = new Map<string, Report>();
   const priority = { local: 2, runner: 1, shared: 0, private: 0 };
   for (const row of rows) {
     if (branch && row.branch !== branch) continue;
     const id = row.source === "private" ? "private:" + row.id : row.id;
     const was = seen.get(id);
+    if (localTarget?.(row) && !links.has(id)) links.set(id, row);
     if (
       !was ||
       priority[row.source] > priority[was.source] ||
       (priority[row.source] === priority[was.source] && prefer(row, was))
     )
       seen.set(id, row);
+  }
+  for (const [id, location] of links) {
+    const row = seen.get(id)!;
+    if (row !== location && !localTarget?.(row))
+      seen.set(id, {
+        ...row,
+        project: location.project,
+        branch: location.branch,
+        thread: location.thread,
+        title: location.title,
+      });
   }
   return [...seen.values()].sort((a, b) => a.at - b.at);
 }
@@ -223,20 +240,25 @@ export function conversations(rows: Report[]) {
     .sort((a, b) => b.records[0].at - a.records[0].at);
 }
 
-export function usageTarget(
-  row: Report,
+export function chatLookup(
   project: string,
   chats: Conversation[],
   workspaces: { path: string; branch?: string | null }[],
 ) {
-  if (!row.thread || row.project !== project) return;
-  const chat = chats.find((c) => c.id === row.thread);
-  if (
-    !chat ||
-    chat.branch !== row.branch ||
-    !!chat.privateChat !== (row.source === "private")
-  )
-    return;
-  const matching = workspaces.filter((w) => w.branch === chat.branch);
-  if (matching.length === 1) return { root: matching[0].path, thread: chat.id };
+  const ids = new Map(chats.map((c) => [c.id, c]));
+  const paths = new Map<string, string | undefined>();
+  for (const w of workspaces)
+    if (w.branch) paths.set(w.branch, paths.has(w.branch) ? undefined : w.path);
+  return (row: Report) => {
+    if (!row.thread || project !== row.project) return;
+    const chat = ids.get(row.thread),
+      root = paths.get(row.branch);
+    if (
+      root &&
+      chat &&
+      chat.branch === row.branch &&
+      !!chat.privateChat === (row.source === "private")
+    )
+      return { root, thread: chat.id };
+  };
 }

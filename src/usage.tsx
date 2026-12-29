@@ -4,7 +4,7 @@ import { messageBatches, type Message, type Chat } from "./state";
 import { leaf } from "./native";
 import {
   conversations,
-  usageTarget,
+  chatLookup,
   buckets,
   dateKey,
   deduplicate,
@@ -145,6 +145,7 @@ function costText(summary: Summary) {
 }
 const day = (key: string) =>
   localDate(key).toLocaleDateString(undefined, {
+    year: +key.slice(0, 4) === new Date().getFullYear() ? undefined : "numeric",
     month: "short",
     day: "numeric",
   });
@@ -389,6 +390,14 @@ export function UsageSummary({
   }>();
   const [opened, expand] = useState(false);
   const inspector = useRef<HTMLDetailsElement>(null);
+  function focusInspector() {
+    requestAnimationFrame(() => {
+      inspector.current
+        ?.querySelector("summary")
+        ?.focus({ preventScroll: true });
+      inspector.current?.scrollIntoView({ block: "nearest" });
+    });
+  }
   const [period, range] = useState("30");
   const [branch, scope] = useState("");
   const [selected, select] = useState("");
@@ -439,9 +448,11 @@ export function UsageSummary({
     }
     chooseSource(value);
   }
+  const lookup = chatLookup(project, chats, workspaces);
+  const visibleBranches = JSON.stringify(workspaces.map((w) => w.branch));
   const scoped = useMemo(
-    () => deduplicate(available, branch),
-    [available, branch],
+    () => deduplicate(available, branch, (r) => !!lookup(r)),
+    [available, branch, project, visibleBranches],
   );
   const models = [
     ...new Set(
@@ -569,7 +580,8 @@ export function UsageSummary({
       </div>
       {privateOnly && (
         <small>
-          Private chats on this device only. Excluded from all other sources.
+          Private conversations on this device. Existing copies in other chats
+          are counted separately.
         </small>
       )}
       {custom && (
@@ -675,12 +687,7 @@ export function UsageSummary({
                 range("custom");
               }
               expand(true);
-              requestAnimationFrame(() => {
-                inspector.current
-                  ?.querySelector("summary")
-                  ?.focus({ preventScroll: true });
-                inspector.current?.scrollIntoView({ block: "nearest" });
-              });
+              focusInspector();
             }}
           />
           <small>
@@ -700,6 +707,7 @@ export function UsageSummary({
                 setStart(previous.start);
                 setEnd(previous.end);
                 remember(undefined);
+                focusInspector();
               }}
             >
               Back to previous dates
@@ -734,8 +742,7 @@ export function UsageSummary({
                 names={filter ? names : displayNames}
                 rates={rates}
                 project={project}
-                chats={chats}
-                workspaces={workspaces}
+                lookup={lookup}
                 openChat={openChat}
               />
             )}
@@ -827,12 +834,15 @@ const sourceName = {
   shared: "Shared",
   private: "Private",
 };
+type Links = Pick<Navigation, "openChat" | "project"> & {
+  lookup: ReturnType<typeof chatLookup>;
+};
 function Breakdown({
   rows,
   rates,
   names,
   ...nav
-}: Navigation & { rows: Report[]; rates: Rates; names: Map<string, string> }) {
+}: Links & { rows: Report[]; rates: Rates; names: Map<string, string> }) {
   const groups = useMemo(() => conversations(rows), [rows]);
   const [limit, more] = useState(8);
   return (
@@ -859,15 +869,14 @@ function ConversationRow({
   rates,
   projectName,
   project,
-  chats,
-  workspaces,
+  lookup,
   openChat,
-}: Navigation & { records: Report[]; rates: Rates; projectName?: string }) {
+}: Links & { records: Report[]; rates: Rates; projectName?: string }) {
   const row = records[0];
   const [limit, more] = useState(12);
   const [open, setOpen] = useState(false);
   const summary = summarize(records, rates);
-  const target = usageTarget(row, project, chats, workspaces);
+  const target = lookup(row);
   const agents = [...new Set(records.map((r) => r.key))];
   const sources = [...new Set(records.map((r) => sourceName[r.source]))].join(
     ", ",

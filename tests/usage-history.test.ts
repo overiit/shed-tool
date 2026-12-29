@@ -1,7 +1,7 @@
 import { test, expect } from "bun:test";
 import {
   conversations,
-  usageTarget,
+  chatLookup,
   reports,
   savedReports,
   deduplicate,
@@ -127,6 +127,10 @@ test("retry discards incomplete batches and rejects repeated failures", async ()
 });
 
 test("report destinations require a unique local workspace, profile, thread and matching visibility", () => {
+  const usageTarget = (
+    r: ReturnType<typeof reports>[number],
+    ...args: Parameters<typeof chatLookup>
+  ) => chatLookup(...args)(r);
   const chat = { id: row.thread, title: "Counter height", branch: "main" };
   const workspaces = [{ path: "here", branch: "main" }];
   const [r] = reports("project", [row], [chat]);
@@ -201,4 +205,30 @@ test("zero and unpriced reports remain distinct when applying current manual rat
     estimated: 0,
     missing: 0,
   });
+});
+
+test("an openable local copy links to the original usage without losing reported price", () => {
+  const [local] = reports(
+    "here",
+    [row],
+    [{ id: row.thread, title: "Counter", branch: row.branch }],
+  );
+  const original = {
+    ...local,
+    project: "archive",
+    thread: "prior",
+    usage: { ...local.usage, total_cost_usd: 1.75 },
+  };
+  for (const pair of [
+    [local, original],
+    [original, local],
+  ]) {
+    const [result] = deduplicate(pair, "", (r) => r.project === "here");
+    expect(result.project).toBe("here");
+    expect(result.thread).toBe(row.thread);
+    expect(result.usage.total_cost_usd).toBe(1.75);
+  }
+  expect(reports("here", [{ ...row, privateChat: true }], [])[0].source).toBe(
+    "private",
+  );
 });

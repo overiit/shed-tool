@@ -51,6 +51,11 @@ await browserFixture("usage-browser", async (page) => {
   assert.doesNotMatch(await stats.textContent(), /internal|hidden transcript/);
   await page.getByText("Back to previous dates").click();
   assert.equal(await period.inputValue(), "30");
+  await page.waitForFunction(
+    () =>
+      document.activeElement ===
+      document.querySelector(".usageInspector > summary"),
+  );
   await source.selectOption("private");
   await inspect.locator("summary").first().click();
   await inspect.getByText("Private draft").waitFor();
@@ -88,5 +93,17 @@ await browserFixture("usage-browser", async (page) => {
   await inspect.locator("summary").first().click();
   await inspect.getByText("Private draft").waitFor();
   assert.equal(await counts.nth(2).textContent(), "1");
+  await source.selectOption("local");
+  await page.getByLabel("Usage project").selectOption("indexed");
+  await inspect.locator("summary").first().click();
+  await inspect
+    .getByText("Counter".repeat(14), { exact: false })
+    .first()
+    .waitFor();
+  assert(await stats.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+  assert.doesNotMatch(
+    await stats.textContent(),
+    /Private draft|local-draft|sensitive/,
+  );
   assert.deepEqual(network, []);
 });

@@ -75,10 +75,19 @@ add(0, 0, 14, "local", "sonnet", 8530, 1390, 0.12);
 add(1, 0, 10, "runner", "sonnet", 18730, 4160, 0.25);
 add(2, 0, 9, "shared", "gpt-5.3-codex", 5210, 1830);
 add(3, 0, 18, "local", "sensitive", 50, 90);
-set("project:other", {
-  messages: messages.slice(-5),
-  chats: [{ ...chats[0], title: "Deli lunch rush" }, chats[3]],
-}).then(() =>
+Promise.all([
+  ...messages
+    .slice(-5)
+    .map((m) => set(JSON.stringify(["message", "indexed", m.id]), m)),
+  set("project:indexed", {
+    chats: [{ ...chats[0], title: "Counter".repeat(16) }, chats[3]],
+    messageIds: messages.slice(-5).map((m) => m.id),
+  }),
+  set("project:other", {
+    messages: messages.slice(-5),
+    chats: [{ ...chats[0], title: "Deli lunch rush" }, chats[3]],
+  }),
+]).then(() =>
   createRoot(document.querySelector("#root")).render(
     <Modal title="Settings" wide close={() => {}}>
       <Preferences page="Usage history" select={() => {}}>
@@ -88,6 +97,7 @@ set("project:other", {
           project="kitchen"
           projects={[
             { id: "kitchen", title: "Demo kitchen", path: "kitchen" },
+            { id: "indexed", title: "Indexed history", path: "indexed" },
             { id: "other", title: "Neighbourhood deli", path: "other" },
           ]}
           workspaces={[
