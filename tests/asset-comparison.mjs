@@ -109,8 +109,13 @@ await browserFixture("asset-comparison", async (p) => {
   await p.getByText("Ended").waitFor();
   await title("Back to start");
   await sync([0, 0]);
-  await p.getByLabel("Seek before").press("End");
-  await sync([3, 3]);
+  const waveform = p.getByLabel("Seek before");
+  for (let i = 0; i < 4; i++) {
+    assert.equal(await waveform.inputValue(), "0");
+    await waveform.press("End");
+    await sync([3, 3]);
+    if (i < 3) await title("Back to start");
+  }
   await title("Attach before");
   assert.deepEqual(
     await p.evaluate(() => [window.attached.file.name, window.attached.source]),

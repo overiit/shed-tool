@@ -203,6 +203,7 @@ export function MediaCompare({
                     item={c.preview}
                     audio={c.element}
                     jump={seek}
+                    progress={Math.min(100, (time / c.duration) * 100)}
                     label={"Seek " + name}
                   />
                 )}
