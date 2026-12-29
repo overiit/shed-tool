@@ -33,6 +33,30 @@ fn load(root: &Path, path: &str) -> String {
 }
 
 #[test]
+fn nested_branches_and_workspaces_start_at_primary() {
+    let (_temp, root) = repo();
+    save(&root, "shared", "Primary");
+    query(&root, &["branch", "-m", "trunk"]).unwrap();
+    let primary = query(&root, &["rev-parse", "HEAD"]).unwrap();
+    let tree = run(&root, "worktree", json!({"name":"side"})).unwrap();
+    let side = Path::new(tree["path"].as_str().unwrap());
+    save(side, "draft", "Draft");
+    let draft = query(side, &["rev-parse", "HEAD"]).unwrap();
+    assert_ne!(primary, draft);
+    run(side, "worktree", json!({"name":"another"})).unwrap();
+    run(side, "branch", json!({"name":"new-branch"})).unwrap();
+    run(side, "branch", json!({"name":"fork","base":"HEAD"})).unwrap();
+    run(side, "worktree", json!({"name":"custom","base":"side"})).unwrap();
+    run(side, "worktree", json!({"name":"fork","existing":true})).unwrap();
+    for name in ["another", "new-branch"] {
+        assert_eq!(query(side, &["rev-parse", name]).unwrap(), primary);
+    }
+    for name in ["custom", "fork"] {
+        assert_eq!(query(side, &["rev-parse", name]).unwrap(), draft);
+    }
+}
+
+#[test]
 fn remote_runner_patch_roundtrip() {
     let (_temp, root) = repo();
     save(&root, "map", "base");

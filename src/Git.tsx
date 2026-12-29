@@ -205,7 +205,7 @@ function OperationDialog({
   );
   const [rev, setRev] = useState(
     intent.rev ??
-      (op === "branch" ? "HEAD" : primary(r) === r.branch ? "" : primary(r)),
+      (op === "branch" || primary(r) === r.branch ? "" : primary(r)),
   );
   const [id, setId] = useState(intent.id || "");
   const preview = useQuery<Preview>(
@@ -231,7 +231,7 @@ function OperationDialog({
     side: intent.side,
     name,
     existing: intent.existing,
-    base: rev,
+    base: rev || undefined,
     pattern: message,
     title: message,
     body,
@@ -282,7 +282,10 @@ function OperationDialog({
           " " +
           (paths.length === 1 ? "file" : "files")
         : heading;
-  const branches = r.branches.filter((b) => b.name !== r.branch);
+  const home = r.worktrees.find((tree) => !tree.bare && !tree.prunable);
+  const branches = r.branches.filter(
+    (b) => b.name !== r.branch && (op !== "branch" || b.name !== home?.branch),
+  );
   const filtered = r.changes.filter((c) => searchPath(c.path, query));
   async function execute() {
     if (blocked) return;
@@ -425,7 +428,13 @@ function OperationDialog({
                   : "Target branch"}
             <select value={rev} onChange={(e) => setRev(e.target.value)}>
               {op === "branch" ? (
-                <option value="HEAD">Current revision</option>
+                <>
+                  <option value="">
+                    Primary workspace (
+                    {home?.branch || home?.head.slice(0, 8) || "unavailable"})
+                  </option>
+                  <option value="HEAD">Current revision</option>
+                </>
               ) : (
                 <option value="">Choose a branch</option>
               )}
