@@ -8,6 +8,31 @@ import {
   projectLocation,
 } from "../src/projects";
 import { parseInvite, inviteLink } from "../src/hosts";
+import { localName } from "../src/server-labels";
+
+test("local server names accept short labels and reject keys, URLs and ambiguous control characters", () => {
+  expect(localName("  Studio    A   ")).toBe("Studio A");
+  expect(localName("Cafe\u0301")).toBe("Caf\u00e9");
+  expect(localName("k".repeat(23))).toHaveLength(23);
+  expect(localName("A ".repeat(19) + "BB")).toHaveLength(40);
+  expect(localName("A & B (North)")).toBe("A & B (North)");
+  expect(localName("Gr\u00fcne K\u00fcche")).toBe("Gr\u00fcne K\u00fcche");
+  for (const name of [
+    "https://studio.example.org",
+    "#invite=123",
+    "test\nname",
+    "Demo\u202ekey",
+    "Demo\ufe0f",
+    "A ".repeat(19) + "BBB",
+    "k".repeat(24),
+    "A".repeat(27),
+    "Demo " + "c".repeat(24),
+    crypto.randomUUID(),
+    "shed_" + "0".repeat(43),
+  ]) {
+    expect(() => localName(name)).toThrow("Leave out links");
+  }
+});
 
 const path = "/games/kitchen";
 const a = {

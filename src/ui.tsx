@@ -5,6 +5,8 @@ import { newChat, lanes } from "./state";
 import { Blocks } from "./blocks";
 import { localFile } from "./files";
 import { projectName, projectLocation, type ProjectRef } from "./projects";
+import { useServerNames } from "./server-labels";
+import { LocationText } from "./ProjectLocations";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { EditorOpen } from "./code";
 import {
@@ -276,6 +278,7 @@ export function Projects({
     [op, O] = useState("open"),
     [busy, B] = useState(false),
     [error, E] = useState("");
+  useServerNames();
   const valid = !!path.trim() && (op !== "clone" || !!url.trim());
   const transfer = useDownload(path, op === "clone");
   async function submit(root: string, mode: string, resume = false) {
@@ -387,7 +390,7 @@ export function Projects({
             <span className="grow">
               {projectName(ref)}
               <small>
-                {projectLocation(ref)} / {ref.path}
+                <LocationText value={projectLocation(ref)} /> / {ref.path}
               </small>
             </span>
             {active === ref.id && <Check aria-label="Current project" />}
