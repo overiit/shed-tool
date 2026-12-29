@@ -154,4 +154,6 @@ jobs:
           node tests/workspace-start.mjs
           node tests/runner-check.mjs
           node tests/send-revision.mjs
+          node tests/resume-revision.mjs
+          node tests/runner-results.mjs
           node sync/browser.mjs

@@ -58,7 +58,7 @@ export async function withServer(origin, run) {
   }
   try {
     await start();
-    return await run({ url, key, start, stop });
+    return await run({ url, key }, { start, stop });
   } finally {
     await stop();
     rmSync(root, { recursive: true, force: true, maxRetries: 10 });

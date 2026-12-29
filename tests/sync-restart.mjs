@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 
 mkdirSync(".context/screens", { recursive: true });
 await browserFixture("overlap", async (a, open, origin) =>
-  withServer(origin, async ({ url, key, start, stop }) => {
+  withServer(origin, async ({ url, key }, { start, stop }) => {
     const headers = { authorization: "Bearer " + key };
     const create = async (path, body) => {
       const result = await fetch(new URL("v1/" + path, url), {
