@@ -253,6 +253,22 @@ test("build pairing reserves a single device and cannot grant agents", async () 
       limit: "actions",
     }),
   ).rejects.toThrow("already used");
+  const expired = await issue();
+  const db = new Database(join(dir, "server", "shed.sqlite"));
+  try {
+    db.query("UPDATE runner_invites SET expires=0 WHERE device=?").run(
+      expired.deviceId,
+    );
+  } finally {
+    db.close();
+  }
+  await expect(
+    runnerCall(client, "redeem", {
+      ...data,
+      code: expired.code,
+      limit: "actions",
+    }),
+  ).rejects.toThrow("expired");
 });
 test("idle runners wake for work and reauthenticate before receiving it", async () => {
   const owner = setup();

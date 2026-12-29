@@ -116,6 +116,12 @@ await browserFixture("runner-pairing", async (p, _, origin) => {
         assert.equal(await button("Copy code").count(), 0);
         assert(!output.includes("Ready for work"));
         assert(!output.includes(clipboard) && !output.includes(config.key));
+        for (
+          let i = 0;
+          i < 50 && !output.includes("Approve Studio workstation (");
+          i++
+        )
+          await delay(100);
         const id = output.match(
           /Approve Studio workstation \(([0-9a-f-]{36})\)/,
         )?.[1];
@@ -138,6 +144,17 @@ await browserFixture("runner-pairing", async (p, _, origin) => {
         );
         await p.setViewportSize({ width: 960, height: 820 });
         await shot("ready");
+        await p.evaluate(() => window.makePrivate());
+        const check = p.locator(".runnerActions button");
+        await p.getByText(/Private chats stay/).waitFor();
+        assert(await check.isDisabled());
+        assert(
+          await check.evaluate((el) =>
+            document
+              .getElementById(el.getAttribute("aria-describedby"))
+              ?.innerText.includes("Private chats stay"),
+          ),
+        );
         console.log(
           "Paired builds-only runner via hidden input and verified ID without running work",
         );

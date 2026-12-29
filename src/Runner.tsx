@@ -387,6 +387,9 @@ export function Runner({
               <strong>
                 {reviewing.approved ? "Device approved" : "Review this device"}
               </strong>
+              {reviewing.approved && blockedReason && (
+                <p id={reasonId}>{blockedReason}</p>
+              )}
             </div>
           ) : (
             <>

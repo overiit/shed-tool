@@ -10,17 +10,21 @@ window.connect = (config) => {
     jobs: new Map(),
     targets: new Map(),
   };
-  createRoot(document.getElementById("root")).render(
-    <Modal title="Runners" close={() => {}}>
-      <Runner
-        ws={ws}
-        chat={newChat("main")}
-        root="/project"
-        initialCommand="Build"
-        launch={() => {
-          throw Error("Unexpected native launch");
-        }}
-      />
-    </Modal>,
-  );
+  const root = createRoot(document.getElementById("root"));
+  const render = (privateChat) =>
+    root.render(
+      <Modal title="Runners" close={() => {}}>
+        <Runner
+          ws={ws}
+          chat={{ ...newChat("main"), privateChat }}
+          root="/project"
+          initialCommand="Build"
+          launch={() => {
+            throw Error("Unexpected native launch");
+          }}
+        />
+      </Modal>,
+    );
+  render(false);
+  window.makePrivate = () => render(true);
 };

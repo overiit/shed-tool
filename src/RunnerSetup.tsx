@@ -134,6 +134,7 @@ export function RunnerSetup({
     [remoteScope, setExternal] = useState<RunnerScope>("actions"),
     [ticket, setTicket] = useState<Ticket>(),
     [notice, say] = useState(""),
+    [commandNotice, showCopy] = useState(""),
     [loading, wait] = useState(false),
     [now, tick] = useState(Date.now);
   const scope = remote ? remoteScope : localScope;
@@ -155,6 +156,7 @@ export function RunnerSetup({
     " --pair-stdin";
   const seconds = Math.max(0, Math.ceil(((ticket?.expires ?? 0) - now) / 1000));
   const blocked = busy || loading;
+  useEffect(() => showCopy(""), [command]);
   const arrived =
     ticket?.deviceId && devices.find((d) => d.id === ticket.deviceId);
   const match = arrived || devices.find((d) => d.id === paired);
@@ -183,6 +185,7 @@ export function RunnerSetup({
   async function pair() {
     wait(true);
     say("");
+    showCopy("");
     try {
       if (ticket && seconds) {
         const res = await runnerCall(connection, "cancel-pair", {
@@ -193,6 +196,7 @@ export function RunnerSetup({
             ? "Code cancelled."
             : "Code used or expired. Review pending devices.",
         );
+        if (!res.removed && ticket.deviceId) received(ticket.deviceId);
         setTicket(undefined);
       } else {
         const next = await runnerCall(connection, "pair", { scope });
@@ -213,11 +217,12 @@ export function RunnerSetup({
     }
   }
   async function copy(value: string, label: string) {
+    const report = label === "Command" ? showCopy : say;
     try {
       await navigator.clipboard.writeText(value);
-      say(label + " copied.");
+      report(label + " copied.");
     } catch {
-      say("Clipboard unavailable. Allow clipboard access and try again.");
+      report("Clipboard unavailable. Allow clipboard access and try again.");
     }
   }
   if (!active) return null;
@@ -244,7 +249,7 @@ export function RunnerSetup({
           <p>
             {match.approved
               ? "Approved. Open the device to see available commands."
-              : "Code used. Match the device ID with the terminal before approving. No work has started."}
+              : "Code used. Compare the ID before approving. If the terminal shows an error or a different ID, revoke this device."}
           </p>
           <div className="row wrap">
             <button className="primary" onClick={() => review(match.id)}>
@@ -356,8 +361,8 @@ export function RunnerSetup({
                     <Copy />
                     {loopback || !safe ? "Copy template" : "Copy command"}
                   </button>
-                  {notice === "Command copied." && (
-                    <small role="status">{notice}</small>
+                  {commandNotice && (
+                    <small role="status">{commandNotice}</small>
                   )}
                 </div>
                 {scope === "actions" && (
@@ -433,9 +438,7 @@ export function RunnerSetup({
                       : "On older servers, check pending devices and verify permissions manually."}
                   </small>
                 )}
-                {notice && notice !== "Command copied." && (
-                  <small role="status">{notice}</small>
-                )}
+                {notice && <small role="status">{notice}</small>}
               </section>
               {(!ticket?.deviceId || !seconds) && (
                 <section className="runnerSettings">
