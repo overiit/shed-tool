@@ -14,6 +14,7 @@ import {
 import { RunnerRoutes } from "./runners";
 import { playtests, buildStore } from "./playtests";
 import { createStorage } from "./storage";
+import { storageReport } from "./storage-usage";
 import { createHash, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import {
   mkdirSync,
@@ -342,6 +343,7 @@ function serve(
   let uploading = 0,
     checking = 0;
   const store = buildStore(registry, files);
+  const usage = storageReport(registry, root);
   let sweeping: Promise<void> | undefined;
   function collect() {
     if (!sweeping && !uploading && !checking && !files.busy)
@@ -705,9 +707,20 @@ function serve(
             }
           }
           if (path === "storage" || path.startsWith("storage/")) {
-            if (method === "GET" && path === "storage")
-              return out(files.status());
+            if (method === "GET" && path === "storage") {
+              if (!key.owner) return out(files.status());
+              const capacity = await usage.capacity();
+              if (!authorized().owner)
+                return error("Owner access required.", 403);
+              return out({ ...files.status(), capacity });
+            }
             if (!key.owner) return error("Owner access required.", 403);
+            if (method === "GET" && path === "storage/usage") {
+              const report = await usage.usage();
+              if (!authorized().owner)
+                return error("Owner access required.", 403);
+              return out(report);
+            }
             if (method === "POST" && path === "storage/cancel") {
               files.cancel();
               return out(files.status());
@@ -1050,10 +1063,12 @@ function serve(
     project,
     collect,
     async close() {
+      const closingReport = usage.close();
       clearInterval(collector);
       clearInterval(cleanup);
       for (const scoped of scopes.values()) scoped.notify();
       await server.stop(true);
+      await closingReport;
       await sweeping;
       for (const scoped of scopes.values()) scoped.close();
       try {

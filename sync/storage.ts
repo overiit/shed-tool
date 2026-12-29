@@ -33,7 +33,7 @@ const client = (config: StorageConfig) =>
 const sameBucket = (a: Bucket, b: Bucket) =>
   a.bucket === b.bucket && a.endpoint === b.endpoint;
 
-async function bounded<T>(operation: Promise<T>, seconds = 120) {
+export async function bounded<T>(operation: Promise<T>, seconds = 120) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(
