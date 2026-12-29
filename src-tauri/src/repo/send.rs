@@ -345,7 +345,7 @@ pub(super) fn run(root: &Path, op: &str, args: &Value) -> Result<Value> {
                 return Err(CHANGED.into());
             }
             commit(root, args)?;
-            return Ok(Value::Null);
+            return Ok(json!(revision(root, "HEAD")?));
         }
         let name = field(&s, "branch")?;
         let remote = field(&s, "remote")?;

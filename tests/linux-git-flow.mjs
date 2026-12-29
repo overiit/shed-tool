@@ -114,7 +114,7 @@ await linuxTest(async (home) => {
   await owner.button("Review commit", dialog);
   await owner.visible(".sendRevision details summary");
   assert.equal(head(git), base);
-  await owner.approve(dialog, "Commit locally");
+  await owner.approve(dialog, "Save and check Git");
   await owner.visible(".sendDestination");
   const saved = head(git);
   assert.notEqual(saved, base);
@@ -122,7 +122,6 @@ await linuxTest(async (home) => {
   assert.equal(git("diff", "--name-only", base, saved).trim(), scene);
   assert.equal(git("ls-files", "--stage", "--", draft), pending);
   assert.equal(head(remote), base);
-  await owner.button("Check Git", dialog);
   await owner.visible(".sendRevision details[open] .sendList");
   assert(
     await owner.execute(
@@ -147,8 +146,9 @@ await linuxTest(async (home) => {
     ),
   );
   await owner.snap("git-push");
-  const confirmation = 'dialog[open][aria-label="Push to Git?"]';
-  await owner.button("Push to Git", dialog);
+  await owner.fill("What should teammates test?", note);
+  const confirmation = 'dialog[open][aria-label="Send update?"]';
+  await owner.button("Send update", dialog);
   await owner.button("Cancel", confirmation);
   await wait("cancelled push", () =>
     owner.execute(
@@ -158,11 +158,13 @@ await linuxTest(async (home) => {
   );
   await delay(350);
   assert.equal(head(remote), base);
-  await owner.button("Push to Git", dialog);
+  await owner.button("Send update", dialog);
   await owner.visible(confirmation);
   assert.equal(head(remote), base);
-  await owner.approve(confirmation, "Push now");
-  await shareStep(owner);
+  await owner.approve(confirmation, "Push and share");
+  await wait("update sent", () =>
+    owner.execute((sel) => !document.querySelector(sel), dialog),
+  );
   assert.equal(head(remote), saved);
   assert.equal(
     remote("ls-tree", "--name-only", "HEAD").trim(),
@@ -170,19 +172,7 @@ await linuxTest(async (home) => {
   );
   assert.equal(remote("show", "HEAD:" + scene), "[gd_scene format=3]\n");
   assert.equal(git("ls-files", "--stage", "--", draft), pending);
-  const until = Date.now() + 650;
-  do {
-    assert.equal(
-      await peer.execute(
-        () => document.querySelectorAll("[data-revision]").length,
-      ),
-      0,
-    );
-    await delay(120);
-  } while (Date.now() < until);
-  await owner.fill("What should teammates test?", note);
   await owner.snap("git-share");
-  await owner.approve(dialog, "Share revision");
   await peer.visible(".teamRevisions .handoffText");
   assert(
     await peer.execute(

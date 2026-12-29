@@ -31,7 +31,12 @@ window.setup = (mode = "normal") => {
     privateChat: mode === "private",
   };
   const ws = (window.ws = {
-    client: {},
+    client: {
+      checkSignIn: async () => {
+        if (window.rejected) throw Error("Team access denied");
+        return { project };
+      },
+    },
     session: { project },
     jobs: new Map(),
     readyToCopy: mode !== "offline",
@@ -55,23 +60,32 @@ window.setup = (mode = "normal") => {
     edit: (row) => ws.p.entries.push({ ...row, sharedProject: project.id }),
   });
   window.posted = null;
-  app.render(
-    <Modal title="Send to team" close={() => {}}>
-      <SendRevision
-        key={++index}
-        root="/work"
-        branch={chat.branch}
-        chat={chat}
-        ws={ws}
-        lock={() => {}}
-        refresh={() => {}}
-        changes={() => {}}
-        connect={() => {}}
-        done={() => {
-          window.posted = ws.p.entries[0];
-          window.discovered = sharedTrees(ws).has("lighting");
-        }}
-      />
-    </Modal>,
-  );
+  const key = ++index;
+  const render = () =>
+    app.render(
+      <Modal title="Send to team" close={() => {}}>
+        <SendRevision
+          key={key}
+          root="/work"
+          branch={chat.branch}
+          chat={chat}
+          ws={ws}
+          lock={() => {}}
+          refresh={() => {}}
+          changes={() => {}}
+          connect={() => {}}
+          done={() => {
+            window.posted = ws.p.entries[0];
+            window.discovered = sharedTrees(ws).has("lighting");
+          }}
+        />
+      </Modal>,
+    );
+  window.online = (value) => {
+    ws.readyToCopy = value;
+    ws.session = value ? { project } : undefined;
+    render();
+  };
+  if (mode === "offline") ws.session = undefined;
+  render();
 };
