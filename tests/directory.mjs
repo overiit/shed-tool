@@ -206,7 +206,6 @@ try {
           await p
             .locator(".sharedSpace")
             .filter({ hasText: "dining-room" })
-            .locator("summary")
             .first()
             .click();
           await p
@@ -219,7 +218,13 @@ try {
             .getByText("done", { exact: true })
             .first()
             .waitFor();
-          await snap("shared-workspaces");
+          await snap("team-view");
+          await p.getByLabel("Find workspace or person").fill("Ali");
+          await p
+            .locator(".sharedSpace")
+            .filter({ hasText: "dining-room" })
+            .waitFor();
+          assert.equal(await p.locator(".chatDock").count(), 0);
           await p.keyboard.press("Escape");
           await p.locator(".navscroll").getByText("Tasks").first().click();
           await p
@@ -477,7 +482,7 @@ try {
         const waitArchived = async (page) => {
           await page.locator("aside").getByText("Team work").first().click();
           await page
-            .locator("dialog[open]")
+            .locator(".teamConnection")
             .getByText(/Project archived/)
             .first()
             .waitFor();
