@@ -277,7 +277,9 @@ export function chatFor(p: Project, branch: string, id = p.active[branch]) {
     p.chats.find((x) => x.branch === branch && x.id === id && !x.closed) ??
     p.chats.find((x) => x.branch === branch && !x.closed);
   if (!chat) {
+    const previous = p.chats.find((c) => c.branch === branch && c.id === id);
     chat = addChat(p, branch);
+    if (previous?.privateChat) chat.privateChat = true;
   }
   p.active[branch] = chat.id;
   return chat;

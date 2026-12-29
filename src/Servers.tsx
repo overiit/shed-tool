@@ -506,8 +506,7 @@ export function Servers({
     (p.name + " " + p.repo).toLowerCase().includes(filter.toLowerCase());
   const hiddenRows = archived?.filter(matchesFilter) || [];
   const savedLink = config || ws?.p.previousLink;
-  const connection =
-    manage &&
+  const connection = manage &&
     !form &&
     savedLink?.projectId &&
     base(savedLink.url) === host?.url && (
@@ -670,15 +669,12 @@ export function Servers({
             />
             {!url && !incoming && (
               <details className="localHostSetup">
-                <summary>Host on this computer</summary>
+                <summary>Try sync on this computer</summary>
                 <LocalHost
                   compact
                   disabled={busy}
                   connect={async (h) => {
-                    await load(
-                      { ...h, nickname: config?.nickname || "You" },
-                      true,
-                    );
+                    await load(h, true);
                   }}
                 />
               </details>

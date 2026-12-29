@@ -34,7 +34,7 @@ export function LocalHost({
 }: {
   compact?: boolean;
   disabled?: boolean;
-  connect: (server: LocalServer) => Promise<void> | void;
+  connect: (server: LocalServer & { nickname: string }) => Promise<void> | void;
 }) {
   const [host, setHost] = useState<LocalServer | null>(),
     [port, change] = useState(portValue),
@@ -90,12 +90,14 @@ export function LocalHost({
     await call("host", "", "stop");
     setHost(null);
   }
+  const open = (server: LocalServer) =>
+    connect({ ...server, nickname: "Server host" });
   const button = host ? (
     <button
       type="button"
       className="primary"
       disabled={blocked}
-      onClick={() => run("Opening projects...", async () => connect(host))}
+      onClick={() => run("Opening projects...", async () => open(host))}
     >
       <FolderOpen />
       {compact ? "Use this server" : "Open server projects"}
@@ -109,7 +111,7 @@ export function LocalHost({
         run("Starting...", async () => {
           const server = await start(port);
           setHost(server);
-          if (compact) await connect(server);
+          if (compact) await open(server);
         })
       }
     >

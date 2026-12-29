@@ -186,6 +186,18 @@ await browserFixture("join-browser", async (a, open, origin) =>
           await notice.getByRole("button", { name: "View team work" }).click();
         }
         await notice.waitFor({ state: "hidden" });
+        if (owner) {
+          await btn("New private chat");
+          const tabs = p.locator(".tabPair");
+          const count = await tabs.count();
+          await p.getByTitle("New chat", { exact: true }).click();
+          await tabs.nth(count).waitFor();
+          const visibility = p.locator(".chatVisibility strong");
+          assert.equal(await visibility.innerText(), "Only you");
+          await snap("private-new-tab");
+          await btn("New team chat");
+          await visibility.filter({ hasText: "Visible to team" }).waitFor();
+        }
         await p.locator(".navscroll").getByText("Tasks").first().click();
         if (owner) await task("Test the counter");
         await p

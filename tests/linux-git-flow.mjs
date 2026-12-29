@@ -202,6 +202,13 @@ await linuxTest(async (home) => {
     ),
   );
   assert.equal(head(reviewer), base);
+  await wait("host identity", () =>
+    peer.execute(() =>
+      Array.from(document.querySelectorAll(".teamRevisions .teamMember")).some(
+        (row) => row.innerText.startsWith("Server host /"),
+      ),
+    ),
+  );
   await peer.snap("git-received");
   await peer.button("Send to team", ".teamRevisions");
   await peer.button("Check Git", dialog);

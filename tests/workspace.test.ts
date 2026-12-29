@@ -210,6 +210,14 @@ test("search respects extension order and hidden paths", () => {
     }),
   ).toBe(false);
 });
+test("replacing the last private tab preserves its audience", () => {
+  const p = blank();
+  const c = chatFor(p, "main");
+  c.privateChat = true;
+  c.closed = true;
+  expect(chatFor(p, "main").privateChat).toBe(true);
+  expect(chatFor(p, "other").privateChat).toBeFalsy();
+});
 test("switching tabs and branches keeps drafts separate", () => {
   const p = blank();
   const chat = chatFor(p, "main");
