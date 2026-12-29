@@ -135,6 +135,7 @@ jobs:
           node tests/project-directory.mjs
           node tests/preview-saves.mjs
           node tests/server-labels.mjs
+          node tests/saved-server.mjs
           node tests/proxy-browser.mjs
           node tests/replies.mjs
           node tests/project-tour.mjs
@@ -147,6 +148,7 @@ jobs:
           node tests/runner-ui.mjs
           node tests/runner-pairing.mjs
           node tests/play-context.mjs
+          node tests/game-setup.mjs
           node tests/build-help.mjs
           node tests/idea-budget.mjs
           node tests/idea-choice.mjs
