@@ -23,11 +23,39 @@ export function readPin(value: unknown): Pin | undefined {
   return { x, y, name, image };
 }
 export function slot(parent: Message, item: Attachment) {
-  const index = (item as { sharedIndex?: number }).sharedIndex;
+  const { sharedIndex, originalSlot } = item as {
+    sharedIndex?: number;
+    originalSlot?: number;
+  };
+  const index = originalSlot ?? sharedIndex;
   return "senderKey" in parent && parent.senderKey && index !== undefined
     ? index
     : parent.attachments.indexOf(item);
 }
+export function imageFor(parent: Message, view: NoteView) {
+  const matches = parent.attachments.filter((a) => a.name === view.name);
+  const exact = matches.find((a) => slot(parent, a) === view.image);
+  if (exact) return exact;
+  const legacy = matches.length === 1 && matches[0];
+  if (
+    legacy &&
+    "sharedIndex" in legacy &&
+    !("originalSlot" in legacy && legacy.originalSlot !== undefined) &&
+    !("incoming" in parent && parent.incoming)
+  )
+    return legacy;
+}
+export const draftKey = (view: NoteView) =>
+  "pin/" +
+  JSON.stringify([
+    view.thread,
+    view.parent,
+    view.image,
+    view.name,
+    view.active,
+  ]);
+const order = (a: Message, b: Message) =>
+  a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 export function pinsFor(rows: Message[], view: NoteView) {
   const children = new Map<string, Message[]>();
   for (const row of rows) {
@@ -36,11 +64,11 @@ export function pinsFor(rows: Message[], view: NoteView) {
     if (!children.has(row.parent)) children.set(row.parent, []);
     children.get(row.parent)!.push(row);
   }
-  return (children.get(view.parent) || []).flatMap((row) => {
+  return (children.get(view.parent) || []).sort(order).flatMap((row) => {
     const point = row.pin;
     if (!point || point.image !== view.image || point.name !== view.name)
       return [];
-    const replies = children.get(row.id) || [];
+    const replies = (children.get(row.id) || []).sort(order);
     const done = replies.findLast((r) => r.resolved != null)?.resolved ?? false;
     return [
       { row, point, done, replies: replies.filter((r) => r.resolved == null) },

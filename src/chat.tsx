@@ -26,7 +26,7 @@ import {
 } from "lucide-react";
 import { chipsForThread } from "./context";
 import { type Attachment, Gallery, kind } from "./media";
-import { photoNotes } from "./PhotoNotes";
+import { photoNotes, NoteLinks } from "./PhotoNotes";
 import type { NoteView } from "./pins";
 import { FileMenu, Prompt, localFile, addFiles, fileDrop } from "./files";
 import { AgentControl, Voice } from "./controls";
@@ -693,6 +693,9 @@ export function Feed({
                 />
               )}
               {other.length > 0 && <Chips items={other} show={preview} />}
+              {selectNotes && (
+                <NoteLinks parent={m} rows={all} ws={ws} select={selectNotes} />
+              )}
               {m.checkpoint && (
                 <div className="row">
                   <button onClick={review}>Review changes</button>

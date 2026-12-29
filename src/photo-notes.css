@@ -1,3 +1,15 @@
+.noteLinks {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.noteLinks button {
+  display: block;
+  font-size: 12px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+}
 .pinImage button.photoMarker,
 .pinImage span.photoMarker,
 .photoEntry .noteNumber {

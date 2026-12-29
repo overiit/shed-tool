@@ -93,7 +93,39 @@ try {
     const spot = p.locator(".feed .pinImage img").first();
     await spot.click();
     await label("New note").fill("Can the order counter stand out more?");
+    const posting = p.waitForRequest(
+      (r) =>
+        r.method() === "POST" &&
+        r.url().endsWith("/events") &&
+        r.postData()?.includes("order counter"),
+    );
     await btn("Add note");
+    const request = await posting;
+    const event = JSON.parse(request.postData());
+    await label("Message").focus();
+    const remote = await fetch(request.url(), {
+      method: "POST",
+      headers: { Authorization: "Bearer " + key },
+      body: JSON.stringify({
+        ...event,
+        id: randomUUID(),
+        nickname: "Sam",
+        deviceId: "other-peer",
+        payload: {
+          ...event.payload,
+          id: randomUUID(),
+          parent: event.payload.id,
+          pin: undefined,
+          text: "Check this in daylight.",
+          at: Date.now(),
+        },
+      }),
+    });
+    assert.equal(remote.ok, true);
+    await p.getByText("Check this in daylight.").waitFor();
+    assert(
+      await label("Message").evaluate((el) => el === document.activeElement),
+    );
     await btn("Mark done");
     await btn("Reopen");
     await title("Close notes");

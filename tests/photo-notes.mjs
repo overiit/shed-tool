@@ -53,6 +53,19 @@ await desktop("notes", async ({ p, label, title, btn, snap, restart }) => {
   const img = p.locator(".feed .pinImage img");
   const { width, height } = await img.boundingBox();
   await img.click({ position: { x: width * 0.78, y: height * 0.39 } });
+  await label("New note").fill("Test a private annotation");
+  await btn("Add to draft only");
+  assert.equal(await p.locator(".feed .photoMarker").count(), 0);
+  await p
+    .locator(".composer .draftFile")
+    .getByTitle(/Remove/)
+    .first()
+    .click();
+  await img.click({ position: { x: width * 0.78, y: height * 0.39 } });
+  await label("New note").fill("Test an unfinished note");
+  await title("Close notes");
+  await btn("Resume note / kitchen.png");
+  assert.equal(await label("New note").inputValue(), "Test an unfinished note");
   await label("New note").fill(
     "Move the order count above the counter. It covers the walking path here.",
   );
@@ -75,10 +88,16 @@ await desktop("notes", async ({ p, label, title, btn, snap, restart }) => {
     .waitFor();
   await p.keyboard.press("Escape");
   assert.equal(await p.locator(".feed article").count(), 2);
+  await label("Reply to note 1").fill("Unfinished reply");
+  await new Promise((resolve) => setTimeout(resolve, 450));
   const again = await restart();
   await again.setViewportSize({ width: 700, height: 780 });
   await again.locator(".feed .photoMarker").click();
   await again.getByText("Keep the number on the right.").waitFor();
+  assert.equal(
+    await again.locator(".photoForm textarea").inputValue(),
+    "Unfinished reply",
+  );
   await again.locator(".photoSmall .photoMarker").waitFor();
   await again.getByTitle("Close notes").click();
   console.log("Pinned screenshot notes, explicit context and restart passed");

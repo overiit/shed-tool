@@ -1748,7 +1748,7 @@ function Workbench({
     );
   const selectNotes = (view?: NoteView) => {
     setThread(view);
-    setShelf(null);
+    if (view) setShelf(null);
   };
   const notePanel = parent && (
     <section style={{ width: replies }} className="discussionPane flexcol">

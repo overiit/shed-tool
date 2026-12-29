@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readPin, pinsFor, slot } from "../src/pins";
+import { readPin, pinsFor, slot, imageFor } from "../src/pins";
 import type { Message } from "../src/state";
 
 const view = { parent: "screen", thread: "root", image: 2, name: "dish.png" };
@@ -47,4 +47,20 @@ test("pins, replies and completion stay on their image and chat", () => {
   const msg = { attachments: [item] } as unknown as Message;
   expect(slot(msg, item)).toBe(0);
   expect(slot(Object.assign(msg, { senderKey: "test" }), item)).toBe(2);
+  expect(imageFor(msg, { ...view, image: 3 })).toBe(item);
+  Object.assign(item, { originalSlot: 3 });
+  expect(slot(msg, item)).toBe(3);
+  expect(imageFor(msg, view)).toBeUndefined();
+  expect(imageFor(msg, { ...view, image: 3 })).toBe(item);
+});
+test("simultaneous resolution changes converge independent of delivery order", () => {
+  const comment = { thread: view.thread, role: "comment", at: 500 };
+  const rows = [
+    { ...comment, parent: view.parent, id: "pin", pin },
+    { ...comment, parent: "pin", id: "a", resolved: true },
+    { ...comment, parent: "pin", id: "b", resolved: false },
+    { ...comment, parent: "pin", id: "z", resolved: true, at: 400 },
+  ] as Message[];
+  expect(pinsFor(rows, view)[0].done).toBe(false);
+  expect(pinsFor(rows.reverse(), view)[0].done).toBe(false);
 });

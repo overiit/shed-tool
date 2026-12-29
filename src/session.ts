@@ -57,7 +57,7 @@ type RemoteRow = {
     skipped?: boolean;
   };
 };
-type Downloaded = Attachment & { sharedIndex?: number };
+type Downloaded = Attachment & { sharedIndex?: number; originalSlot?:number };
 const sharedPosition = (a: Downloaded) =>
   a.sharedIndex ?? Number.MAX_SAFE_INTEGER;
 const pendingFiles = ({ incoming }: RemoteRow) =>
@@ -659,7 +659,8 @@ export class Workspace {
           source: f.source,
         };
       if (!current()) return;
-      attachment.sharedIndex = f.position ?? index;
+      attachment.sharedIndex = index;
+      attachment.originalSlot = f.position;
       row.attachments = [...row.attachments, attachment].sort(
         (a, b) => sharedPosition(a) - sharedPosition(b),
       );
