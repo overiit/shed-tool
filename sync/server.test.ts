@@ -23,13 +23,16 @@ function init(extra: Record<string, string> = {}) {
   dirs.push(root);
   return serve(extra);
 }
-function serve(extra: Record<string, string> = {}) {
-  current = startSync({
-    SHED_DATA: root,
-    SHED_OWNER_KEY: owner,
-    SHED_PORT: "0",
-    ...extra,
-  });
+function serve(extra: Record<string, string> = {}, sessionHash?: string) {
+  current = startSync(
+    {
+      SHED_DATA: root,
+      SHED_OWNER_KEY: owner,
+      SHED_PORT: "0",
+      ...extra,
+    },
+    sessionHash,
+  );
   servers.push(current);
   scope = "projects/" + current.project.id + "/";
   return current;
@@ -65,6 +68,22 @@ async function request(
   if (!res.ok) throw Error(data.error);
   return data;
 }
+test("managed sessions release the backup lock on failed login and expire on restart", async () => {
+  init();
+  await servers.pop()!.close();
+  const token = crypto.randomUUID();
+  const session = createHash("sha256").update(token).digest("hex");
+  expect(() =>
+    serve({ SHED_OWNER_KEY: crypto.randomUUID() }, session),
+  ).toThrow("credential");
+  serve({}, session);
+  expect((await request("session", "GET", undefined, token)).owner).toBe(true);
+  await servers.pop()!.close();
+  serve();
+  expect((await call("session", "GET", undefined, token)).status).toBe(401);
+  expect((await request("session")).owner).toBe(true);
+});
+
 const profile = {
   branch: "feature/new",
   nickname: "Robin",

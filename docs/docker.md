@@ -71,16 +71,7 @@ Check `curl -fsS https://sync.example.org/v1/version`. In **Team sync**, enter `
 
 The Compose volume `data` at `/data` holds SQLite, attachments and storage keys. Keep the Compose project name stable across upgrades. Never run two writers on one volume or use `docker compose down -v` on a live installation.
 
-```sh
-umask 077
-backup="$HOME/shed-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
-docker compose stop sync
-docker compose run --rm --no-deps -T --entrypoint tar sync -C /data -czf - . > "$backup"
-tar -tzf "$backup" | grep '^./shed.sqlite$'
-docker compose start sync
-```
-
-Check that the archive succeeded, encrypt it and store a copy off the host. Back up the owner key separately. For [hosted S3 or R2](../sync/README.md#optional-private-r2-or-s3-storage), also back up the bucket. The archive only includes local files.
+See [Backups and recovery](backups.md) for the offline procedure, including the [first upgrade from an older image](backups.md#first-upgrade-from-an-older-image), named volumes, Coolify and hosted S3. Check that the snapshot verifies, encrypt an off-host copy and keep the owner key separately before changing versions.
 
 To upgrade after a backup, fetch and switch to the new release. Keep your existing owner file and Compose project directory.
 
@@ -93,4 +84,4 @@ docker compose up -d --build --wait
 curl -fsS http://127.0.0.1:4320/v1/version
 ```
 
-Compare the returned release with `$SHED_VERSION` and open a shared file. For recovery, use the matching code and owner key with a fresh, empty volume. Build with `docker compose build sync`, restore with `docker compose run --rm --no-deps -T --entrypoint tar sync -C /data -xzf - < "$backup"`, then start with `docker compose up -d --wait`. Verify project identity and attachments before reconnecting teammates.
+Compare the returned release with `$SHED_VERSION` and open a shared file. For recovery use the matching code and a fresh volume. Keep the original volume offline until you have verified project identity and attachments.

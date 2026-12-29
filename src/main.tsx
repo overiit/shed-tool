@@ -3,6 +3,7 @@ import {
   SharedWorkspaces,
   sharedTrees,
 } from "./SharedWorkspaces";
+import { SharedRevision, type SharedRequest } from "./SharedRevision";
 import {
   Commands,
   FindBar,
@@ -23,6 +24,7 @@ import {
   ShareGuide,
   isPreference,
 } from "./Preferences";
+import { LocalHost, restoreLocalHost, hostStarted } from "./LocalHost";
 import { Servers, type LinkProject } from "./Servers";
 import { remember, base as serverBase } from "./hosts";
 import { queueIdentity, sameLink } from "../sync/client";
@@ -44,6 +46,8 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
+  ArrowLeftRight,
+  FolderGit2,
   BookOpen,
   FileCode2,
   ChevronRight,
@@ -69,6 +73,7 @@ import {
 } from "lucide-react";
 import {
   readAttachment,
+  primaryBranch,
   asset,
   call,
   git,
@@ -95,6 +100,7 @@ import {
   chatFor,
   addChat,
   nameChat,
+  reopenChat,
   newChat,
   entry,
   providers,
@@ -432,7 +438,7 @@ function App() {
       const target = ws.p.chats.find((c) => c.id === focus.thread);
       if (!target || target.branch !== branchOf(repo))
         throw Error("This chat's workspace has changed.");
-      target.closed = false;
+      reopenChat(ws.p, target, notify);
       ws.p.active[target.branch] = target.id;
       ws.p.place = focus.restore ?? {
         root: repo.root,
@@ -463,16 +469,29 @@ function App() {
   }
   useEffect(() => {
     const last = localStorage.getItem("last");
+    if (licensed) void restoreLocalHost().catch((e) => notify(String(e)));
     if (licensed && last)
       choose(last, "profile", undefined, true)
         .catch((e) => notify(String(e)))
         .finally(() => restore(false));
     const flush = () => cache.current.forEach((w) => w.flush());
+    const reconnect = (e: Event) => {
+      for (const w of cache.current.values()) {
+        if (
+          w.p.config &&
+          w.p.config.key === (e as CustomEvent).detail &&
+          !w.client
+        )
+          w.connect(w.p.config).catch((e) => notify(String(e)));
+      }
+    };
+    window.addEventListener(hostStarted, reconnect);
     const error = (ev: PromiseRejectionEvent) => notify(String(ev.reason));
     window.addEventListener("pagehide", flush);
     window.addEventListener("unhandledrejection", error);
     return () => {
       window.removeEventListener("pagehide", flush);
+      window.removeEventListener(hostStarted, reconnect);
       window.removeEventListener("unhandledrejection", error);
     };
   }, [licensed]);
@@ -610,7 +629,7 @@ function Workbench({
     [task, setTask] = useState<Entry | undefined>(
       p.entries.find((e) => e.id === p.pending?.task),
     ),
-    [base, setBase] = useState(p.pending?.base || ""),
+    [manualBase, setBase] = useState(p.pending?.manualBase || ""),
     [creating, setCreating] = useState(false),
     [named, setNamed] = useState(false),
     [shortcut, setShortcut] = useState<Shortcut | "">(""),
@@ -840,6 +859,17 @@ function Workbench({
   const modes = (p.workspaceModes ??= {});
   const trees = repo.worktrees.filter((t) => !t.bare && !t.prunable);
   const home = trees[0];
+  const defaultBase = primary?.bare
+    ? ""
+    : primaryBranch(repo) || home?.head || "";
+  const base = manualBase || defaultBase;
+  const bases = new Set([
+    defaultBase,
+    repo.branch || repo.head,
+    ...repo.branches.map((b) => b.name),
+  ]);
+  const missingBase = !bases.has(base);
+  const needsBase = missingBase || (!base && primary?.bare);
   const buildLabel =
     (repo.branch || "Detached").slice(0, 110) +
     " @ " +
@@ -861,6 +891,12 @@ function Workbench({
         Number(mode(b.path) === "pinned") - Number(mode(a.path) === "pinned"),
     );
   useWorkspaceList(ws, visible);
+  const previousWorkspace =
+    p.recentTrees
+      ?.map((path) =>
+        visible.find((tree) => tree.path === path && path !== root),
+      )
+      .find(Boolean) ?? visible.find((tree) => tree.path !== root);
   const remoteTrees = ws.client
     ? [...sharedTrees(ws)].filter(
         ([name]) => !trees.some((t) => t.branch === name),
@@ -953,7 +989,7 @@ function Workbench({
     if (!remember && place.page === "Files" && place.file)
       editor.restore(place.root, place.file);
     if (wanted) {
-      wanted.closed = false;
+      reopenChat(p, wanted, notify);
       p.active[target] = wanted.id;
     }
     if (!pages.includes(here.page) && here.page !== "New workspace")
@@ -1073,7 +1109,7 @@ function Workbench({
     c.draft = prompt;
     setTask(source);
     setWork(c);
-    setBase(repo.branch || repo.head);
+    setBase("");
     go("New workspace");
   }
   function startChat(a?: Attachment) {
@@ -1108,7 +1144,7 @@ function Workbench({
     if (jobHere) await send(chat, root, true);
   }
   async function create(empty = false) {
-    if (creating) return;
+    if (creating || needsBase) return;
     const prompt = work.draft.trim();
     if (!empty && !prompt && !work.attachments.length) return;
     setCreating(true);
@@ -1143,7 +1179,7 @@ function Workbench({
       );
       const sources = work.attachments.some((a) => a.source && !a.file);
       const tracked = new Set(
-        sources && base === repo.branch
+        sources && base === repo.branch && work.branch === branch
           ? await git<string[]>(root, "tracked")
           : [],
       );
@@ -1166,6 +1202,12 @@ function Workbench({
           );
           continue;
         }
+        if (work.branch && work.branch !== branch)
+          throw Error(
+            "Return to " +
+              work.branch +
+              " or reattach this folder from the current workspace.",
+          );
         const prefix = a.source.replace(/\/?$/, "/");
         if (
           [...tracked].some((path) => path.startsWith(prefix)) &&
@@ -1209,7 +1251,7 @@ function Workbench({
       }
       const created = await git(root, "worktree", {
         name,
-        base: base || "HEAD",
+        base: manualBase || undefined,
       });
       const paths = refs.flatMap((a) =>
         a.source && !a.file && !a.folder ? [a.source] : [],
@@ -1228,7 +1270,7 @@ function Workbench({
       p.chats.unshift(work);
       setWork(newChat(branch));
       setTask(undefined);
-      setBase(repo.branch || repo.head);
+      setBase("");
       if (task && work.attachments.some((a) => a.task?.id === task.id))
         ws.edit({
           ...(p.entries.find((e) => e.id === task.id) ?? task),
@@ -1251,105 +1293,16 @@ function Workbench({
       setCreating(false);
     }
   }
-  async function follow(row: Entry) {
-    const name = row.branch;
-    if (!name) return;
-    const expected = row.type === "handoff" ? row.body : "";
-    if (expected && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(expected))
-      throw Error("Invalid shared revision");
-    let status = await git<Repo>(root, "status");
-    let tree = status.worktrees.find((t) => t.branch === name);
-    let local = status.branches.find((b) => !b.remote && b.name === name);
-    if (!tree || expected) {
-      if (
-        !(await confirmAction(
-          "Open " +
-            name +
-            (expected ? " at " + expected.slice(0, 8) : "") +
-            "? Local edits will be kept.",
-        ))
-      )
-        return;
-      if (status.remote && (!local || (expected && local.head !== expected))) {
-        await git(root, "fetch");
-        status = await git<Repo>(root, "status");
-        local = status.branches.find((b) => !b.remote && b.name === name);
-      }
-      if (
-        expected &&
-        ((local && local.head !== expected) ||
-          (tree &&
-            (tree.head !== expected ||
-              (await git<Repo>(tree.path, "status")).changes.length)) ||
-          (!local &&
-            !status.branches.some(
-              (b) =>
-                b.remote &&
-                b.name === status.remote + "/" + name &&
-                b.head === expected,
-            )))
-      ) {
-        if (row.thread && ws.waitingForMedia(row.thread))
-          throw Error(
-            "Open Team sync to retry missing attachments or continue without a file before copying this chat.",
-          );
-        const fork = slug(
-          name + "-review",
-          status.branches.map((b) => b.name),
-        );
-        if (
-          !(await confirmAction(
-            "This revision differs from your workspace. Create " +
-              fork +
-              " and copy the conversation?",
-          ))
-        )
-          return;
-        const dest = await git(root, "worktree", {
-          name: fork,
-          base: expected,
-        });
-        const c = addChat(p, fork);
-        c.title = row.title;
-        const rows = p.messages.filter((m) => m.thread === row.thread),
-          ids = new Map(rows.map((m) => [m.id, uuid()]));
-        for (const m of rows)
-          p.messages.push({
-            ...m,
-            id: ids.get(m.id)!,
-            thread: c.id,
-            branch: fork,
-            parent: m.parent ? ids.get(m.parent) : undefined,
-            checkpoint: undefined,
-          });
-        save();
-        return jump({ root: dest.path, page: "Chat", thread: c.id });
-      }
-      if (!tree) {
-        if (!local && !status.remote)
-          throw Error("Add a Git remote to download this branch.");
-        if (
-          !local &&
-          !status.branches.some(
-            (b) => b.remote && b.name === status.remote + "/" + name,
-          )
-        )
-          throw Error(
-            "This branch has not been pushed yet. You can read its conversation in Team work.",
-          );
-        tree = await git(root, "worktree", {
-          name,
-          existing: !!local,
-          base: status.remote + "/" + name,
-        });
-      }
-    }
-    if (tree) {
-      const actual = await git<Repo>(tree.path, "status");
-      if (expected && actual.head !== expected)
-        throw Error("Revision changed. Reopen the shared revision.");
-      await jump({ root: tree.path, page: "Chat", thread: row.thread || "" });
-    }
+  const [shared, reviewShared] = useState<SharedRequest>();
+  function follow(row: Entry, reports?: SharedRequest["reports"]) {
+    if (!row.branch) return;
+    reviewShared({
+      row,
+      reports,
+      project: p.config?.projectId,
+      local: trees.find((t) => t.branch === row.branch),
+    });
+    setModal("Open shared work");
   }
   useEffect(() => {
     current.current = root;
@@ -1367,7 +1320,7 @@ function Workbench({
   }, [root, previous]);
   useEffect(() => {
     if (page === "New workspace")
-      p.pending = { chat: work, task: task?.id, base };
+      p.pending = { chat: work, task: task?.id, manualBase };
     p.place = commitPlace();
     ws.flush();
     if (item && page === "Chat")
@@ -1376,7 +1329,7 @@ function Workbench({
           .getElementById("msg-" + item)
           ?.scrollIntoView({ block: "center" }),
       );
-  }, [root, chat.id, page, item, shelf, base, work, task]);
+  }, [root, chat.id, page, item, shelf, manualBase, work, task]);
   useEffect(() => setThread(undefined), [root, chat.id]);
   useEffect(() => {
     if (page !== "Chat" || shelf === "page") return;
@@ -1810,7 +1763,15 @@ function Workbench({
     repo,
     preview: show,
     attach,
-    open: follow,
+    open: (row: Entry) => {
+      const local = trees.find((tree) => tree.branch === row.branch);
+      const thread = p.chats.find(
+        (chat) => chat.id === row.thread && chat.branch === row.branch,
+      );
+      if (row.type === "task" && local && thread && !row.sharedProject)
+        return void jump({ root: local.path, thread: thread.id, page: "Chat" });
+      follow(row);
+    },
     choose: newWorkspace,
   };
   async function shareHandoff(text?: string) {
@@ -1869,6 +1830,7 @@ function Workbench({
     more: () => setModal("Project actions"),
   });
   const isNew = page === "New workspace";
+  const showWorkspaceTabs = !isNew && !pages.includes(page);
   const composer = (c: Chat, start = false) => (
     <Composer
       onSettled={() => {
@@ -2070,6 +2032,31 @@ function Workbench({
       <General project={ws.key} />
     ) : modal === "Welcome to your project" || modal === "Project setup" ? (
       <ProjectSetup
+        key={root}
+        local={{
+          root,
+          paths,
+          entries,
+          save: async (items) => {
+            const added: Entry[] = items.map((item) => ({
+              ...entry("action", item.title, item.command),
+              localOnly: true,
+              privateAction: true,
+              actionGroup: "Project scripts",
+            }));
+            p.entries.push(...added);
+            try {
+              await ws.flush(true);
+            } catch (error) {
+              p.entries = p.entries.filter((row) => !added.includes(row));
+              ws.render();
+              throw error;
+            }
+            ws.render();
+            close();
+            notify("Saved in Project actions. Nothing was run.");
+          },
+        }}
         project={projectTitle}
         skip={close}
         submit={(item) => {
@@ -2342,32 +2329,44 @@ function Workbench({
       />
     ) : modal === "Host sync" ? (
       <>
-        <p>
-          Start a private server on this computer. Your data stays in
-          ~/.shed/servers under this port. Keep the terminal open while using
-          it.
-        </p>
-        <label>
-          Port
-          <input
-            type="number"
-            value={port}
-            onChange={(e) => setPort(e.target.value)}
-          />
-        </label>
-        <p>
-          Connect through Team sync at http://127.0.0.1:{port}. Save the owner
-          key printed on first launch. Use an HTTPS reverse proxy for remote
-          access.
-        </p>
-        <button
-          className="primary"
-          onClick={() =>
-            program("Sync " + port, { name: "sync", args: [port] })
-          }
-        >
-          Start sync server
-        </button>
+        <LocalHost
+          connect={async (host) => {
+            await remember(
+              { ...host, nickname: ws.p.config?.nickname || "You" },
+              true,
+            );
+            panel("Server projects");
+          }}
+        />
+        <details className="manualHost">
+          <summary>Manual terminal server</summary>
+          <p>
+            Start a private server on this computer. Your data stays in
+            ~/.shed/servers under this port. Keep the terminal open while using
+            it.
+          </p>
+          <label>
+            Port
+            <input
+              type="number"
+              value={port}
+              onChange={(e) => setPort(e.target.value)}
+            />
+          </label>
+          <p>
+            Connect through Team sync at http://127.0.0.1:{port}. Save the owner
+            key printed on first launch. Use an HTTPS reverse proxy for remote
+            access.
+          </p>
+          <button
+            className="primary"
+            onClick={() =>
+              program("Sync " + port, { name: "sync", args: [port] })
+            }
+          >
+            Start sync server
+          </button>
+        </details>
       </>
     ) : modal === "Runners" ? (
       <Runner
@@ -2412,6 +2411,17 @@ function Workbench({
           selectProject(ws);
         }}
         notify={notify}
+      />
+    ) : modal === "Open shared work" && shared ? (
+      <SharedRevision
+        root={root}
+        ws={ws}
+        request={shared}
+        back={() => panel("Team work")}
+        open={(path, thread) => {
+          ws.changedRoots.add(path);
+          return jump({ root: path, page: "Chat", thread: thread || "" });
+        }}
       />
     ) : modal === "Team work" && !p.config ? (
       <Servers
@@ -3016,10 +3026,28 @@ function Workbench({
                         onClick={() => panel("Team work")}
                       >
                         <Users />
-                        Team work<small>{ws.peers.length}</small>
+                        Team work
+                        {ws.peers.length > 0 && (
+                          <small>{ws.peers.length}</small>
+                        )}
                       </button>
                       <div className="group row">
                         <span className="grow">Workspaces</span>
+                        {previousWorkspace && (
+                          <button
+                            title={
+                              "Switch to " +
+                              titleOf(previousWorkspace) +
+                              " (Ctrl+Tab)"
+                            }
+                            aria-label={
+                              "Switch to " + titleOf(previousWorkspace)
+                            }
+                            onClick={() => quickOpen(previousWorkspace.path)}
+                          >
+                            <ArrowLeftRight />
+                          </button>
+                        )}
                         <button
                           title="Workspace storage"
                           onClick={() => panel("Workspace storage")}
@@ -3121,12 +3149,18 @@ function Workbench({
                             ])
                           }
                           className={
-                            "branchrow " +
-                            (t.path === (opening || root) &&
-                            !isNew &&
-                            !pages.includes(page)
+                            "branchrow workspaceLink " +
+                            (t.path === (opening || root) && showWorkspaceTabs
                               ? "here"
                               : "")
+                          }
+                          aria-current={
+                            t.path === (opening || root) && showWorkspaceTabs
+                              ? "page"
+                              : undefined
+                          }
+                          aria-keyshortcuts={
+                            index < 9 ? "Control+" + (index + 1) : undefined
                           }
                           onAuxClick={(e) => {
                             if (e.button === 1 && t !== home)
@@ -3140,17 +3174,30 @@ function Workbench({
                           }
                           onClick={() => openWorkspace(t.path)}
                         >
-                          {mode(t.path) === "pinned" ? <Pin /> : <GitBranch />}
-                          <strong>
-                            {t === primary ? "Main workspace" : titleOf(t)}
-                          </strong>
-                          <small>
-                            {ws.jobs.has(t.path)
-                              ? "Working"
-                              : t === primary
-                                ? t.branch || "Detached"
-                                : ""}
-                          </small>
+                          {t === home ? (
+                            <FolderGit2 />
+                          ) : mode(t.path) === "pinned" ? (
+                            <Pin />
+                          ) : (
+                            <GitBranch />
+                          )}
+                          <span className="workspaceName">
+                            <strong>
+                              {t === home ? "Main workspace" : titleOf(t)}
+                            </strong>
+                            {(t === home || titleOf(t) !== t.branch) && (
+                              <small>
+                                {t.branch || "Detached " + t.head.slice(0, 8)}
+                              </small>
+                            )}
+                          </span>
+                          {ws.jobs.has(t.path) ? (
+                            <small className="workingLabel">Working</small>
+                          ) : (
+                            index < 9 && (
+                              <kbd aria-hidden="true">Ctrl {index + 1}</kbd>
+                            )
+                          )}
                         </button>
                       ))}
                       {remoteTrees.length > 0 && (
@@ -3391,7 +3438,7 @@ function Workbench({
                     </>
                   )}
                 </header>
-                {!isNew && !pages.includes(page) && (
+                {showWorkspaceTabs && (
                   <div className="treeNav row">
                     {sections.map((s, i) => {
                       const Icon = [MessageSquare, Files, FileCode2, History][
@@ -3426,6 +3473,14 @@ function Workbench({
                       <h1>What would you like to work on?</h1>
                       <div className="kickoff">
                         {composer(work, true)}
+                        {needsBase && (
+                          <p role="alert">
+                            {missingBase
+                              ? "The selected base " + base + " is unavailable."
+                              : "This repository has no primary checkout."}{" "}
+                            Choose a branch in Advanced.
+                          </p>
+                        )}
                         <details className="workspaceAdvanced">
                           <summary>Advanced</summary>
                           <div className="row branchPath">
@@ -3433,16 +3488,23 @@ function Workbench({
                             <select
                               aria-label="Start from"
                               value={base}
-                              onChange={(e) => setBase(e.target.value)}
+                              onChange={(e) =>
+                                setBase(
+                                  e.target.value === defaultBase
+                                    ? ""
+                                    : e.target.value,
+                                )
+                              }
                             >
-                              {Array.from(
-                                new Set([
-                                  repo.branch || repo.head,
-                                  ...repo.branches.map((b) => b.name),
-                                ]),
-                              ).map((b) => (
+                              {missingBase && (
+                                <option disabled value={base}>
+                                  {base} (unavailable)
+                                </option>
+                              )}
+                              {Array.from(bases).map((b) => (
                                 <option key={b} value={b}>
-                                  {b || "First commit required"}
+                                  {b || "Choose a branch"}
+                                  {b && b === defaultBase ? " (primary)" : ""}
                                 </option>
                               ))}
                             </select>
@@ -3471,6 +3533,7 @@ function Workbench({
                             className="primary"
                             disabled={
                               creating ||
+                              needsBase ||
                               (!work.draft.trim() && !work.attachments.length)
                             }
                             onClick={() => create()}
@@ -3481,7 +3544,7 @@ function Workbench({
                           </button>
                           <button
                             className="outline"
-                            disabled={creating}
+                            disabled={creating || needsBase}
                             onClick={() => create(true)}
                           >
                             Create empty workspace
@@ -3554,7 +3617,7 @@ function Workbench({
                               </button>
                               {p.chats
                                 .filter((c) => c.branch === branch && c.closed)
-                                .map((c) => (
+                                .map((c, i, closed) => (
                                   <button
                                     key={c.id}
                                     onClick={() => {
@@ -3563,6 +3626,15 @@ function Workbench({
                                     }}
                                   >
                                     Reopen {c.title}
+                                    {closed.some(
+                                      (other) =>
+                                        other !== c && other.title === c.title,
+                                    ) && (
+                                      <small>
+                                        #{closed.length - i}{" "}
+                                        {c.draft.trim().slice(0, 35)}
+                                      </small>
+                                    )}
                                   </button>
                                 ))}
                             </>
@@ -3638,22 +3710,27 @@ function Workbench({
                     </div>
                     <section className="chatDock channel">
                       <div className="compose measure">
-                        {entries
-                          .filter(
-                            (e) => e.type === "task" && e.thread === chat.id,
-                          )
-                          .map((e) => (
-                            <button
-                              key={e.id}
-                              className="taskJump"
-                              onClick={() => go("Tasks", e.id)}
-                            >
-                              <LayoutList /> {e.title}{" "}
-                              <small>
-                                {e.stage} / {e.creator}
-                              </small>
-                            </button>
-                          ))}
+                        {page !== "Tasks" && (
+                          <div className="linkedTasks">
+                            {entries
+                              .filter(
+                                (e) =>
+                                  e.type === "task" && e.thread === chat.id,
+                              )
+                              .map((e) => (
+                                <button
+                                  key={e.id}
+                                  className="taskJump"
+                                  onClick={() => go("Tasks", e.id)}
+                                >
+                                  <LayoutList /> {e.title}{" "}
+                                  <small>
+                                    {e.stage} / {e.creator}
+                                  </small>
+                                </button>
+                              ))}
+                          </div>
+                        )}
                         {peers
                           .filter((x) => x.typing)
                           .map((x) => (
@@ -3781,14 +3858,19 @@ function Workbench({
                 )}
                 {find && <FindBar close={() => setFind(false)} />}
                 <footer className="row statusBar">
-                  <button onClick={() => go("Branches")}>
+                  <button
+                    title="Branches and history"
+                    onClick={() => go("Branches")}
+                  >
                     <GitBranch />
                     {branch}
                   </button>
-                  <button onClick={() => go("Changes")}>
-                    {repo.changes.length}{" "}
-                    {repo.changes.length === 1 ? "change" : "changes"}
-                  </button>
+                  {!showWorkspaceTabs && (
+                    <button onClick={() => go("Changes")}>
+                      {repo.changes.length}{" "}
+                      {repo.changes.length === 1 ? "change" : "changes"}
+                    </button>
+                  )}
                   <button title="Terminal" onClick={() => terminal()}>
                     <Terminal />
                     Terminal{" "}

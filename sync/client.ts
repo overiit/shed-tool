@@ -166,6 +166,15 @@ export class ProtocolError extends HttpError {
     super(426, incompatibility(server));
   }
 }
+let resolvePrivateKey:
+  ((key: string, origin: string) => Promise<string>) | undefined;
+export function privateHostAuth(
+  resolve: NonNullable<typeof resolvePrivateKey>,
+) {
+  resolvePrivateKey = resolve;
+}
+export const isPrivateHost = (key: string) =>
+  /^local-host:[a-f0-9]{64}$/.test(key);
 export async function request(
   url: string,
   init: RequestInit,
@@ -178,6 +187,11 @@ export async function request(
   if (!url.endsWith("/v1/version"))
     for (const [header, value] of Object.entries(clientHeaders))
       headers.set(header, value);
+  if (key && isPrivateHost(key)) {
+    if (!resolvePrivateKey)
+      throw Error("Open Shed to connect to this private server.");
+    key = await resolvePrivateKey(key, new URL(url).origin);
+  }
   if (key) headers.set("Authorization", "Bearer " + key);
   if (typeof init.body === "string")
     headers.set("Content-Type", "application/json");
