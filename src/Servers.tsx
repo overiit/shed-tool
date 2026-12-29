@@ -1,3 +1,4 @@
+import { useDownload, downloadFolder } from "./Download";
 import type { ProjectRef } from "./projects";
 import { useEffect, useState } from "react";
 import { savedHosts, forgetHost, remember, base, type Host } from "./hosts";
@@ -67,6 +68,7 @@ export function Servers({
     [include, share] = useState(false),
     [creating, create] = useState(false),
     [name, rename] = useState(ws ? leaf(ws.key) : "");
+  const transfer = useDownload(path, !!selected && clone);
   const config = ws?.p.config;
   const current = ws?.key || "";
   const skipped =
@@ -181,18 +183,16 @@ export function Servers({
       )
         return;
     }
+    if (checkout) await transfer.download(local, checkout);
     try {
       await link(
         local,
-        checkout,
+        "",
         { ...host!, url: target, projectId: row.id },
         include && (created || (!checkout && current === local && !config)),
       );
     } catch (e) {
-      if (
-        checkout &&
-        (await git<string>(local, "remoteUrl").catch(() => null)) === checkout
-      ) {
+      if (checkout) {
         copy(false);
         folder(local);
       }
@@ -246,7 +246,7 @@ export function Servers({
       />
       <section className="serverDirectory">
         {error && <p role="alert">{error}</p>}
-        {busy && (
+        {busy && !transfer.active && (
           <small className="progressNotice" role="status">
             Connecting...
           </small>
@@ -400,6 +400,7 @@ export function Servers({
             </small>
             <div className="seg row">
               <button
+                disabled={busy}
                 aria-pressed={!clone}
                 onClick={() => {
                   copy(false);
@@ -410,6 +411,7 @@ export function Servers({
               </button>
               {selected.repo && (
                 <button
+                  disabled={busy}
                   aria-pressed={clone}
                   onClick={() => {
                     copy(true);
@@ -426,50 +428,51 @@ export function Servers({
                 <input
                   className="grow"
                   aria-label="Local checkout"
+                  disabled={busy}
                   value={path}
                   onChange={(e) => folder(e.target.value)}
                 />
                 <button
                   title="Choose local folder"
+                  disabled={busy}
                   onClick={async () => {
                     const dir = await open({ directory: true });
                     if (dir)
-                      folder(
-                        clone
-                          ? dir +
-                              "/" +
-                              (leaf(selected.repo)
-                                .replace(/\.git$/, "")
-                                .replace(/^\.+$/, "") || "checkout")
-                          : dir,
-                      );
+                      folder(clone ? downloadFolder(dir, selected.repo) : dir);
                   }}
                 >
                   <FolderOpen />
                 </button>
               </div>
             </label>
+            {transfer.indicator}
             {current && !config && !clone && current === path && copyChoice}
             <p>
               New chats, attachments and tasks are visible to server members.
               Push your code to share changes to project files.
             </p>
-            <div className="row">
-              <button
-                className="primary"
-                disabled={busy || !path.trim()}
-                onClick={() =>
-                  run(() =>
-                    connect(selected, path.trim(), clone ? selected.repo : ""),
-                  )
-                }
-              >
-                {clone ? "Download and open" : "Link and open"}
-              </button>
-              <button disabled={busy} onClick={() => pick(undefined)}>
-                Back
-              </button>
-            </div>
+            {!transfer.active && (
+              <div className="row">
+                <button
+                  className="primary"
+                  disabled={busy || !path.trim()}
+                  onClick={() =>
+                    run(() =>
+                      connect(
+                        selected,
+                        path.trim(),
+                        clone ? selected.repo : "",
+                      ),
+                    )
+                  }
+                >
+                  {clone ? "Download and open" : "Link and open"}
+                </button>
+                <button disabled={busy} onClick={() => pick(undefined)}>
+                  Back
+                </button>
+              </div>
+            )}
           </>
         ) : (
           host && (
