@@ -129,6 +129,8 @@ await browserFixture("join-browser", async (a, open, origin) =>
           });
           await btn("Share project");
           await p.getByText(/Folder unavailable/).waitFor();
+          await p.getByText(/Shared on the server. This folder/).waitFor();
+          await p.getByRole("button", { name: "Finish later" }).waitFor();
           await p.evaluate(() => {
             window.queryRemote = () => "git@example.org:studio/kitchen.git";
           });

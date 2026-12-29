@@ -79,10 +79,15 @@ await browserFixture("join-browser", (p, open, origin) =>
       await snap("share-where");
       assert.deepEqual(reads, []);
       const host = new URL(first.url).host;
+      const directory = new URL("/v1/projects?view=directory", first.url).href;
+      await p.route(directory, (route) => route.abort());
       await p
         .locator(".projectLocations")
         .getByText(host, { exact: true })
         .click();
+      await p.getByRole("button", { name: "Retry connection" }).waitFor();
+      await p.unroute(directory);
+      await button("Retry connection");
       await label("Project name").fill("Dinner team");
       assert(reads.length > 0 && reads.every((h) => h === host));
       assert.deepEqual(sent, []);
