@@ -225,29 +225,54 @@ export function SendRevision({
   }
   function save(checkAfter: boolean) {
     if (!scope || !selection) return;
-    void perform("Saving commit...", async () => {
-      await request("sendCommit", {
-        paths: picked,
-        message: message.trim(),
-        token: selection.token,
-      });
-      refresh();
-      edit("");
-      inform("Saved locally. Nothing pushed yet.");
-      const saved = await inspect();
-      load(saved, true);
-      if (!checkAfter) return;
-      if (saved.address !== scope.address || saved.remote !== scope.remote)
-        throw Error("The Git destination changed. Review it before checking.");
-      working("Checking the Git server...");
-      await checkGit(saved);
-    });
+    const preflight = checkAfter && !!scope.head;
+    void perform(
+      preflight ? "Checking for newer commits..." : "Saving commit...",
+      async () => {
+        if (preflight) {
+          const prior = await request<Review>("sendReview");
+          if (prior.state === "behind" || prior.state === "different")
+            throw Error(
+              "The team branch changed. Your edits are still here. Commit locally, then bring in the team changes from Branches before sending.",
+            );
+          const changed = guard.current();
+          if (changed || !mounted.current) throw Error(changed || "Closed");
+          if (await hasEditorDraft(root)) {
+            setDraft(true);
+            throw Error("Save your edits in Files before sending.");
+          }
+          working("Saving commit...");
+        }
+        const created = await request<string>("sendCommit", {
+          paths: picked,
+          message: message.trim(),
+          token: selection.token,
+        });
+        refresh();
+        edit("");
+        inform("Saved locally. Nothing pushed yet.");
+        const saved = await inspect();
+        load(saved, true);
+        if (!checkAfter) return;
+        if (saved.head !== created || saved.branch !== scope.branch)
+          throw Error(
+            "The workspace moved after saving. Check your latest commit before sending.",
+          );
+        if (saved.address !== scope.address || saved.remote !== scope.remote)
+          throw Error(
+            "The Git destination changed. Review it before checking.",
+          );
+        working("Checking the Git server...");
+        await checkGit(saved);
+      },
+    );
   }
   async function update(sendNote = false) {
-    if (!scope || !review || diverged || (sendNote && behind)) return;
+    if (!scope || !review || !project || diverged || (sendNote && behind))
+      return;
     const team = sendNote
       ? "\n\nThen share this revision with " +
-        project?.name +
+        project.name +
         " in Team work." +
         (note.trim() ? "\nTest note: " + note.trim() : "")
       : "";
@@ -273,6 +298,25 @@ export function SendRevision({
     void perform(
       behind ? "Updating workspace..." : "Pushing the reviewed commit...",
       async () => {
+        if (sendNote) {
+          working("Checking team access...");
+          if (!source.client || !ws.session)
+            throw Error("Reconnect to your team before sending.");
+          const live = await source.client.checkSignIn(
+            ws.session.serverId ? ws.session : undefined,
+          );
+          if (
+            live.project.id !== project.id ||
+            live.project.repo !== project.repo ||
+            live.project.name !== project.name ||
+            guard.current() ||
+            !mounted.current
+          )
+            throw Error(
+              "Team access changed. Reopen this project before sending.",
+            );
+          working("Pushing the reviewed commit...");
+        }
         if (behind) await request("sendPull", { target: review.target });
         else {
           const id = "send-" + crypto.randomUUID();
@@ -286,7 +330,7 @@ export function SendRevision({
         inform(
           behind
             ? "Pulled the team version."
-            : "Pushed to Git. The team update is still pending.",
+            : "Pushed to Git. The team update has not been shared yet.",
         );
         refresh();
         const s = await inspect();

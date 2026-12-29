@@ -69,7 +69,8 @@ function request({ service, op, args }) {
   if (op === "sendCommit") {
     assert.equal(args.token, "fixture");
     assert.deepEqual(args.paths, [scene]);
-    return git("commit", "--only", "-m", args.message, "--", scene);
+    git("commit", "--only", "-m", args.message, "--", scene);
+    return head();
   }
   if (op === "sendReview") {
     const range =
@@ -278,12 +279,27 @@ try {
     await note.fill("Can you read the menu outdoors?");
     await snap("send-update");
     await click("Review commit");
+    relation = "behind";
+    await click("Save and check Git");
+    await p.getByText(/team branch changed. Your edits/).waitFor();
+    assert.equal(head(), tipBefore);
+    relation = "same";
+    await click("Return to review");
+    relation = "";
     await click("Save and check Git");
     await button("Send update").waitFor();
     assert.equal(pushed(), tipBefore);
     assert.notEqual(head(), tipBefore);
     assert.equal(await note.inputValue(), "Can you read the menu outdoors?");
     await snap("send-review");
+    await p.evaluate(() => (window.rejected = true));
+    await click("Send update");
+    await click("Push and share");
+    await p.getByText("Team access denied").waitFor();
+    assert.equal(pushed(), tipBefore);
+    await p.evaluate(() => (window.rejected = false));
+    await click("Refresh branch");
+    await click("Check Git");
     await click("Send update");
     await click("Cancel");
     assert.equal(await posted(), null);
@@ -313,7 +329,7 @@ try {
     assert.equal(pushed(), head());
     assert.equal(await posted(), null);
     await p
-      .getByText(/Pushed to Git. The team update is still pending/)
+      .getByText(/Pushed to Git. The team update has not been shared/)
       .waitFor();
     const pushes = ops.filter((op) => op === "sendPush").length;
     interrupt = false;

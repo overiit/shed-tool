@@ -31,7 +31,12 @@ window.setup = (mode = "normal") => {
     privateChat: mode === "private",
   };
   const ws = (window.ws = {
-    client: {},
+    client: {
+      checkSignIn: async () => {
+        if (window.rejected) throw Error("Team access denied");
+        return { project };
+      },
+    },
     session: { project },
     jobs: new Map(),
     readyToCopy: mode !== "offline",
