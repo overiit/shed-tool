@@ -1824,6 +1824,8 @@ function Workbench({
   }, [root, godot, engine, modal === "Project actions"]);
   const launching = useRef(new Set<string>());
   const launch = async (mode: string, path = "") => {
+    const temporarySaves = mode === "play-temporary";
+    if (temporarySaves) mode = "play";
     if (mode === "primary")
       return activePreview
         ? activate(activePreview.id)
@@ -1855,11 +1857,19 @@ function Workbench({
         }
       }
       if (current.current === root)
-        program(mode === "play" ? "Playtest" : "Godot", {
-          name: mode === "play" ? "play" : "editor",
-          args: [path || "."],
-          engine: binary,
-        });
+        program(
+          temporarySaves
+            ? "Temporary playtest"
+            : mode === "play"
+              ? "Playtest"
+              : "Godot",
+          {
+            name: mode === "play" ? "play" : "editor",
+            args: [path || "."],
+            engine: binary,
+            temporarySaves,
+          },
+        );
     } catch (e) {
       fail(e);
       setModal("Project actions");

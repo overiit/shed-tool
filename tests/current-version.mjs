@@ -247,6 +247,9 @@ script = ExtResource("1")
     join(repo, "launch.gd"),
     `extends Node
 func _ready():
+    var profile = FileAccess.open("res://profile.txt", FileAccess.WRITE)
+    profile.store_string(ProjectSettings.globalize_path("user://"))
+    profile.close()
     var check = FileAccess.open("res://played.txt", FileAccess.WRITE)
     check.store_string(str(OS.get_process_id()) if FileAccess.file_exists("res://built.txt") else "0")
     check.close()
@@ -353,6 +356,25 @@ func _ready():
   await p.getByText("Your shortcut changed", { exact: false }).waitFor();
   await btn("Remove unavailable shortcut");
   await p.locator(".playCurrent").getByText("Play current version").waitFor();
+  const profile = join(repo, "profile.txt");
+  assert.doesNotMatch(readFileSync(profile, "utf8"), /shed-godot-/);
+  rmSync(profile);
+  await title("Run and build options");
+  await btn("Play with temporary saves");
+  let saves = "";
+  for (let i = 0; i < 100 && !saves; i++) {
+    await delay(150);
+    if (existsSync(profile)) saves = readFileSync(profile, "utf8");
+  }
+  assert.match(saves, /shed-godot-/);
+  assert.ok(existsSync(saves));
+  await btn("Hide");
+  await p
+    .locator(".playCurrent")
+    .getByRole("button", { name: "Stop playtest" })
+    .click();
+  for (let i = 0; i < 60 && existsSync(saves); i++) await delay(150);
+  assert.ok(!existsSync(saves));
   console.log(
     "Failed build blocks play, successful build before Godot, inline stop passed",
   );

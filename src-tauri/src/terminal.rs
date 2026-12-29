@@ -177,6 +177,9 @@ impl Terminals {
         op: &str,
         args: Value,
     ) -> Result<Value, String> {
+        if op == "checkEngine" {
+            return engine::check(&args);
+        }
         if op == "engine" {
             return engine::detect(root, args["path"].as_str().unwrap_or("."));
         }
@@ -241,8 +244,10 @@ impl Terminals {
                     .map(|pending| pending.contains(&id))
                     .unwrap_or(false)
             };
-            let active = (!args["preview"].is_null()).then(|| self.previews.clone());
-            let preview = if active.is_some() {
+            let previewing = !args["preview"].is_null();
+            let temporary = engine::temporary(&args["program"]);
+            let active = (previewing || temporary).then(|| self.previews.clone());
+            let preview = if previewing {
                 if !preparing() {
                     return Err("Preview cancelled.".into());
                 }
@@ -256,6 +261,7 @@ impl Terminals {
             }
             let root = files.as_deref().unwrap_or(root);
             let mut cmd = program(root, &args)?;
+            let profile = temporary.then(|| engine::profile(&mut cmd)).transpose()?;
             let mut sessions = self.sessions.lock().map_err(|e| e.to_string())?;
             if preview.is_some() && !self.pending.lock().map_err(|e| e.to_string())?.remove(&id) {
                 return Err("Preview cancelled.".into());
@@ -344,7 +350,12 @@ impl Terminals {
                     }
                 }
                 let _ = drained.recv_timeout(std::time::Duration::from_secs(2));
-                let warning = preview.and_then(cleanup);
+                let warnings: Vec<_> = [preview, profile]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(cleanup)
+                    .collect();
+                let warning = (!warnings.is_empty()).then(|| warnings.join("\n"));
                 drop(active);
                 let _ = app.emit(
                     "pty",

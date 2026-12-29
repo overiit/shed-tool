@@ -14,6 +14,7 @@ export type Program = {
   name: "runner" | "sync" | "play" | "editor" | "auth" | "preview";
   args: string[];
   engine?: string;
+  temporarySaves?: boolean;
 };
 export type PrimaryRun = {
   shared?: boolean;
@@ -255,6 +256,10 @@ export function Shell({
           return;
         }
       }
+      if (program?.temporarySaves)
+        term.writeln(
+          "Requested a temporary Godot user:// folder. Engine wrappers may override this setting. Cloud saves, custom paths and preparation commands can still affect your data.",
+        );
       if (preview) {
         term.writeln(
           "Preparing a temporary copy of " + preview.sha.slice(0, 10) + "...",

@@ -201,10 +201,11 @@ export function useCurrentVersion({
     branch: string;
     id: string;
     action: Entry;
+    temporarySaves: boolean;
   }>();
   const canPlay = game && ready;
   const unavailable = !primary && !game;
-  const start = () => {
+  const start = (temporarySaves = false) => {
     if (job) return stop(job);
     const expired = shortcuts(root, items, project).lapsed;
     if (expired) return setup(expired);
@@ -217,8 +218,9 @@ export function useCurrentVersion({
       if (shortcuts(root, items, project).saved.prepare !== prep)
         return review(prep);
       const id = terminal(prep.body, false, prep.title, "prepare");
-      if (id) setPending({ root, branch, id, action: { ...prep } });
-    } else launch("play", godot);
+      if (id)
+        setPending({ root, branch, id, action: { ...prep }, temporarySaves });
+    } else launch(temporarySaves ? "play-temporary" : "play", godot);
   };
   const last = (match: (t: TerminalTab) => boolean) =>
     tabs.filter(match).at(-1);
@@ -264,7 +266,8 @@ export function useCurrentVersion({
     if (currentBuild.exit == null) return;
     setPending(undefined);
     if (currentBuild.exit === 0 && !currentBuild.stopped && !playing) {
-      if (canPlay) launch("play", godot);
+      if (canPlay)
+        launch(pending.temporarySaves ? "play-temporary" : "play", godot);
       else notify("Build finished. Set up Godot to play this workspace.");
     }
   }, [
@@ -327,9 +330,12 @@ export function useCurrentVersion({
             ? label
             : builder && saved.prepare
               ? "Wait for the current build to finish"
-              : primary?.body || label
+              : canPlay && !saved.run && !lapsed
+                ? (primary?.body || label) +
+                  "\nUses your normal saves. Other versions of this game may share them."
+                : primary?.body || label
         }
-        onClick={start}
+        onClick={() => start()}
       >
         <Icon />
         {label}
@@ -382,6 +388,16 @@ export function useCurrentVersion({
             };
             return (
               <div className="launchList">
+                {!job && canPlay && !saved.run && !lapsed && (
+                  <button
+                    onClick={act(() => start(true))}
+                    title="Request a fresh Godot user:// folder until the game stops. Engine wrappers may ignore this setting. Preparation commands, cloud saves and custom paths can still change your data."
+                    disabled={!!builder && !!saved.prepare}
+                  >
+                    <Play />
+                    Play with temporary saves
+                  </button>
+                )}
                 <button
                   disabled={builder?.stopped || (!builder && !!preparing)}
                   onClick={act(() =>
