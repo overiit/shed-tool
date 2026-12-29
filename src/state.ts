@@ -85,6 +85,8 @@ export type Message = {
   state?: "working" | "done" | "interrupted" | "failed";
 };
 export type Entry = {
+  ideaIds?: string[];
+  evidenceIds?: string[];
   investigation?: string;
   parentSuggestion?: string;
   creator?: string;

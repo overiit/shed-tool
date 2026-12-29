@@ -896,3 +896,117 @@
     padding: 4px 6px;
   }
 }
+
+.proposalContent button.reviewIdea {
+  color: var(--hint);
+  font-size: 12px;
+  padding: 4px 0;
+  margin: 6px 0;
+  max-width: 100%;
+}
+.reviewIdea span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reviewIdea svg {
+  flex: none;
+  width: 14px;
+}
+.ideaReview {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 22px;
+  overflow-wrap: anywhere;
+}
+.ideaReview > div {
+  min-width: 0;
+  max-height: 58vh;
+  overflow: auto;
+  padding-right: 10px;
+}
+.ideaReview > div + div {
+  border-left: 1px solid var(--line);
+  padding-left: 22px;
+}
+.ideaReview strong {
+  font-size: 16px;
+}
+.ideaReview p {
+  margin: 4px 0 12px;
+  white-space: pre-wrap;
+}
+.ideaReview h3 {
+  margin: 18px 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.ideaReview h3:first-child {
+  margin-top: 0;
+}
+.ideaReview .row.wrap {
+  gap: 4px;
+  margin-bottom: 10px;
+}
+.ideaReview .row.wrap button {
+  font-size: 12px;
+}
+.ideaReview button[aria-pressed="true"] {
+  background: var(--line);
+}
+.ideaReview select,
+.ideaReview input:not([type="checkbox"]) {
+  width: 100%;
+  margin: 0 0 10px;
+}
+.ideaReview details {
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+}
+.ideaReview summary {
+  cursor: pointer;
+}
+.ideaReview label {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  cursor: pointer;
+  margin: 12px 0 6px;
+}
+.ideaReview label input[type="checkbox"] {
+  flex: none;
+  margin: 1px 0 0;
+}
+.ideaReview label + p {
+  margin-left: 25px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.ideaSources {
+  padding-top: 12px;
+  display: grid;
+  justify-items: start;
+}
+.ideaSources button {
+  max-width: 100%;
+  text-align: left;
+  white-space: normal;
+  color: var(--hint);
+}
+@media (max-width: 720px) {
+  .ideaReview {
+    display: block;
+    max-height: 58vh;
+    overflow: auto;
+  }
+  .ideaReview > div {
+    max-height: none;
+    overflow: visible;
+  }
+  .ideaReview > div + div {
+    border-left: none;
+    border-top: 1px solid var(--line);
+    padding: 16px 0;
+    margin-top: 12px;
+  }
+}

@@ -205,6 +205,16 @@ export function desktopEvent(event: SyncEvent) {
         p.actionGroup,
         p.actionTags,
       ) ||
+      (p.evidenceIds !== undefined &&
+        (p.type !== "task" ||
+          !Array.isArray(p.evidenceIds) ||
+          p.evidenceIds.length > 128 ||
+          !p.evidenceIds.every((id: unknown) => isText(id, 384)))) ||
+      (p.ideaIds !== undefined &&
+        (p.type !== "task" ||
+          !Array.isArray(p.ideaIds) ||
+          p.ideaIds.length > 128 ||
+          !p.ideaIds.every(isId))) ||
       (p.revision !== undefined && !isId(p.revision)) ||
       (p.baseRevision !== undefined && !isId(p.baseRevision)) ||
       (p.deleted !== undefined && typeof p.deleted !== "boolean")

@@ -1,3 +1,4 @@
+import { available, likelyMatch, openTask } from "./idea-review";
 import {
   ArrowUpRight,
   Check,
@@ -9,9 +10,14 @@ import {
   RotateCcw,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useMemo } from "react";
 import { Pop } from "./controls";
-import { dismissed, proposed, investigationChat } from "./investigation";
+import {
+  dismissed,
+  proposed,
+  investigationChat,
+  inPool,
+} from "./investigation";
 import { Chips } from "./ui";
 import { kind, PreviewImage, type Attachment } from "./media";
 import type { Workspace } from "./session";
@@ -114,12 +120,14 @@ export function SuggestionPool({
   scope,
   inspect,
   searched,
+  review,
   clear,
   edit,
   preview,
   investigate,
 }: Pool & {
   searched: boolean;
+  review: (row: Entry) => void;
   clear: () => void;
   edit: (item: Entry) => void;
   preview: (item: Attachment) => void;
@@ -144,7 +152,24 @@ export function SuggestionPool({
     ws.edit({ ...row, stage });
     if (stage === lanes[0]) ws.notify("Added to the task board");
   };
-  const actions = (row: Entry) => (
+  const choices = available(ws.p).filter((row) => inPool(row) || openTask(row));
+  const titles = JSON.stringify(choices.map((e) => [e.id, e.title, e.stage]));
+  const matches = useMemo(() => {
+    const ordered = choices
+      .slice()
+      .sort((a, b) => Number(inPool(a)) - Number(inPool(b)));
+    return new Map(
+      choices
+        .filter(inPool)
+        .map((row) => [
+          row.id,
+          ordered.find(
+            (e) => e.id !== row.id && likelyMatch(e.title, row.title),
+          ),
+        ]),
+    );
+  }, [titles]);
+  const actions = (row: Entry, similar?: Entry) => (
     <div className="row wrap proposalFoot">
       {past ? (
         <button onClick={() => move(row, proposed)}>
@@ -154,9 +179,9 @@ export function SuggestionPool({
         <>
           <button
             className={inspect ? "primary" : "outline"}
-            onClick={() => move(row, lanes[0])}
+            onClick={() => (similar ? review(row) : move(row, lanes[0]))}
           >
-            <Plus /> Accept as task
+            <Plus /> {similar ? "Review match" : "Accept as task"}
           </button>
           <button onClick={() => investigate(row)}>Refine in chat</button>
           <div className="grow" />
@@ -172,6 +197,7 @@ export function SuggestionPool({
     </div>
   );
   function content(row: Entry) {
+    const similar = matches.get(row.id);
     const parent =
       row.parentSuggestion &&
       ws.p.entries.find(
@@ -233,9 +259,26 @@ export function SuggestionPool({
             items={row.attachments.filter((item) => item !== cover)}
             show={preview}
           />
-          {!inspect && actions(row)}
+          {!past && (
+            <button className="reviewIdea" onClick={() => review(row)}>
+              {similar ? (
+                <>
+                  <span>
+                    Similar {inPool(similar) ? "idea" : "task"} /{" "}
+                    {similar.title}
+                  </span>
+                  <ChevronRight />
+                </>
+              ) : (
+                <>
+                  Review &amp; combine <ChevronRight />
+                </>
+              )}
+            </button>
+          )}
+          {!inspect && actions(row, similar)}
         </div>
-        {inspect && actions(row)}
+        {inspect && actions(row, similar)}
       </article>
     );
   }
