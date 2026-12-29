@@ -1,0 +1,56 @@
+import {
+  mockIPC,
+  mockWindows,
+  mockConvertFileSrc,
+} from "@tauri-apps/api/mocks";
+const root = "/studio/kitchen";
+const branch = "main";
+const head = "b".repeat(40);
+localStorage.setItem("shed.mode", "personal");
+localStorage.setItem("autoUpdates", "off");
+localStorage.setItem("setup." + root, "done");
+localStorage.setItem("last", root);
+localStorage.setItem("projects", JSON.stringify([root]));
+window.isTauri = true;
+mockWindows("main");
+mockConvertFileSrc();
+mockIPC(
+  (cmd, data) => {
+    if (cmd.startsWith("plugin:")) return;
+    const { service, op } = data;
+    switch (service + "/" + op) {
+      case "assets/index":
+        return ["README.md"];
+      case "host/status":
+        return null;
+      case "agent/recover":
+        return true;
+      case "git/status":
+      case "git/open":
+        return {
+          root,
+          branch,
+          head,
+          upstream: "origin/main",
+          remote: "origin",
+          ahead: 0,
+          behind: 0,
+          changes: [],
+          worktrees: [{ path: root, branch, head, bare: false, locked: false }],
+          branches: [{ name: branch, head, remote: false, primary: true }],
+          operation: null,
+          checkpoints: [],
+          stashes: [],
+        };
+      case "git/remoteUrl":
+        return window.ssh
+          ? "ssh://git@example.org/studio/kitchen.git"
+          : "https://example.org/studio/kitchen.git";
+      default:
+        (window.unknown ??= []).push(service + "/" + op);
+        throw Error("Unexpected request " + service + "/" + op);
+    }
+  },
+  { shouldMockEvents: true },
+);
+void import("../src/main");
