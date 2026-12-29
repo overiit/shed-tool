@@ -12,6 +12,7 @@ import { recent } from "./projects";
 import type { Workspace } from "./session";
 import { type Entry, storedLocalWork } from "./state";
 
+const fileCount = (n: number) => n + (n === 1 ? " file" : " files");
 export function localSource(ws: Workspace) {
   if (!ws.p.config) return;
   return recent().find(
@@ -259,7 +260,7 @@ export function ShareLocalWork({
                   )}
                   {!checked && r.attachments.length > 0 && (
                     <small>
-                      {r.attachments.length} file(s)
+                      {fileCount(r.attachments.length)}
                       {!copied ? " / select to preview" : ""}
                     </small>
                   )}
@@ -300,7 +301,7 @@ export function ShareLocalWork({
         </button>
         <small className="grow">
           {chosen.length} selected /{" "}
-          {chosen.reduce((n, r) => n + r.attachments.length, 0)} files
+          {fileCount(chosen.reduce((n, r) => n + r.attachments.length, 0))}
         </small>
         <button
           className="primary"
