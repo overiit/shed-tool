@@ -952,6 +952,115 @@ test("the directory identifies the owner without exposing a key or reserving a s
   ).toBe(201);
 });
 
+test("lost invitation replies are recoverable only for the same project and claim while the member is active", async () => {
+  init();
+  const project = await request("projects", "POST", { name: "Dining room" });
+  const second = await request("projects", "POST", { name: "Dining room 2" });
+  const post = async (path: string, route: string, data: object) => {
+    return fetch(new URL(path + "/v1/" + route, current.server.url), {
+      method: "POST",
+      headers: route === "invites" ? { authorization: "Bearer " + owner } : {},
+      body: JSON.stringify(data),
+    });
+  };
+  const invite = async () =>
+    (await post(project.path, "invites", { label: "Studio" })).json();
+  const claim = digest(new TextEncoder().encode(crypto.randomUUID()));
+  const { code } = await invite();
+  const denied = async (path: string, data: object) => {
+    const r = await post(path, "join", data);
+    expect(r.status).toBe(403);
+    expect(await r.json()).toEqual({
+      error: "Invitation unavailable. Ask the owner for a new link.",
+    });
+  };
+  await denied(second.path, { code, claim });
+  await denied(project.path, { code, claim: "bad" });
+  const data = { code, claim };
+  const both = await Promise.all([
+    post(project.path, "join", data),
+    post(project.path, "join", data),
+  ]);
+  expect(both.map((r) => r.status)).toEqual([200, 200]);
+  const joined = await both[0].json();
+  expect(await both[1].json()).toEqual(joined);
+  expect(joined.project.id).toBe(project.id);
+  expect(await request("keys")).toHaveLength(1);
+  await denied(project.path, { code });
+  await denied(project.path, { code, claim: "0".repeat(64) });
+  await denied("", data);
+  await denied(second.path, data);
+  await denied(project.path, { code: "missing", claim });
+  await servers.pop()!.close();
+  serve();
+  expect(await (await post(project.path, "join", data)).json()).toEqual(joined);
+  const db = new Database(join(root, "shed.sqlite"));
+  try {
+    const receipts = JSON.stringify(
+      db.query("SELECT * FROM join_receipts").all(),
+    );
+    for (const secret of [code, claim, joined.key])
+      expect(receipts.includes(secret)).toBe(false);
+    db.query("UPDATE project SET archived=1 WHERE id=?").run(project.id);
+    expect((await post(project.path, "join", data)).status).toBe(503);
+    await denied(project.path, { code, claim: "0".repeat(64) });
+    db.query("UPDATE project SET archived=0 WHERE id=?").run(project.id);
+    await request("keys/" + joined.id, "DELETE");
+    await denied(project.path, data);
+    const again = { code: (await invite()).code, claim };
+    expect((await post(project.path, "join", again)).ok).toBe(true);
+    db.exec("UPDATE join_receipts SET expires=0");
+    await denied(project.path, again);
+    const expired = await invite();
+    db.exec("UPDATE invites SET expires=0");
+    await denied(project.path, { code: expired.code, claim });
+    expect(await request("keys")).toHaveLength(1);
+    const race = await invite();
+    const responses = await Promise.all(
+      [claim, "1".repeat(64)].map((id) =>
+        post(project.path, "join", { code: race.code, claim: id }),
+      ),
+    );
+    expect(responses.map((r) => r.status).sort()).toEqual([200, 403]);
+    expect(await request("keys")).toHaveLength(2);
+  } finally {
+    db.close();
+  }
+});
+
+test("a failed local sign-in save preserves the claim until the caller can save it", async () => {
+  init();
+  const { code } = await request("invites", "POST", { label: "Studio" });
+  const url = current.server.url.origin;
+  await expect(
+    SyncClient.join(url, code, "Reviewer", async () => {
+      throw Error("Disk full");
+    }),
+  ).rejects.toThrow("Disk full");
+  const config = await SyncClient.join(url, code, "Reviewer");
+  expect(config.projectId).toBe(current.project.id);
+  expect((await request("session", "GET", undefined, config.key)).owner).toBe(
+    false,
+  );
+  expect(await request("keys")).toHaveLength(1);
+  await expect(SyncClient.join(url, code, "Reviewer")).rejects.toThrow(
+    "expired",
+  );
+});
+
+test("a scoped primary project link returns the canonical server address", async () => {
+  init();
+  const { code } = await request("invites", "POST", { label: "Studio" });
+  const url = current.server.url.origin;
+  const config = await SyncClient.join(
+    url + "/p/" + current.project.id,
+    code,
+    "Reviewer",
+  );
+  expect(config.projectId).toBe(current.project.id);
+  expect(config.url).toBe(url);
+});
+
 test("only owners create projects and members can join them", async () => {
   init();
   const { key } = await request("keys", "POST", { label: "Studio" });
