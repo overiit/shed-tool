@@ -1,3 +1,4 @@
+import { prepareRunCheck } from "../src/run-report";
 import { test, expect } from "bun:test";
 import { blank, addChat, type Entry } from "../src/state";
 import type { TerminalTab } from "../src/terminal";
@@ -117,4 +118,46 @@ test("private, closed, unfinished and redirected reports cannot become tasks", (
     expect(saveRunTask(f.run, f.chat, f.fields, approved)).toBeUndefined();
     expect(f.p.entries.length).toBe(0);
   }
+});
+
+test("check metadata discards stale state on error, cancellation or missing revision", async () => {
+  const { run } = fixture();
+  const revision = {
+    stamp: "abc",
+    branch: "(detached)",
+    head: "a".repeat(40),
+    dirty: 0,
+  };
+  const before = async () => ({ signature: "build", revision });
+  expect(await prepareRunCheck(run.report, before, () => false)).toEqual(
+    await before(),
+  );
+  expect(runFacts(run).revision).toBe("`detached` / aaaaaaaaaaaa / clean");
+  await expect(
+    prepareRunCheck(
+      run.report,
+      async () => {
+        throw Error("shortcut changed");
+      },
+      () => false,
+    ),
+  ).rejects.toThrow("shortcut changed");
+  expect(runFacts(run).revision).toBe("");
+  expect(await prepareRunCheck(run.report, before, () => true)).toBeUndefined();
+  expect(runFacts(run).revision).toBe("");
+  expect(
+    await prepareRunCheck(
+      run.report,
+      async () => ({ signature: "test" }),
+      () => false,
+    ),
+  ).toEqual({ signature: "test" });
+  expect(runFacts(run).revision).toBe("");
+});
+test("normalize pasted lists without removing version numbers", () => {
+  const { fields, run } = fixture();
+  fields.steps = "1. Open scene\n3) Move lamp\n* Test\n- Retry\n2.5 seconds";
+  expect(taskText(fields, run)).toBe(
+    "## Steps to reproduce\n\n1. Open scene\n2. Move lamp\n3. Test\n4. Retry\n5. 2.5 seconds",
+  );
 });

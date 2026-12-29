@@ -37,19 +37,29 @@ export function destination(run: TerminalTab, chat: Chat) {
       client.config.projectId !== config.projectId)
   )
     return;
-  if (config && !config.projectId) return;
+  if ((config && !config.projectId) || (!client && run.project.connecting))
+    return;
   return JSON.stringify([
     id,
     run.root,
     run.id,
+    run.report?.started,
+    run.finished,
     chat.id,
+    !!client,
     config?.url,
     config?.projectId,
     config?.queueId,
   ]);
 }
 export function runFacts(run: TerminalTab) {
-  const info = run.report!;
+  const info = run.report;
+  if (
+    !info ||
+    run.finished == null ||
+    !Number.isFinite(+new Date(run.finished))
+  )
+    return { revision: "", result: "" };
   const branch = redactLine(info.branch, run.root).replaceAll("`", "'");
   const commit = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(info.revision)
     ? info.revision.slice(0, 12)
@@ -103,7 +113,7 @@ export function taskText(fields: Observations, run: TerminalTab) {
   const facts = runFacts(run);
   const steps = fields.steps
     .split(/\r?\n/)
-    .map((x) => x.trim())
+    .map((x) => x.trim().replace(/^(?:\d+[.)]|[*+-])\s+/, ""))
     .filter(Boolean)
     .map((text, index) => index + 1 + ". " + text)
     .join("\n");
