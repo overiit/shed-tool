@@ -751,3 +751,22 @@
     display: none;
   }
 }
+
+.surfaceDialog:has(.acceptingTeam) {
+  width: min(440px, 96vw);
+}
+.projectBrowser.acceptingTeam {
+  display: block;
+  min-height: 0;
+}
+.acceptingTeam .serverDirectory {
+  padding: 18px 0 0;
+}
+.joinTarget {
+  display: grid;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.joinTarget strong {
+  font-size: 16px;
+}

@@ -32,6 +32,7 @@ import {
   isPreference,
 } from "./Preferences";
 import { LocalHost, restoreLocalHost, hostStarted } from "./LocalHost";
+import { ProjectStart, type Invitation } from "./ProjectStart";
 import { Servers, type LinkProject } from "./Servers";
 import { remember, base as serverBase } from "./hosts";
 import { queueIdentity, sameLink } from "../sync/client";
@@ -236,7 +237,8 @@ function guardFileDrop(e: React.DragEvent) {
   if (e.dataTransfer.types.includes("Files")) e.preventDefault();
 }
 function App() {
-  const [directory, showDirectory] = useState(false);
+  const [redeeming, lockInvite] = useState(false);
+  const [directory, showDirectory] = useState<boolean | Invitation>(false);
   const link: LinkProject = async (path, clone, config, include) => {
     await choose(
       path,
@@ -513,17 +515,27 @@ function App() {
       ) : restoring ? (
         <Loading label={"Opening " + leaf(lastProject()?.path || "project")} />
       ) : !ready ? (
-        <section className="welcome">
-          <img src="/shed.svg" width="48" />
-          <h1>Open a project</h1>
-          <p>Work locally or join a shared project on a server.</p>
-          <button className="outline" onClick={() => showDirectory(true)}>
-            <Users />
-            Server projects
-          </button>{" "}
+        <>
+          <ProjectStart connect={(link) => showDirectory(link || true)}>
+            <Projects
+              remove={removeProject}
+              recent={recent()}
+              choose={choose}
+            />
+          </ProjectStart>
           {directory && (
-            <Modal title="Server projects" close={() => showDirectory(false)}>
+            <Modal
+              title={
+                typeof directory === "object" ? "Join team" : "Server projects"
+              }
+              locked={redeeming}
+              close={() => showDirectory(false)}
+            >
               <Servers
+                lockInvite={lockInvite}
+                invitation={
+                  typeof directory === "object" ? directory : undefined
+                }
                 recent={recent()}
                 link={link}
                 local={() => showDirectory(false)}
@@ -534,8 +546,7 @@ function App() {
               />
             </Modal>
           )}
-          <Projects remove={removeProject} recent={recent()} choose={choose} />
-        </section>
+        </>
       ) : (
         <Menus key={ready.opened} fail={(e) => notify(String(e))}>
           <Workbench
