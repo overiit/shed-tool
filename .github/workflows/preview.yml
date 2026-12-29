@@ -38,6 +38,31 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: node tests/docker.mjs
 
+  published:
+    name: Scan published Windows downloads
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Verify the current release and scan it offline
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=$(gh release view --json tagName --jq .tagName)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          mkdir files
+          cd files
+          gh release download "$tag" -p SHA256SUMS -p "Shed-$tag-Setup-x64.exe" -p "shed-$tag-sync-windows-x64.exe" -p "shed-$tag-windows-x64.zip"
+          for file in *.zip *.exe; do
+            awk -v file="$file" '$2 == file' SHA256SUMS | sha256sum --check --strict -
+          done
+          unzip -q "shed-$tag-windows-x64.zip" -d package
+          test -s package/shed-desktop.exe
+          docker run --rm --network none -v "$PWD:/scan:ro" --entrypoint clamscan \
+            clamav/clamav@sha256:46eb6eaa5c37f92e472b9347090a5bb09f6d2ed57a0fce36af0843ddea98eddd \
+            --recursive --max-filesize=500M --max-scansize=1G /scan
+
   desktop:
     name: ${{ matrix.os }}
     strategy:
@@ -70,6 +95,22 @@ jobs:
         env:
           SHED_WORKER: src-tauri/target/debug/shed-agent${{ runner.os == 'Windows' && '.exe' || '' }}
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --bin shed
+      - name: Check the Windows desktop binary without launching it
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo build --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol --bin shed
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $app = (Resolve-Path src-tauri/target/debug/shed.exe).Path
+          Get-FileHash $app
+          $status = Get-MpComputerStatus -ErrorAction SilentlyContinue
+          if ($status.AntivirusEnabled) {
+            $status | Select-Object AntivirusSignatureVersion, AntivirusSignatureLastUpdated
+            & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File $app
+            if ($LASTEXITCODE -ne 0 -or !(Test-Path $app)) { throw "Windows scan failed." }
+          } else {
+            Write-Output "::warning::Microsoft Defender unavailable on this build host. Windows preview binary not scanned."
+          }
       - name: Check repeat builds and LFS changes
         if: runner.os != 'macOS'
         run: bun tests/runner-performance.ts
