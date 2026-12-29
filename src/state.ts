@@ -223,6 +223,36 @@ export async function storedConfig(key: string) {
   const record = await get<Index | Project>(projectKey(key), db);
   return record?.config || record?.previousLink;
 }
+export async function storedLocalWork(key: string) {
+  const data = await get<Index | Project>(projectKey(key), db);
+  if (!data || data.config || data.previousLink || data.cursorProject)
+    throw Error("The separate local project is no longer available.");
+  const entries = data.entries.filter(
+    (row) =>
+      !row.deleted &&
+      !row.sharedProject &&
+      (row.type === "doc" || row.type === "task"),
+  );
+  const attachments = entries.flatMap(
+    (row) => row.attachments,
+  ) as StoredAttachment[];
+  const ids = [
+    ...new Set(attachments.flatMap((a) => (a.blobId ? [a.blobId] : []))),
+  ];
+  if (ids.length) {
+    const files = await getMany<File>(
+      ids.map((id) => blobKey(key, id)),
+      db,
+    );
+    const blobs = new Map(ids.map((id, i) => [id, files[i]]));
+    for (const a of attachments)
+      if (a.blobId) {
+        a.file = blobs.get(a.blobId);
+        delete a.blobId;
+      }
+  }
+  return entries;
+}
 export async function load(key: string): Promise<Project> {
   const data = await get<Index | Project>(projectKey(key), db);
   if (!data) return blank();

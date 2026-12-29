@@ -1,3 +1,4 @@
+import { ShareLocalWork, localSource } from "./ShareLocalWork";
 import {
   useWorkspaceList,
   SharedWorkspaces,
@@ -219,6 +220,7 @@ function App() {
       ws: Workspace;
       repo: Repo;
       opened: number;
+      reviewLocal?: boolean;
     }>(),
     [note, setNote] = useState(""),
     [, invalidate] = useState(0);
@@ -360,7 +362,6 @@ function App() {
         throw Error("Reopen the local project before sharing its tasks.");
       await ws.connect({ ...config, deviceId: prior?.deviceId || uuid() });
       cache.current.set(id, ws);
-      if (local) ws.copyToTeam(local);
       await ws.flush(true);
       notify("Linked " + leaf(key) + " to " + ws.session?.project.name);
     }
@@ -392,6 +393,7 @@ function App() {
       ws: workspace,
       repo,
       opened: (prev?.opened ?? 0) + 1,
+      reviewLocal: joining?.include,
     }));
   }
   useEffect(() => {
@@ -458,6 +460,7 @@ function App() {
                 throw Error("An agent started. Try again when it finishes.");
             }}
             initial={ready.repo}
+            reviewLocal={ready.reviewLocal}
             ws={ready.ws}
             choose={choose}
           />
@@ -474,6 +477,7 @@ function App() {
   );
 }
 function Workbench({
+  reviewLocal,
   removeProject,
   link,
   terminals,
@@ -484,6 +488,7 @@ function Workbench({
   ws,
   choose,
 }: {
+  reviewLocal?: boolean;
   removeProject: (path: string) => Promise<void>;
   link: LinkProject;
   terminals: ReturnType<typeof useTerminalPool>;
@@ -508,12 +513,14 @@ function Workbench({
     [page, setPage] = useState(p.place?.page || "Chat"),
     [item, setItem] = useState(p.place?.item),
     [modal, setModal] = useState(() =>
-      !p.config &&
-      !localStorage.getItem("setup." + ws.key) &&
-      !p.entries.some((e) => !e.deleted && e.type === "action") &&
-      !p.messages.length
-        ? "Welcome to your project"
-        : "",
+      reviewLocal
+        ? "Copy local work"
+        : !p.config &&
+            !localStorage.getItem("setup." + ws.key) &&
+            !p.entries.some((e) => !e.deleted && e.type === "action") &&
+            !p.messages.length
+          ? "Welcome to your project"
+          : "",
     ),
     [closing, askClose] = useState<Chat>(),
     [skipAsk, skip] = useState(false),
@@ -2229,6 +2236,15 @@ function Workbench({
         }}
         notify={notify}
       />
+    ) : modal === "Copy local work" ? (
+      <ShareLocalWork
+        ws={ws}
+        projects={projects}
+        roots={repo.worktrees
+          .filter((t) => !t.prunable && !t.bare)
+          .map((t) => t.path)}
+        close={close}
+      />
     ) : modal === "Team work" && !p.config ? (
       <Servers
         recent={recent()}
@@ -2246,6 +2262,14 @@ function Workbench({
         <div className="teamLead row">
           <Users />
           <strong className="grow">{leaf(ws.key)}</strong>
+          {localSource(ws) && (
+            <button
+              className="outline"
+              onClick={() => setModal("Copy local work")}
+            >
+              Copy local work
+            </button>
+          )}
           <button className="primary" onClick={() => setModal("Share project")}>
             Share project
           </button>

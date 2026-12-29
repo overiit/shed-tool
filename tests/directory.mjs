@@ -26,7 +26,7 @@ try {
   for (const author of ["Ali", "Bo"]) {
     await desktop(
       "directory-" + author,
-      async ({ p, label, title, btn, git, tmp, snap, repo }) => {
+      async ({ p, label, title, btn, git, tmp, snap, repo, restart }) => {
         const first = author === "Ali";
         git(
           "remote",
@@ -42,6 +42,24 @@ try {
           await p.locator("aside").getByText("Tasks").first().click();
           await btn("New task");
           await label("Title").fill("Offline idea");
+          await btn("Save");
+          await btn("New task");
+          await label("Title").fill("Try a new camera angle");
+          await btn("Save");
+          await btn("Project docs");
+          await btn("New doc");
+          await label("Title").fill("Kitchen lighting");
+          await label("Description").fill(
+            "Keep the counter bright during service.",
+          );
+          await p
+            .locator("dialog input[type=file]")
+            .first()
+            .setInputFiles({
+              name: "lighting.txt",
+              mimeType: "text/plain",
+              buffer: Buffer.from("Table lights stay warm."),
+            });
           await btn("Save");
         }
         await title("Server projects");
@@ -59,8 +77,17 @@ try {
               exact: true,
             })
             .waitFor();
-          await p.getByLabel(/Include existing tasks/).check();
+          await p.getByLabel(/Review local tasks/).check();
           await btn("Share project");
+          await label("Copy Offline idea").waitFor();
+          assert.equal(
+            await p.locator(".localCopies input:checked").count(),
+            0,
+          );
+          await label("Copy Offline idea").check();
+          await p.locator(".copyItem summary").click();
+          await snap("copy-local-work");
+          await btn("Copy to team");
           await p.locator("dialog[open]").waitFor({ state: "hidden" });
           await title("Server projects");
           await p
@@ -110,7 +137,9 @@ try {
             .locator(".taskCard")
             .filter({ hasText: "Offline idea" })
             .waitFor();
-          assert.equal(await p.locator(".taskCard").count(), 1);
+          assert.equal(await p.locator(".taskCard").count(), 2);
+          await btn("Project docs");
+          await p.getByText("lighting.txt", { exact: true }).waitFor();
           await title("Switch project");
           await menu
             .locator("button")
@@ -127,6 +156,23 @@ try {
             .filter({ hasText: "Test the counter" })
             .waitFor();
           assert.equal(await p.locator(".taskCard").count(), 2);
+          assert.equal(await p.getByText("Try a new camera angle").count(), 0);
+          await p.waitForTimeout(500);
+          p = await restart();
+          await p.locator("aside").getByText("Team work").first().click();
+          await btn("Copy local work");
+          await label("Copy Offline idea").waitFor();
+          assert(await label("Copy Offline idea").isDisabled());
+          await label("Copy Kitchen lighting").check();
+          await title("Preview lighting.txt");
+          await p
+            .locator(".mediaDialog")
+            .getByText(/Table lights stay warm/)
+            .waitFor();
+          await p.keyboard.press("Escape");
+          await btn("Copy to team");
+          await p.locator("dialog[open]").waitFor({ state: "hidden" });
+          await p.waitForTimeout(1500);
         } else {
           await p
             .locator(".serverProject")
@@ -173,6 +219,13 @@ try {
             .locator(".taskCard")
             .filter({ hasText: "Offline idea" })
             .filter({ hasText: "Ali" })
+            .waitFor();
+          assert.equal(await p.getByText("Try a new camera angle").count(), 0);
+          await btn("Project docs");
+          await p.getByText("lighting.txt", { exact: true }).click();
+          await p
+            .locator(".mediaDialog")
+            .getByText(/Table lights stay warm/)
             .waitFor();
         }
       },

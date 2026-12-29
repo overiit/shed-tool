@@ -33,6 +33,7 @@ export function Modal({
     <dialog
       className={"surfaceDialog" + (wide ? " large" : "")}
       onCancel={(e) => {
+        if (e.target !== e.currentTarget) return;
         e.preventDefault();
         if (!locked) close();
       }}

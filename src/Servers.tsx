@@ -74,7 +74,7 @@ export function Servers({
       (e) =>
         !e.deleted &&
         e.sharedProject &&
-        ["task", "doc", "action"].includes(e.type),
+        ["task", "doc"].includes(e.type),
     ).length || 0;
   const origin = remotes[current] || "";
   const matching = (repo: string) =>
@@ -215,7 +215,7 @@ export function Servers({
         checked={include}
         onChange={(e) => share(e.target.checked)}
       />
-      Include existing tasks, docs and actions with their files
+      Review local tasks and docs after linking
     </label>
   );
   const visible = rows.filter(
