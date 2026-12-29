@@ -661,7 +661,10 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
             query(root, &["init", "-b", "main"])?;
         }
         "clone" => {
-            download::start(root, field(&args, "url")?, "local", |_, _| {})?;
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let id = format!("local-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+            download::start(root, field(&args, "url")?, &id, |_, _| {})?;
         }
         "cancelPreview" => return primary::cancel(field(&args, "id")?),
         "cancelClone" => return Ok(download::cancel(field(&args, "id")?)),

@@ -1232,6 +1232,25 @@ fn preserve_ssh_addresses() {
 }
 
 #[test]
+fn local_clones_can_overlap() {
+    let (temp, repo) = repo();
+    save(&repo, "scene", "shared");
+    let barrier = std::sync::Barrier::new(2);
+    std::thread::scope(|s| {
+        for name in ["one", "two"] {
+            let dest = temp.path().join(name);
+            let args = json!({"url":repo});
+            let gate = &barrier;
+            s.spawn(move || {
+                gate.wait();
+                run(&dest, "clone", args).unwrap();
+                assert_eq!(load(&dest, "scene"), "shared");
+            });
+        }
+    });
+}
+
+#[test]
 fn shared_test_only_prepares_the_pushed_version() {
     let (temp, root) = repo();
     save(&root, "scene", "base");

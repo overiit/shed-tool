@@ -130,6 +130,7 @@ jobs:
           node tests/updates.mjs
           node tests/join-browser.mjs
           node tests/server-labels.mjs
+          node tests/project-tour.mjs
           node tests/feedback-browser.mjs
           node tests/asset-comparison.mjs
           node tests/model-browser.mjs
