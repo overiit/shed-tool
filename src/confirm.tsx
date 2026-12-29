@@ -9,7 +9,7 @@ export async function confirmAction(question: string) {
 
 export function chooseAction(
   title: string,
-  question: string,
+  question: string | React.ReactElement,
   accept: string,
   alternative?: string,
 ) {
@@ -25,7 +25,11 @@ export function chooseAction(
     };
     root.render(
       <Modal title={title} close={() => finish("cancel")}>
-        <p className="prose">{question}</p>
+        {typeof question === "string" ? (
+          <p className="prose">{question}</p>
+        ) : (
+          question
+        )}
         <footer className={alternative ? "row wrap choiceFooter" : "row wrap"}>
           <div className="grow" />
           <button autoFocus onClick={() => finish("cancel")}>
