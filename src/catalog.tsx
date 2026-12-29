@@ -1,5 +1,12 @@
 import { IdeaReview } from "./IdeaReview";
-import { available, linked, duplicate, usable, competing } from "./idea-review";
+import {
+  available,
+  linked,
+  duplicate,
+  usable,
+  competing,
+  type IdeaDraft,
+} from "./idea-review";
 import { TaskBoard, confirmRemoveTask } from "./TaskBoard";
 import {
   proposed,
@@ -23,6 +30,7 @@ import { searchText } from "./search";
 import type { Attachment } from "./media";
 import type { Workspace } from "./session";
 type Props = {
+  plan: (draft: IdeaDraft) => void;
   useReference: (row: Entry, item: Attachment) => void;
   investigate: (item?: Entry, resume?: string) => void;
   organize: () => void;
@@ -309,6 +317,7 @@ export function Archive({ ws }: Pick<Props, "ws">) {
   );
 }
 export function Catalog({
+  plan,
   useReference,
   repo,
   investigate,
@@ -336,7 +345,11 @@ export function Catalog({
   const covered = linked(ws.p);
   const count = ws.p.entries.filter(
     (e) =>
-      !e.deleted && !covered.has(e.id) && inPool(e) && e.stage === proposed,
+      !e.deleted &&
+      !covered.has(e.id) &&
+      inPool(e) &&
+      usable(ws.p, e) &&
+      e.stage === proposed,
   ).length;
   const search = useRef<HTMLInputElement>(null);
   function changeView(view: "board" | "list" | "suggestions") {
@@ -352,7 +365,9 @@ export function Catalog({
         !e.deleted &&
         e.type === (task ? "task" : "doc") &&
         (pool
-          ? !covered.has(e.id) && e.stage === (past ? dismissed : proposed)
+          ? !covered.has(e.id) &&
+            usable(ws.p, e) &&
+            e.stage === (past ? dismissed : proposed)
           : !inPool(e)) &&
         searchText(
           [
@@ -503,6 +518,7 @@ export function Catalog({
       </div>
       {pool ? (
         <SuggestionPool
+          plan={plan}
           useReference={useReference}
           review={setReview}
           key={JSON.stringify([q, scope, past, inspect])}

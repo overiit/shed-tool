@@ -1,4 +1,10 @@
-import { available, likelyMatch, openTask } from "./idea-review";
+import { IdeaChoice } from "./IdeaChoice";
+import {
+  available,
+  likelyMatch,
+  openTask,
+  type IdeaDraft,
+} from "./idea-review";
 import {
   ArrowUpRight,
   Check,
@@ -114,6 +120,7 @@ export function PoolTools({
 }
 
 export function SuggestionPool({
+  plan,
   useReference,
   ws,
   rows,
@@ -128,6 +135,7 @@ export function SuggestionPool({
   investigate,
 }: Pool & {
   useReference: (row: Entry, item: Attachment) => void;
+  plan: (draft: IdeaDraft) => void;
   searched: boolean;
   review: (row: Entry) => void;
   clear: () => void;
@@ -135,6 +143,7 @@ export function SuggestionPool({
   preview: (item: Attachment) => void;
   investigate: (item?: Entry, resume?: string) => void;
 }) {
+  const [compare, setCompare] = useState<Entry>();
   const [picked, pick] = useState(rows[0]?.id || "");
   const first = rows[0]?.id;
   useEffect(() => {
@@ -186,6 +195,12 @@ export function SuggestionPool({
             <Plus /> {similar ? "Review match" : "Accept as task"}
           </button>
           <button onClick={() => investigate(row)}>Refine in chat</button>
+          <button
+            title="Review a workspace draft without accepting a task"
+            onClick={() => setCompare(row)}
+          >
+            {rows.length > 1 ? "Compare" : "Workspace draft"}
+          </button>
           <div className="grow" />
           <button
             title="Dismiss suggestion"
@@ -324,10 +339,21 @@ export function SuggestionPool({
         )}
       </div>
     );
+  const dialog = compare && (
+    <IdeaChoice
+      project={ws.p}
+      rows={rows}
+      first={compare}
+      preview={preview}
+      plan={plan}
+      close={() => setCompare(undefined)}
+    />
+  );
   if (!inspect)
     return (
       <div className="proposalScroll grow">
         <div className="proposalGrid">{rows.map(content)}</div>
+        {dialog}
       </div>
     );
   return (
@@ -373,6 +399,7 @@ export function SuggestionPool({
           </button>
         ))}
       </div>
+      {dialog}
       {selected ? (
         content(selected)
       ) : (

@@ -103,6 +103,7 @@ import { WorkspaceList, focusWorkspaceSearch } from "./WorkspaceList";
 import { setupPrompts } from "./prompts";
 import { powerShellScript } from "../sync/action-shell";
 import { promptAttachment, taskAttachment } from "./files";
+import type { IdeaDraft } from "./idea-review";
 import { inPool, investigationChat, transcript } from "./investigation";
 import { WorkspaceStorage, QuickSwitch, Handoff, parked } from "./Workspaces";
 import { WorkspaceCache } from "./workspace-cache";
@@ -1152,6 +1153,7 @@ function Workbench({
     attachments: Attachment[] = [],
     prompt = "",
     setup = false,
+    valid?: () => boolean,
   ) {
     if (attachments.some((a) => a.privateChat))
       return notify("Private chat files cannot start a shared workspace.");
@@ -1167,6 +1169,8 @@ function Workbench({
       )
         return;
     }
+    if (valid && (ws.p !== p || current.current !== root || !valid()))
+      return notify("The suggestion changed. Review it again.");
     if (setup) close();
     const c = newChat(branch);
     c.readonly = setup || (chat.readonly && !chat.investigation);
@@ -1960,6 +1964,14 @@ function Workbench({
   );
   const unread = unseen(p).length;
   const docsProps = {
+    plan: (idea: IdeaDraft) =>
+      void newWorkspace(
+        undefined,
+        idea.image ? [localFile(idea.image)] : [],
+        idea.text,
+        false,
+        idea.valid,
+      ),
     useReference: (row: Entry, item: Attachment) => {
       if (!usable(p, row) || !row.attachments.includes(item) || !item.file)
         return notify("This reference is not available in this project.");

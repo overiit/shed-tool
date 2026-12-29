@@ -118,6 +118,7 @@ export function researchRequest(
   return [
     "This is a read-only investigation. Inspect this workspace and answer the question with concrete evidence. Work alone without subagents or other providers. Do not modify the project, implement work, publish, run builds or start processes.",
     "Propose several distinct, small improvements when justified. Each should stand on its own. Describe evidence, the change to consider, and a way to test it. If you need clarification, ask instead. Only suggest tasks, never claim implementation.",
+    "When comparing requested alternatives, give each a separate proposal with its distinguishing tradeoff and a comparable test. For a screen or interface, reference the relevant supplied screenshot in each alternative using reference, even if it also has a generated image. Do not invent references.",
     'End with one plain line per proposal outside code fences in exactly this format: SHED_IDEA: {"title":"Short title","body":"Evidence, proposal and acceptance check"}',
     "Give at most " +
       proposalMax +
