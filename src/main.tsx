@@ -1155,6 +1155,7 @@ function Workbench({
     if (prompt) {
       c.draft = prompt;
       c.readonly = true;
+      c.delegate = false;
     }
     if (a) addFiles(c.attachments, a);
     goChat(c);
@@ -2770,7 +2771,7 @@ function Workbench({
               </section>
             ))}
         </details>{" "}
-        {summaryPrompt(p) && (
+        {summaryPrompt(p) ? (
           <button
             className="outline"
             title="Start a new chat with shared titles and statuses from the last 24 hours"
@@ -2784,6 +2785,10 @@ function Workbench({
           >
             Draft activity summary request
           </button>
+        ) : (
+          <small>
+            No teammate updates from the last 24 hours to summarize.
+          </small>
         )}
         <button onClick={() => panel("Server projects")}>
           Server projects

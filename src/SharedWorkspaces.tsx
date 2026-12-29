@@ -109,6 +109,12 @@ export function SharedWorkspaces({
   const list = useRef<HTMLDivElement>(null);
   function openUpdate(row: Update) {
     fail("");
+    const read = () => {
+      if (!row.read) {
+        row.read = true;
+        ws.save();
+      }
+    };
     if (row.kind === "handoff") {
       const history =
         list.current?.parentElement?.querySelector<HTMLDetailsElement>(
@@ -122,9 +128,15 @@ export function SharedWorkspaces({
       history.open = true;
       note.querySelector("button")?.focus({ preventScroll: true });
       note.scrollIntoView({ block: "center" });
+      read();
       return;
     }
     if (row.kind === "task" || row.kind === "doc") {
+      if (ws.p.deferredEntries?.["id:" + row.id]) {
+        return fail(
+          "Your edits are still syncing. Check Team sync before opening this update.",
+        );
+      }
       const entry = ws.p.entries.find(
         (item) =>
           item.id === row.id &&
@@ -134,6 +146,7 @@ export function SharedWorkspaces({
       );
       if (!entry) return fail("This update is no longer available.");
       navigate(row.kind === "task" ? "Tasks" : "Docs", entry.id);
+      read();
       return;
     }
     filter("");
@@ -155,6 +168,7 @@ export function SharedWorkspaces({
       }
       target.focus({ preventScroll: true });
       target.scrollIntoView({ block: "center" });
+      read();
     });
   }
   const groups = sharedTrees(ws);

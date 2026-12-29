@@ -1,3 +1,7 @@
+import { spyOn } from "bun:test";
+import { Workspace } from "../src/session";
+import { blank, entry } from "../src/state";
+import { SyncClient, type SyncEvent } from "../sync/client";
 import { test, expect } from "bun:test";
 import {
   activityFor,
@@ -111,4 +115,143 @@ test("inventory updates ignore order and repeated heartbeat", () => {
     "No longer listed by Mia",
     "Renamed",
   ]);
+});
+
+test("removing one listing does not disable a workspace shared by another teammate", () => {
+  const p = setup();
+  markSeen(p);
+  const event = { ...sample(1), kind: "workspaces", payload: [] };
+  const before = [{ branch: "main", title: "Master" }];
+  noteUpdate(p.activity, event, "local", undefined, before, [
+    { branch: "main", title: "Menu" },
+  ]);
+  expect(unseen(p)[0]).toMatchObject({ title: "Menu", unavailable: false });
+});
+
+function projectFixture() {
+  const p = blank();
+  const ws = new Workspace(
+    "fixture",
+    p,
+    () => {},
+    () => {},
+  );
+  ws.save = () => {};
+  p.config = { ...config, deviceId: "device" };
+  p.cursorProject = config.projectId;
+  p.lastSeq = 25;
+  beginActivity(p);
+  const client = (ws.client = new SyncClient(p.config));
+  const remote = (seq: number, id: string) => ({
+    ...sample(seq),
+    payload: {
+      ...sample(seq).payload,
+      files: [],
+      id,
+      updated: Date.now(),
+      revision: "their-change",
+    },
+  });
+  return { p, ws, client, remote };
+}
+test("a new host starts from zero even when its first packet arrives early", async () => {
+  const { p, ws, remote } = projectFixture();
+  p.entries.push({
+    ...entry("task", "My work"),
+    id: "mine",
+    sharedProject: "abc",
+    awaitingEcho: true,
+    pendingEvent: "queued",
+  });
+  let batch: Promise<void> | void = undefined;
+  const start = spyOn(SyncClient.prototype, "start").mockImplementation(
+    async function (this: SyncClient) {
+      batch = this["hooks"].onEvents?.([remote(1, "first")]);
+      return {
+        project: { id: "abc", name: "Team", repo: "" },
+        storage: "local",
+        owner: false,
+      };
+    },
+  );
+  try {
+    await ws.connect({ ...p.config!, url: "https://other.example" });
+    await batch;
+    expect(start).toHaveBeenCalledWith(0, undefined);
+    expect(p.lastSeq).toBe(1);
+    expect(p.entries.find((row) => row.id === "first")?.title).toBe("Door");
+    expect(p.entries[0]).toMatchObject({
+      title: "My work",
+      localOnly: true,
+      awaitingEcho: false,
+    });
+    expect(unseen(p)).toEqual([]);
+    const disk = structuredClone(p);
+    beginActivity(disk);
+    expect(activityFor(disk)?.ready).toBe(false);
+    ws.client!["hooks"].onCaughtUp!();
+    expect(p.activity?.seen).toBe(1);
+    await ws["receive"](ws.client!, [remote(2, "next")]);
+    expect(unseen(p).map((row) => row.id)).toEqual(["next"]);
+  } finally {
+    start.mockRestore();
+    ws.stopSync();
+  }
+});
+test("a deferred remote task becomes reviewable after reconciliation", async () => {
+  const { p, ws, client, remote } = projectFixture();
+  p.entries.push({
+    ...entry("task", "My change"),
+    id: "issue",
+    revision: "local",
+    sharedProject: config.projectId,
+    localOnly: true,
+  });
+  await ws["receive"](client, [remote(26, "issue")]);
+  expect(p.deferredEntries?.["id:issue"]).toBeDefined();
+  ws["reconcile"](client);
+  expect(p.entries[0].title).toBe("Door");
+  expect(p.entries[1].title).toContain("My change");
+  expect(unseen(p).map((row) => row.id)).toEqual(["issue"]);
+});
+test("a broken preview cannot hold back valid sync events", async () => {
+  const { p, ws, client, remote } = projectFixture();
+  const lookup = spyOn(p.activity!.rows, "findIndex").mockImplementationOnce(
+    () => {
+      throw Error("broken preview");
+    },
+  );
+  try {
+    await ws["receive"](client, [remote(26, "first"), remote(27, "second")]);
+    expect(p.lastSeq).toBe(27);
+    expect(p.entries).toHaveLength(2);
+    expect(unseen(p).map((row) => row.id)).toEqual(["second"]);
+  } finally {
+    lookup.mockRestore();
+  }
+});
+test("runner results are announced by the originating device and excluded", async () => {
+  const { p, ws, client } = projectFixture();
+  const packets: SyncEvent[] = [];
+  client["queue"] = {
+    enqueue: async ({ body }: { body: string }) =>
+      packets.push({ ...JSON.parse(body), seq: 26, created: Date.now() }),
+  } as unknown as NonNullable<SyncClient["queue"]>;
+  await client.publish(
+    "message",
+    {
+      id: "job",
+      author: "Workshop runner",
+      title: "Demo",
+      role: "assistant",
+      state: "done",
+      text: "Done",
+      events: [],
+      files: [],
+    },
+    { thread: "runner", branch: "main" },
+  );
+  await ws["receive"](client, packets);
+  expect(p.messages[0]?.author).toBe("Workshop runner");
+  expect(unseen(p)).toEqual([]);
 });

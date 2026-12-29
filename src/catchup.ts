@@ -12,6 +12,7 @@ export type Update = {
   time: number;
   seq: number;
   unavailable?: boolean;
+  read?: boolean;
 };
 export type Activity = {
   scope: string;
@@ -52,7 +53,9 @@ export function markSeen(p: RecordState) {
 }
 export function unseen(p: RecordState) {
   const feed = activityFor(p);
-  return feed?.ready ? feed.rows.filter((row) => row.seq > feed.seen) : [];
+  return feed?.ready
+    ? feed.rows.filter((row) => !row.read && row.seq > feed.seen)
+    : [];
 }
 const short = (label: string) =>
   label
@@ -65,6 +68,7 @@ export function noteUpdate(
   device: string,
   appliedId?: string,
   previous: SharedTree[] = [],
+  remaining: SharedTree[] = [],
 ) {
   if (
     !feed?.ready ||
@@ -99,8 +103,10 @@ export function noteUpdate(
     );
     if (index >= 0) feed.rows.splice(index, 1);
     feed.rows.unshift(row);
-    if (feed.rows.length > limit && feed.rows.pop()!.seq > feed.seen)
-      feed.truncated = true;
+    if (feed.rows.length > limit) {
+      const last = feed.rows.pop()!;
+      if (!last.read && last.seq > feed.seen) feed.truncated = true;
+    }
   };
   const data = event.payload;
   if (event.kind === "workspaces") {
@@ -116,14 +122,16 @@ export function noteUpdate(
         );
       before.delete(tree.branch);
     }
+    if (!before.size) return;
+    const shared = new Map(remaining.map((t) => [t.branch, t.title]));
     for (const [branch, title] of before)
       add(
         "workspace",
         branch,
-        title,
+        shared.get(branch) ?? title,
         "No longer listed by " + event.nickname,
         branch,
-        true,
+        !shared.has(branch),
       );
   } else if (
     appliedId &&
