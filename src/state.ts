@@ -116,6 +116,7 @@ export type Project = {
   taskView?: "board" | "list" | "suggestions";
   replies: Record<string, { text: string; attachments: Attachment[] }>;
   cursorProject?: string;
+  investigationCursor?: number;
   deferredEntries?: Record<string, Entry & { baseline?: boolean }>;
   entryHeads?: Record<string, string>;
   pending?: { chat: Chat; task?: string; base: string };

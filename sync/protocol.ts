@@ -74,6 +74,13 @@ export function validEvent(input: WriteEvent) {
   const kind = contentKind(input.kind);
   if (!["entry", "message"].includes(kind)) return true;
   if (input.kind === "investigation" && p?.investigating !== true) return false;
+  if (input.kind === "message" && p?.investigating === true) return false;
+  if (
+    input.kind === "entry" &&
+    p?.type === "task" &&
+    ["Suggested", "Dismissed"].includes(p.stage)
+  )
+    return false;
   if (
     input.kind === "proposal" &&
     (p?.type !== "task" || !["Suggested", "Dismissed"].includes(p.stage))

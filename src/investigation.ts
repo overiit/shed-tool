@@ -37,6 +37,7 @@ export function readProposals(
   existing: Entry[],
   references: Attachment[],
   images: Attachment[],
+  messageId?: string,
 ) {
   const ideas: Entry[] = [];
   const keep: string[] = [];
@@ -81,6 +82,8 @@ export function readProposals(
       }
       titles.add(title.toLowerCase());
       const row = entry("task", title, body);
+      if (messageId)
+        row.id = "idea-" + messageId + "-" + (ideas.length + skipped);
       row.stage = proposed;
       row.investigation = thread;
       if (Number.isSafeInteger(raw.image) && raw.image > 0) {

@@ -186,7 +186,9 @@ export class Workspace {
     try {
       const cursorProject = this.p.cursorProject || this.p.config?.projectId;
       const session = await client.start(
-        cursorProject ? this.p.lastSeq : 0,
+        cursorProject
+          ? Math.min(this.p.lastSeq, this.p.investigationCursor ?? 0)
+          : 0,
         cursorProject,
       );
       if (this.opening !== client) return;
@@ -206,6 +208,7 @@ export class Workspace {
       this.status = status;
       if (!this.p.lastSeq || session.project.id !== cursorProject) {
         this.p.lastSeq = 0;
+        this.p.investigationCursor = 0;
         this.p.teamTrees = [];
         this.p.entryHeads = {};
         this.p.deferredEntries = {};
@@ -248,7 +251,17 @@ export class Workspace {
   private async receive(client: SyncClient, events: SyncEvent[]) {
     for (const e of events) {
       if (this.client !== client) return;
-      if (e.seq <= this.p.lastSeq) continue;
+      if (e.seq <= this.p.lastSeq) {
+        if (e.seq <= (this.p.investigationCursor ?? 0)) continue;
+        if (
+          (e.kind === "proposal" || e.kind === "investigation") &&
+          desktopEvent(e)
+        )
+          this.applyEvent(client, { ...e, kind: contentKind(e.kind) });
+        this.p.investigationCursor = e.seq;
+        this.save();
+        continue;
+      }
       if (e.kind === "workspaces" && inventory(e.payload)) {
         this.p.teamTrees = [
           ...(this.p.teamTrees || []).filter((i) => i.device !== e.deviceId),
@@ -282,6 +295,7 @@ export class Workspace {
       }
       if (this.client !== client) return;
       this.p.lastSeq = e.seq;
+      this.p.investigationCursor = e.seq;
       this.save();
     }
   }
@@ -428,11 +442,17 @@ export class Workspace {
       let conflict = false;
       const tracked = collaborative(v);
       const revision = v.revision || e.id;
+      const current = this.p.entries.find((r) => r.id === id);
+      const pending = this.p.deferredEntries?.["id:" + id];
+      const accepted = (row?: Entry) => row?.type === "task" && !inPool(row);
+      if (inPool(v) && (accepted(current) || accepted(pending))) return;
+      const promotion =
+        v.investigation && accepted(v) && !accepted(pending ?? current);
       if (tracked) {
         const heads = (this.p.entryHeads ??= {});
         const head = heads["id:" + id];
         if (head === revision) return;
-        if (head && v.revision && v.baseRevision !== head) {
+        if (!promotion && head && v.revision && v.baseRevision !== head) {
           const deferred = this.p.deferredEntries?.["id:" + id];
           if (deferred) {
             const local = this.p.entries.find((r) => r.id === id);
@@ -515,7 +535,9 @@ export class Workspace {
         attachments: [],
         incoming,
       };
-      if (tracked && (prior?.localOnly || prior?.awaitingEcho)) {
+      if (promotion && prior && inPool(prior)) {
+        delete this.p.deferredEntries?.["id:" + id];
+      } else if (tracked && (prior?.localOnly || prior?.awaitingEcho)) {
         const deferred = (this.p.deferredEntries ??= {});
         deferred["id:" + id] = {
           ...row,
@@ -747,6 +769,14 @@ export class Workspace {
       }
       for (const file of delta?.extra || [])
         attachments.push({ local: { name: file.name, file, url: "" } });
+      const kind =
+        "role" in item
+          ? copy.investigating
+            ? "investigation"
+            : "message"
+          : inPool(item)
+            ? "proposal"
+            : "entry";
       return async (historical = false) => {
         if (this.client !== client)
           throw Error("Server changed before sync finished.");
@@ -770,13 +800,7 @@ export class Workspace {
         if (files.some((f) => "unavailable" in f))
           this.notify("Sharing without unavailable or oversized attachments.");
         const eventId = await client.publish(
-          "role" in item
-            ? copy.investigating
-              ? "investigation"
-              : "message"
-            : inPool(item)
-              ? "proposal"
-              : "entry",
+          kind,
           { ...copy, title, files },
           {
             branch: copy.branch || "project",
@@ -1019,11 +1043,14 @@ export class Workspace {
       this.p.entries,
       user?.attachments ?? [],
       images,
+      m.id,
     );
-    delete m.investigationRequest;
     m.attachments.push(...images);
     m.text = answer;
-    for (const idea of ideas) this.edit(idea);
+    for (const idea of ideas) {
+      if (!this.p.entries.some((row) => row.id === idea.id)) this.edit(idea);
+    }
+    delete m.investigationRequest;
     if (ideas.length)
       this.notify(
         ideas.length === 1
@@ -1396,7 +1423,7 @@ export class Workspace {
         }
       }
       if (result.error) throw Error(String(result.error));
-      m.state = result.cancelled ? "interrupted" : "done";
+      m.state = job.stop || result.cancelled ? "interrupted" : "done";
       if (!job.stop) this.finishInvestigation(m, result.concepts);
       const handoff = m.text.match(/^SHED_HANDOFF:[ \t]*([^\r\n]{1,4000})$/m);
       if (

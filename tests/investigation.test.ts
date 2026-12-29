@@ -3,7 +3,7 @@ import { entry } from "../src/state";
 import { readProposals, researchRequest, inPool } from "../src/investigation";
 import { Workspace } from "../src/session";
 import { blank, addChat } from "../src/state";
-import type { SyncEvent } from "../sync/protocol";
+import { validEvent, type SyncEvent } from "../sync/protocol";
 
 test("legacy feeds see only accepted tasks and current clients receive read-only investigations", async () => {
   const events: SyncEvent[] = [];
@@ -55,16 +55,60 @@ test("legacy feeds see only accepted tasks and current clients receive read-only
   row.stage = "Suggested";
   row.investigation = chat.id;
   first.edit(row);
-  await first["pending"];
-  expect(events.map((e) => e.kind)).toEqual(["investigation", "proposal"]);
-  await other["receive"](other.client!, events);
-  expect(other.p.chats[0].readonly).toBe(true);
-  expect(other.p.entries[0].stage).toBe("Suggested");
   first.edit({ ...row, stage: "To do" });
   await first["pending"];
-  expect(events[2].kind).toBe("entry");
+  expect(events.map((e) => e.kind)).toEqual([
+    "investigation",
+    "proposal",
+    "entry",
+  ]);
+  expect(events.every(validEvent)).toBe(true);
+  expect(validEvent({ ...events[0], kind: "message" })).toBe(false);
+  expect(validEvent({ ...events[1], kind: "entry" })).toBe(false);
+  other.p.lastSeq = 2;
+  await other["receive"](other.client!, events.slice(0, 2));
+  expect(other.p.chats[0].readonly).toBe(true);
+  expect(other.p.entries[0].stage).toBe("Suggested");
+  other.edit({ ...other.p.entries[0], stage: "Dismissed" });
+  await other["pending"];
   await other["receive"](other.client!, events);
   expect(other.p.entries.map((e) => e.stage)).toEqual(["To do"]);
+  expect(other.p.messages.length).toBe(1);
+  expect(other.p.investigationCursor).toBe(4);
+  const third = workspace("third");
+  await third["receive"](third.client!, [
+    events[0],
+    events[1],
+    { ...events[3], seq: 3 },
+    { ...events[2], seq: 4 },
+  ]);
+  expect(third.p.entries.map((e) => e.stage)).toEqual(["To do"]);
+  const message = {
+    thread: chat.id,
+    id: "agentReply",
+    branch: "main",
+    role: "assistant" as const,
+    text: idea("Bring back notes"),
+    events: [],
+    attachments: [],
+    at: Date.now(),
+    author: "Agent",
+    state: "interrupted" as const,
+    investigationRequest: { id: "question", concepts: false },
+  };
+  first.p.messages.push(message);
+  first["publish"](message);
+  await first["pending"];
+  await first["receive"](first.client!, events);
+  expect(
+    first.p.messages.find((m) => m.id === message.id)?.investigationRequest?.id,
+  ).toBe("question");
+  const retried = { ...message, state: "done" as const };
+  first["finishInvestigation"]({ ...retried }, []);
+  first["finishInvestigation"]({ ...retried }, []);
+  expect(
+    first.p.entries.filter((e) => e.title === "Bring back notes"),
+  ).toHaveLength(1);
 });
 
 const idea = (title: string, meta: object = {}) =>

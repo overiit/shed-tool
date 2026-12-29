@@ -496,7 +496,7 @@ impl<'a> Stream<'a> {
     }
     fn generated(&mut self, base: &Path) {
         if (self.read_only && !self.concepts)
-            || base.is_symlink()
+            || (self.concepts && base.is_symlink())
             || self.thread.len() != 36
             || !self
                 .thread
