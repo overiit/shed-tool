@@ -328,10 +328,56 @@ try {
     "invite-welcome",
     async ({ p, btn, title, label, git, repo, restart, snap }) => {
       git("remote", "add", "origin", shared.repo);
-      await btn("Server projects");
-      await label("Server address").fill(
-        new URL(shared.path, url).href + "#invite=" + code,
+      await snap("start-project");
+      const link = new URL(shared.path, url).href + "#invite=" + code;
+      let joined = 0;
+      p.on("request", (r) => {
+        if (r.url().endsWith("/v1/join")) joined++;
+      });
+      const paste = async (text) =>
+        label("Project folder").evaluate((el, text) => {
+          const clipboardData = new DataTransfer();
+          clipboardData.setData("text/plain", text);
+          return el.dispatchEvent(
+            new ClipboardEvent("paste", {
+              clipboardData,
+              bubbles: true,
+              cancelable: true,
+            }),
+          );
+        }, text);
+      assert.equal(await paste(link.slice(0, -code.length) + "short"), false);
+      await p
+        .getByRole("alert")
+        .getByText(/Paste the full/)
+        .or(p.getByText(/Paste the full invitation/))
+        .first()
+        .waitFor();
+      assert.equal(await paste(link), false);
+      await p.getByText(/Invitation recognized/).waitFor();
+      await p
+        .locator(".joinTarget strong")
+        .getByText(new URL(url).origin)
+        .or(
+          p
+            .locator(".joinTarget strong")
+            .filter({ hasText: new URL(url).origin }),
+        )
+        .first()
+        .waitFor();
+      assert.equal(await p.locator("dialog .projectLocations").count(), 0);
+      assert.equal(await label("Project folder").inputValue(), "");
+      assert(
+        !(await p.evaluate(
+          (code) =>
+            Array.from(document.querySelectorAll("input")).some((el) =>
+              el.value.includes(code),
+            ),
+          code,
+        )),
       );
+      assert.equal(joined, 0);
+      await snap("accept-team");
       await label("Nickname").fill("Chris");
       await p.getByText(/Invitation recognized/).waitFor();
       await btn("Accept invitation");
@@ -339,6 +385,7 @@ try {
         "git@example.org:studio/kitchen.git",
       );
       await snap("download-options");
+      assert.equal(joined, 1);
       await btn("I have the folder");
       await label("Local checkout").fill(repo);
       await btn("Link and open");

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { savedHosts, forgetHost, remember, base, type Host } from "./hosts";
 import { ProjectLocations } from "./ProjectLocations";
 import { LocalHost } from "./LocalHost";
+import type { Invitation } from "./ProjectStart";
 import { ConnectServer } from "./ConnectServer";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
@@ -47,6 +48,7 @@ export type LinkProject = (
   include: boolean,
 ) => Promise<void>;
 export function Servers({
+  invitation,
   ws,
   recent,
   link,
@@ -55,6 +57,7 @@ export function Servers({
   openProject,
   local,
 }: {
+  invitation?: Invitation;
   local: () => void;
   ws?: Workspace;
   recent: ProjectRef[];
@@ -65,6 +68,7 @@ export function Servers({
 }) {
   const [hosts, setHosts] = useState<Host[]>([]),
     [host, select] = useState<Host>(),
+    [incoming, offer] = useState(invitation),
     [localMode, localOnly] = useState(false),
     [form, show] = useState(false),
     [busy, wait] = useState(false),
@@ -253,7 +257,7 @@ export function Servers({
         saved.find((h) => h.url === requested) ||
         saved.find((h) => location && h.url === base(location.url)) ||
         saved[0];
-      if (!first) {
+      if (incoming || !first) {
         show(true);
         return;
       }
@@ -380,26 +384,34 @@ export function Servers({
       (p.id !== emptyRoot || config?.projectId === p.id) && matchesFilter(p),
   );
   return (
-    <section className="projectBrowser">
-      <ProjectLocations
-        hosts={hosts}
-        active={localMode ? "" : form ? undefined : host?.url}
-        busy={busy}
-        add={add}
-        select={(h) => {
-          localOnly(!h);
-          pick(undefined);
-          create(false);
-          show(false);
-          fail("");
-          search("");
-          if (h) {
-            select(h);
-            list([]);
-            void run(() => load(h));
-          }
-        }}
-      />
+    <section
+      className={incoming ? "projectBrowser acceptingTeam" : "projectBrowser"}
+    >
+      {!incoming && (
+        <ProjectLocations
+          hosts={hosts}
+          active={localMode ? "" : form ? undefined : host?.url}
+          busy={busy}
+          add={() => {
+            offer(undefined);
+            add();
+          }}
+          select={(h) => {
+            offer(undefined);
+            localOnly(!h);
+            pick(undefined);
+            create(false);
+            show(false);
+            fail("");
+            search("");
+            if (h) {
+              select(h);
+              list([]);
+              void run(() => load(h));
+            }
+          }}
+        />
+      )}
       <section className="serverDirectory">
         {error && <p role="alert">{error}</p>}
         {busy && !transfer.active && (
@@ -442,10 +454,16 @@ export function Servers({
         ) : form ? (
           <>
             <ConnectServer
-              key={url}
+              key={incoming ? "invite" : url}
               initial={{
                 url,
-                nickname: host?.nickname || config?.nickname || "",
+                invitation: incoming,
+                nickname:
+                  hosts.find((h) => incoming && h.url === base(incoming.url))
+                    ?.nickname ||
+                  host?.nickname ||
+                  config?.nickname ||
+                  "",
               }}
               hosts={hosts}
               busy={busy}
@@ -461,6 +479,7 @@ export function Servers({
                   if (invited) {
                     await remember(h, true);
                     setHosts(await savedHosts());
+                    offer(undefined);
                     select(h);
                     list([]);
                     show(false);
@@ -478,7 +497,7 @@ export function Servers({
                 })
               }
             />
-            {!url && (
+            {!url && !incoming && (
               <details className="localHostSetup">
                 <summary>Host on this computer</summary>
                 <LocalHost

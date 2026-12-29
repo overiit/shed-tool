@@ -1,5 +1,12 @@
+import type { Invitation } from "./ProjectStart";
 import { useState } from "react";
-import { SyncClient, HttpError, directory, type Config } from "../sync/client";
+import {
+  projectUrl,
+  SyncClient,
+  HttpError,
+  directory,
+  type Config,
+} from "../sync/client";
 import { base, parseInvite, type Host } from "./hosts";
 
 export function ConnectServer({
@@ -10,16 +17,16 @@ export function ConnectServer({
   cancel,
 }: {
   busy: boolean;
-  initial: Pick<Host, "url" | "nickname">;
+  initial: Pick<Host, "url" | "nickname"> & { invitation?: Invitation };
   hosts: Host[];
   submit: (connect: () => Promise<Config>, invited: boolean) => void;
   cancel?: () => void;
 }) {
-  const [url, address] = useState(initial.url);
+  const [url, address] = useState(initial.invitation?.url || initial.url);
   const [nick, nickname] = useState(initial.nickname);
-  const [secret, key] = useState("");
+  const [secret, key] = useState(initial.invitation?.code || "");
   const [invite, useInvite] = useState(!initial.url);
-  const [fromLink, linked] = useState(false);
+  const [fromLink, linked] = useState(!!initial.invitation);
   const [error, fail] = useState("");
   const [redeemed, retain] = useState<Config>();
   function change(value: string) {
@@ -49,7 +56,17 @@ export function ConnectServer({
     const prior = hosts.find((h) => h.url === server);
     if (prior) {
       try {
-        await directory(server, prior.key);
+        const { projects } = await directory(server, prior.key);
+        const existing = projects.find(
+          (row) => !!row.path && projectUrl(server, row.path) === url,
+        );
+        if (existing)
+          return {
+            ...prior,
+            url,
+            projectId: existing.id,
+            nickname: nick.trim(),
+          };
         throw Error(
           "Select the saved server to see your projects. Your invitation has not been used.",
         );
@@ -61,6 +78,7 @@ export function ConnectServer({
     retain(member);
     return member;
   }
+  const returning = fromLink && hosts.find((h) => h.url === base(url));
   return (
     <form
       onSubmit={(e) => {
@@ -68,24 +86,38 @@ export function ConnectServer({
         submit(connect, invite);
       }}
     >
-      <h3>{initial.url ? "Edit connection" : "Connect to a server"}</h3>
-      <label>
-        {initial.url ? "Server address" : "Invitation link or server address"}
-        <input
-          aria-label="Server address"
-          required
-          disabled={busy || !!redeemed}
-          type="url"
-          autoComplete="off"
-          placeholder="Paste an invitation link or server address"
-          value={url}
-          onChange={(e) => change(e.target.value)}
-        />
-      </label>
+      {initial.invitation ? (
+        <div className="joinTarget">
+          <strong>{new URL(url).origin}</strong>
+          <small>
+            Invitation recognized. Continue only if you trust this server.
+          </small>
+        </div>
+      ) : (
+        <>
+          <h3>{initial.url ? "Edit connection" : "Connect to a server"}</h3>
+          <label>
+            {initial.url
+              ? "Server address"
+              : "Invitation link or server address"}
+            <input
+              aria-label="Server address"
+              required
+              disabled={busy || !!redeemed}
+              type="url"
+              autoComplete="off"
+              placeholder="Paste an invitation link or server address"
+              value={url}
+              onChange={(e) => change(e.target.value)}
+            />
+          </label>
+        </>
+      )}
       {error && <p role="alert">{error}</p>}
       <label>
         Nickname
         <input
+          autoFocus={!!initial.invitation}
           maxLength={64}
           required
           disabled={busy || !!redeemed}
@@ -94,10 +126,21 @@ export function ConnectServer({
           onChange={(e) => nickname(e.target.value)}
         />
       </label>
-      {fromLink ? (
+      {returning ? (
         <small>
-          Invitation recognized. Confirm the server address and enter your
-          nickname to join.
+          Already connected. Shed will try your saved key first. If it still
+          works, your invitation stays unused.
+        </small>
+      ) : initial.invitation ? (
+        <small>
+          Next, choose a local folder or download a new copy. Your local chats
+          and tasks stay separate.
+        </small>
+      ) : fromLink ? (
+        <small>
+          Invitation recognized. Check that you trust{" "}
+          <strong>{new URL(url).host}</strong> before continuing. Nothing is
+          shared until you link a project.
         </small>
       ) : (
         <>
@@ -147,7 +190,9 @@ export function ConnectServer({
           {redeemed
             ? "Retry connection"
             : invite
-              ? "Accept invitation"
+              ? returning
+                ? "Continue"
+                : "Accept invitation"
               : "Connect server"}
         </button>
         {cancel && (

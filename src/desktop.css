@@ -23,6 +23,100 @@
   overflow: auto;
   padding: 20px;
 }
+
+.projectStart {
+  width: min(660px, 98vw);
+  margin: clamp(10px, 10vh, 90px) auto;
+  max-height: calc(100dvh - clamp(20px, 20vh, 180px) - 42px);
+  gap: 22px;
+}
+.projectStart header {
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.projectStart header img {
+  margin: 0;
+}
+.projectStart header button {
+  color: var(--muted);
+}
+.projectStart .projectForm > h3:first-child {
+  display: none;
+}
+.joinProject {
+  gap: 10px;
+}
+.joinProject label {
+  border: 1px solid var(--line);
+  background: var(--side);
+  min-width: 0;
+  border-radius: 6px;
+  padding: 0 12px;
+  gap: 10px;
+}
+.joinProject label:focus-within {
+  border-color: var(--accent);
+}
+.joinProject input[type="password"] {
+  flex: 1;
+  background: transparent;
+  outline: 0;
+  border: 0;
+  height: 40px;
+  min-width: 0;
+  color: var(--text);
+}
+.joinProject svg,
+.projectStart .seg svg {
+  color: var(--accent);
+}
+.joinProject button {
+  height: 42px;
+  padding: 0 18px;
+}
+.projectStart .projectForm .seg {
+  background: none;
+  border-radius: 0;
+  border-block: 1px solid var(--line);
+  padding: 10px 0;
+}
+.projectStart .seg button {
+  height: 35px;
+  gap: 9px;
+  min-width: 0;
+}
+.projectStart .projectForm h3 {
+  margin: 12px 0 0;
+}
+.projectStart .recentRow {
+  border-bottom: 1px solid var(--line);
+}
+.projectStart .recentRow .choice {
+  padding: 9px 5px;
+}
+@media (max-width: 540px) {
+  .projectStart {
+    padding: 10px;
+    gap: 14px;
+  }
+  .projectStart header {
+    gap: 8px;
+  }
+  .projectStart header h1 {
+    font-size: 20px;
+  }
+  .projectStart .seg button {
+    font-size: 12px;
+    padding: 0 4px;
+    gap: 3px;
+  }
+  .projectStart .seg svg {
+    display: none;
+  }
+  .joinProject button {
+    padding-inline: 9px;
+  }
+}
 .welcome h1,
 .welcome p {
   margin: 0;
