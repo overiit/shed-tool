@@ -1456,7 +1456,12 @@ fn send_selected_revision_to_a_bare_remote() {
     );
     let scope = inspect();
     args["stamp"] = scope["stamp"].clone();
-    let review = run(&root, "sendReview", args.clone()).unwrap();
+    let check = |mut request: Value| {
+        request["id"] = json!("history-revision-test");
+        run(&root, "sendReview", request).unwrap()
+    };
+    assert!(run(&root, "sendReview", args.clone()).is_err());
+    let review = check(args.clone());
     assert_eq!(review["state"], "new");
     assert_eq!(review["files"], json!(["scene.gd"]));
     assert!(run(&root, "sendVerify", args.clone()).is_err());
@@ -1487,7 +1492,7 @@ fn send_selected_revision_to_a_bare_remote() {
     query(&peer, &["push"]).unwrap();
     assert!(run(&root, "sendVerify", args.clone()).is_err());
     assert!(run(&root, "sendPush", args.clone()).is_err());
-    let review = run(&root, "sendReview", args.clone()).unwrap();
+    let review = check(args.clone());
     assert_eq!(review["state"], "behind");
     args["target"] = review["target"].clone();
     assert!(run(&root, "sendPull", args.clone()).is_err());
@@ -1495,10 +1500,7 @@ fn send_selected_revision_to_a_bare_remote() {
     save(&root, "scene.gd", "local");
     assert!(run(&root, "sendPush", args.clone()).is_err());
     args["stamp"] = inspect()["stamp"].clone();
-    assert_eq!(
-        run(&root, "sendReview", args.clone()).unwrap()["state"],
-        "different"
-    );
+    assert_eq!(check(args.clone())["state"], "different");
     assert!(run(&root, "sendPush", args).is_err());
     assert_eq!(query(&remote, &["show", "HEAD:scene.gd"]).unwrap(), "other");
     query(
