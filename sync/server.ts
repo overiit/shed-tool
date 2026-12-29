@@ -12,7 +12,14 @@ import { RunnerRoutes } from "./runners";
 import { playtests, buildStore } from "./playtests";
 import { createStorage } from "./storage";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import {
+  mkdirSync,
+  lstatSync,
+  readFileSync,
+  writeFileSync,
+  existsSync,
+} from "node:fs";
+import { createInterface } from "node:readline";
 import { join, resolve } from "node:path";
 import {
   MAX_EVENT,
@@ -74,7 +81,7 @@ async function body(req: Request, limit = MAX_EVENT) {
   throw new Failure(400, "Expected a JSON object.");
 }
 
-export function startSync(env: Env) {
+export function startSync(env: Env, managed = false) {
   const root = resolve(env.SHED_DATA || ".shed-sync");
   if (env.SHED_OWNER_KEY && !/^[\x21-\x7e]{24,256}$/.test(env.SHED_OWNER_KEY))
     throw Error(
@@ -104,6 +111,14 @@ export function startSync(env: Env) {
     "SELECT id,label,owner FROM keys WHERE digest=?",
   );
   const owner = db.query("SELECT id FROM keys WHERE owner=1").get();
+  if (
+    managed &&
+    owner &&
+    !keyLookup.get(hash(env.SHED_OWNER_KEY || ""))?.owner
+  ) {
+    db.close();
+    throw Error("Private server owner key mismatch.");
+  }
   if (!owner || env.SHED_OWNER_KEY) {
     const token = env.SHED_OWNER_KEY || issue();
     db.query(
@@ -732,7 +747,55 @@ export function startSync(env: Env) {
     },
   };
 }
-if (import.meta.main) {
+export async function managedServer() {
+  const input = createInterface({ input: process.stdin });
+  const lines = input[Symbol.asyncIterator]();
+  const first = await lines.next();
+  if (first.value !== "start") return;
+  const folder = process.env.SHED_DATA;
+  const port = Number(process.env.SHED_PORT);
+  if (!folder || !Number.isInteger(port) || port < 1024 || port > 65535)
+    throw Error();
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const path = join(folder, "owner.key");
+  if (!existsSync(path)) {
+    if (existsSync(join(folder, "shed.sqlite"))) throw Error();
+    writeFileSync(path, randomBytes(32).toString("hex"), {
+      mode: 0o600,
+      flag: "wx",
+    });
+  }
+  const info = lstatSync(path);
+  if (
+    !info.isFile() ||
+    info.nlink !== 1 ||
+    info.size !== 64 ||
+    (process.platform !== "win32" && info.mode & 0o077)
+  )
+    throw Error();
+  const key = readFileSync(path, "utf8");
+  if (!/^[a-f0-9]{64}$/.test(key)) throw Error();
+  const service = startSync(
+    {
+      SHED_DATA: folder,
+      SHED_HOST: "127.0.0.1",
+      SHED_PORT: String(port),
+      SHED_OWNER_KEY: key,
+    },
+    true,
+  );
+  console.log("ready " + service.server.port);
+  await lines.next();
+  await service.close();
+}
+if (import.meta.main && process.argv.slice(2).includes("--managed")) {
+  managedServer()
+    .then(() => process.exit(0))
+    .catch((e) => {
+      console.log(e?.code === "EADDRINUSE" ? "busy" : "failed");
+      process.exit(1);
+    });
+} else if (import.meta.main) {
   if (process.argv.slice(2).includes("--version")) {
     console.log("Shed sync " + APP_VERSION + " / protocol " + PROTOCOL);
     process.exit(0);

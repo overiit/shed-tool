@@ -24,6 +24,7 @@ import {
   isPreference,
 } from "./Preferences";
 import { Servers, type LinkProject, remember } from "./Servers";
+import { LocalHost, restoreLocalHost, hostStarted } from "./LocalHost";
 import { Accounts } from "./Accounts";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { nextSuggestion } from "./suggestions";
@@ -375,16 +376,30 @@ function App() {
   }
   useEffect(() => {
     const last = localStorage.getItem("last");
-    if (licensed && last)
-      choose(last, "open", undefined, true)
+    if (licensed)
+      restoreLocalHost()
+        .catch((e) => notify(String(e)))
+        .then(() => (last ? choose(last, "open", undefined, true) : undefined))
         .catch((e) => notify(String(e)))
         .finally(() => restore(false));
     const flush = () => cache.current.forEach((w) => w.flush());
+    const reconnect = (e: Event) => {
+      for (const w of cache.current.values()) {
+        if (
+          w.p.config &&
+          w.p.config.key === (e as CustomEvent).detail &&
+          !w.client
+        )
+          w.connect(w.p.config).catch((e) => notify(String(e)));
+      }
+    };
+    window.addEventListener(hostStarted, reconnect);
     const error = (ev: PromiseRejectionEvent) => notify(String(ev.reason));
     window.addEventListener("pagehide", flush);
     window.addEventListener("unhandledrejection", error);
     return () => {
       window.removeEventListener("pagehide", flush);
+      window.removeEventListener(hostStarted, reconnect);
       window.removeEventListener("unhandledrejection", error);
     };
   }, [licensed]);
@@ -2123,32 +2138,44 @@ function Workbench({
       />
     ) : modal === "Host sync" ? (
       <>
-        <p>
-          Start a private server on this computer. Your data stays in
-          ~/.shed/servers under this port. Keep the terminal open while using
-          it.
-        </p>
-        <label>
-          Port
-          <input
-            type="number"
-            value={port}
-            onChange={(e) => setPort(e.target.value)}
-          />
-        </label>
-        <p>
-          Connect through Team sync at http://127.0.0.1:{port}. Save the owner
-          key printed on first launch. Use an HTTPS reverse proxy for remote
-          access.
-        </p>
-        <button
-          className="primary"
-          onClick={() =>
-            program("Sync " + port, { name: "sync", args: [port] })
-          }
-        >
-          Start sync server
-        </button>
+        <LocalHost
+          connect={async (host) => {
+            await remember(
+              { ...host, nickname: ws.p.config?.nickname || "You" },
+              true,
+            );
+            panel("Server projects");
+          }}
+        />
+        <details className="manualHost">
+          <summary>Manual terminal server</summary>
+          <p>
+            Start a private server on this computer. Your data stays in
+            ~/.shed/servers under this port. Keep the terminal open while using
+            it.
+          </p>
+          <label>
+            Port
+            <input
+              type="number"
+              value={port}
+              onChange={(e) => setPort(e.target.value)}
+            />
+          </label>
+          <p>
+            Connect through Team sync at http://127.0.0.1:{port}. Save the owner
+            key printed on first launch. Use an HTTPS reverse proxy for remote
+            access.
+          </p>
+          <button
+            className="primary"
+            onClick={() =>
+              program("Sync " + port, { name: "sync", args: [port] })
+            }
+          >
+            Start sync server
+          </button>
+        </details>
       </>
     ) : modal === "Runners" ? (
       <Runner

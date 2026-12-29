@@ -4,6 +4,10 @@ Run one optional service per trusted team. A server key grants access to all pro
 
 ## Host it
 
+For private use in the desktop app, go to **Settings > Host sync > Start private server**. Choose **Open server projects** to share a checkout or connect to a saved project. Turn on **Start when Shed opens** to reconnect on startup. Stopping the server or quitting Shed pauses sync. Each port has its own data folder at `~/.shed/servers/private/<port>`. Stop the server before backing up the whole folder, including its private `owner.key`. Keep that file private and restore it with the matching database.
+
+The managed service listens on 127.0.0.1. Other computers need an HTTPS reverse proxy and the external URL. Use an invitation for each teammate. For a server that stays online after Shed exits, use the standalone service below. **Manual terminal server** retains the separate terminal-managed setup and prints its own key on first launch.
+
 For a Linux server behind a domain, follow the [Docker Compose guide](../docs/docker.md). The instructions below cover running the server directly.
 
 Use `bun run sync` from the repository root or build a self-contained executable for the current host with `bun run sync:compile`. Run the resulting `shed-sync` binary in a private, writable location outside a public web root. No database or object storage service is required. The server uses Bun's [SQLite integration](https://bun.sh/docs/runtime/sqlite).

@@ -4,6 +4,7 @@ await desktop("services", async ({ p, label, btn, title }) => {
   const port = await freePort();
   await btn("Settings");
   await btn("Host sync");
+  await p.getByText("Manual terminal server").click();
   await label("Port").fill(String(port));
   await btn("Start sync server");
   await p
