@@ -3944,7 +3944,13 @@ function Workbench({
                         (p.config ? (
                           <SharedWorkspaces
                             visit={teamVisit}
-                            replies={{ ws, notes, select: setThread, attach }}
+                            replies={{
+                              ws,
+                              notes,
+                              thread: thread?.thread,
+                              select: setThread,
+                              attach,
+                            }}
                             ws={ws}
                             local={visible}
                             follow={follow}

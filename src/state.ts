@@ -58,6 +58,7 @@ export type Message = {
   investigationRequest?: { id: string; concepts: boolean };
   usageSource?: "local" | "runner" | "shared";
   pin?: import("./pins").Pin;
+  feedback?: import("./feedback").Feedback;
   resolved?: boolean;
   privateChat?: boolean;
   sharedProject?: string;
@@ -157,6 +158,7 @@ export type Project = {
     {
       text: string;
       attachments: Attachment[];
+      feedback?: boolean;
       photo?: import("./pins").NoteView;
     }
   >;
