@@ -301,9 +301,10 @@ fn ids(root: &Path, head: &str) -> Result<Vec<u8>> {
         isolated(root).args(["rev-list", "--objects", "--no-object-names", head, "--"]),
         OBJECTS * 41,
     )?;
-    if list.len() % 41 != 0
-        || !list
-            .chunks_exact(41)
+    let (rows, rest) = list.as_chunks::<41>();
+    if !rest.is_empty()
+        || !rows
+            .iter()
             .all(|row| row[40] == b'\n' && row[..40].iter().all(|b| b.is_ascii_hexdigit()))
     {
         return Err(INVALID.into());

@@ -20,10 +20,10 @@ mod maintenance;
 pub(crate) mod primary;
 #[path = "repo/runner.rs"]
 mod runner;
-#[path = "repo/shared.rs"]
-mod shared;
 #[path = "repo/send.rs"]
 mod send;
+#[path = "repo/shared.rs"]
+mod shared;
 #[path = "repo/status.rs"]
 mod status;
 #[path = "repo/storage.rs"]
@@ -742,7 +742,8 @@ pub fn run_with_progress(
         "diff" => return diff(root, &args),
         "worktree" => return workspace(root, &args),
         "sharedRevision" | "advanceShared" => return shared::run(root, op, &args),
-        "sendInspect" | "sendSelection" | "sendCommit" | "sendReview" | "sendPush" | "sendVerify" | "sendPull" => return send::run(root,op,&args,emit),
+        "sendInspect" | "sendSelection" | "sendCommit" | "sendReview" | "sendPush"
+        | "sendVerify" | "sendPull" => return send::run(root, op, &args, emit),
         "runnerSnapshot" | "runnerApply" => return runner::run(root, op, &args),
         "workspaceUsage" => return storage::usage(root, args["id"].as_str()),
         "recycleCache" => return storage::recycle(root, &args),
