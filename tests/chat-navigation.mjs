@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { desktop } from "./harness.mjs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -64,6 +65,8 @@ await desktop(
     await branchDialog.waitFor({ state: "detached" });
     assert.equal(head("dessert"), head("main"));
     assert.notEqual(head("dessert"), head("work-in-progress"));
+    writeFileSync(join(side, "cafe-edit.txt"), "Local seats");
+    await title("Refresh");
     await nav.getByText("Tasks").first().click();
     await status.getByText(/changes?/i).waitFor();
     await btn("New task");
@@ -75,6 +78,17 @@ await desktop(
     await p.locator(".workspaceAdvanced summary").click();
     assert.equal(await base.inputValue(), "main");
     await base.selectOption("dessert");
+    await label("Workspace prompt").fill("Keep this draft");
+    await btn("Review changes");
+    await p.locator(".newTreePage").waitFor({ state: "detached" });
+    await title("Back");
+    await label("Workspace prompt").waitFor();
+    assert.equal(
+      await label("Workspace prompt").inputValue(),
+      "Keep this draft",
+    );
+    await p.locator(".workspaceAdvanced summary").click();
+    assert.equal(await base.inputValue(), "dessert");
     git("branch", "-d", "dessert");
     await title("Refresh");
     await p.getByText(/The selected base dessert is unavailable/).waitFor();
@@ -93,6 +107,12 @@ await desktop(
     await label("Workspace prompt").fill("Cafe lighting");
     await p.locator(".workspaceAdvanced summary").click();
     await base.selectOption("cafe");
+    const startForm = p.locator(".newTreePage");
+    await startForm
+      .locator(".sourceVersion strong")
+      .filter({ hasText: "cafe" })
+      .waitFor();
+    assert.equal(await label("Workspace prompt").inputValue(), "Cafe lighting");
     await btn("Create empty workspace");
     await current("cafe-lighting");
     assert.equal(head("cafe-lighting"), head("cafe"));

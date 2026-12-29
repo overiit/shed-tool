@@ -90,7 +90,6 @@ import {
 } from "lucide-react";
 import {
   readAttachment,
-  primaryBranch,
   asset,
   call,
   git,
@@ -129,6 +128,13 @@ import {
 import { Design } from "./Design";
 import { Modal, License, Projects, Resize } from "./ui";
 import { DevServices } from "./DevServices";
+import {
+  WorkspaceStart,
+  WorkspaceSource,
+  workspaceSource,
+  createWorkspace,
+  workspaceTitle,
+} from "./WorkspaceStart";
 import { PrimaryTest, previewTitle } from "./PrimaryTest";
 import { Assets, Extensions } from "./panels";
 import { Installing, Updates, useUpdates } from "./Updates";
@@ -902,17 +908,11 @@ function Workbench({
   const modes = (p.workspaceModes ??= {});
   const trees = repo.worktrees.filter((t) => !t.bare && !t.prunable);
   const home = trees[0];
-  const defaultBase = primary?.bare
-    ? ""
-    : primaryBranch(repo) || home?.head || "";
-  const base = manualBase || defaultBase;
-  const bases = new Set([
-    defaultBase,
-    repo.branch || repo.head,
-    ...repo.branches.map((b) => b.name),
-  ]);
-  const missingBase = !bases.has(base);
-  const needsBase = missingBase || (!base && primary?.bare);
+  const source = useMemo(
+    () => workspaceSource(repo, manualBase, checking),
+    [repo, manualBase, checking],
+  );
+  const { base, needsBase } = source;
   const buildLabel =
     (repo.branch || "Detached").slice(0, 110) +
     " @ " +
@@ -1282,17 +1282,7 @@ function Workbench({
     if (!empty && !prompt && !work.attachments.length) return;
     setCreating(true);
     try {
-      let title =
-        work.attachments.find((a) => a.task)?.task?.title ||
-        work.attachments[0]?.prompt?.title ||
-        prompt
-          .split(/[.?!\n]/)[0]
-          .split(/\s+/)
-          .slice(0, 8)
-          .join(" ")
-          .slice(0, 60) ||
-        work.attachments[0]?.name ||
-        "New workspace";
+      let title = workspaceTitle(work);
       if (named && !empty && prompt) {
         try {
           const answer = await call("agent", root, "title", {
@@ -1382,10 +1372,22 @@ function Workbench({
         for (const path of inside)
           refs.push({ ...(await snapshot(asset(root, path))), source: path });
       }
-      const created = await git(root, "worktree", {
+      if (current.current !== root) return;
+      const created = await createWorkspace(
+        repo,
+        manualBase,
         name,
-        base: manualBase || undefined,
-      });
+        () => current.current === root,
+      );
+      if (!created) {
+        if (current.current === root) {
+          await refresh(false);
+          notify(
+            "The starting version or local edits changed. Review the updated details and start again.",
+          );
+        }
+        return;
+      }
       const paths = refs.flatMap((a) =>
         a.source && !a.file && !a.folder ? [a.source] : [],
       );
@@ -3717,95 +3719,19 @@ function Workbench({
                   </div>
                 )}
                 {isNew && !shelf ? (
-                  <div className="startScroll newTreePage">
-                    <section>
-                      <div className="row">
-                        <GitBranch />
-                        New workspace
-                      </div>
-                      <h1>What would you like to work on?</h1>
-                      <div className="kickoff">
-                        {composer(work, true)}
-                        {needsBase && (
-                          <p role="alert">
-                            {missingBase
-                              ? "The selected base " + base + " is unavailable."
-                              : "This repository has no primary checkout."}{" "}
-                            Choose a branch in Advanced.
-                          </p>
-                        )}
-                        <details className="workspaceAdvanced">
-                          <summary>Advanced</summary>
-                          <div className="row branchPath">
-                            Start from
-                            <select
-                              aria-label="Start from"
-                              value={base}
-                              onChange={(e) =>
-                                setBase(
-                                  e.target.value === defaultBase
-                                    ? ""
-                                    : e.target.value,
-                                )
-                              }
-                            >
-                              {missingBase && (
-                                <option disabled value={base}>
-                                  {base} (unavailable)
-                                </option>
-                              )}
-                              {Array.from(bases).map((b) => (
-                                <option key={b} value={b}>
-                                  {b || "Choose a branch"}
-                                  {b && b === defaultBase ? " (primary)" : ""}
-                                </option>
-                              ))}
-                            </select>
-                            <small>
-                              {named
-                                ? "Named by " + providers[work.agent]
-                                : slug(
-                                    work.attachments[0]?.prompt?.title ||
-                                      work.draft ||
-                                      "workspace",
-                                    repo.branches.map((b) => b.name),
-                                  )}
-                            </small>
-                          </div>
-                          <label className="row">
-                            <input
-                              type="checkbox"
-                              checked={named}
-                              onChange={(e) => setNamed(e.target.checked)}
-                            />
-                            Name with {providers[work.agent]} using prompt text
-                          </label>
-                        </details>
-                        <div className="row wrap">
-                          <button
-                            className="primary"
-                            disabled={
-                              creating ||
-                              needsBase ||
-                              (!work.draft.trim() && !work.attachments.length)
-                            }
-                            onClick={() => create()}
-                          >
-                            {creating
-                              ? "Creating..."
-                              : "Start in new workspace"}
-                          </button>
-                          <button
-                            className="outline"
-                            disabled={creating || needsBase}
-                            onClick={() => create(true)}
-                          >
-                            Create empty workspace
-                          </button>
-                        </div>
-                      </div>
-                    </section>
-                  </div>
+                  <WorkspaceStart
+                    repo={repo}
+                    work={work}
+                    source={source}
+                    setBase={setBase}
+                    named={named}
+                    setNamed={setNamed}
+                    creating={creating}
+                    create={create}
+                    review={() => go("Changes")}
+                  >
+                    {composer(work, true)}
+                  </WorkspaceStart>
                 ) : (
                   <>
                     {page === "Chat" && shelf !== "page" && (
@@ -4178,7 +4104,7 @@ function Workbench({
                     {(page !== "Team work" || shelf === "page") && (
                       <section className="chatDock channel">
                         <div className="compose measure">
-                          {page !== "Tasks" && (
+                          {!isNew && page !== "Tasks" && (
                             <div className="linkedTasks">
                               {entries
                                 .filter(
@@ -4199,24 +4125,34 @@ function Workbench({
                                 ))}
                             </div>
                           )}
-                          {peers
-                            .filter((x) => x.typing)
-                            .map((x) => (
-                              <small key={x.deviceId}>
-                                {x.nickname} is typing: {x.typing}
-                              </small>
-                            ))}
-                          {pending && (
+                          {!isNew &&
+                            peers
+                              .filter((x) => x.typing)
+                              .map((x) => (
+                                <small key={x.deviceId}>
+                                  {x.nickname} is typing: {x.typing}
+                                </small>
+                              ))}
+                          {!isNew && pending && (
                             <button className="outline" onClick={handOver}>
                               Stop and continue with {providers[chat.agent]}
                             </button>
                           )}
-                          {page !== "Chat" && (
-                            <small>
-                              {chat.title} / {branch}
-                            </small>
+                          {isNew ? (
+                            <WorkspaceSource
+                              source={source}
+                              repo={repo}
+                              attached={!!work.attachments.length}
+                              review={() => go("Changes")}
+                            />
+                          ) : (
+                            page !== "Chat" && (
+                              <small>
+                                {chat.title} / {branch}
+                              </small>
+                            )
                           )}
-                          {!chat.privateChat && (
+                          {!isNew && !chat.privateChat && (
                             <RunnerTarget
                               ws={ws}
                               root={root}
