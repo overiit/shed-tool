@@ -1245,10 +1245,24 @@ fn distinguish_missing_and_ambiguous_remotes() {
     query(&root, &["remote", "add", "first", "file:///example"]).unwrap();
     assert_eq!(address(), Value::Null);
     let url = "https://studio.example/game.git";
+    query(
+        &root,
+        &[
+            "remote",
+            "set-url",
+            "first",
+            "https://studio.example/upstream.git",
+        ],
+    )
+    .unwrap();
+    assert_eq!(address(), "https://studio.example/upstream.git");
     query(&root, &["remote", "add", "second", url]).unwrap();
     assert_eq!(address(), Value::Null);
     query(&root, &["config", "branch.main.pushRemote", "second"]).unwrap();
     assert_eq!(address(), url);
+    save(&root, "note", "work");
+    query(&root, &["checkout", "--detach"]).unwrap();
+    assert_eq!(address(), Value::Null);
 }
 
 #[test]

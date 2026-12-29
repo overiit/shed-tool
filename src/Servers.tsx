@@ -109,6 +109,7 @@ export function Servers({
     [path, folder] = useState(""),
     [clone, copy] = useState<boolean>(),
     [transport, selectTransport] = useState(""),
+    [checkProblem, explain] = useState(""),
     [remotes, found] = useState<Record<string, string | null>>({}),
     [filter, search] = useState(""),
     [include, share] = useState(false),
@@ -159,7 +160,12 @@ export function Servers({
   const candidates = matching(selected?.repo || "");
   const firstMatch = candidates[0];
   useEffect(() => {
-    if (!selected || clone !== undefined || (selected.repo && checking)) return;
+    if (
+      !selected ||
+      clone !== undefined ||
+      (selected.repo && checking && !firstMatch)
+    )
+      return;
     folder(firstMatch || "");
     copy(!firstMatch && !!selected.repo);
   }, [selected, clone, checking, firstMatch]);
@@ -325,14 +331,19 @@ export function Servers({
       select(first);
       await load(first);
     });
+  }, []);
+  useEffect(() => {
     const scan = new AbortController();
     scanCheckouts(
-      [current, ...recent.map((p) => p.path)],
-      (path, remote) => found((prev) => ({ ...prev, [path]: remote })),
+      paths,
+      (path, remote, problem) => {
+        if (path === current) explain(problem || "");
+        found((prev) => ({ ...prev, [path]: remote }));
+      },
       scan.signal,
     );
     return () => scan.abort();
-  }, []);
+  }, [JSON.stringify(paths)]);
   async function connect(
     row: DirectoryProject,
     local: string,
@@ -362,10 +373,15 @@ export function Servers({
         setTransfer(undefined);
       }
     } else if (!checkout) {
-      const remote = await checkRemote(local, true);
-      if (created && remote !== row.repo)
+      const { url: remote, problem } = await checkRemote(local, true);
+      if (
+        created &&
+        (remote === null || identity(remote) !== identity(row.repo))
+      )
         throw Error(
-          "The project was shared, but its Git address could not be verified. Check the folder before linking it.",
+          "Project shared. " +
+            (problem || "The Git address changed.") +
+            " Retry to link this folder.",
         );
       if (
         !created &&
@@ -374,7 +390,8 @@ export function Servers({
           !identity(remote) ||
           identity(remote) !== identity(row.repo)) &&
         !(await confirmAction(
-          "The Git remote cannot be matched. Link this folder to " +
+          (problem ? problem + " " : "The Git remote cannot be matched. ") +
+            "Link this folder to " +
             row.name +
             " on " +
             host!.url +
@@ -643,8 +660,12 @@ export function Servers({
                     );
                     archiveList(old);
                     list(fresh);
-                    const verified = await checkRemote(current, true);
+                    const { url: verified, problem } = await checkRemote(
+                      current,
+                      true,
+                    );
                     if (verified === null || origin !== verified) {
+                      explain(problem || "");
                       found((prev) => ({ ...prev, [current]: verified }));
                       create(false);
                       throw Error(
@@ -698,7 +719,25 @@ export function Servers({
         ) : selected && clone === undefined ? (
           <>
             <small role="status">Checking folders...</small>
-            <button onClick={() => pick(undefined)}>Cancel</button>
+            <div className="row">
+              <button
+                onClick={() => {
+                  copy(false);
+                  folder("");
+                }}
+              >
+                Choose folder
+              </button>
+              <button
+                onClick={() => {
+                  copy(true);
+                  folder("");
+                }}
+              >
+                Download anyway
+              </button>
+              <button onClick={() => pick(undefined)}>Cancel</button>
+            </div>
           </>
         ) : selected ? (
           <>
@@ -938,7 +977,7 @@ export function Servers({
                       {origin === undefined
                         ? "Checking folder..."
                         : origin === null
-                          ? "Check that the folder opens in Git and uses a supported HTTPS or SSH address."
+                          ? checkProblem
                           : origin || "Local repository"}
                     </small>
                   </div>
@@ -948,7 +987,11 @@ export function Servers({
                     onClick={() => {
                       if (origin === null)
                         return void run(async () => {
-                          const value = await checkRemote(current, true);
+                          const { url: value, problem } = await checkRemote(
+                            current,
+                            true,
+                          );
+                          explain(problem || "");
                           found((prev) => ({ ...prev, [current]: value }));
                           if (value === null)
                             throw Error(
@@ -1068,7 +1111,7 @@ export function Servers({
                                 ? "Linked"
                                 : saved
                                   ? "Open"
-                                  : checking && row.repo
+                                  : checking && row.repo && !local
                                     ? "Checking folders..."
                                     : local
                                       ? "Link project"

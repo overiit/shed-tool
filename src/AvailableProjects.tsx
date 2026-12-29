@@ -134,7 +134,7 @@ export function AvailableProjects({
           {matches.slice(0, limits[server] || 8).map((row) => {
             const local = matchingFolders(row.repo, folders, remotes);
             const folder = local.length === 1 ? local[0] : undefined;
-            const pending = !!row.repo && checking;
+            const pending = !!row.repo && checking && !local.length;
             const download = !pending && !!row.repo && !local.length;
             const action = pending
               ? "Checking folders..."

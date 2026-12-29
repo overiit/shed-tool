@@ -81,7 +81,17 @@ await browserFixture("join-browser", async (a, open, origin) =>
               exact: true,
             })
             .waitFor();
+          await p.evaluate(() => {
+            let calls = 0;
+            window.queryRemote = () =>
+              ++calls === 1 ? "https://example.org/studio/kitchen.git" : null;
+          });
           await btn("Share project");
+          await p.getByText(/Project shared. Choose a default Git/).waitFor();
+          await p.evaluate(() => {
+            window.queryRemote = () => "git@example.org:studio/kitchen.git";
+          });
+          await btn("Retry link");
         } else {
           await p.getByText("Sasha / Member").waitFor();
           assert.equal(
