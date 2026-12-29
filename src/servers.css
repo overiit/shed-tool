@@ -880,6 +880,45 @@
   border-left: 2px solid var(--accent);
 }
 
+.serverOptions summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13px;
+  width: fit-content;
+}
+.serverOptions button {
+  margin: 10px 8px 0 0;
+}
+.matchedFolder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--accent);
+  font-size: 13px;
+}
+.sharingScope {
+  display: grid;
+  gap: 9px;
+  padding-block: 12px;
+  border-block: 1px solid var(--line);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.sharingScope p {
+  display: grid;
+  grid-template-columns: 126px 1fr;
+  gap: 12px;
+}
+.sharingScope span {
+  color: var(--muted);
+}
+@media (max-width: 520px) {
+  .sharingScope p {
+    grid-template-columns: 1fr;
+    gap: 1px;
+  }
+}
+
 .serverDirectory .backToProjects {
   align-self: flex-start;
   color: var(--muted);
@@ -1058,4 +1097,132 @@
 }
 .hostGuide [role="alert"] {
   color: var(--error);
+}
+
+.surfaceDialog:has(.projectBrowser.joinProject) {
+  width: min(640px, 96vw);
+}
+.projectBrowser.joinProject {
+  display: block;
+  min-height: 0;
+}
+.joinProject .serverDirectory {
+  padding: 18px 0 0;
+  gap: 16px;
+}
+.projectSource {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  overflow-wrap: anywhere;
+}
+.projectSource > svg {
+  margin-top: 3px;
+  color: var(--accent);
+  width: 20px;
+  height: 20px;
+}
+.projectSource h3 {
+  font-size: 18px;
+  margin-bottom: 4px;
+  line-height: 1.35;
+}
+.projectSource > div,
+.projectFolder label {
+  min-width: 0;
+}
+.sharingScope b,
+.folderLine label > span {
+  display: flex;
+  gap: 7px;
+  align-items: baseline;
+}
+.sharingScope b svg,
+.folderLine label > span svg {
+  align-self: flex-start;
+  margin-top: 3px;
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+}
+.projectFolder {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+}
+.folderLine {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.folderLine label.grow {
+  flex: 1 1 224px;
+  min-width: min(100%, 210px);
+}
+.folderLine .row {
+  flex-wrap: wrap;
+}
+.folderLine input.grow {
+  width: 0;
+  min-width: 90px;
+}
+.folderReady {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  gap: 4px;
+}
+.serverDirectory .folderReady label {
+  gap: 0;
+}
+.folderReady output {
+  overflow-wrap: anywhere;
+  user-select: text;
+  display: block;
+  line-height: 1.55;
+  color: var(--text);
+  font-size: 13px;
+}
+.folderReady bdi {
+  overflow-wrap: anywhere;
+}
+.folderReady .matchedFolder {
+  font-size: 12px;
+  color: var(--muted);
+}
+.folderReady .matchedFolder svg {
+  color: var(--accent);
+}
+
+.surfaceDialog:has(.joinActions) > .dialogbody {
+  padding-bottom: 0;
+  scroll-padding-bottom: 72px;
+}
+.joinProject .joinActions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  min-height: 64px;
+  background: var(--surface);
+  padding-block: 12px;
+  border-top: 1px solid var(--line);
+  margin-top: -16px;
+  flex-wrap: wrap;
+}
+.joinProject .sharingScope {
+  border-bottom: none;
+}
+.joinProject .serverDirectory label {
+  margin: 0;
+}
+@media (max-width: 520px) {
+  .joinProject .serverDirectory {
+    gap: 12px;
+  }
+  .joinProject .joinActions {
+    margin-top: -12px;
+  }
+  .joinProject .sharingScope {
+    gap: 6px;
+  }
 }

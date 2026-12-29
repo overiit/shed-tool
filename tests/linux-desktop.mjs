@@ -249,7 +249,7 @@ try {
   await wait("matching folder", () =>
     peer.execute(
       (path) =>
-        document.querySelector('input[aria-label="Local checkout"]')?.value ===
+        document.querySelector('output[aria-label="Local checkout"]')?.value ===
         path,
       copy,
     ),
