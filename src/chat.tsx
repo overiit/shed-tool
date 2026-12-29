@@ -698,7 +698,7 @@ export function Feed({
                   </button>
                 </div>
               </div>
-              {m.remoteAction && (
+              {(m.remoteAction || ws.canRecover(m)) && (
                 <RunnerProgress
                   message={m}
                   ws={ws}
@@ -835,32 +835,6 @@ export function Feed({
                   >
                     <RotateCcw />
                     Restore checkpoint
-                  </button>
-                </div>
-              )}
-              {ws.canRecover(m) && (
-                <div className="row">
-                  <button
-                    className="outline"
-                    onClick={() =>
-                      ws.recoverJob(m).catch((e) => ws.notify(String(e)))
-                    }
-                  >
-                    Retrieve runner result
-                  </button>
-                  <button
-                    onClick={async () => {
-                      if (
-                        await confirmRun(
-                          "Cancel this job if it is still running on the device?",
-                        )
-                      )
-                        await ws
-                          .recoverJob(m, true)
-                          .catch((e) => ws.notify(String(e)));
-                    }}
-                  >
-                    Cancel runner job
                   </button>
                 </div>
               )}

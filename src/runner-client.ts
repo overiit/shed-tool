@@ -5,7 +5,7 @@ import {
   type Device,
   type Snapshot,
 } from "../sync/runner-api";
-import { HttpError, type Config } from "../sync/client";
+import { HttpError, pause, type Config } from "../sync/client";
 import type { EventLine, Message } from "./state";
 import { git, leaf, binary } from "./native";
 import { localFile } from "./files";
@@ -79,6 +79,147 @@ function classify(
   return { cancelled, artifact, error, text, expired: result.expired === true };
 }
 
+function permanent(error: unknown) {
+  return (
+    error instanceof HttpError &&
+    error.code < 500 &&
+    ![408, 429].includes(error.code)
+  );
+}
+function outcome(page: {
+  state: string;
+  expired?: boolean;
+  result?: { expired?: boolean };
+}): "cancelled" | "done" | "expired" | "failed" | undefined {
+  if (page?.state === "cancelled" || page?.state === "done") return page.state;
+  if (page?.state === "failed")
+    return page.expired === true || page.result?.expired === true
+      ? "expired"
+      : "failed";
+}
+export function recordCancellation(message: Message, error: unknown) {
+  if (!message.runnerOrigin) return;
+  message.runnerOrigin = {
+    ...message.runnerOrigin,
+    recovery: permanent(error)
+      ? error instanceof HttpError && error.code === 404
+        ? "unavailable"
+        : "access"
+      : "unconfirmed",
+  };
+  if (message.remoteAction) message.remoteAction.contact = "unknown";
+}
+export async function cancelRunner(
+  config: Config,
+  id: string,
+  eligible = () => true,
+) {
+  for (let attempt = 0; ; attempt++) {
+    if (!eligible()) throw Error("Runner account changed.");
+    try {
+      const state = outcome(
+        await runnerCall(
+          config,
+          "cancel",
+          { id, summary: true, after: Number.MAX_SAFE_INTEGER },
+          AbortSignal.timeout(3000),
+        ),
+      );
+      if (!state) throw Error("Unexpected cancellation reply.");
+      return state;
+    } catch (e) {
+      if (permanent(e) || attempt >= 2) throw e;
+      await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+    }
+  }
+}
+function readProgress(page: {
+  state: string;
+  stage?: unknown;
+  heartbeatMs?: number;
+  percent?: number;
+}) {
+  const checked = Date.now();
+  const running = page.state === "running";
+  const stage: NonNullable<Message["remoteAction"]>["stage"] = running
+    ? validStage(page.stage)
+      ? page.stage
+      : "running"
+    : "queued";
+  const beat =
+    running &&
+    page.heartbeatMs != null &&
+    Number.isSafeInteger(page.heartbeatMs) &&
+    page.heartbeatMs >= 0
+      ? checked - page.heartbeatMs
+      : undefined;
+  const percent =
+    stage === "uploading" &&
+    page.percent != null &&
+    Number.isInteger(page.percent) &&
+    page.percent >= 0 &&
+    page.percent <= 100
+      ? page.percent
+      : undefined;
+  return { checked, stage, beat, percent };
+}
+export type Observation =
+  | { live: ReturnType<typeof readProgress> }
+  | { end: "done" | "failed" | "cancelled" | "expired" }
+  | {
+      notice: string;
+      stopped?: boolean;
+      stale?: ReturnType<typeof readProgress>;
+    };
+
+export async function watchRunner(
+  config: Config,
+  id: string,
+  signal: AbortSignal,
+  notify: (state: Observation) => void,
+) {
+  let outage: number | undefined;
+  let last: ReturnType<typeof readProgress> | undefined;
+  while (!signal.aborted) {
+    try {
+      const page = await runnerCall(
+        config,
+        "status",
+        { id, summary: true, after: Number.MAX_SAFE_INTEGER },
+        AbortSignal.any([signal, AbortSignal.timeout(6000)]),
+      );
+      if (signal.aborted) return;
+      const end = outcome(page);
+      if (end) return notify({ end });
+      if (!["running", "queued"].includes(page?.state))
+        throw Error("Unexpected runner reply.");
+      outage = undefined;
+      last = readProgress(page);
+      notify({ live: last });
+    } catch (error) {
+      if (signal.aborted) return;
+      if (permanent(error))
+        return notify({
+          notice:
+            error instanceof HttpError && error.code === 404
+              ? "Job unavailable. Check the original runner."
+              : "Check your server connection and account access.",
+          stopped: true,
+        });
+      outage ??= performance.now();
+      if (performance.now() - outage >= 60000)
+        return notify({
+          notice: "Server unavailable. Check the connection and try again.",
+          stopped: true,
+        });
+      notify({
+        notice: "Server unavailable. Retrying status only.",
+        stale: last,
+      });
+    }
+    await pause(signal, 2000);
+  }
+}
 export async function recoverRunner(
   config: Config,
   id: string,
@@ -137,11 +278,16 @@ export async function runRemote(
   const id = input.id;
   const note = (text: string) => emit({ id, type: "runner", text });
   const cancelled = async () => {
-    const result = await runnerCall(config, "cancel", { id }).catch(() => null);
-    if (result?.state === "cancelled") {
+    const state = await cancelRunner(config, id).catch((error) =>
+      recordCancellation(message, error),
+    );
+    if (state === "cancelled") {
       delete message.runnerOrigin;
       if (progress) progress.contact = "cancelled";
-    } else if (progress) progress.contact = "unknown";
+    } else if (state && message.runnerOrigin) {
+      message.runnerOrigin = { ...message.runnerOrigin, recovery: state };
+      if (progress) progress.contact = "unknown";
+    }
   };
   note("Checking " + device.name);
   const latest = (
@@ -266,23 +412,11 @@ export async function runRemote(
           throw Error("Invalid runner status.");
 
         if (progress) {
-          progress.checked = Date.now();
-          progress.beat =
-            page.state === "running" &&
-            Number.isSafeInteger(page.heartbeatMs) &&
-            page.heartbeatMs >= 0
-              ? progress.checked - page.heartbeatMs
-              : undefined;
+          const { checked, beat, stage, percent } = readProgress(page);
+          progress.checked = checked;
+          progress.beat = beat;
           progress.contact = undefined;
           if (page.state === "running") {
-            const stage = validStage(page.stage) ? page.stage : "running";
-            const percent =
-              stage === "uploading" &&
-              Number.isInteger(page.percent) &&
-              page.percent >= 0 &&
-              page.percent <= 100
-                ? page.percent
-                : undefined;
             const changed =
               progress.stage !== stage || progress.percent !== percent;
             progress.stage = stage;
@@ -296,9 +430,7 @@ export async function runRemote(
         if (++failures === 1) firstFailure = performance.now();
         if (
           signal.aborted ||
-          (e instanceof HttpError &&
-            e.code < 500 &&
-            ![408, 429].includes(e.code)) ||
+          permanent(e) ||
           failures > 45 ||
           (failures >= 3 && performance.now() - firstFailure >= 60000)
         )
