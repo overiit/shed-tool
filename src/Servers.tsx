@@ -9,6 +9,8 @@ import { ConnectServer } from "./ConnectServer";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   CircleCheck,
+  UserPlus,
+  ArrowLeft,
   LaptopMinimal,
   RefreshCw,
   FolderOpen,
@@ -20,6 +22,7 @@ import {
   MoreHorizontal,
 } from "lucide-react";
 import {
+  SyncClient,
   directory,
   updateProject,
   HttpError,
@@ -38,7 +41,7 @@ import {
 import { git, leaf, slug } from "./native";
 import { description, installCopy, publishedCopy } from "./ProjectCopy";
 import type { ProjectCopy } from "../sync/protocol";
-import { connectionError } from "./Team";
+import { connectionError, OwnerTools } from "./Team";
 import type { Workspace } from "./session";
 import { confirmAction } from "./confirm";
 
@@ -72,6 +75,7 @@ export function Servers({
   const [hosts, setHosts] = useState<Host[]>([]),
     [host, select] = useState<Host>(),
     [incoming, offer] = useState(invitation),
+    [grant, inviteTo] = useState<DirectoryProject>(),
     [localMode, localOnly] = useState(false),
     [form, show] = useState(false),
     [busy, wait] = useState(false),
@@ -399,10 +403,12 @@ export function Servers({
           active={localMode ? "" : form ? undefined : host?.url}
           busy={busy}
           add={() => {
+            inviteTo(undefined);
             offer(undefined);
             add();
           }}
           select={(h) => {
+            inviteTo(undefined);
             offer(undefined);
             localOnly(!h);
             pick(undefined);
@@ -430,7 +436,14 @@ export function Servers({
             )}
           </small>
         )}
-        {localMode ? (
+        {grant && owner && host && loaded ? (
+          <DirectoryInvite
+            key={grant.id}
+            host={host}
+            project={grant}
+            back={() => inviteTo(undefined)}
+          />
+        ) : localMode ? (
           <>
             <h3>This computer</h3>
             <p>
@@ -921,6 +934,18 @@ export function Servers({
                         </small>
                         <ArrowRight />
                       </button>
+                      {loaded && owner && !linked && (
+                        <button
+                          title={"Invite to " + row.name}
+                          disabled={busy}
+                          onClick={() => {
+                            fail("");
+                            inviteTo(row);
+                          }}
+                        >
+                          <UserPlus />
+                        </button>
+                      )}
                       {loaded && archived && (
                         <button
                           title={"Manage " + row.name}
@@ -1148,5 +1173,61 @@ function SharingScope({ local, remote }: { local: boolean; remote: boolean }) {
         </span>
       </p>
     </div>
+  );
+}
+
+function DirectoryInvite({
+  host,
+  project,
+  back,
+}: {
+  host: Host;
+  project: DirectoryProject;
+  back: () => void;
+}) {
+  const [verified, ready] = useState<{ client: SyncClient; name: string }>();
+  const [error, fail] = useState("");
+  const [notice, notify] = useState("");
+  useEffect(() => {
+    const client = new SyncClient({
+      ...host,
+      url: projectUrl(host.url, project.path),
+      projectId: project.id,
+    });
+    let active = true;
+    client
+      .verifyOwner()
+      .then(({ name }) => {
+        if (active) ready({ client, name });
+      })
+      .catch(async (e) => {
+        const message = await connectionError(e);
+        if (active) fail(message);
+      });
+    return () => {
+      active = false;
+      client.stop();
+    };
+  }, [host, project]);
+  return (
+    <>
+      <button className="backToProjects" onClick={back}>
+        <ArrowLeft /> Server projects
+      </button>
+      {error ? (
+        <p role="alert">{error}</p>
+      ) : verified ? (
+        <>
+          <div className="inviteDestination">
+            <strong>{verified.name}</strong>
+            <small>{new URL(host.url).host}</small>
+          </div>
+          <OwnerTools compact client={verified.client} notify={notify} />
+          {notice && <small role="status">{notice}</small>}
+        </>
+      ) : (
+        <p role="status">Checking owner access...</p>
+      )}
+    </>
   );
 }

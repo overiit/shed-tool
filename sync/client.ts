@@ -590,6 +590,12 @@ export class SyncClient {
     this.session = state;
     return state;
   }
+  async verifyOwner() {
+    const state = await this.authenticate();
+    if (!state.owner)
+      throw new HttpError(403, "Only the server owner can invite teammates.");
+    return state.project;
+  }
   start(after = 0, cursorProject?: string): Promise<Session> {
     if (!Number.isSafeInteger(after) || after < 0)
       return Promise.reject(Error("Invalid sync cursor."));

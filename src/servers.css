@@ -898,3 +898,23 @@
     gap: 1px;
   }
 }
+
+.serverDirectory .backToProjects {
+  align-self: flex-start;
+  color: var(--muted);
+}
+.inviteDestination {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+.serverDirectory .inviteMember {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.serverDirectory .inviteMember code {
+  display: block;
+  overflow-wrap: anywhere;
+  padding-block: 10px;
+}

@@ -50,6 +50,11 @@ await browserFixture("join-browser", async (a, open, origin) =>
             .waitFor();
           await btn("Share project");
         } else {
+          await p.getByText("Sasha / Member").waitFor();
+          assert.equal(
+            await p.getByTitle("Invite to Kitchen Studio").count(),
+            0,
+          );
           await p
             .locator(".serverProject")
             .filter({ hasText: "Link project" })
@@ -115,5 +120,52 @@ await browserFixture("join-browser", async (a, open, origin) =>
         throw e;
       }
     }
+    await inviteFromDirectory(open, url, key);
   }),
 );
+
+async function inviteFromDirectory(open, url, key) {
+  const admin = await open();
+  const btn = (p, name) => p.getByRole("button", { name, exact: true }).click();
+  const background = [];
+  admin.on("request", (r) => {
+    if (/\/(events|presence|files)(?:[/?]|$)/.test(r.url()))
+      background.push(r.method());
+  });
+  await admin.getByTitle("Server projects", { exact: true }).click();
+  await admin.getByLabel("Server address").fill(url);
+  await btn(admin, "API key");
+  await admin.getByLabel("API key", { exact: true }).fill(key);
+  await admin.getByLabel("Nickname").fill("Alex");
+  await btn(admin, "Connect server");
+  await admin.getByTitle("Invite to Kitchen Studio").click();
+  await admin.getByLabel("Member label").fill("Level designer");
+  await admin.screenshot({ path: ".context/screens/directory-invite.png" });
+  await admin.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await btn(admin, "Create invitation");
+  await btn(admin, "Copy invitation link");
+  await admin.getByText("Copied. Share it privately.").waitFor();
+  const link = await admin.evaluate(() => navigator.clipboard.readText());
+  assert(
+    link.startsWith(new URL(url).origin + "/p/") && link.includes("#invite="),
+  );
+  assert.deepEqual(background, []);
+  assert.equal(
+    await admin.evaluate(() => JSON.parse(localStorage.projects).length),
+    1,
+  );
+  await admin.close();
+  const reviewer = await open();
+  await reviewer.getByTitle("Server projects", { exact: true }).click();
+  await reviewer.getByLabel("Server address").fill(link);
+  await reviewer.getByLabel("Nickname").fill("Kim");
+  await btn(reviewer, "Accept invitation");
+  await reviewer.getByText(/Matching project found/).waitFor();
+  await btn(reviewer, "Link and open");
+  await reviewer.locator(".navscroll").getByText("Tasks").first().click();
+  await reviewer
+    .locator(".taskCard")
+    .filter({ hasText: "Check reflections" })
+    .waitFor();
+  assert.equal(await reviewer.locator(".taskCard").count(), 2);
+}
