@@ -229,6 +229,7 @@ try {
       assert.match(compose(...maintenance("backup")), /Local files: 1/);
       assert.match(compose(...maintenance("verify-backup")), /Local files: 1/);
       compose("down", "--volumes");
+      assert.match(compose(...maintenance("restore"), "--dry-run"), /Dry run passed/);
       assert.match(compose(...maintenance("restore")), /Local files: 1/);
       await check(restarted);
     } finally {
