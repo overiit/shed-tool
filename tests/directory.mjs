@@ -44,6 +44,29 @@ try {
           await label("Title").fill("Offline idea");
           await btn("Save");
         }
+        if (!first) {
+          const second = join(tmp, "Second kitchen").replaceAll("\\", "/");
+          git("clone", "--local", repo, second);
+          git(
+            "-C",
+            second,
+            "remote",
+            "set-url",
+            "origin",
+            "ssh://git@example.org:22/studio/kitchen.git",
+          );
+          await p.evaluate(
+            (path) =>
+              localStorage.setItem(
+                "projects",
+                JSON.stringify([
+                  ...JSON.parse(localStorage.getItem("projects") || "[]"),
+                  { path, id: path },
+                ]),
+              ),
+            second,
+          );
+        }
         await title("Server projects");
         if (first) await snap("connect-server");
         await label("Server address").fill(url);
@@ -140,6 +163,18 @@ try {
             .filter({ hasText: "Link project" })
             .click();
           await p.getByText(/Your local project keeps its chats/).waitFor();
+          await p
+            .locator(".folderMatches button")
+            .filter({ hasText: "Second kitchen" })
+            .click();
+          assert.match(
+            await label("Local checkout").inputValue(),
+            /Second kitchen$/,
+          );
+          await p
+            .locator(".folderMatches button")
+            .filter({ hasText: "Open now" })
+            .click();
           assert.equal(
             await label("Local checkout").inputValue(),
             repo.replaceAll("\\", "/"),
@@ -281,6 +316,10 @@ try {
       await label("Nickname").fill("Chris");
       await p.getByText(/Invitation recognized/).waitFor();
       await btn("Accept invitation");
+      await label("Download using").selectOption(
+        "git@example.org:studio/kitchen.git",
+      );
+      await snap("download-options");
       await btn("I have the folder");
       await label("Local checkout").fill(repo);
       await btn("Link and open");

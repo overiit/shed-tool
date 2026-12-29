@@ -902,3 +902,26 @@ fn missing_upstream_and_submodules() {
     }
     assert!(checkpoint::list(target).unwrap().is_empty());
 }
+
+#[test]
+fn preserve_ssh_addresses() {
+    let (_dir, root) = repo();
+    query(
+        &root,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "ssh://git@studio.example/srv/repo.git",
+        ],
+    )
+    .unwrap();
+    for remote in [
+        "ssh://git@studio.example/srv/repo.git",
+        "ssh://git@studio.example:2222/srv/repo.git",
+        "git@studio.example:/srv/repo.git",
+    ] {
+        query(&root, &["remote", "set-url", "origin", remote]).unwrap();
+        assert_eq!(run(&root, "remoteUrl", json!({})).unwrap(), remote);
+    }
+}

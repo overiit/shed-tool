@@ -729,6 +729,7 @@ test("the directory identifies the owner without exposing a key or reserving a s
   const versions = [
     "https://github.com/Studio/Game.git",
     "git@GitHub.com:studio/game",
+    "ssh://git@github.com:22/studio/Game",
     "https://github.com:443/STUDIO/Game/",
   ];
   const results = await Promise.all(
@@ -736,7 +737,7 @@ test("the directory identifies the owner without exposing a key or reserving a s
       call("projects", "POST", { name: "Room " + id, repo }),
     ),
   );
-  expect(results.map((r) => r.status).sort()).toEqual([201, 409, 409]);
+  expect(results.map((r) => r.status).sort()).toEqual([201, 409, 409, 409]);
   const [created] = await Promise.all(
     results.filter((r) => r.ok).map((r) => r.json()),
   );

@@ -646,17 +646,11 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
                     "https://{}/{path}",
                     authority.rsplit('@').next().unwrap_or_default()
                 )
-            } else if let Some(ssh) = url.strip_prefix("ssh://git@") {
-                let (host, path) = ssh.split_once('/').unwrap_or_default();
-                if host.contains(':') {
-                    return Ok(Value::Null);
-                }
-                format!("git@{host}:{path}")
             } else {
                 url
             };
             let safe = regex::Regex::new(
-                r"^(https://[a-zA-Z0-9.-]+(:[0-9]+)?/|git@[a-zA-Z0-9.-]+:)[a-zA-Z0-9_./-]+$",
+                r"^((https://|ssh://git@)[a-zA-Z0-9.-]+(:[0-9]+)?/|git@[a-zA-Z0-9.-]+:)[a-zA-Z0-9_./-]+$",
             )
             .unwrap();
             return Ok(if remote.is_empty() || safe.is_match(&url) {

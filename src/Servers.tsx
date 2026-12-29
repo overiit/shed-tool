@@ -22,7 +22,11 @@ import {
   type Config,
   type DirectoryProject,
 } from "../sync/client";
-import { remotePattern, repositoryId as identity } from "../sync/repository";
+import {
+  matchingFolders,
+  repositoryOptions,
+  repositoryId as identity,
+} from "../sync/repository";
 import { git, leaf } from "./native";
 import { connectionError } from "./Team";
 import type { Workspace } from "./session";
@@ -66,6 +70,7 @@ export function Servers({
     [selected, pick] = useState<DirectoryProject>(),
     [path, folder] = useState(""),
     [clone, copy] = useState(false),
+    [transport, selectTransport] = useState(""),
     [remotes, found] = useState<Record<string, string>>({}),
     [filter, search] = useState(""),
     [include, share] = useState(false),
@@ -83,11 +88,10 @@ export function Servers({
     ).length || 0;
   const origin = remotes[current] || "";
   const matching = (repo: string) =>
-    identity(repo)
-      ? Object.keys(remotes).find(
-          (k) => identity(remotes[k] || "") === identity(repo),
-        )
-      : undefined;
+    matchingFolders(repo, [current, ...recent.map((ref) => ref.path)], remotes);
+  const options = repositoryOptions(selected?.repo || "");
+  const source = options.find((item) => item.url === transport) || options[0];
+  const candidates = matching(selected?.repo || "");
   const match = rows.find(
     (p) => identity(origin) && identity(p.repo) === identity(origin),
   );
@@ -174,7 +178,10 @@ export function Servers({
     created = false,
   ) {
     const target = projectUrl(host!.url, row.path);
-    if (checkout && !remotePattern.test(checkout))
+    if (
+      checkout &&
+      !repositoryOptions(row.repo).some((option) => option.url === checkout)
+    )
       throw Error("Unsupported Git remote. Open a local checkout instead.");
     if (!checkout) {
       const remote = await git<string | null>(local, "remoteUrl");
@@ -324,7 +331,8 @@ export function Servers({
                   const target =
                     invited && rows.find((row) => row.id === config.projectId);
                   if (target) {
-                    const local = matching(target.repo);
+                    const local = matching(target.repo)[0];
+                    selectTransport("");
                     pick(target);
                     folder(local || "");
                     copy(!local && !!target.repo);
@@ -430,8 +438,10 @@ export function Servers({
             <h3>{selected.name}</h3>
             <small>Team / {new URL(host!.url).host}</small>
             <small>
-              {selected.repo ||
-                "Project files are not on this server. Ask the owner for a copy, then choose its folder."}
+              {clone && options.length > 1
+                ? "Use the same Git account you use for this repository."
+                : selected.repo ||
+                  "Project files are not on this server. Ask the owner for a copy, then choose its folder."}
             </small>
             <div className="seg row">
               <button
@@ -439,7 +449,7 @@ export function Servers({
                 aria-pressed={!clone}
                 onClick={() => {
                   copy(false);
-                  folder(matching(selected.repo) || current);
+                  folder(candidates[0] || current);
                 }}
               >
                 I have the folder
@@ -457,6 +467,51 @@ export function Servers({
                 </button>
               )}
             </div>
+            {clone && !source && (
+              <p role="alert">
+                This address cannot be downloaded here. Get a local copy with
+                Git and choose I have the folder.
+              </p>
+            )}
+            {clone && options.length > 1 && (
+              <label>
+                Download using
+                <select
+                  aria-label="Download using"
+                  value={source.url}
+                  onChange={(e) => selectTransport(e.target.value)}
+                >
+                  {options.map((o) => (
+                    <option key={o.url} value={o.url}>
+                      {o.label} /{" "}
+                      {o.label === "HTTPS" ? "Git sign-in" : "SSH key"}
+                    </option>
+                  ))}
+                </select>
+                <small>{source.url}</small>
+              </label>
+            )}
+            {!clone && candidates.length > 1 && (
+              <div className="folderMatches">
+                <strong>Matching folders</strong>
+                {candidates.map((dir) => (
+                  <button
+                    type="button"
+                    className="serverProject"
+                    key={dir}
+                    aria-pressed={path === dir}
+                    onClick={() => folder(dir)}
+                  >
+                    <FolderOpen />
+                    <span className="grow">
+                      <strong>{leaf(dir)}</strong>
+                      <small>{dir}</small>
+                    </span>
+                    {dir === current && <small>Open now</small>}
+                  </button>
+                ))}
+              </div>
+            )}
             <label>
               {clone ? "Save to a new folder" : "Project folder"}
               <div className="row">
@@ -494,13 +549,13 @@ export function Servers({
               <div className="row">
                 <button
                   className="primary"
-                  disabled={busy || !path.trim()}
+                  disabled={busy || !path.trim() || (clone && !source)}
                   onClick={() =>
                     run(() =>
                       connect(
                         selected,
                         path.trim(),
-                        clone ? selected.repo : "",
+                        clone ? source?.url : "",
                       ),
                     )
                   }
@@ -607,7 +662,7 @@ export function Servers({
                     ref.projectId === row.id &&
                     !ref.offline,
                 );
-                const local = matching(row.repo);
+                const local = matching(row.repo)[0];
                 const linked =
                   config?.projectId === row.id && base(config.url) === host.url;
                 return (
@@ -620,6 +675,7 @@ export function Servers({
                       if (linked && manage) return manage();
                       if (saved) return void run(() => openProject(saved.id));
                       share(false);
+                      selectTransport("");
                       pick(row);
                       folder(local || "");
                       copy(!local && !!row.repo);
