@@ -167,6 +167,12 @@ try {
   );
   await shot("devices");
   assert(await p.getByRole("button", { name: /Run tests/ }).isDisabled());
+  await p.evaluate(() => window.changeChat("running"));
+  await p.getByText(/Wait for the current job/).waitFor();
+  assert(await p.getByRole("button", { name: /Build Windows/ }).isDisabled());
+  assert.equal(await p.locator("body").getAttribute("data-sent"), null);
+  await p.evaluate(() => window.changeChat("team"));
+  await p.getByText(/Choose where your agent works/).waitFor();
   await p.setViewportSize({ width: 375, height: 720 });
   await shot("narrow");
   await p.setViewportSize({ width: 980, height: 940 });
@@ -243,7 +249,13 @@ try {
   await p.getByText("Starting will remove saved actions.").waitFor();
   await p.getByText("Keep saved actions").click();
   await p.getByLabel("Use project action").selectOption("build");
+  await p.getByText(/Each job starts in a fresh folder/).waitFor();
+  await p.getByText(/No download\. Only logs/).waitFor();
+  await p.getByLabel("Output folder").fill("../build");
+  await p.getByText(/Use a relative build path/).waitFor();
   await p.getByLabel("Output folder").fill("build/windows");
+  await p.getByText(/The command must create/).waitFor();
+  await p.getByText(/The command must create/).scrollIntoViewIfNeeded();
   await shot("setup");
   await p.getByText("Restart a paired runner", { exact: false }).click();
   await p.getByText("Continue", { exact: true }).click();

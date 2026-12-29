@@ -3747,6 +3747,9 @@ function Workbench({
                       {page === "Chat" && shelf !== "page" && (
                         <section className="conversation channel flexcol grow">
                           <Feed
+                            openRunnerHelp={(page) =>
+                              page === "Runners" ? panel(page) : go(page)
+                            }
                             currentVersion={play.inline}
                             runningVersion={play.running}
                             suggestWorkspace={(prompt) =>

@@ -33,14 +33,21 @@ const ws = {
     document.body.dataset.sent = action;
   },
 };
-createRoot(document.getElementById("root")!).render(
-  <Modal title="Runners" close={() => {}}>
-    <Runner
-      ws={ws as unknown as Workspace}
-      chat={newChat("restaurant-lighting")}
-      root="/topic"
-      projectRoot="/main"
-      launch={(args) => (document.body.dataset.args = JSON.stringify(args))}
-    />
-  </Modal>,
-);
+const root = createRoot(document.getElementById("root")!);
+const render = (mode: string) => {
+  if (mode === "running") ws.jobs.set("/topic", {});
+  else ws.jobs.delete("/topic");
+  root.render(
+    <Modal title="Runners" close={() => {}}>
+      <Runner
+        ws={ws as unknown as Workspace}
+        chat={newChat("restaurant-lighting")}
+        root="/topic"
+        projectRoot="/main"
+        launch={(args) => (document.body.dataset.args = JSON.stringify(args))}
+      />
+    </Modal>,
+  );
+};
+Object.assign(window, { changeChat: render });
+render("team");
