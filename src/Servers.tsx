@@ -76,7 +76,7 @@ export function Servers({
     [host, select] = useState<Host>(),
     [incoming, offer] = useState(invitation),
     [issuing, setIssuing] = useState(false),
-    [grant, inviteTo] = useState<DirectoryProject>(),
+    [grant, inviteTo] = useState<{ target: DirectoryProject; host: string }>(),
     [localMode, localOnly] = useState(false),
     [form, show] = useState(false),
     [busy, wait] = useState(false),
@@ -437,16 +437,21 @@ export function Servers({
             )}
           </small>
         )}
-        {!incoming && grant && owner && host && loaded ? (
+        {!incoming &&
+        grant &&
+        owner &&
+        host &&
+        host.url === grant.host &&
+        loaded ? (
           <DirectoryInvite
-            key={grant.id}
+            key={grant.host + grant.target.id}
             busy={issuing}
             lock={(pending) => {
               setIssuing(pending);
               lockInvite?.(pending);
             }}
             host={host}
-            project={grant}
+            project={grant.target}
             back={() => inviteTo(undefined)}
           />
         ) : localMode ? (
@@ -946,7 +951,7 @@ export function Servers({
                           disabled={busy}
                           onClick={() => {
                             fail("");
-                            inviteTo(row);
+                            inviteTo({ target: row, host: host.url });
                           }}
                         >
                           <UserPlus />
@@ -1242,6 +1247,7 @@ function DirectoryInvite({
           </div>
           <OwnerTools
             compact
+            holdUntilDone
             client={verified.client}
             lockInvite={lock}
             notify={notify}

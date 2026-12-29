@@ -175,6 +175,11 @@ async function inviteFromDirectory(open, url, key) {
   assert(
     link.startsWith(new URL(url).origin + "/p/") && link.includes("#invite="),
   );
+  await admin.keyboard.press("Escape");
+  assert(await admin.locator(".backToProjects").isDisabled());
+  await btn(admin, "Done");
+  await admin.locator(".backToProjects").click();
+  await admin.getByTitle("Invite to Kitchen Studio").waitFor();
   assert.deepEqual(background, []);
   assert.equal(
     await admin.evaluate(() => JSON.parse(localStorage.projects).length),

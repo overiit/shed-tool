@@ -157,7 +157,9 @@ export function OwnerTools({
   notify,
   compact = false,
   lockInvite,
+  holdUntilDone = false,
 }: {
+  holdUntilDone?: boolean;
   compact?: boolean;
   lockInvite?: (pending: boolean) => void;
   client: SyncClient;
@@ -187,12 +189,19 @@ export function OwnerTools({
     lockInvite?.(true);
     try {
       await action();
-      await refresh();
     } catch (e) {
       setError(errorText(e));
+      lockInvite?.(false);
+      setBusy(false);
+      return;
+    }
+    if (!holdUntilDone) lockInvite?.(false);
+    try {
+      await refresh();
+    } catch (e) {
+      setError("Saved, but the list could not be refreshed. " + errorText(e));
     } finally {
       setBusy(false);
-      lockInvite?.(false);
     }
   }
   async function issue() {
@@ -213,16 +222,21 @@ export function OwnerTools({
     setLabel("");
     setCustom("");
   }
-  const [manualLink, showLink] = useState("");
+  const [manualLink, showLink] = useState(false);
+  const link = issued?.expires
+    ? inviteLink(issued.address || client.config.url, issued.value)
+    : "";
   const copy = async (
     value: string,
     message = "Copied. Share it privately.",
   ) => {
     try {
       await navigator.clipboard.writeText(value);
+      setError("");
+      showLink(false);
       notify(message);
     } catch {
-      if (value.includes("#invite=")) showLink(value);
+      if (value === link) showLink(true);
       setError("Clipboard unavailable. Select the text and copy it manually.");
     }
   };
@@ -263,7 +277,7 @@ export function OwnerTools({
               Invitation link
               <input
                 readOnly
-                value={manualLink}
+                value={link}
                 onFocus={(e) => e.currentTarget.select()}
               />
             </label>
@@ -295,17 +309,7 @@ export function OwnerTools({
               </button>
             )}
             {issued.expires && (
-              <button
-                className="primary"
-                onClick={() =>
-                  copy(
-                    inviteLink(
-                      issued.address || client.config.url,
-                      issued.value,
-                    ),
-                  )
-                }
-              >
+              <button className="primary" onClick={() => copy(link)}>
                 <Link2 /> Copy invitation link
               </button>
             )}
@@ -320,7 +324,8 @@ export function OwnerTools({
               onClick={() => {
                 setDomain("");
                 setIssued(undefined);
-                showLink("");
+                showLink(false);
+                if (holdUntilDone) lockInvite?.(false);
                 setError("");
               }}
             >
