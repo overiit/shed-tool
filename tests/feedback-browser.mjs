@@ -73,7 +73,12 @@ await browserFixture("feedback-browser", async (a, open, origin) =>
     await click("Cancel");
     await b.locator(".requestFilter").click();
     assert.equal(await b.locator(".sharedSpace").count(), 1);
-    await b.locator(".teamQuestions button").click();
+    await click("Reply to Ali");
+    assert(
+      await b
+        .getByPlaceholder("Reply to teammates only")
+        .evaluate((el) => el === document.activeElement),
+    );
     await b
       .getByPlaceholder("Reply to teammates only")
       .fill("The text is legible, but the timer gets lost in the shadows.");
@@ -88,6 +93,8 @@ await browserFixture("feedback-browser", async (a, open, origin) =>
     mkdirSync(".context/screens", { recursive: true });
     await a.screenshot({ path: ".context/screens/team-question.png" });
     await b.getByTitle("Close thread").click();
+    await b.locator(".lastComment").getByText("Robin").waitFor();
+    await b.screenshot({ path: ".context/screens/team-conversation.png" });
     await b.getByLabel("Find workspace or person").fill("tickets");
     assert.equal(await b.locator(".sharedSpace").count(), 1);
     await b.getByLabel("Find workspace or person").fill("");

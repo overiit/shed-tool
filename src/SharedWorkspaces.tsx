@@ -278,6 +278,10 @@ export function SharedWorkspaces({
   const info = groups.get(name);
   const topics = threads.get(name) || [];
   const current = topics.find((c) => c.id === topic) ?? topics[0];
+  const conversation = current && conversations.get(current.id);
+  const latest = conversation?.findLast(
+    (m) => !m.parent && m.role !== "comment",
+  );
   useEffect(() => {
     if (!branch && name) choose(name);
     if (current && !topic) selectTopic(current.id);
@@ -504,15 +508,27 @@ export function SharedWorkspaces({
                   <Transcript
                     key={current.id}
                     replies={replies}
-                    messages={conversations.get(current.id)!}
+                    messages={conversation!}
                     openFile={openFile}
                   />
                   <footer className="row">
-                    <small className="grow">Replies go to teammates only</small>
-                    <button
-                      className="primary"
-                      onClick={() => jump(current.id)}
-                    >
+                    {latest && (
+                      <button
+                        className="outline teamCompose"
+                        title={
+                          "Reply to " +
+                          latest.author +
+                          " about " +
+                          latest.text.slice(0, 100)
+                        }
+                        onClick={() => replies.select(latest)}
+                      >
+                        <MessageSquare />
+                        <span>Reply to {latest.author}</span>
+                      </button>
+                    )}
+                    <small className="grow">Teammates only</small>
+                    <button onClick={() => jump(current.id)}>
                       Continue in workspace
                       <ArrowRight />
                     </button>
@@ -562,6 +578,14 @@ export function Transcript({
   const nearEnd = useRef(true);
   const [count, expand] = useState(60);
   const ids = new Set(messages.map((m) => m.id));
+  const responses = new Map<string, Message[]>();
+  if (replies)
+    for (const m of messages) {
+      if (!m.parent) continue;
+      let rows = responses.get(m.parent);
+      if (!rows) responses.set(m.parent, (rows = []));
+      rows.push(m);
+    }
   const topLevel = replies
     ? messages.filter((m) => !m.parent || !ids.has(m.parent))
     : messages;
@@ -584,8 +608,27 @@ export function Transcript({
           Show earlier messages
         </button>
       )}
-      {displayed.map((m) => (
-        <div key={m.id}>
+      {displayed.map((m, i) => (
+        <div key={m.id} className={replies ? "teamPost" : undefined}>
+          {replies && (
+            <>
+              {(!i ||
+                new Date(displayed[i - 1].at).toDateString() !==
+                  new Date(m.at).toDateString()) && (
+                <time className="teamDay">
+                  {new Date(m.at).toLocaleDateString(undefined, {
+                    weekday: "short",
+                    month: "short",
+                    day: "numeric",
+                    year: "numeric",
+                  })}
+                </time>
+              )}
+              <span className="teamInitial" aria-hidden="true">
+                {Array.from(m.author.trim())[0]?.toUpperCase()}
+              </span>
+            </>
+          )}
           {replies && m.parent && <small>Original message unavailable</small>}
           <strong>{m.author}</strong>
           {openFile && (
@@ -610,7 +653,7 @@ export function Transcript({
           {openFile && replies && (
             <TeamReplies
               message={m}
-              messages={messages}
+              messages={responses.get(m.id) ?? []}
               replies={replies}
               openFile={openFile}
             />
@@ -650,9 +693,8 @@ function TeamReplies({
 }) {
   const { select, ws, attach, notes } = replies;
   const files = message.attachments.filter(reviewable);
-  const comments = messages.filter(
-    (m) => m.parent === message.id && !m.pin,
-  ).length;
+  const comments = messages.filter((m) => !m.pin);
+  const last = comments.findLast((m) => !m.feedback);
   return (
     <>
       {!!files.length && (
@@ -666,11 +708,17 @@ function TeamReplies({
       <NoteLinks parent={message} rows={messages} ws={ws} select={select} />
       <button className="teamReply" onClick={() => select(message)}>
         <MessageSquare />
-        {comments
-          ? comments === 1
+        {comments.length
+          ? comments.length === 1
             ? "1 reply"
-            : comments + " replies"
+            : comments.length + " replies"
           : "Reply"}
+        {last && (
+          <span className="lastComment">
+            <strong>{last.author}</strong>{" "}
+            {last.text || last.attachments[0]?.name}
+          </span>
+        )}
       </button>
     </>
   );

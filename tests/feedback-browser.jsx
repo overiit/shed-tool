@@ -54,6 +54,7 @@ function Fixture() {
         {parent && chat && (
           <section className="discussionPane flexcol" style={{ width: 350 }}>
             <Discussion
+              key={parent.id}
               ws={ws}
               chat={chat}
               parent={parent}

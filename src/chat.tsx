@@ -1042,6 +1042,7 @@ export function Discussion({
             </small>
           )}
           <textarea
+            autoFocus
             {...fileDrop(addReplyFiles)}
             placeholder={
               chat.privateChat

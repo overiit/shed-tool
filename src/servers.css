@@ -610,6 +610,55 @@
   padding: 3px 6px;
   margin-top: 6px;
 }
+.teamReply {
+  max-width: 100%;
+  white-space: nowrap;
+}
+.teamCompose {
+  max-width: 46%;
+  min-width: 0;
+}
+.teamCompose span,
+.lastComment {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.lastComment {
+  margin-left: 6px;
+  min-width: 0;
+}
+.lastComment strong {
+  color: var(--text);
+  margin-right: 4px;
+}
+.teamPost {
+  padding-left: 40px;
+}
+.teamInitial {
+  float: left;
+  display: grid;
+  place-items: center;
+  margin-left: -40px;
+  background: var(--line);
+  border-radius: 50%;
+  width: 29px;
+  height: 29px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.teamView .teamPreview .teamDay {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 18px -40px;
+}
+.teamDay:after {
+  content: "";
+  flex: 1;
+  background: var(--line);
+  height: 1px;
+}
 .teamReply svg {
   width: 14px;
   height: 14px;
