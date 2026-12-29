@@ -448,6 +448,20 @@
   max-height: min(46vh, 390px);
   overflow: auto;
 }
+.availableProjects {
+  border-top: 1px solid var(--line);
+  margin-top: 5px;
+}
+.availableProjects .profileHeading {
+  overflow-wrap: anywhere;
+}
+.availableProjects button > small {
+  color: var(--accent);
+  white-space: nowrap;
+}
+.profileRows .availableProjects button span small {
+  white-space: nowrap;
+}
 .profileRows p {
   padding: 10px;
   color: var(--muted);

@@ -9,6 +9,7 @@ export function Pop({
   label,
   children,
   onDismiss,
+  onOpen,
   wide = false,
   cls = "",
   tabIndex,
@@ -17,6 +18,7 @@ export function Pop({
   label: ReactNode;
   children: (close: () => void) => ReactNode;
   onDismiss?: () => void;
+  onOpen?: () => void;
   wide?: boolean;
   cls?: string;
   tabIndex?: number;
@@ -62,6 +64,7 @@ export function Pop({
         popover="auto"
         onToggle={(e) => {
           if (e.newState === "closed") onDismiss?.();
+          else onOpen?.();
         }}
         role="dialog"
         aria-label={title}

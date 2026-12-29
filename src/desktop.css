@@ -559,7 +559,7 @@ summary {
   .desktop aside {
     position: fixed;
   }
-  .desktop .top button span {
+  .desktop .top button:not(.shedPop *, .compactProject) span {
     display: none;
   }
   .desktop .top .title {

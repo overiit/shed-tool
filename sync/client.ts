@@ -121,15 +121,18 @@ function validDirectory(rows: unknown): rows is DirectoryProject[] {
 export async function directory(
   url: string,
   key: string,
+  signal?: AbortSignal,
 ): Promise<ServerDirectory> {
   const base = projectUrl(url, "");
-  await checkServer(base);
+  await checkServer(base, signal);
   const data = await (
-    await request(base + "/v1/projects?view=directory", {}, key)
+    await request(base + "/v1/projects?view=directory", {}, key, signal)
   ).json();
   if (Array.isArray(data)) {
     if (!validDirectory(data)) throw Error("Invalid project directory.");
-    const session = await (await request(base + "/v1/session", {}, key)).json();
+    const session = await (
+      await request(base + "/v1/session", {}, key, signal)
+    ).json();
     return { owner: session.owner === true, projects: data };
   }
   if (

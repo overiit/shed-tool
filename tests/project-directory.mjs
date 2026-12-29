@@ -1,0 +1,115 @@
+import { browserFixture } from "./browser-fixture.mjs";
+import { withServer } from "./browser-server.mjs";
+import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
+mkdirSync(".context/screens", { recursive: true });
+await browserFixture("join-browser", async (p, open, origin) =>
+  withServer(origin, async ({ url, key }) => {
+    const create = async (name, repo) => {
+      const result = await fetch(new URL("v1/projects", url), {
+        method: "POST",
+        headers: { authorization: "Bearer " + key },
+        body: JSON.stringify({ name, repo }),
+      });
+      assert(result.ok);
+      return result.json();
+    };
+    await create("Kitchen", "https://example.org/studio/kitchen.git");
+    const level = await create(
+      "Level tools",
+      "https://example.org/studio/levels.git",
+    );
+    await create("Cinematics", "https://example.org/studio/film.git");
+    const label = (name) => p.getByLabel(name, { exact: true });
+    const click = (name) =>
+      p.getByRole("button", { name, exact: true }).click();
+    const available = p.locator(".availableProjects");
+    const menu = () => p.keyboard.press("Control+Shift+o");
+    const search = label("Find recent projects");
+    const close = async () => {
+      await p.keyboard.press("Escape");
+      await p.locator("dialog[open]").waitFor({ state: "hidden" });
+    };
+    const snap = (name) =>
+      p.screenshot({ path: ".context/screens/" + name + ".png" });
+    const traffic = [];
+    p.on("request", (r) => {
+      if (r.url().includes("/v1/projects?view=directory"))
+        traffic.push(r.url());
+    });
+    await p.getByTitle("Server projects", { exact: true }).click();
+    await label("Server address").fill(url);
+    await click("API key");
+    await label("API key").fill(key);
+    await label("Nickname").fill("Robin");
+    await click("Connect server");
+    await click("Name this server");
+    await label("Name on this device").fill("Playtest team");
+    await click("Save name");
+    await close();
+    const baseline = traffic.length;
+    await p.waitForTimeout(300);
+    assert.equal(traffic.length, baseline);
+    await menu();
+    await available.getByText("Link folder").waitFor();
+    assert.equal(await available.locator("button").count(), 3);
+    await snap("project-directory");
+    await search.fill("film");
+    await search.press("Enter");
+    await p.getByText("Download a copy", { exact: true }).waitFor();
+    assert.equal(await label("Local checkout").inputValue(), "");
+    await close();
+    await p.setViewportSize({ width: 490, height: 680 });
+    await p.locator("button.compactProject").waitFor();
+    await menu();
+    await available.getByText("Link folder").waitFor();
+    await snap("project-directory-small");
+    const hidden = await fetch(
+      new URL("v1/projects/" + level.id + "/settings", url),
+      {
+        method: "POST",
+        headers: { authorization: "Bearer " + key },
+        body: JSON.stringify({
+          archived: true,
+          previousName: level.name,
+          previousArchived: false,
+        }),
+      },
+    );
+    assert(hidden.ok);
+    await available.getByText("Level tools").click();
+    await p.getByText(/shared project changed/i).waitFor();
+    assert.equal(await label("Local checkout").count(), 0);
+    await close();
+    await menu();
+    await available.getByText("Link folder").click();
+    await p.getByText(/Matching project found/).waitFor();
+    assert.equal(await label("Local checkout").inputValue(), "/studio/kitchen");
+    await click("Link and open");
+    await p.locator("dialog[open]").waitFor({ state: "hidden" });
+    await p
+      .locator(".currentProject small")
+      .filter({ hasText: "Playtest team" })
+      .waitFor();
+    assert(
+      await p
+        .locator(".currentProject strong")
+        .evaluate((el) => parseFloat(getComputedStyle(el).fontSize) >= 11),
+    );
+    await snap("project-compact");
+    await menu();
+    await available.getByText("Cinematics").waitFor();
+    assert.equal(await available.locator("button").count(), 1);
+    assert.equal(
+      await p
+        .locator(".projectMenu")
+        .evaluate((el) => el.scrollWidth > el.clientWidth),
+      false,
+    );
+    assert(!(await p.locator(".projectMenu").innerText()).includes(key));
+    await snap("project-directory-linked");
+    console.log(
+      "Discover, filter, download preview, archive race, link, narrow layout and no duplicate passed",
+    );
+  }),
+);

@@ -1,4 +1,5 @@
 import { type ProjectRef, projectLocation, projectName } from "./projects";
+import { AvailableProjects, type Destination } from "./AvailableProjects";
 import { useServerNames } from "./server-labels";
 import { LocationText } from "./ProjectLocations";
 import {
@@ -199,11 +200,12 @@ export function Switcher({
   pick: (path: string) => void;
   local?: () => void;
   more: () => void;
-  servers?: () => void;
+  servers?: (destination?: Destination) => void;
   compact?: boolean;
 }) {
   const [query, Q] = useState("");
   useServerNames();
+  const [shown, show] = useState(false);
   const current = items.find((ref) => ref.id === project);
   const label = current ? projectName(current) : leaf(project);
   const location = current ? projectLocation(current) : "This computer";
@@ -243,7 +245,11 @@ export function Switcher({
   return (
     <Pop
       title="Switch project"
-      onDismiss={() => Q("")}
+      onOpen={() => show(true)}
+      onDismiss={() => {
+        show(false);
+        Q("");
+      }}
       cls={compact ? "switcher compactProject" : "switcher"}
       label={
         <>
@@ -312,7 +318,7 @@ export function Switcher({
             <label className="row">
               <Search />
               <input
-                placeholder="Find recent projects"
+                placeholder="Find a project"
                 aria-label="Find recent projects"
                 value={query}
                 onChange={(e) => Q(e.target.value)}
@@ -338,8 +344,16 @@ export function Switcher({
                 <div className="profileHeading">Other projects</div>
               )}
               {others.map(item)}
-              {!matches.length && !offerLocal && (
-                <p>No recent projects match.</p>
+              {servers && shown ? (
+                <AvailableProjects
+                  items={items}
+                  query={query}
+                  empty={!matches.length && !offerLocal}
+                  open={(target) => run(() => servers(target))}
+                />
+              ) : (
+                !matches.length &&
+                !offerLocal && <p>No recent projects match.</p>
               )}
             </div>
             {servers && (

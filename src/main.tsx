@@ -41,6 +41,7 @@ import {
 } from "./Preferences";
 import { ProjectStart, type Invitation } from "./ProjectStart";
 import { Servers, type LinkProject } from "./Servers";
+import type { Destination } from "./AvailableProjects";
 import { remember, base as serverBase } from "./hosts";
 import { connectProject } from "./reconnect";
 import { storedConfig } from "./state";
@@ -432,7 +433,12 @@ function App() {
       cache.current.set(id, ws);
       await ws.flush(true);
       if (!saved)
-        notify("Linked " + leaf(key) + " to " + ws.session?.project.name);
+        notify(
+          "Connected " +
+            (ws.session?.project.name || leaf(key)) +
+            " on " +
+            projectLabel({ id, path: key, server: serverBase(config.url) }),
+        );
     }
     if (
       resume &&
@@ -1918,6 +1924,10 @@ function Workbench({
     setModal("");
   };
   const pages = ["Tasks", "Docs", "Team work"];
+  const [destination, setDestination] = useState<Destination>();
+  useEffect(() => {
+    if (modal !== "Server projects" && destination) setDestination(undefined);
+  }, [modal, destination]);
   const profiles = visibleProfiles(projects);
   const currentProfile = profiles.find((ref) => ref.id === ws.id);
   const projectTitle = currentProfile
@@ -1936,7 +1946,10 @@ function Workbench({
       projects={projects}
       items={profiles}
       compact={!nav}
-      servers={() => panel("Server projects")}
+      servers={(target) => {
+        setDestination(target);
+        panel("Server projects");
+      }}
       more={() => panel("Projects")}
       local={() => choose(ws.key, "open", undefined, true).catch(fail)}
       pick={(id) => choose(id, "profile", undefined, true).catch(fail)}
@@ -2441,6 +2454,7 @@ function Workbench({
     ) : modal === "Server projects" ||
       (modal === "Share project" && !p.config) ? (
       <Servers
+        destination={destination}
         lockInvite={lock}
         recent={recent()}
         ws={ws}
