@@ -2,7 +2,7 @@ name: Test the Linux desktop
 
 on:
   pull_request:
-    branches: [main, coop-review, studio-candidate]
+    branches: [main, coop-review, studio-candidate, studio-onboarding]
     paths:
       - ".github/workflows/linux-desktop.yml"
       - "src/**"
@@ -45,6 +45,8 @@ jobs:
         run: xvfb-run -a -s "-screen 0 1600x1080x24" dbus-run-session -- node tests/linux-desktop.mjs
       - name: Send selected work and pull it on another desktop
         run: xvfb-run -a -s "-screen 0 1600x1080x24" dbus-run-session -- node tests/linux-git-flow.mjs
+      - name: Edit, test and attach a failure log in a private draft
+        run: xvfb-run -a -s "-screen 0 1600x1080x24" dbus-run-session -- node tests/linux-play.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: success()
         with:
