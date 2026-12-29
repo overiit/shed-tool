@@ -307,6 +307,10 @@ test("opening a shared checkout keeps earlier suggestions on its local profile",
   expect(ideaDraft(local, option)).toBeDefined();
   const team = { ...blank(), config, entries: [idea] };
   expect(available(team)).toEqual([]);
+  expect(profileFor(path, config, [], config)).toBe(path);
+  const legacy = { ...local, config };
+  expect(available(legacy)).toEqual([]);
+  expect(ideaDraft(legacy, option)).toBeUndefined();
   expect(ideaDraft(team, option)).toBeUndefined();
   expect(available(local)).toEqual([idea]);
 });

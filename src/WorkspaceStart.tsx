@@ -27,21 +27,31 @@ export async function prepareWorkspaceDraft(
     idea?: IdeaDraft;
   },
 ) {
-  if (
-    replace &&
-    !(await confirmAction(
-      "Replace the current workspace draft and its attachments?",
-    ))
-  )
-    return;
-  if (!active()) return;
-  if (idea && !idea.valid()) {
-    notify("The suggestion changed. Review it again.");
+  const issue = () => {
+    if (!active()) return "Workspace changed. Draft not opened.";
+    if (idea && !idea.valid())
+      return "The suggestion changed. Review it again.";
+    if ((source?.attachments ?? attachments).some((a) => a.privateChat))
+      return "Private chat files cannot start a shared workspace.";
+    return "";
+  };
+  const problem = issue();
+  if (problem) {
+    notify(problem);
     return;
   }
-  if ((source?.attachments ?? attachments).some((a) => a.privateChat)) {
-    notify("Private chat files cannot start a shared workspace.");
-    return;
+  if (replace) {
+    if (
+      !(await confirmAction(
+        "Replace the current workspace draft and its attachments?",
+      ))
+    )
+      return;
+    const changed = issue();
+    if (changed) {
+      notify(changed);
+      return;
+    }
   }
   const c = newChat(branch);
   c.readonly = setup || (chat.readonly && !chat.investigation);

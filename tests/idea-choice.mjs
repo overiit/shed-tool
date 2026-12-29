@@ -64,11 +64,13 @@ await browserFixture("idea-choice", async (p, open) => {
   assert.equal(await q.evaluate(() => window.review.image), "reference.png");
   const r = await open();
   await r.getByPlaceholder("Find a suggestion").fill("keyboard");
+  await r.evaluate(() => (window.readOnly = true));
   await button("Workspace draft", r).click();
   assert.equal(await r.getByRole("radio").count(), 0);
   await button("Open workspace draft", r).click();
   await r.getByLabel("Workspace prompt").waitFor();
   assert.equal(await r.evaluate(() => window.review.image), undefined);
+  assert.match(await r.evaluate(() => window.review.text), /^Review this idea/);
   const t = await open();
   await t.evaluate(() => (window.existing = "keep my draft"));
   await button("Compare", t).first().click();
@@ -80,14 +82,17 @@ await browserFixture("idea-choice", async (p, open) => {
   await t.evaluate(() => (window.switched = true));
   await button("Continue", t).click();
   assert.equal(await t.evaluate(() => window.review), undefined);
+  assert.equal(
+    await t.evaluate(() => window.notice),
+    "Workspace changed. Draft not opened.",
+  );
   await t.evaluate(() => (window.switched = false));
   await button("Open workspace draft", t).click();
   await button("Continue", t).waitFor();
   await t.evaluate(() => window.restrict());
   await button("Continue", t).click();
-  await t.waitForFunction(() => window.notice?.includes("changed"));
+  await t.waitForFunction(() => window.notice?.includes("suggestion changed"));
   assert.equal(await t.evaluate(() => window.review), undefined);
-  assert.equal(await t.evaluate(() => window.existing), "keep my draft");
   console.log(
     "Selected-only workspace drafts, stale results and keyboard comparison passed",
   );

@@ -127,7 +127,9 @@ async function fixture() {
             preview={(item) => (window.preview = item.name)}
             plan={async (idea) => {
               const next = await prepareWorkspaceDraft(
-                chat,
+                window.readOnly
+                  ? { ...chat, investigation: undefined, readonly: true }
+                  : chat,
                 "main",
                 !!window.existing,
                 () => !window.switched,
