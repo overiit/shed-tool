@@ -290,13 +290,14 @@ function serve(
         project.id,
       );
     })();
-  let uploading = 0;
+  let uploading = 0,
+    checking = 0;
   const store = buildStore(registry, files);
   let sweeping: Promise<void> | undefined;
   function collect() {
-    if (!sweeping && !uploading && !files.busy)
+    if (!sweeping && !uploading && !checking && !files.busy)
       sweeping = store
-        .sweep(() => !uploading)
+        .sweep(() => !uploading && !checking)
         .catch(() =>
           console.warn(
             "Playtest cleanup will retry. Check storage permissions.",
@@ -427,9 +428,10 @@ function serve(
         const clientVersion = req.headers.get("X-Shed-Version");
         const runner =
           path.startsWith("runners/") &&
-          ["redeem", "next", "ack", "progress", "finish"].includes(
-            path.slice(8),
-          );
+          (path.startsWith("runners/parts/") ||
+            ["redeem", "next", "ack", "progress", "finish"].includes(
+              path.slice(8),
+            ));
         if (runner && (!offered || !validRelease(clientVersion)))
           return error(
             "Update this runner to a versioned release of Shed.",
@@ -474,8 +476,60 @@ function serve(
               throw new Failure(503, paused);
             return key;
           };
+          const upload = async (
+            id: string,
+            part: boolean,
+            valid: () => unknown,
+            done?: (size: number) => void,
+          ) => {
+            if (uploading >= 4 || files.busy || store.busy(id))
+              return error("Storage is busy. Retry shortly.", 429);
+            uploading++;
+            try {
+              const bytes = await bytesFrom(req, part ? 8388608 : MAX_FILE, uploadTimeout);
+              if (!valid()) return error("Upload authorization expired.", 403);
+              if (bytes.byteLength > (part ? 8388608 : MAX_FILE))
+                return error("File too large.", 413);
+              if (hash(bytes) !== id)
+                return error("File checksum mismatch.", 422);
+              if (
+                part ||
+                !registry.query("SELECT 1 FROM files WHERE id=?").get(id)
+              )
+                await files.write(id, bytes);
+              if (part) store.record(project.id, id, bytes.byteLength);
+              else {
+                if (!valid())
+                  return error("Upload authorization expired.", 403);
+                addFile(id, bytes.byteLength);
+              }
+              if (!valid()) return error("Upload authorization expired.", 403);
+              done?.(bytes.byteLength);
+              return out({ id, size: bytes.byteLength }, 201);
+            } finally {
+              uploading--;
+            }
+          };
           if (path === "runners" || path.startsWith("runners/"))
             return await runners.handle({
+              uploadPart: (id, valid, done) => upload(id, true, valid, done),
+              reusePart: async (id, size, valid, done) => {
+                if (checking >= 2 || files.busy || store.busy(id))
+                  return out({ reused: false, stop: true });
+                checking++;
+                try {
+                  if (!(await files.matches(id, size)))
+                    return out({ reused: false, stop: true });
+                  if (!valid()) return error("Build upload not active.", 403);
+                  store.record(project.id, id, size);
+                  done(size);
+                  return out({ id, reused: true });
+                } finally {
+                  checking--;
+                }
+              },
+              createLink: builds.create,
+              download: (build) => builds.downloadBuild(build, headers),
               path,
               req,
               authorized,
@@ -619,7 +673,7 @@ function serve(
             }
             const input = method === "DELETE" ? {} : await body(req, 4096);
             authorized();
-            if (uploading || files.busy || sweeping)
+            if (uploading || checking || files.busy || sweeping)
               return error(
                 "Wait for active uploads or storage operations to finish.",
                 409,
@@ -850,27 +904,7 @@ function serve(
             }
             if (method === "PUT") {
               if (!part && found) return out({ id, size: found.size });
-              if (uploading >= 4 || files.busy || store.busy(id))
-                return error("Storage is busy. Retry shortly.", 429);
-              uploading++;
-              try {
-                const bytes = await bytesFrom(
-                  req,
-                  part ? 8388608 : MAX_FILE,
-                  uploadTimeout,
-                );
-                authorized();
-                if (hash(bytes) !== id)
-                  return error("File checksum mismatch.", 422);
-                if (!registry.query("SELECT 1 FROM files WHERE id=?").get(id))
-                  await files.write(id, bytes);
-                authorized();
-                if (part) store.record(project.id, id, bytes.byteLength);
-                else addFile(id, bytes.byteLength);
-                return out({ id, size: bytes.byteLength }, 201);
-              } finally {
-                uploading--;
-              }
+              return await upload(id, part, authorized);
             }
           }
           return error("Unknown endpoint.", 404);

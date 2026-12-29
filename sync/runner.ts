@@ -1,3 +1,4 @@
+import { archiveOutput, freshOutput, sendBuild } from "./runner-build";
 import { powerShellScript } from "./action-shell";
 import {
   spawn,
@@ -12,6 +13,7 @@ import {
   mkdtempSync,
   realpathSync,
   existsSync,
+  lstatSync,
   statSync,
   rmSync,
 } from "node:fs";
@@ -33,10 +35,16 @@ import { endpoint, HttpError, checkServer } from "./client";
 import { APP_VERSION, PROTOCOL, describeVersion } from "./version";
 import { isText } from "./protocol";
 import { runnerAccounts } from "./runner-accounts";
-import { runnerCall, type RunnerJob, type Snapshot } from "./runner-api";
+import { validScope, allowed } from "./runner-scope";
+import {
+  runnerCall,
+  outputPath,
+  type RunnerJob,
+  type Snapshot,
+} from "./runner-api";
 
 const help =
-  "shed-runner --server URL --repo PATH [--pair CODE] [--name NAME] [--action NAME=COMMAND] [--account MEMBER_ID:codex=NAME] [--clear-accounts] [--worker PATH] [--timeout SECONDS] [--once]\nStart only on a trusted machine with an existing checkout. Runners dial out to sync. Each job runs in a disposable Git worktree with this user's permissions. Actions are defined here, never by the client. After pairing, confirm the runner ID in server settings. Repeat --action to offer build or test commands. Repeat --account to replace all mappings for codex and claude. Sign in here using shed-agent --login codex --account NAME. Use owner for the server owner.";
+  "shed-runner --server URL --repo PATH [--pair-stdin] [--allow actions|agents|both] [--name NAME] [--action NAME=COMMAND] [--output NAME=PATH] [--clear-actions] [--account MEMBER_ID:codex=NAME] [--clear-accounts] [--worker PATH] [--timeout SECONDS] [--once]\nStart only on a trusted machine with an existing checkout. Runners dial out to sync. Each job runs in a disposable Git worktree with this user's permissions. Actions are defined here, never by the client. After pairing, confirm the runner ID in server settings. Repeat --action to offer build or test commands. Add --output for a new, ignored build folder or ZIP. Stop before changing actions. Repeat --account to replace all mappings for codex and claude. Sign in here using shed-agent --login codex --account NAME. Use owner for the server owner.";
 const windows = process.platform === "win32";
 const environment = Object.fromEntries(
   Object.entries(process.env).filter(
@@ -92,7 +100,11 @@ export const runGitProcess = (
       if (size > max) halt("Git output exceeded the limit");
       else chunks.push(data);
     });
-    proc.stderr.resume();
+    let lfs = false;
+    proc.stderr.on("data", (data: Buffer) => {
+      if (file === "git" && !lfs && /git-lfs|lfs smudge/i.test(data.toString()))
+        lfs = true;
+    });
     proc.once("error", (err) => {
       issue = err.message;
     });
@@ -110,9 +122,23 @@ export const runGitProcess = (
       clearTimeout(drain);
       clearTimeout(timer);
       signal?.removeEventListener("abort", abort);
-      const stdout = Buffer.concat(chunks).toString().trim();
+      const output = Buffer.concat(chunks).toString();
+      const stdout = args.includes("-z") ? output : output.trim();
       if (issue || code !== 0)
-        reject(Object.assign(Error(issue || "Git failed"), { stdout }));
+        reject(
+          Object.assign(
+            Error(
+              issue ||
+                (lfs
+                  ? "Git LFS could not load an asset. Check the runner's Git LFS installation, remote access and pushed objects."
+                  : "Git failed"),
+            ),
+            {
+              stdout,
+              status: issue ? undefined : code,
+            },
+          ),
+        );
       else resolve(stdout);
     });
     proc.stdin.on("error", () => {});
@@ -313,10 +339,12 @@ async function runJob(
   repo: string,
   worker: string,
   actions: Map<string, string>,
+  outputs: Map<string, string>,
   parent: AbortSignal,
   timeout: number,
   sender: string,
   accounts: ReturnType<typeof runnerAccounts>,
+  reuse: boolean,
 ) {
   const controller = new AbortController();
   const limit = timeout ? AbortSignal.timeout(timeout * 1000) : null;
@@ -343,6 +371,14 @@ async function runJob(
     bytes += size;
   };
   const id = work.id;
+  const note = (text: string) => {
+    console.log(text);
+    event({ type: "runner", text });
+  };
+  const output =
+    work.kind === "action" ? outputs.get(work.action || "") : undefined;
+  let preserveBuild = false,
+    completedPatch: string | undefined;
   let pending: { id: string; batch: string; events: unknown[] } | undefined;
   let sending = false,
     lastSuccess = Date.now(),
@@ -412,6 +448,7 @@ async function runJob(
       signal.throwIfAborted();
       if (e instanceof Error && e.message === "Git timed out") throw e;
       try {
+        note("Fetching the missing commit from origin");
         await prepareGit("fetch", "--no-tags", "origin");
         await prepareGit("cat-file", "-e", work.head + "^{commit}");
       } catch (e) {
@@ -426,40 +463,160 @@ async function runJob(
     added = true;
     await prepareGit("worktree", "add", "--detach", "--", root, work.head);
     signal.throwIfAborted();
-    let snapshot = await workerGit(worker, root, "runnerSnapshot", {}, signal);
-    if (work.patch)
-      snapshot = await workerGit(
-        worker,
-        root,
-        "runnerApply",
-        {
-          ...snapshot,
-          patch: work.patch,
-        },
-        signal,
+    note("Checking the workspace files");
+    const checkoutGit = (...args: string[]) =>
+      runGitProcess("git", args, root, undefined, signal);
+    if (work.kind === "action") {
+      const flags = await checkoutGit("ls-files", "-v", "-z");
+      if (/(?:^|\0)[Sa-z] /.test(flags))
+        throw Error(
+          "Builds need a complete checkout. Pair a full clone without sparse checkout, skip-worktree or assume-unchanged flags.",
+        );
+    }
+    async function cleanAction() {
+      if (work.kind !== "action" || work.patch) return false;
+      const state = await checkoutGit(
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.untrackedCache=false",
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=normal",
+        "--ignore-submodules=none",
       );
-    if (snapshot.tree !== work.tree)
+      if (state) return false;
+      const [head, tree] = (
+        await checkoutGit("rev-parse", "HEAD", "HEAD^{tree}")
+      ).split(/\r?\n/);
+      return head === work.head && tree === work.tree;
+    }
+    const snapshot = work.patch
+      ? await workerGit(
+          worker,
+          root,
+          "runnerApply",
+          {
+            head: work.head,
+            tree: await checkoutGit("rev-parse", "HEAD^{tree}"),
+            patch: work.patch,
+          },
+          signal,
+        )
+      : (await cleanAction())
+        ? work
+        : await workerGit(worker, root, "runnerSnapshot", {}, signal);
+    if (snapshot.head !== work.head || snapshot.tree !== work.tree)
       throw Error(
         "Workspace snapshot differs on runner. Check LFS and line endings.",
       );
     await progress();
     signal.throwIfAborted();
+    async function ignored(path: string, before: boolean) {
+      try {
+        await checkoutGit(
+          "check-ignore",
+          "--",
+          path,
+          ...(before ? [path + "/"] : []),
+        );
+      } catch (e) {
+        signal.throwIfAborted();
+        if ((e as { status?: number }).status !== 1) throw e;
+        throw Error(
+          "Add " + path + " to .gitignore before building. No build was sent.",
+        );
+      }
+    }
+    if (output) {
+      await freshOutput(root, output);
+      await ignored(output, true);
+    }
+    if (work.kind === "action") {
+      const assets = await checkoutGit(
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        "--",
+        ":(attr:filter=lfs)",
+      );
+      if (assets) note("Checking Git LFS assets");
+      for (const name of assets.split("\0")) {
+        signal.throwIfAborted();
+        if (!name) continue;
+        const path = join(root, name);
+        const stat = lstatSync(path, { throwIfNoEntry: false });
+        if (!stat?.isFile() || stat.size > 1024) continue;
+        if (
+          /^version https:\/\/(?:git-lfs\.github\.com|hawser\.github\.com)\/spec\/v1\r?\n(?:ext-.*\n)*oid sha256:[a-f0-9]{64}\r?\nsize [0-9]+\s*$/.test(
+            readFileSync(path, "utf8"),
+          )
+        )
+          throw Error(
+            "Git LFS content is missing on this runner. Push large files, check LFS downloads and exclusions on the runner and retry.",
+          );
+      }
+    }
     retain = true;
+    if (work.kind === "action") note("Running " + work.action);
+    const started = Date.now();
     const result = await execute(work, worker, root, actions, signal, event);
     signal.throwIfAborted();
-    const changes = await workerGit(
-      worker,
-      root,
-      "runnerSnapshot",
-      {
-        baseTree: work.tree,
-      },
-      signal,
-    );
+    note("Checking for changes");
+    const changes = (await cleanAction())
+      ? { patch: "" }
+      : await workerGit(
+          worker,
+          root,
+          "runnerSnapshot",
+          {
+            baseTree: work.tree,
+          },
+          signal,
+        );
     if (work.request?.readOnly && changes.patch)
       throw Error(
         "Read-only agent modified the runner workspace. No changes were applied.",
       );
+    if (output && !result.error) completedPatch = changes.patch;
+    if (output && !result.error) {
+      try {
+        if (!existsSync(join(root, output)))
+          throw Error(
+            "Build output missing: " +
+              output +
+              ". Check the command and output path.",
+          );
+        preserveBuild = true;
+        await ignored(output, false);
+        note("Packaging " + output);
+        const zip = await archiveOutput(
+          root,
+          output,
+          join(folder, "build-" + work.head.slice(0, 8) + ".zip"),
+          signal,
+        );
+        console.log("Prepared ZIP:", zip);
+        result.build = await sendBuild(zip, config, id, signal, note, reuse);
+        result.text =
+          work.action +
+          " finished in " +
+          Math.max(1, Math.round((Date.now() - started) / 1000)) +
+          "s. Open Runners > Recent builds within 24 hours.";
+      } catch (e) {
+        signal.throwIfAborted();
+        result.buildError =
+          e instanceof Error ? bounded(e.message) : "Build transfer failed.";
+        result.text +=
+          " The build could not be delivered. " +
+          result.buildError +
+          " See the runner terminal to recover the files.";
+        event({ type: "warning", text: result.text });
+      }
+    }
     do {
       while (!signal.aborted && (sending || Date.now() < retryAt))
         await delay(50);
@@ -467,7 +624,9 @@ async function runJob(
     } while (!signal.aborted && (pending || events.length));
     signal.throwIfAborted();
     const delivered = await finish({ ...result, patch: changes.patch });
-    retain = !!delivered.cancel && !!changes.patch;
+    retain =
+      (!!result.buildError && preserveBuild) ||
+      (!!delivered.cancel && (!!changes.patch || preserveBuild));
     console.log("Finished", id);
   } catch (e) {
     const msg = limit?.aborted
@@ -478,15 +637,23 @@ async function runJob(
           ? bounded(e.message)
           : "Runner failed.";
     console.error(msg);
-    if (!signal.aborted) await finish({ error: msg }).catch(() => {});
-    else
+    if (!signal.aborted) {
+      await progress();
+      await finish({ error: msg }).catch(() => {});
+    } else
       await runnerCall(
         config,
         "finish",
-        { id, result: { error: msg } },
-        AbortSignal.timeout(5000),
+        {
+          id,
+          result: {
+            error: msg,
+            patch: limit?.aborted ? completedPatch : undefined,
+          },
+        },
+        AbortSignal.timeout(15000),
       ).catch(() => {});
-    if (retain)
+    if (retain && !preserveBuild)
       try {
         retain =
           (
@@ -532,6 +699,55 @@ async function runJob(
   }
 }
 
+async function pairingCode() {
+  const stdin = process.stdin,
+    interactive = stdin.isTTY;
+  if (interactive) {
+    if (typeof stdin.setRawMode !== "function")
+      throw Error("Use a terminal supporting hidden input.");
+    stdin.setRawMode(true);
+    process.stderr.write(
+      "Paste the one-time pairing code, then press Enter (hidden): ",
+    );
+  }
+  try {
+    return await new Promise<string>((resolve, reject) => {
+      let text = "";
+      function finish(cancel = false) {
+        stdin.off("data", onData);
+        stdin.off("end", onEnd);
+        stdin.off("error", onError);
+        stdin.pause();
+        if (cancel || !/^pair_[a-zA-Z0-9_-]{43}$/.test(text.trim()))
+          reject(
+            Error(
+              "Pairing cancelled or invalid code. Get a fresh code in Settings > Runners.",
+            ),
+          );
+        else resolve(text.trim());
+      }
+      const onData = (chunk: Buffer | string) => {
+        for (const char of chunk.toString()) {
+          if (char === "\r" || char === "\n") return finish();
+          if (char === "\x03" || char === "\x04" || text.length > 128)
+            return finish(true);
+          if (char === "\x7f" || char === "\b") text = text.slice(0, -1);
+          else text += char;
+        }
+      };
+      const onEnd = () => finish(),
+        onError = () => finish(true);
+      stdin.on("data", onData).once("end", onEnd).once("error", onError);
+      stdin.resume();
+    });
+  } finally {
+    if (interactive) {
+      stdin.setRawMode(false);
+      process.stderr.write("\n");
+    }
+  }
+}
+
 export async function runRunner(argv: string[]) {
   const { values: v } = parseArgs({
     args: argv,
@@ -542,10 +758,16 @@ export async function runRunner(argv: string[]) {
       name: { type: "string" },
       server: { type: "string" },
       pair: { type: "string" },
+      "pair-stdin": { type: "boolean" },
+      "pair-env": { type: "boolean" },
+      allow: { type: "string" },
       worker: { type: "string" },
       "state-dir": { type: "string" },
       timeout: { type: "string" },
       action: { type: "string", multiple: true },
+      output: { type: "string", multiple: true },
+      "clear-actions": { type: "boolean" },
+      "merge-actions": { type: "boolean" },
       account: { type: "string", multiple: true },
       "clear-accounts": { type: "boolean" },
       once: { type: "boolean" },
@@ -560,10 +782,18 @@ export async function runRunner(argv: string[]) {
     return;
   }
   if (!v.server || !v.repo) throw Error(help);
+  if ([v.pair, v["pair-stdin"], v["pair-env"]].filter(Boolean).length > 1)
+    throw Error("Choose one pairing method.");
+  if (v["pair-env"]) {
+    v.pair = process.env.SHED_PAIR_CODE;
+    delete process.env.SHED_PAIR_CODE;
+    if (!v.pair) throw Error("Pairing code unavailable. Generate a new code.");
+  }
   const url = endpoint(v.server);
   const repo = realpathSync(v.repo);
-  if ((await git(repo, "rev-parse", "--is-inside-work-tree")) !== "true")
-    throw Error("Select a Git checkout.");
+  const top = await git(repo, "rev-parse", "--show-toplevel").catch(() => "");
+  if (!top || relative(realpathSync(top), repo) !== "")
+    throw Error("Select the root folder of a Git checkout.");
   const worker = resolve(
     v.worker ||
       join(dirname(process.execPath), "shed-agent" + (windows ? ".exe" : "")),
@@ -571,13 +801,19 @@ export async function runRunner(argv: string[]) {
   if (!existsSync(worker))
     throw Error("Install shed-agent next to shed-runner or pass --worker.");
   const directory = resolve(
-    v["state-dir"] || join(homedir(), ".shed", "runners"),
+    v["state-dir"] ||
+      process.env.SHED_RUNNER_STORE ||
+      join(homedir(), ".shed", "runners"),
   );
-  if (
-    relative(repo, directory).split(/[\\/]/)[0] !== ".." &&
-    !isAbsolute(relative(repo, directory))
-  )
-    throw Error("Choose a checkout outside the runner configuration.");
+  let ancestor = directory;
+  while (!existsSync(ancestor) && dirname(ancestor) !== ancestor)
+    ancestor = dirname(ancestor);
+  const storage = relative(
+    repo,
+    resolve(realpathSync(ancestor), relative(ancestor, directory)),
+  );
+  if (storage.split(/[\\/]/)[0] !== ".." && !isAbsolute(storage))
+    throw Error("Keep the runner key directory outside the Git checkout.");
   const filename = join(
     directory,
     createHash("sha256")
@@ -590,7 +826,26 @@ export async function runRunner(argv: string[]) {
   const stored = existsSync(filename)
     ? JSON.parse(readFileSync(filename, "utf8"))
     : undefined;
-  const specs: string[] = v.action || stored?.actions || [];
+  if (v["pair-stdin"]) v.pair = await pairingCode();
+  const limit = v.allow ?? stored?.limit ?? "both";
+  if (!validScope(limit))
+    throw Error("Choose --allow actions, agents or both.");
+  if (!v.pair && v.allow && limit !== (stored?.limit ?? "both"))
+    throw Error("Pair this device again to change its capability limit.");
+  if (v["clear-actions"] && (v.action || v.output))
+    throw Error("Choose --action or --clear-actions.");
+  let specs: string[] =
+    v.action || (v.pair || v["clear-actions"] ? [] : stored?.actions || []);
+  let outputSpecs: string[] =
+    v.output ||
+    (v.pair || v.action || v["clear-actions"] ? [] : stored?.outputs || []);
+  if (v["merge-actions"] && !v.pair) {
+    if (!v.action) throw Error("Supply --action when merging saved commands.");
+    const changed = new Set(v.action.map((item) => item.split("=")[0]));
+    const keep = (item: string) => !changed.has(item.split("=")[0]);
+    specs = [...(stored?.actions || []).filter(keep), ...specs];
+    outputSpecs = [...(stored?.outputs || []).filter(keep), ...outputSpecs];
+  }
   if (v.account && v["clear-accounts"])
     throw Error("Choose --account or --clear-accounts.");
   const mappings: string[] =
@@ -607,9 +862,24 @@ export async function runRunner(argv: string[]) {
       !spec.slice(pos + 1).trim()
     )
       throw Error("Expected --action name=command");
+    if (actions.has(spec.slice(0, pos)))
+      throw Error("Choose a different name for each action.");
     actions.set(spec.slice(0, pos), spec.slice(pos + 1));
   }
   const names = Array.from(actions.keys());
+  if (limit === "actions" && !names.length)
+    throw Error(
+      "Builds and tests runners need a command. Keep saved actions or add an --action before starting.",
+    );
+  const outputs = new Map<string, string>();
+  for (const spec of outputSpecs) {
+    const pos = spec.indexOf("="),
+      name = spec.slice(0, pos);
+    if (pos < 1 || !actions.has(name) || outputs.has(name))
+      throw Error("Use --output name=path once per configured action.");
+    outputs.set(name, outputPath(spec.slice(pos + 1)));
+  }
+  const builds = Array.from(outputs.keys());
   function save(device: { id: string; key: string }) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     const temporary = filename + "." + randomUUID();
@@ -618,7 +888,9 @@ export async function runRunner(argv: string[]) {
       JSON.stringify({
         id: device.id,
         key: device.key,
+        limit,
         actions: specs,
+        outputs: outputSpecs,
         accounts: mappings,
       }),
       { flag: "wx", mode: 0o600 },
@@ -636,13 +908,22 @@ export async function runRunner(argv: string[]) {
       "Shed runner";
     const device = await runnerCall({ url, key: "" }, "redeem", {
       code: v.pair,
+      limit,
       name,
       platform: process.platform + " / " + process.arch,
       actions: names,
+      builds,
     });
     save(device);
     console.log("Approve " + name + " (" + device.id + ") in Shed on " + url);
-  } else if ((v.action || v.account || v["clear-accounts"]) && stored)
+  } else if (
+    (v.action ||
+      v.output ||
+      v["clear-actions"] ||
+      v.account ||
+      v["clear-accounts"]) &&
+    stored
+  )
     save(stored);
   if (!existsSync(filename))
     throw Error("Pair first using the one-time code in Shed.");
@@ -667,7 +948,7 @@ export async function runRunner(argv: string[]) {
         const response = await runnerCall(
           config,
           "next",
-          announced ? {} : { actions: names },
+          announced ? {} : { actions: names, builds },
           controller.signal,
         );
         if (!response.approved) {
@@ -675,7 +956,9 @@ export async function runRunner(argv: string[]) {
           continue;
         }
         if (!announced) {
-          console.log("Ready for work");
+          console.log(
+            "Ready for work" + (names.length ? ": " + names.join(", ") : ""),
+          );
           announced = true;
         }
         if (response.task) {
@@ -693,22 +976,42 @@ export async function runRunner(argv: string[]) {
             }
           }
           if (!accepted) continue;
+          if (!allowed(limit, response.task.kind)) {
+            await runnerCall(
+              config,
+              "finish",
+              {
+                id: ack.id,
+                result: {
+                  error: "Job blocked by the device capability limit.",
+                },
+              },
+              controller.signal,
+            );
+            if (v.once) break;
+            continue;
+          }
           await runJob(
             config,
             response.task,
             repo,
             worker,
             actions,
+            outputs,
             controller.signal,
             timeout,
             response.sender,
             accounts,
+            response.reuse === true,
           );
           if (v.once) break;
         } else await delay(800);
       } catch (e) {
         if (e instanceof HttpError && [401, 403, 426].includes(e.code)) throw e;
+        if (verified && !controller.signal.aborted)
+          console.warn("Lost contact with sync. Reconnecting...");
         verified = false;
+        announced = false;
         if (!controller.signal.aborted) await delay(2500);
       }
     }

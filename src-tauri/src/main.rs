@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod agents;
+mod artifacts;
 mod assets;
 mod local_host;
 mod repo;
@@ -32,6 +33,7 @@ async fn request(
         {
             Err("Stop the private server in Settings > Host sync before updating.".into())
         }
+        "artifact" => app.state::<artifacts::Transfers>().request(&app, &op, args),
         "updates" => update::run(&app, &op, args).map_err(|e| e.to_string()),
         "git" if op == "download" => {
             let id = args["id"].as_str().ok_or("Missing download ID")?;
@@ -88,13 +90,22 @@ fn main() {
         })
         .manage(terminal::Terminals::default())
         .manage(local_host::Host::default())
+        .manage(artifacts::Transfers::default())
+        .on_page_load(|view, payload| {
+            if view.label() == "main"
+                && matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
+            {
+                view.state::<artifacts::Transfers>().clear();
+            }
+        })
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![request])
+        .invoke_handler(tauri::generate_handler![request, artifacts::write_build])
         .build(tauri::generate_context!())
         .expect("Shed failed to start")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 app.state::<local_host::Host>().stop();
+                app.state::<artifacts::Transfers>().clear();
                 app.state::<terminal::Terminals>().close_all();
                 agents::shutdown();
             }

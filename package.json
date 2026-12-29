@@ -8,6 +8,7 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@types/three": "^0.188.0",
+    "@types/yauzl": "3.4.0",
     "playwright": "^1.66.1",
     "prettier": "^3.10.3",
     "typescript": "^7.1.2"
@@ -40,12 +41,14 @@
     "@xterm/xterm": "^6.0.0",
     "aws4fetch": "1.0.20",
     "codemirror": "^6.0.2",
+    "fflate": "0.8.4",
     "idb-keyval": "^6.3.0",
     "lucide-react": "^1.96.0",
     "marked": "17.0.6",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "three": "^0.188.0"
+    "three": "^0.188.0",
+    "yauzl": "3.4.0"
   },
   "scripts": {
     "build": "bun tools/build.ts",

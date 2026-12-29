@@ -1,11 +1,26 @@
 import { useEffect, useState } from "react";
-import { Monitor, Server, RefreshCw, Play, Copy } from "lucide-react";
+import {
+  Monitor,
+  Server,
+  RefreshCw,
+  Play,
+  PackageOpen,
+  Check,
+} from "lucide-react";
+import { Scope, DeviceHelp, RunnerSetup } from "./RunnerSetup";
+import { allowed, type RunnerScope } from "../sync/runner-scope";
 import type { Workspace } from "./session";
 import type { Chat } from "./state";
 import { runnerCall, type Device } from "../sync/runner-api";
 import type { AccessKey } from "../sync/client";
 import { confirmAction } from "./confirm";
 import { Pop } from "./controls";
+import {
+  RecentBuilds,
+  HostActions,
+  actionArgs,
+  type JobSpec,
+} from "./RunnerBuilds";
 import { RunnerAccounts } from "./Accounts";
 
 type Props = {
@@ -58,26 +73,37 @@ export function Runner({
 }: Props) {
   const client = ws.client;
   const owner = ws.session?.owner;
+  const [tab, go] = useState("Devices");
+  const [specs, update] = useState<JobSpec[]>();
+  const [loading, setLoading] = useState(true);
   const [devices, setDevices] = useState<Device[]>([]);
   const [error, setError] = useState("");
   const [pollError, setPollError] = useState("");
   const [keys, setKeys] = useState<AccessKey[]>([]);
   const [clearMappings, setClearMappings] = useState(false);
   const [mappings, setMappings] = useState<string[]>([]);
-  const [pair, setPair] = useState("");
+  const [scopes, setScopes] = useState<Record<string, RunnerScope>>({});
   const [grant, setGrant] = useState<Record<string, string>>({});
+  const [verified, verify] = useState("");
   const [tick, refresh] = useState(0);
   const [busy, wait] = useState(false);
   const selected = ws.targets.get(root);
   const locked = busy || ws.jobs.has(root);
   useEffect(() => {
-    setPair("");
+    setScopes({});
+    update(undefined);
+    go("Devices");
+    setKeys([]);
+    setLoading(true);
+    setError("");
+    setClearMappings(false);
     setMappings([]);
     setGrant({});
+    verify("");
     setDevices([]);
   }, [client]);
   useEffect(() => {
-    if (!client) return;
+    if (!client || tab === "Recent builds") return;
     const abort = new AbortController();
     let timer = 0;
     async function load() {
@@ -96,6 +122,7 @@ export function Runner({
       } catch (e) {
         if (!abort.signal.aborted) setPollError(String(e));
       }
+      if (!abort.signal.aborted) setLoading(false);
       if (!abort.signal.aborted) timer = window.setTimeout(load, 3000);
     }
     void load();
@@ -110,7 +137,7 @@ export function Runner({
       abort.abort();
       clearTimeout(timer);
     };
-  }, [client, owner, tick]);
+  }, [client, owner, tick, tab]);
   if (!client)
     return (
       <p>
@@ -158,253 +185,416 @@ export function Runner({
     ws.render();
     showChat?.();
   }
+
+  async function start(scope?: RunnerScope, name?: string) {
+    if (!launch) return;
+    await run(async () => {
+      if (scope === "actions" && !specs?.length)
+        throw Error(
+          "Add a build or test command to pair an actions-only runner.",
+        );
+      if (
+        !scope &&
+        specs?.length === 0 &&
+        devices.length &&
+        devices.every((d) => d.limit === "actions")
+      )
+        throw Error(
+          "A builds and tests runner needs a command. Keep saved actions or add a new command before restarting.",
+        );
+      const flags = specs
+        ? specs.length
+          ? ["--merge-actions", ...actionArgs(specs)]
+          : ["--clear-actions"]
+        : [];
+      if (
+        specs &&
+        !(await confirmAction(
+          specs.length
+            ? "Save these commands on this computer? A new pairing replaces all saved commands. Restarting only replaces matching commands. Approved users can run them on their own files and receive configured outputs."
+            : "Remove all saved commands from this computer?",
+        ))
+      )
+        return;
+      if (ws.client !== client) return;
+      if (
+        scope &&
+        !(await confirmAction(
+          "Pair this computer? Stop and revoke any old pairing first. This replaces the saved runner commands and login mappings on this computer. Match the ID in Devices before approving.",
+        ))
+      )
+        return;
+      const code = scope
+        ? (await runnerCall(connection, "pair", {})).code
+        : undefined;
+      if (ws.client !== client) return;
+      launch([
+        ...localArgs,
+        ...flags,
+        ...(name ? ["--name", name] : []),
+        ...(code && scope ? ["--allow", scope, "--pair", code] : []),
+      ]);
+    });
+  }
+  const labels: Record<string, string> = {
+    win32: "Windows",
+    darwin: "macOS",
+    linux: "Linux",
+  };
   return (
-    <section className="flexcol" style={{ gap: 12, minWidth: 0 }}>
+    <section className="runnerPanel">
       <header className="row">
-        <strong className="grow">Run this workspace on</strong>
-        <button
-          title="Refresh runners"
-          onClick={() => {
-            setError("");
-            refresh((n) => n + 1);
-          }}
+        <div
+          className="row grow runnerTabs"
+          role="group"
+          aria-label="Runner pages"
         >
+          {[
+            "Devices",
+            "Recent builds",
+            ...(owner || launch ? ["Set up"] : []),
+          ].map((value) => (
+            <button
+              key={value}
+              aria-pressed={tab === value}
+              onClick={() => {
+                go(value);
+                setError("");
+              }}
+            >
+              {value}
+            </button>
+          ))}
+        </div>
+        <button title="Refresh runners" onClick={() => refresh((n) => n + 1)}>
           <RefreshCw />
         </button>
       </header>
-      <button
-        className="choice"
-        aria-pressed={!selected}
-        disabled={locked}
-        onClick={() => select()}
-      >
-        <Monitor /> This computer {!selected && " / Selected"}
-      </button>
-      {devices.map((device) => (
-        <section key={device.id} className="flexcol" style={{ gap: 6 }}>
-          <div className="row wrap">
-            <Server />
-            <strong className="grow">{device.name}</strong>
-            <small>
-              {device.platform} /{" "}
-              {device.release && (
-                <span title={"Protocol " + device.protocol}>
-                  v{device.release} /{" "}
-                </span>
-              )}
-              {device.compatible === false
-                ? "Update runner"
-                : !device.approved
-                  ? "Waiting for approval"
-                  : device.online
-                    ? "Online"
-                    : "Offline"}
-            </small>
-          </div>
-          <div className="row wrap">
-            {device.approved && (
-              <button
-                className="outline"
-                aria-pressed={device.id === selected?.id}
-                disabled={locked || !device.online}
-                onClick={() => select(device)}
-              >
-                {device.id === selected?.id ? "Selected" : "Use runner"}
-              </button>
-            )}
-            {owner && (
-              <details>
-                <summary>
-                  {device.approved ? "Manage access" : "Approve device"}
-                </summary>
-                <small style={{ overflowWrap: "anywhere" }}>
-                  Match this ID to the runner terminal before approving.{" "}
-                  {device.id}
-                </small>
-                <div className="row wrap">
-                  <select
-                    aria-label={"Access for " + device.name}
-                    value={grant[device.id] ?? device.access}
-                    onChange={(e) =>
-                      setGrant({ ...grant, [device.id]: e.target.value })
-                    }
-                  >
-                    <option value="">Owner only</option>
-                    {keys.map((k) => (
-                      <option key={k.id} value={k.id}>
-                        Owner and {k.label}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    className="primary"
-                    disabled={busy}
-                    onClick={() =>
-                      run(async () => {
-                        await runnerCall(connection, "approve", {
-                          id: device.id,
-                          access: grant[device.id] ?? device.access,
-                        });
-                        setPair("");
-                      })
-                    }
-                  >
-                    {device.approved ? "Save access" : "Approve"}
-                  </button>
-                  <button
-                    disabled={busy}
-                    onClick={() =>
-                      run(async () => {
-                        if (
-                          !(await confirmAction(
-                            "Disconnect " +
-                              device.name +
-                              " and cancel any running job?",
-                          ))
-                        )
-                          return;
-                        await runnerCall(connection, "revoke", {
-                          id: device.id,
-                        });
-                        for (const [path, d] of ws.targets)
-                          if (d.id === device.id) ws.targets.delete(path);
-                        ws.render();
-                      })
-                    }
-                  >
-                    Revoke
-                  </button>
-                </div>
-              </details>
-            )}
-          </div>
-          {device.id === selected?.id &&
-            device.actions.map((action) => (
-              <button
-                key={action}
-                disabled={locked || !device.online}
-                className="outline"
-                onClick={() =>
-                  run(async () => {
-                    if (
-                      !(await confirmAction(
-                        "Run " +
-                          action +
-                          " on " +
-                          device.name +
-                          " with the current workspace files? Ignored build outputs are discarded.",
-                      ))
-                    )
-                      return;
-                    showChat?.();
-                    try {
-                      await ws.send(root, chat, false, action, device);
-                    } finally {
-                      refreshRepo?.();
-                    }
-                  })
-                }
-              >
-                <Play />
-                {action}
-              </button>
-            ))}
-        </section>
-      ))}
-      {selected && !devices.some((d) => d.id === selected.id) && (
-        <p>
-          Selected runner unavailable. Choose another device or return to this
-          computer.
-        </p>
-      )}
-      {launch && owner && (
-        <RunnerAccounts
-          root={root}
-          members={keys}
-          mappings={mappings}
-          change={(next) => {
-            setMappings(next);
-            setClearMappings(!next.length);
-          }}
-          clear={clearMappings}
-          onClear={setClearMappings}
-        />
-      )}
-      {launch && !projectRoot && (
-        <p>
-          This project has a bare Git repository. Pair and restart the runner
-          from this same workspace each time. Pairing is saved for{" "}
-          <code>{root}</code>.
-        </p>
-      )}
-      {launch && (
-        <button
-          className="outline"
-          disabled={busy}
-          onClick={() => launch(localArgs)}
-        >
-          <Play /> Restart a paired runner on this computer
-        </button>
-      )}
-      {owner && (
-        <>
+      {tab === "Recent builds" ? (
+        <RecentBuilds key={connection.url} config={connection} refresh={tick} />
+      ) : tab === "Devices" ? (
+        <div className="runnerList">
           <p>
-            Install shed-runner and shed-agent on a trusted device with a
-            checkout of this project. The device connects outbound. Only approve
-            machines you recognize. Anyone with an approved key can run agent
-            work and configured actions with the runner user's permissions.
+            Choose where your agent works on <strong>{chat.branch}</strong>. You
+            can run a build or test once without moving your chat.
           </p>
-          {!pair ? (
+          <div className="row runnerCard" data-current={!selected}>
+            <Monitor />
+            <strong className="grow">This computer</strong>
             <button
-              className="outline"
-              disabled={busy}
-              onClick={() =>
-                run(async () => {
-                  const result = await runnerCall(connection, "pair", {});
-                  setPair(result.code);
-                })
-              }
+              className={selected ? "outline" : ""}
+              disabled={!selected || locked}
+              aria-pressed={!selected}
+              onClick={() => select()}
             >
-              Pair a device
+              {selected ? (
+                "Use locally"
+              ) : (
+                <>
+                  <Check />
+                  Selected
+                </>
+              )}
             </button>
-          ) : (
-            <>
-              <small>
-                Single-use code, expires in 10 minutes. On the other machine run
-              </small>
-              <code
-                style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
-              >
-                shed-runner --server {connection.url} --repo PATH --pair {pair}
-              </code>
-              <div className="row wrap">
-                <button
-                  className="outline"
-                  onClick={() =>
-                    run(async () => {
-                      await navigator.clipboard.writeText(pair);
-                      ws.notify("Pairing code copied");
-                    })
-                  }
-                >
-                  <Copy />
-                  Copy code
+          </div>
+          {loading && <small>Checking devices...</small>}
+          {!loading && !devices.length && !pollError && (
+            <div className="runnerSettings">
+              <strong>No paired runners</strong>
+              <p>
+                {owner
+                  ? "Connect a trusted computer to build and test your work."
+                  : "Ask your server owner to grant access to a runner."}
+              </p>
+              {owner && (
+                <button className="outline" onClick={() => go("Set up")}>
+                  Set up a runner
                 </button>
-                {launch && (
-                  <button
-                    className="primary"
-                    onClick={() => launch([...localArgs, "--pair", pair])}
-                  >
-                    Pair this computer
-                  </button>
-                )}
-                <button onClick={() => setPair("")}>Hide code</button>
-              </div>
-            </>
+              )}
+            </div>
           )}
-        </>
+          {devices.map((device) => {
+            const active = selected?.id === device.id;
+            const scope = scopes[device.id] ?? device.scope ?? "both";
+            const ready =
+              device.online &&
+              device.approved &&
+              device.compatible !== false &&
+              !device.busy;
+            const [os, arch] = device.platform.split(" / ");
+            return (
+              <section
+                key={device.id}
+                className="runnerCard"
+                data-current={active}
+              >
+                <div className="row wrap">
+                  <Server />
+                  <div className="grow">
+                    <strong>{device.name}</strong>
+                    <small title={"Protocol " + device.protocol}>
+                      {[
+                        labels[os] || os,
+                        arch,
+                        device.release && "v" + device.release,
+                      ]
+                        .filter(Boolean)
+                        .join(" / ")}
+                    </small>
+                  </div>
+                  <span className="runnerState" data-ready={ready}>
+                    {device.compatible === false
+                      ? "Update runner"
+                      : !device.approved
+                        ? "Needs approval"
+                        : !device.online
+                          ? "Offline"
+                          : device.busy
+                            ? "Busy"
+                            : "Ready"}
+                  </span>
+                  {device.approved &&
+                    allowed(device.scope ?? "both", "agent") && (
+                      <button
+                        className={active ? "" : "outline"}
+                        aria-pressed={active}
+                        disabled={locked || !ready || active}
+                        onClick={() => select(device)}
+                      >
+                        {active ? (
+                          <>
+                            <Check />
+                            Selected
+                          </>
+                        ) : (
+                          "Use runner"
+                        )}
+                      </button>
+                    )}
+                </div>
+                <DeviceHelp device={device} />
+                {device.approved &&
+                  allowed(device.scope ?? "both", "action") &&
+                  device.actions.length > 0 && (
+                    <div className="runnerActions">
+                      {device.actions.map((action) => {
+                        const build = device.builds?.includes(action);
+                        return (
+                          <button
+                            key={action}
+                            disabled={locked || !ready}
+                            onClick={() =>
+                              run(async () => {
+                                if (
+                                  !(await confirmAction(
+                                    "Run " +
+                                      action +
+                                      " on " +
+                                      device.name +
+                                      " with your current workspace files? " +
+                                      (build
+                                        ? "The build ZIP will be uploaded to your sync server. No playtest link is created automatically."
+                                        : "Only changes and logs will return. Ignored build files will be removed."),
+                                  ))
+                                )
+                                  return;
+                                if (ws.client !== client) return;
+                                showChat?.();
+                                try {
+                                  await ws.send(
+                                    root,
+                                    chat,
+                                    false,
+                                    action,
+                                    device,
+                                  );
+                                } catch (e) {
+                                  ws.notify(String(e));
+                                } finally {
+                                  refreshRepo?.();
+                                }
+                              })
+                            }
+                          >
+                            {build ? <PackageOpen /> : <Play />}
+                            <span className="grow">{action}</span>
+                            <small>{build ? "Build ZIP" : "Run once"}</small>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                {active &&
+                  (!ready || device.scope === "actions") &&
+                  !locked && (
+                    <small>Switch to this computer to keep working.</small>
+                  )}
+                {owner && (
+                  <details>
+                    <summary>
+                      {device.approved ? "Manage access" : "Approve device"}
+                    </summary>
+                    <small style={{ overflowWrap: "anywhere" }}>
+                      Device ID {device.id}
+                    </small>
+                    {!device.approved && (
+                      <label className="row">
+                        <input
+                          type="checkbox"
+                          checked={verified === device.id}
+                          onChange={(e) =>
+                            verify(e.target.checked ? device.id : "")
+                          }
+                        />
+                        The ID matches the runner terminal
+                      </label>
+                    )}
+                    {device.scope && device.limit === "both" && (
+                      <Scope
+                        value={scope}
+                        limit={device.limit}
+                        label={"Allow on " + device.name}
+                        onChange={(v) =>
+                          setScopes({ ...scopes, [device.id]: v })
+                        }
+                      />
+                    )}
+                    <small>
+                      Only give trusted people access. Work runs with this
+                      computer's permissions.
+                    </small>
+                    <div className="row wrap">
+                      <select
+                        aria-label={"Access for " + device.name}
+                        value={grant[device.id] ?? device.access}
+                        onChange={(e) =>
+                          setGrant({ ...grant, [device.id]: e.target.value })
+                        }
+                      >
+                        <option value="">Owner only</option>
+                        {keys.map((k) => (
+                          <option key={k.id} value={k.id}>
+                            Owner and {k.label}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        className="primary"
+                        disabled={
+                          busy ||
+                          (!device.approved &&
+                            (verified !== device.id || !device.online))
+                        }
+                        onClick={() =>
+                          run(async () => {
+                            if (
+                              device.busy &&
+                              !(await confirmAction(
+                                "Changing access may cancel active work. Continue?",
+                              ))
+                            )
+                              return;
+                            if (client !== ws.client) return;
+                            await runnerCall(connection, "approve", {
+                              scope: device.scope ? scope : undefined,
+                              id: device.id,
+                              access: grant[device.id] ?? device.access,
+                            });
+                            setScopes({});
+                          })
+                        }
+                      >
+                        {device.approved ? "Save access" : "Approve"}
+                      </button>
+                      <button
+                        disabled={busy}
+                        onClick={() =>
+                          run(async () => {
+                            if (
+                              !(await confirmAction(
+                                "Disconnect " +
+                                  device.name +
+                                  " and cancel any running job?",
+                              ))
+                            )
+                              return;
+                            await runnerCall(connection, "revoke", {
+                              id: device.id,
+                            });
+                            ws.notify(
+                              "Runner removed. Select This computer or another device to continue.",
+                            );
+                            ws.render();
+                          })
+                        }
+                      >
+                        Revoke
+                      </button>
+                    </div>
+                  </details>
+                )}
+              </section>
+            );
+          })}
+          {selected &&
+            !loading &&
+            !devices.some((d) => d.id === selected.id) && (
+              <p>
+                {selected.name} was removed or your access changed. Choose Use
+                locally, select another device or ask the owner to restore
+                access.
+              </p>
+            )}
+        </div>
+      ) : null}
+      {(owner || launch) && (
+        <RunnerSetup
+          active={tab === "Set up"}
+          key={JSON.stringify([
+            connection.url,
+            connection.projectId,
+            ws.session?.keyId,
+          ])}
+          connection={connection}
+          owner={!!owner}
+          launch={!!launch}
+          start={start}
+          busy={busy}
+          devices={devices}
+          review={() => go("Devices")}
+        >
+          {launch && (
+            <HostActions entries={ws.p.entries} specs={specs} update={update} />
+          )}
+          {launch && owner && (
+            <RunnerAccounts
+              root={root}
+              members={keys}
+              mappings={mappings}
+              change={(next) => {
+                setMappings(next);
+                setClearMappings(!next.length);
+              }}
+              clear={clearMappings}
+              onClear={setClearMappings}
+            />
+          )}
+          {launch && !projectRoot && (
+            <p>
+              This project has a bare Git repository. Pair and restart the
+              runner from this same workspace each time. Pairing is saved for{" "}
+              <code>{root}</code>.
+            </p>
+          )}
+        </RunnerSetup>
       )}
-      {(error || pollError) && <p role="alert">{error || pollError}</p>}
+      {(error || pollError) && (
+        <p role="alert">
+          {error ||
+            "Could not reach the runner list. Check Team sync and refresh. " +
+              pollError}
+        </p>
+      )}
     </section>
   );
 }

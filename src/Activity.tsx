@@ -46,23 +46,25 @@ export function activityLabel(e: EventLine) {
     .replace(/^(['"])([\s\S]*)\1$/, "$2");
   const label = cmd.replace(/'\s*"'\s*"/g, "").trim();
   const type =
-    e.type === "subagent"
-      ? "Delegate"
-      : e.type === "media"
-        ? "Preview"
-        : e.type === "error"
-          ? "Error"
-          : e.type === "warning"
-            ? "Notice"
-            : /image_generation|Generate image/i.test(label)
-              ? "Image"
-              : e.exitCode != null ||
-                  cmd !== e.text ||
-                  /^(Bash|cargo |bun |node |git |pwsh |godot )/i.test(label)
-                ? "Shell"
-                : /^(read|write|edit|add|update|delete)\s/i.test(label)
-                  ? "File"
-                  : "Tool";
+    e.type === "runner"
+      ? "Runner"
+      : e.type === "subagent"
+        ? "Delegate"
+        : e.type === "media"
+          ? "Preview"
+          : e.type === "error"
+            ? "Error"
+            : e.type === "warning"
+              ? "Notice"
+              : /image_generation|Generate image/i.test(label)
+                ? "Image"
+                : e.exitCode != null ||
+                    cmd !== e.text ||
+                    /^(Bash|cargo |bun |node |git |pwsh |godot )/i.test(label)
+                  ? "Shell"
+                  : /^(read|write|edit|add|update|delete)\s/i.test(label)
+                    ? "File"
+                    : "Tool";
   return { label, type };
 }
 function Body({ value }: { value: string }) {

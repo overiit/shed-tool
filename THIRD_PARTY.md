@@ -2,9 +2,19 @@
 
 OpenAI and Anthropic SVG marks from @lobehub/icons-static-svg 1.107.0 (https://github.com/lobehub/lobe-icons). Trademarks belong to their respective owners.
 
+fflate 0.8.4 (https://github.com/101arrowz/fflate) for runner build archives.
+
+yauzl 3.4.0 (https://github.com/thejoshwolfe/yauzl) and pend 1.2.0 (https://github.com/andrewrk/node-pend) for ZIP inspection.
+
 MIT License
 
 Copyright (c) 2023 LobeHub
+
+Copyright (c) 2026 Arjun Barrett
+
+Copyright (c) 2014 Josh Wolfe
+
+Copyright (c) 2014 Andrew Kelley
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

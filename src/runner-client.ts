@@ -9,6 +9,7 @@ import { HttpError, type Config } from "../sync/client";
 import type { EventLine, Message } from "./state";
 import { git, leaf } from "./native";
 import { localFile } from "./files";
+import { allowed } from "../sync/runner-scope";
 
 export type Target = { device: Device; config: Config; action?: string };
 function binary(data: string) {
@@ -69,14 +70,42 @@ export async function runRemote(
   },
   signal: AbortSignal,
   emit: (line: EventLine) => void,
+  persist: () => Promise<void>,
 ) {
   const { config, device, action } = target;
+  const origin = message.runnerOrigin;
+  delete message.runnerOrigin;
   const id = input.id;
   const note = (text: string) => emit({ id, type: "runner", text });
   const cancelled = async () => {
     const result = await runnerCall(config, "cancel", { id }).catch(() => null);
     if (result?.state === "cancelled") delete message.runnerOrigin;
   };
+  note("Checking " + device.name);
+  const latest = (
+    await runnerCall<Device[]>(config, "", undefined, signal)
+  ).find((item) => item.id === device.id);
+  if (!latest?.approved)
+    throw Error(
+      "Runner unavailable. Check access under Settings > Runners or select This computer.",
+    );
+  if (latest.compatible === false)
+    throw Error("Update Shed on the runner before retrying.");
+  if (!latest.online)
+    throw Error(
+      "Runner offline. Restart it on that computer or select This computer.",
+    );
+  if (latest.busy)
+    throw Error(
+      "Runner busy. Wait for the active job or choose another device.",
+    );
+  if (
+    !allowed(latest.scope ?? "both", action ? "action" : "agent") ||
+    (action && !latest.actions.includes(action))
+  )
+    throw Error(
+      "The runner no longer offers this work. Review device access in Settings > Runners.",
+    );
   note("Preparing workspace for " + device.name);
   const snapshot = await git<Snapshot>(root, "runnerSnapshot", {
     checkpoint: message.checkpoint,
@@ -114,6 +143,16 @@ export async function runRemote(
     submitted = false,
     failures = 0;
   try {
+    if (!origin)
+      throw Error("Reconnect to Team sync before starting a runner job.");
+    message.runnerOrigin = origin;
+    try {
+      await persist();
+      signal.throwIfAborted();
+    } catch (e) {
+      delete message.runnerOrigin;
+      throw e;
+    }
     await submitRunner(config, data, signal);
     submitted = true;
     for (;;) {
@@ -185,6 +224,7 @@ export async function runRemote(
             throw Error("Runner returned changes during read-only review.");
           signal.throwIfAborted();
           try {
+            if (action && error) throw Error(error);
             await git(root, "runnerApply", {
               head: snapshot.head,
               tree: snapshot.tree,
