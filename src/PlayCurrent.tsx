@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Hammer,
+  FlaskConical,
   Play,
   Settings2,
   Square,
@@ -37,6 +38,7 @@ export function ShortcutField({
           {game ? "Run instead of Godot" : "Run current version"}
         </option>
         {game && <option value="prepare">Build before playing in Godot</option>}
+        <option value="test">Run tests</option>
         <option value="build">{game ? "Build full game" : "Build app"}</option>
       </select>
       {value && (
@@ -69,7 +71,7 @@ export function ChooseShortcut({
         <>
           <p role="alert">
             Your shortcut changed or is no longer available. Review a
-            replacement or remove the shortcut before playing.
+            replacement or remove the shortcut.
           </p>
           <button className="choice" onClick={reset}>
             Remove unavailable shortcut
@@ -79,9 +81,11 @@ export function ChooseShortcut({
       <p>
         {slot === "prepare"
           ? "Build first. Godot opens only when the build succeeds."
-          : slot === "build"
-            ? "Choose a command to make a full build from the files in this workspace."
-            : "Choose a command to start the app in this workspace."}
+          : slot === "test"
+            ? "Choose a command to run tests in this workspace. The app can keep running."
+            : slot === "build"
+              ? "Choose a command to make a full build from the files in this workspace."
+              : "Choose a command to start the app in this workspace."}
       </p>
       {actions.length > 0 && (
         <>
@@ -154,6 +158,7 @@ export function useCurrentVersion({
     item && tabs.find((t) => t.exit == null && t.cmd === item.body);
   const job = playing || active(primary);
   const builder = active(saved.build);
+  const testing = active(saved.test);
   const preparing = active(saved.prepare);
   const blocked = (cmd: string) =>
     !!(
@@ -193,15 +198,17 @@ export function useCurrentVersion({
       if (id) setPending({ root, branch, id, action: { ...prep } });
     } else launch("play", godot);
   };
-  const last = tabs
-    .filter(
-      (t) =>
-        t.program?.name === "play" ||
-        (t.cmd && (t.cmd === primary?.body || t.cmd === saved.build?.body)),
-    )
-    .at(-1);
-  const selected = job || builder || last;
-  const failed = !!selected?.exit && !selected.stopped;
+  const last = (match: (t: TerminalTab) => boolean) =>
+    tabs.filter(match).at(-1);
+  const outputs = [
+    job ||
+      last(
+        (t) =>
+          t.program?.name === "play" || (!!t.cmd && t.cmd === primary?.body),
+      ),
+    testing || last((t) => !!t.cmd && t.cmd === saved.test?.body),
+    builder || last((t) => !!t.cmd && t.cmd === saved.build?.body),
+  ];
   const currentBuild = pending && tabs.find((t) => t.id === pending.id);
   const pendingRef = useRef(pending);
   pendingRef.current = pending;
@@ -258,12 +265,29 @@ export function useCurrentVersion({
     return inline ? "Play current version" : "Playtest";
   }
   function status(tab: TerminalTab) {
-    if (tab.stopped) return tab.exit == null ? "Stopping..." : "Stopped";
+    if (tab.stopped) {
+      const verb = tab.exit == null ? "Stopping..." : "Stopped";
+      if (tab.cmd && tab.cmd === saved.build?.body)
+        return "Build: " + verb.toLowerCase();
+      if (tab.cmd && tab.cmd === saved.test?.body)
+        return "Tests: " + verb.toLowerCase();
+      return verb;
+    }
+    if (tab.cmd && tab.cmd === saved.test?.body)
+      return tab.exit == null
+        ? "Testing..."
+        : tab.exit === 0
+          ? "Tests passed"
+          : "Tests failed";
+    if (tab.cmd && tab.cmd === saved.build?.body)
+      return tab.exit == null
+        ? "Building..."
+        : tab.exit === 0
+          ? "Build output"
+          : "Build failed";
     if (tab.exit == null) return "View output";
     if (tab.exit !== 0) return "View error";
-    return tab.cmd && tab.cmd === saved.build?.body
-      ? "Build output"
-      : "View output";
+    return "View output";
   }
   const control = (inline: boolean) => {
     const label = buttonLabel(inline);
@@ -318,6 +342,14 @@ export function useCurrentVersion({
                   {builder ? "Stop build" : buildLabel}
                   <small>{saved.build?.title || "Set up"}</small>
                 </button>
+                <button
+                  onClick={act(() =>
+                    saved.test ? review(saved.test) : setup("test"),
+                  )}
+                >
+                  <FlaskConical />
+                  {saved.test ? "Review test command" : "Set up tests"}
+                </button>
                 {game && !saved.prepare && (
                   <button onClick={act(() => setup("prepare"))}>
                     <ListChecks />
@@ -348,20 +380,35 @@ export function useCurrentVersion({
           }}
         </Pop>
       </div>
+      {saved.test && (
+        <button
+          className="outline"
+          title={saved.test.body}
+          onClick={() => run(saved.test!)}
+        >
+          {testing ? <Square /> : <FlaskConical />}
+          {testing ? "Stop tests" : "Test"}
+        </button>
+      )}
       <span className="runBranch" title={"Runs files saved on disk in " + root}>
         <GitBranch />
         {branch}
       </span>
-      {selected && (
-        <button
-          className="runLog"
-          onClick={() => activate(selected.id)}
-          title={"Show output: " + selected.name}
-        >
-          {failed ? <CircleAlert /> : <Terminal />}
-          {status(selected)}
-        </button>
-      )}
+      {outputs.map((tab, i) => {
+        if (!tab || outputs.indexOf(tab) !== i) return null;
+        const failed = !!tab.exit && !tab.stopped;
+        return (
+          <button
+            key={tab.id}
+            className={"runLog" + (failed ? " failure" : "")}
+            onClick={() => activate(tab.id)}
+            title={"Show output: " + tab.name}
+          >
+            {failed ? <CircleAlert /> : <Terminal />}
+            {status(tab)}
+          </button>
+        );
+      })}
     </section>
   );
   return {

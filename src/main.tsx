@@ -126,6 +126,7 @@ import {
 } from "./PlayCurrent";
 import {
   assignShortcut,
+  shortcutTitles,
   forgetShortcuts,
   replacements,
   type Shortcut,
@@ -1710,13 +1711,7 @@ function Workbench({
     ready: readyToPlay,
     setup: (slot) => {
       setChoice(slot);
-      setModal(
-        slot === "run"
-          ? "Set up run"
-          : slot === "prepare"
-            ? "Build before playing"
-            : "Set up build",
-      );
+      setModal(shortcutTitles[slot]);
     },
     review: (item) => actions(item.title, item.body, item),
     launch,
@@ -2333,13 +2328,11 @@ function Workbench({
         </button>
         <button onClick={() => setModal("Team sync")}>Manage sync</button>
       </>
-    ) : ["Set up run", "Set up build", "Build before playing"].includes(
-        modal,
-      ) ? (
+    ) : Object.values(shortcutTitles).includes(modal) ? (
       <ChooseShortcut
         slot={choice}
         reset={
-          play.lapsed === choice
+          play.lapsed === choice || (play.stored[choice] && !play.saved[choice])
             ? () => {
                 try {
                   if (play.invalid) forgetShortcuts(ws.key, root);
@@ -2360,9 +2353,11 @@ function Workbench({
             "Find the right command to " +
               (choice === "run"
                 ? "run this app locally in development mode"
-                : choice === "build"
-                  ? "create a full release build"
-                  : "prepare the game before Godot starts, including any native code or asset imports") +
+                : choice === "test"
+                  ? "run the relevant automated tests locally, in non-interactive mode, without deploying or updating snapshots"
+                  : choice === "build"
+                    ? "create a full release build"
+                    : "prepare the game before Godot starts, including any native code or asset imports") +
               " in this workspace. Check the available tools and project instructions. Do not execute it. Suggest one line: SHED_ACTION: Title | command",
           )
         }

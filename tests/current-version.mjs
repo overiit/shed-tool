@@ -54,9 +54,25 @@ await desktop("current-version", async (app) => {
     .locator(".playCurrent")
     .getByRole("button", { name: "Stop", exact: true })
     .click();
-  await p.locator(".playCurrent").getByText("Stopped").waitFor();
+  await p
+    .locator(".playCurrent")
+    .getByText("Stopped", { exact: true })
+    .waitFor();
   await reply(app, "Suggest kitchen commands again");
   await snap("current-software");
+  await title("Run and build options");
+  await btn("Set up tests");
+  await btn("Enter a command");
+  await label("Action name").fill("Test project");
+  await label("Shell command").fill("git status --short");
+  await btn("Save shortcut");
+  await btn("Run current version");
+  await btn("Hide");
+  await btn("Test");
+  const inline = p.locator(".playCurrent");
+  await inline.getByText("Tests passed").waitFor();
+  await btn("Hide");
+  await inline.getByRole("button", { name: "Stop", exact: true }).waitFor();
   await title("Run and build options");
   await p
     .locator(".launchList:visible")
@@ -65,7 +81,7 @@ await desktop("current-version", async (app) => {
     .click();
   await btn("Enter a command");
   await label("Action name").fill("Release");
-  await label("Shell command").fill("echo shipped > ready.txt");
+  await label("Shell command").fill("echo shipped > ready.txt && exit 2");
   await btn("Save shortcut");
   assert(!existsSync(join(repo, "ready.txt")));
   await title("Run and build options");
@@ -74,7 +90,14 @@ await desktop("current-version", async (app) => {
     .getByText("Build app", { exact: false })
     .first()
     .click();
-  await p.locator(".playCurrent").getByText("Build output").waitFor();
+  await inline.getByText("Build failed").waitFor();
+  await btn("Hide");
+  await snap("test-and-build");
+  await inline.getByText("Build failed").click();
+  await btn("Hide");
+  await inline.getByRole("button", { name: "Stop", exact: true }).click();
+  await inline.getByText("Stopped", { exact: true }).waitFor();
+  await inline.getByText("Tests passed").click();
   assert.equal(readFileSync(join(repo, "ready.txt"), "utf8").trim(), "shipped");
   await btn("Hide");
   await title("Run and build options");
@@ -160,7 +183,7 @@ func _ready():
     true,
   );
   await btn("Stop");
-  await p.locator(".playCurrent").getByText("Stopped").waitFor();
+  await p.locator(".playCurrent").getByText("Build: stopped").waitFor();
   await btn("Hide");
   const project = join(repo, "project.godot");
   const config = readFileSync(project, "utf8");
@@ -185,7 +208,10 @@ func _ready():
     .locator(".playCurrent")
     .getByRole("button", { name: "Stop playtest" })
     .click();
-  await p.locator(".playCurrent").getByText("Stopped").waitFor();
+  await p
+    .locator(".playCurrent")
+    .getByText("Stopped", { exact: true })
+    .waitFor();
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
   await p.evaluate(() => {
     const key = Object.keys(localStorage).find((name) =>
