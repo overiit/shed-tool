@@ -77,6 +77,8 @@ export function Runner({
   const client = ws.client;
   const owner = ws.session?.owner;
   const [tab, go] = useState("Devices");
+  const [remote, setRemote] = useState(!launch);
+  const [focus, show] = useState("");
   const [capability, filter] = useState("all");
   const [command, choose] = useState(initialCommand);
   const [platform, system] = useState("");
@@ -112,6 +114,8 @@ export function Runner({
     setScopes({});
     update(undefined);
     go("Devices");
+    show("");
+    setRemote(!launch);
     choose(initialCommand);
     filter("all");
     system("");
@@ -139,10 +143,24 @@ export function Runner({
         );
         if (!abort.signal.aborted) {
           setDevices(list);
+          verify((id) =>
+            list.some(
+              (d) =>
+                d.id === id &&
+                !d.approved &&
+                d.online &&
+                d.compatible !== false,
+            )
+              ? id
+              : "",
+          );
           setPollError("");
         }
       } catch (e) {
-        if (!abort.signal.aborted) setPollError(String(e));
+        if (!abort.signal.aborted) {
+          verify("");
+          setPollError(String(e));
+        }
       }
       if (!abort.signal.aborted) setLoading(false);
       if (!abort.signal.aborted) timer = window.setTimeout(load, 3000);
@@ -240,6 +258,7 @@ export function Runner({
           : ["--clear-actions"]
         : [];
       if (
+        !scope &&
         specs &&
         !(await confirmAction(
           specs.length
@@ -252,12 +271,12 @@ export function Runner({
       if (
         scope &&
         !(await confirmAction(
-          "Pair this computer? Stop and revoke any old pairing first. This replaces the saved runner commands and login mappings on this computer. Match the ID in Devices before approving.",
+          "Pair this computer? Stop and revoke any old pairing first. This replaces saved commands and login mappings here. Approved users can run the enabled work with this computer's permissions and receive outputs. Match the ID in Devices before approving.",
         ))
       )
         return;
       const code = scope
-        ? (await runnerCall(connection, "pair", {})).code
+        ? (await runnerCall(connection, "pair", { scope })).code
         : undefined;
       if (ws.client !== client) return;
       launch([
@@ -291,17 +310,28 @@ export function Runner({
   if (command && !counts.has(command)) counts.set(command, 0);
   const commandVisible = (device: Device, name: string) =>
     (!command || command === name) && outputMatch(device, name);
-  const visible = devices.filter((device) => {
-    if (!samePlatform(device)) return false;
-    if (capability === "all" && !command) return true;
-    if (!device.approved) return false;
-    const scope = device.scope ?? "both";
-    if (capability === "agent") return allowed(scope, "agent");
-    return (
-      offers(device) &&
-      device.actions.some((action) => commandVisible(device, action))
-    );
-  });
+  function review(id = "") {
+    choose("");
+    system("");
+    filter("all");
+    verify("");
+    show(id);
+    go("Devices");
+  }
+  const reviewing = devices.find((d) => d.id === focus);
+  const visible = reviewing
+    ? [reviewing]
+    : devices.filter((device) => {
+        if (!samePlatform(device)) return false;
+        if (capability === "all" && !command) return true;
+        if (!device.approved) return false;
+        const scope = device.scope ?? "both";
+        if (capability === "agent") return allowed(scope, "agent");
+        return (
+          offers(device) &&
+          device.actions.some((action) => commandVisible(device, action))
+        );
+      });
   return (
     <section className="runnerPanel">
       <header className="row">
@@ -320,6 +350,8 @@ export function Runner({
               aria-pressed={tab === value}
               onClick={() => {
                 go(value);
+                show("");
+                verify("");
                 setError("");
               }}
             >
@@ -347,121 +379,156 @@ export function Runner({
         />
       ) : tab === "Devices" ? (
         <div className="runnerList">
-          {runs.length > 0 && !command && capability === "all" && !platform && (
-            <LatestRun row={runs[0]} open={() => go("Recent builds")} />
-          )}
-          <p id={reasonId}>
-            {blockedReason ||
-              (command ? (
-                <>
-                  Choose a device for <strong>{command}</strong>. Shed matches
-                  by name. Each device runs its own saved command.
-                </>
-              ) : (
-                <>
-                  Choose where your agent works on{" "}
-                  <strong>{chat.branch}</strong>. Click any build or test to run
-                  it once without moving your chat.
-                </>
-              ))}
-          </p>
-          {!command && (
-            <div className="row runnerCard" data-current={!selected}>
-              <Monitor />
-              <strong className="grow">This computer</strong>
-              <button
-                className={selected ? "outline" : ""}
-                disabled={!selected || locked}
-                aria-pressed={!selected}
-                onClick={() => select()}
-              >
-                {selected ? (
-                  "Use locally"
-                ) : (
-                  <>
-                    <Check />
-                    Selected
-                  </>
+          {reviewing ? (
+            <div className="row wrap">
+              <button className="outline" onClick={() => review()}>
+                All devices
+              </button>
+              <strong>
+                {reviewing.approved ? "Device approved" : "Review this device"}
+              </strong>
+            </div>
+          ) : (
+            <>
+              {runs.length > 0 &&
+                !command &&
+                capability === "all" &&
+                !platform && (
+                  <LatestRun row={runs[0]} open={() => go("Recent builds")} />
                 )}
-              </button>
-            </div>
-          )}
-          {loading && <small>Checking devices...</small>}
-          {!loading && !devices.length && !pollError && (
-            <div className="runnerSettings">
-              <strong>No paired runners</strong>
-              <p>
-                {owner
-                  ? "Connect a trusted computer to build and test your work."
-                  : "Ask your server owner to grant access to a runner."}
-              </p>
-              {owner && (
-                <button className="outline" onClick={() => go("Set up")}>
-                  Set up a runner
-                </button>
-              )}
-            </div>
-          )}
-          {(devices.length > 0 ||
-            platform ||
-            capability !== "all" ||
-            command) && (
-            <div className="row wrap runnerFilters">
-              {!!counts.size && capability !== "agent" && (
-                <select
-                  className="grow runnerCommand"
-                  aria-label="Runner command"
-                  value={command}
-                  onChange={(e) => choose(e.target.value)}
-                >
-                  <option value="">All commands</option>
-                  {[...counts.keys()].sort().map((name) => (
-                    <option key={name} value={name}>
-                      {name} ({counts.get(name)} ready)
-                    </option>
+              <p id={reasonId}>
+                {blockedReason ||
+                  (command ? (
+                    <>
+                      Choose a device for <strong>{command}</strong>. Shed
+                      matches by name. Each device runs its own saved command.
+                    </>
+                  ) : (
+                    <>
+                      Choose where your agent works on{" "}
+                      <strong>{chat.branch}</strong>. Click any build or test to
+                      run it once without moving your chat.
+                    </>
                   ))}
-                </select>
+              </p>
+              {!command && (
+                <div className="row runnerCard" data-current={!selected}>
+                  <Monitor />
+                  <strong className="grow">This computer</strong>
+                  <button
+                    className={selected ? "outline" : ""}
+                    disabled={!selected || locked}
+                    aria-pressed={!selected}
+                    onClick={() => select()}
+                  >
+                    {selected ? (
+                      "Use locally"
+                    ) : (
+                      <>
+                        <Check />
+                        Selected
+                      </>
+                    )}
+                  </button>
+                </div>
               )}
-              <select
-                className="grow"
-                aria-label="Runner capability"
-                value={capability}
-                onChange={(e) => filter(e.target.value)}
-              >
-                <option value="all">All capabilities</option>
-                <option value="zip">Build a ZIP</option>
-                <option value="check">Commands without ZIP</option>
-                {!command && <option value="agent">Run an agent</option>}
-              </select>
-              <select
-                className="grow"
-                aria-label="Runner platform"
-                value={platform}
-                onChange={(e) => system(e.target.value)}
-              >
-                <option value="">All platforms</option>
-                {platforms.map((os) => (
-                  <option key={os}>{os}</option>
-                ))}
-              </select>
-            </div>
-          )}
-          {!loading && devices.length > 0 && !visible.length && (
-            <p>
-              {command &&
-              !devices.some((d) => offers(d) && d.actions.includes(command))
-                ? "No approved device offers this command. Ask the runner owner to add it or select another command."
-                : "No devices match these filters."}{" "}
-              <button
-                onClick={() => {
-                  system("");
-                  filter("all");
-                  choose("");
-                }}
-              >
-                Show all
-              </button>
-            </p>
+              {loading && <small>Checking devices...</small>}
+              {!loading && !devices.length && !pollError && (
+                <div className="runnerSettings">
+                  <strong>No paired runners</strong>
+                  <p>
+                    {owner
+                      ? "Connect a trusted computer to build and test your work."
+                      : "Ask your server owner to grant access to a runner."}
+                  </p>
+                  {owner && (
+                    <div className="row wrap">
+                      <button
+                        className="primary"
+                        onClick={() => {
+                          setRemote(true);
+                          go("Set up");
+                        }}
+                      >
+                        Set up another device
+                      </button>
+                      {launch && (
+                        <button
+                          className="outline"
+                          onClick={() => {
+                            setRemote(false);
+                            go("Set up");
+                          }}
+                        >
+                          Set up this computer
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+              {(devices.length > 0 ||
+                platform ||
+                capability !== "all" ||
+                command) && (
+                <div className="row wrap runnerFilters">
+                  {!!counts.size && capability !== "agent" && (
+                    <select
+                      className="grow runnerCommand"
+                      aria-label="Runner command"
+                      value={command}
+                      onChange={(e) => choose(e.target.value)}
+                    >
+                      <option value="">All commands</option>
+                      {[...counts.keys()].sort().map((name) => (
+                        <option key={name} value={name}>
+                          {name} ({counts.get(name)} ready)
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <select
+                    className="grow"
+                    aria-label="Runner capability"
+                    value={capability}
+                    onChange={(e) => filter(e.target.value)}
+                  >
+                    <option value="all">All capabilities</option>
+                    <option value="zip">Build a ZIP</option>
+                    <option value="check">Commands without ZIP</option>
+                    {!command && <option value="agent">Run an agent</option>}
+                  </select>
+                  <select
+                    className="grow"
+                    aria-label="Runner platform"
+                    value={platform}
+                    onChange={(e) => system(e.target.value)}
+                  >
+                    <option value="">All platforms</option>
+                    {platforms.map((os) => (
+                      <option key={os}>{os}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              {!loading && devices.length > 0 && !visible.length && (
+                <p>
+                  {command &&
+                  !devices.some((d) => offers(d) && d.actions.includes(command))
+                    ? "No approved device offers this command. Ask the runner owner to add it or select another command."
+                    : "No devices match these filters."}{" "}
+                  <button
+                    onClick={() => {
+                      system("");
+                      filter("all");
+                      choose("");
+                    }}
+                  >
+                    Show all
+                  </button>
+                </p>
+              )}
+            </>
           )}
           {visible.map((device, index) => {
             const active = selected?.id === device.id;
@@ -607,17 +674,32 @@ export function Runner({
                     <small>Switch to this computer to keep working.</small>
                   )}
                 {owner && (
-                  <details>
+                  <details
+                    key={String(device.approved)}
+                    open={reviewing && !device.approved ? true : undefined}
+                  >
                     <summary>
                       {device.approved ? "Manage access" : "Approve device"}
                     </summary>
-                    <small style={{ overflowWrap: "anywhere" }}>
-                      Device ID {device.id}
+                    <small className="runnerIdentity">
+                      Device ID <code>{device.id}</code>
                     </small>
+                    {!device.approved && device.limit !== "agents" && (
+                      <small>
+                        {device.actions.length
+                          ? "Commands offered: " + device.actions.join(", ")
+                          : "No commands offered."}
+                      </small>
+                    )}
                     {!device.approved && (
                       <label className="row">
                         <input
                           type="checkbox"
+                          disabled={
+                            !!pollError ||
+                            !device.online ||
+                            device.compatible === false
+                          }
                           checked={verified === device.id}
                           onChange={(e) =>
                             verify(e.target.checked ? device.id : "")
@@ -660,7 +742,10 @@ export function Runner({
                         disabled={
                           busy ||
                           (!device.approved &&
-                            (verified !== device.id || !device.online))
+                            (verified !== device.id ||
+                              !device.online ||
+                              device.compatible === false ||
+                              !!pollError))
                         }
                         onClick={() =>
                           run(async () => {
@@ -677,6 +762,7 @@ export function Runner({
                               id: device.id,
                               access: grant[device.id] ?? device.access,
                             });
+                            verify("");
                             setScopes({});
                           })
                         }
@@ -727,6 +813,8 @@ export function Runner({
       {(owner || launch) && (
         <RunnerSetup
           active={tab === "Set up"}
+          remote={remote}
+          setRemote={setRemote}
           key={JSON.stringify([
             connection.url,
             connection.projectId,
@@ -741,7 +829,7 @@ export function Runner({
           hasActions={!!specs?.length}
           hasAccounts={!!mappings.length}
           devices={devices}
-          review={() => go("Devices")}
+          review={review}
         >
           {(scope) => (
             <>

@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { Monitor, Server, Copy, Play } from "lucide-react";
 import { runnerCall, type Device } from "../sync/runner-api";
 import { runnerScopes, type RunnerScope } from "../sync/runner-scope";
+import { deviceOS } from "./runner-client";
 import type { Config } from "../sync/client";
 import type { ReactNode } from "react";
 
@@ -95,9 +96,11 @@ export function deviceLabel(device: Device) {
     zips ? zips + (zips === 1 ? " ZIP" : " ZIPs") : "No ZIP",
   ].join(" / ");
 }
-type Ticket = { code: string; expires: number };
+type Ticket = { code: string; expires: number; deviceId?: string };
 export function RunnerSetup({
   active,
+  remote,
+  setRemote,
   connection,
   launch,
   owner,
@@ -111,6 +114,8 @@ export function RunnerSetup({
   hasAccounts,
 }: {
   active: boolean;
+  remote: boolean;
+  setRemote: (remote: boolean) => void;
   connection: Config;
   launch: boolean;
   owner: boolean;
@@ -121,15 +126,18 @@ export function RunnerSetup({
   start: (scope?: RunnerScope, name?: string) => Promise<void>;
   busy: boolean;
   devices: Device[];
-  review: () => void;
+  review: (id?: string) => void;
 }) {
-  const [remote, setRemote] = useState(!launch),
+  const [paired, received] = useState(""),
     [name, rename] = useState(""),
-    [scope, setScope] = useState<RunnerScope>("actions"),
+    [localScope, setLocal] = useState<RunnerScope>("actions"),
+    [remoteScope, setExternal] = useState<RunnerScope>("actions"),
     [ticket, setTicket] = useState<Ticket>(),
     [notice, say] = useState(""),
     [loading, wait] = useState(false),
     [now, tick] = useState(Date.now);
+  const scope = remote ? remoteScope : localScope;
+  const setScope = remote ? setExternal : setLocal;
   const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(
     new URL(connection.url).hostname,
   );
@@ -147,6 +155,16 @@ export function RunnerSetup({
     " --pair-stdin";
   const seconds = Math.max(0, Math.ceil(((ticket?.expires ?? 0) - now) / 1000));
   const blocked = busy || loading;
+  const arrived =
+    ticket?.deviceId && devices.find((d) => d.id === ticket.deviceId);
+  const match = arrived || devices.find((d) => d.id === paired);
+  useEffect(() => {
+    if (arrived) {
+      received(arrived.id);
+      setTicket(undefined);
+      say("");
+    }
+  }, [arrived]);
   const reasonId = useId();
   const pairIssue =
     issue ||
@@ -177,12 +195,16 @@ export function RunnerSetup({
         );
         setTicket(undefined);
       } else {
-        const next = await runnerCall(connection, "pair", {});
+        const next = await runnerCall(connection, "pair", { scope });
         tick(Date.now());
         const ttl = Number.isFinite(next.ttlMs)
           ? Math.min(next.ttlMs, 600000)
           : 600000;
-        setTicket({ code: next.code, expires: Date.now() + ttl });
+        setTicket({
+          code: next.code,
+          deviceId: next.deviceId,
+          expires: Date.now() + ttl,
+        });
       }
     } catch (e) {
       say(String(e));
@@ -214,158 +236,219 @@ export function RunnerSetup({
           </button>
         </div>
       )}
-      {owner && (
-        <Scope value={scope} onChange={setScope} label="New device can run" />
-      )}
-      {owner && (
-        <p className="scopeNote">
-          {scope === "actions"
-            ? "Builds and tests only. Install Shed, Git and your build tools. No Codex or Claude login or installation needed."
-            : scope === "agents"
-              ? "Agent work only. Install Shed and Git and sign in to Codex or Claude Code on that device."
-              : "Commands run independently. For agent work, also sign in to Codex or Claude Code on that device."}
-        </p>
-      )}
-      {!remote ? (
-        <>
-          {owner && (
-            <p>
-              Let approved teammates use this checkout through Shed. Each job
-              runs with your computer account's permissions. Only approve people
-              and code you trust.
-            </p>
-          )}
-          {owner && (
-            <label>
-              Device name
-              <input
-                maxLength={64}
-                placeholder="Use this computer's name"
-                value={name}
-                onChange={(e) => rename(e.target.value)}
-              />
-            </label>
-          )}
-          {children(scope)}
-          {(owner ? pairIssue : issue) && (
-            <small id={reasonId} role="status">
-              {owner ? pairIssue : issue}
-            </small>
-          )}
+      {owner && remote && match ? (
+        <section className="runnerSettings runnerMatch" role="status">
+          <strong>
+            {match.name} / {deviceOS(match.platform)}
+          </strong>
+          <p>
+            {match.approved
+              ? "Approved. Open the device to see available commands."
+              : "Code used. Match the device ID with the terminal before approving. No work has started."}
+          </p>
           <div className="row wrap">
-            {owner && (
-              <button
-                className="primary"
-                disabled={blocked || !!pairIssue}
-                aria-describedby={pairIssue ? reasonId : undefined}
-                onClick={() => start(scope, name.trim())}
-              >
-                <Play />
-                Pair this computer
-              </button>
-            )}
-            <button
-              className="outline"
-              disabled={blocked || !!issue}
-              aria-describedby={issue ? reasonId : undefined}
-              onClick={() => start()}
-            >
-              Restart a paired runner here
+            <button className="primary" onClick={() => review(match.id)}>
+              {match.approved ? "View device" : "Review device"}
             </button>
+            <button onClick={() => received("")}>Pair another device</button>
           </div>
-          <small>
-            Keep the terminal open. To finish pairing, match its ID in Devices
-            and approve it. A restart keeps the existing device limit.{" "}
-            {owner &&
-              scope === "actions" &&
-              "To edit accounts for an existing agent runner, choose Agent work above."}
-          </small>
-        </>
+        </section>
       ) : (
         <>
-          <section className="runnerSettings">
-            <strong>1. Open a terminal in the project folder</strong>
-            <p>
-              Install Shed on the other computer and check out the same Git
-              project. Run this command there. Keep the terminal open.
+          {owner &&
+            (remote && (loading || (ticket && seconds)) ? (
+              <strong>{scopeLabels[scope]}</strong>
+            ) : (
+              <Scope
+                value={scope}
+                onChange={setScope}
+                label="New device can run"
+              />
+            ))}
+          {owner && (
+            <p className="scopeNote">
+              {scope === "actions"
+                ? "Install Shed, Git and your build tools. No Codex or Claude login needed."
+                : scope === "agents"
+                  ? "Agent work only. Install Shed and Git and sign in to Codex or Claude Code on that device."
+                  : "Commands run independently. For agent work, also sign in to Codex or Claude Code on that device."}
             </p>
-            {loopback && (
-              <p role="alert">
-                This server address only works here. Replace YOUR-DOMAIN with
-                your HTTPS proxy address. Keep the project path.
-              </p>
-            )}
-            {!safe && (
-              <p>
-                Replace YOUR-PROJECT-URL with your trusted HTTPS project
-                address.
-              </p>
-            )}
-            {scope !== "agents" && (
-              <small>
-                {scope === "actions"
-                  ? "Check runs Git status. Replace the sample action"
-                  : "Add a command"}{" "}
-                with --action "Build=YOUR-COMMAND". For a downloadable ZIP, also
-                add --output "Build=dist" and make sure the command creates a
-                new ignored dist folder.
-              </small>
-            )}
-            <code>{command}</code>
-            <button
-              className="outline"
-              onClick={() => copy(command, "Command")}
-            >
-              <Copy />
-              Copy command
-            </button>
-          </section>
-          <section className="runnerSettings">
-            <strong>2. Paste a one-time code when prompted</strong>
-            <p>
-              Share the code privately with this device only. It expires in 10
-              minutes. The terminal hides what you paste.
-            </p>
-            {ticket && seconds > 0 ? (
-              <>
-                <div className="row wrap">
+          )}
+          {!remote ? (
+            <>
+              {owner && (
+                <p>
+                  Let approved teammates use this checkout through Shed. Each
+                  job runs with your computer account's permissions. Only
+                  approve people and code you trust.
+                </p>
+              )}
+              {owner && (
+                <label>
+                  Device name
+                  <input
+                    maxLength={64}
+                    placeholder="Use this computer's name"
+                    value={name}
+                    onChange={(e) => rename(e.target.value)}
+                  />
+                </label>
+              )}
+              {children(scope)}
+              {(owner ? pairIssue : issue) && (
+                <small id={reasonId} role="status">
+                  {owner ? pairIssue : issue}
+                </small>
+              )}
+              <div className="row wrap">
+                {owner && (
                   <button
                     className="primary"
-                    onClick={() => copy(ticket.code, "Pairing code")}
+                    disabled={blocked || !!pairIssue}
+                    aria-describedby={pairIssue ? reasonId : undefined}
+                    onClick={() => start(scope, name.trim())}
+                  >
+                    <Play />
+                    Pair this computer
+                  </button>
+                )}
+                <button
+                  className="outline"
+                  disabled={blocked || !!issue}
+                  aria-describedby={issue ? reasonId : undefined}
+                  onClick={() => start()}
+                >
+                  Restart a paired runner here
+                </button>
+              </div>
+              <small>
+                Keep the terminal open. To finish pairing, match its ID in
+                Devices and approve it. A restart keeps the existing device
+                limit.{" "}
+                {owner &&
+                  scope === "actions" &&
+                  "To edit accounts for an existing agent runner, choose Agent work above."}
+              </small>
+            </>
+          ) : (
+            <>
+              <section className="runnerSettings runnerGuide">
+                <strong>1. Open the project folder in a terminal</strong>
+                <p>Run this on the other computer. Leave the terminal open.</p>
+                {loopback && (
+                  <p role="alert">
+                    This address works only here. Replace YOUR-DOMAIN with your
+                    HTTPS proxy address. Keep the project path.
+                  </p>
+                )}
+                {!safe && (
+                  <p role="alert">
+                    Replace YOUR-PROJECT-URL with your trusted HTTPS project
+                    address.
+                  </p>
+                )}
+                <code>{command}</code>
+                <div className="row wrap">
+                  <button
+                    className="outline"
+                    onClick={() => copy(command, "Command")}
                   >
                     <Copy />
-                    Copy code
+                    {loopback || !safe ? "Copy template" : "Copy command"}
                   </button>
-                  <small>
-                    {Math.floor(seconds / 60)}:
-                    {String(seconds % 60).padStart(2, "0")} remaining
-                  </small>
-                  <button disabled={blocked} onClick={pair}>
-                    Cancel code
-                  </button>
+                  {notice === "Command copied." && (
+                    <small role="status">{notice}</small>
+                  )}
                 </div>
-              </>
-            ) : (
-              <button className="primary" disabled={blocked} onClick={pair}>
-                {ticket
-                  ? "Code expired. Create another"
-                  : "Create pairing code"}
-              </button>
-            )}
-            {notice && <small role="status">{notice}</small>}
-          </section>
-          <section className="runnerSettings">
-            <strong>3. Match the device ID before approving</strong>
-            <small>
-              Work runs with the other computer's permissions. Only approve a
-              trusted machine.
-            </small>
-            <button className="outline" onClick={review}>
-              {pending.length
-                ? "Review pending devices (" + pending.length + ")"
-                : "View devices"}
-            </button>
-          </section>
+                {scope === "actions" && (
+                  <small>
+                    Check runs Git status only when you request it. It does not
+                    create a build.
+                  </small>
+                )}
+                {scope !== "agents" && (
+                  <details>
+                    <summary>Offer a build command</summary>
+                    <p>
+                      {scope === "actions"
+                        ? "Replace the Check action with"
+                        : "Before --pair-stdin, add"}{" "}
+                      <code>--action "Build=YOUR-COMMAND"</code>. Use your own
+                      trusted command. For a ZIP, also add{" "}
+                      <code>--output "Build=dist"</code>. The command must
+                      create a new ignored dist folder. Keep secrets out of the
+                      command.
+                    </p>
+                  </details>
+                )}
+                <details>
+                  <summary>Command not found?</summary>
+                  <p>
+                    Extract the full Shed archive for this device. Keep
+                    shed-agent beside shed-runner. Replace the first word with
+                    its full path, for example:
+                  </p>
+                  <small>Windows PowerShell</small>
+                  <code>&amp; "C:\Tools\Shed\shed-runner.exe"</code>
+                  <small>macOS or Linux</small>
+                  <code>"$HOME/Shed/shed-runner"</code>
+                </details>
+              </section>
+              <section className="runnerSettings runnerGuide">
+                <strong>2. Paste a one-time code at the hidden prompt</strong>
+                <p>
+                  Send privately to this device only. Press Enter after pasting.
+                  Never share your server key.
+                </p>
+                {ticket && seconds > 0 ? (
+                  <>
+                    <div className="row wrap">
+                      <button
+                        className="primary"
+                        onClick={() => copy(ticket.code, "Pairing code")}
+                      >
+                        <Copy />
+                        Copy code
+                      </button>
+                      <small>
+                        {Math.floor(seconds / 60)}:
+                        {String(seconds % 60).padStart(2, "0")} remaining
+                      </small>
+                      <button disabled={blocked} onClick={pair}>
+                        Cancel code
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <button className="primary" disabled={blocked} onClick={pair}>
+                    {ticket
+                      ? "Code expired. Create another"
+                      : "Create pairing code"}
+                  </button>
+                )}
+                {ticket && seconds > 0 && (
+                  <small role="status">
+                    {ticket.deviceId
+                      ? "Waiting for this device. Next, match the ID in the terminal."
+                      : "On older servers, check pending devices and verify permissions manually."}
+                  </small>
+                )}
+                {notice && notice !== "Command copied." && (
+                  <small role="status">{notice}</small>
+                )}
+              </section>
+              {(!ticket?.deviceId || !seconds) && (
+                <section className="runnerSettings">
+                  <strong>3. Match the terminal ID before approving</strong>
+                  <button className="outline" onClick={() => review()}>
+                    {pending.length
+                      ? "Review pending devices (" + pending.length + ")"
+                      : "View devices"}
+                  </button>
+                </section>
+              )}
+            </>
+          )}
         </>
       )}
     </section>

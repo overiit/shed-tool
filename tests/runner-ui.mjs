@@ -389,7 +389,6 @@ try {
   );
   assert.equal(await p.locator("body").getAttribute("data-args"), null);
   await pair.click();
-  await p.getByText("Continue", { exact: true }).click();
   assert.equal(await p.locator("body").getAttribute("data-args"), null);
   await p.getByText("Continue", { exact: true }).click();
   await p.locator("body[data-args]").waitFor();
@@ -416,7 +415,7 @@ try {
   await p.getByRole("button", { name: "Copy code" }).waitFor();
   assert(!(await p.locator("body").innerText()).includes(phrase));
   assert.match(
-    await p.locator(".runnerSettings code").innerText(),
+    await p.locator(".runnerGuide > code").innerText(),
     /--allow actions .*--pair-stdin/,
   );
   await shot("remote");

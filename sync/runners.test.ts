@@ -209,6 +209,51 @@ test("owner can expire a code and narrow device permissions but cannot exceed th
     "cancelled",
   );
 });
+test("build pairing reserves a single device and cannot grant agents", async () => {
+  const owner = setup();
+  const client = { ...owner, key: "" };
+  const issue = () => runnerCall(owner, "pair", { scope: "actions" });
+  const ticket = await issue();
+  const data = {
+    code: ticket.code,
+    name: "Builder",
+    platform: "linux",
+    actions: ["Check"],
+  };
+  await expect(runnerCall(client, "redeem", data)).rejects.toThrow(
+    "permissions",
+  );
+  await expect(
+    runnerCall(client, "redeem", { ...data, limit: "agents" }),
+  ).rejects.toThrow("permissions");
+  expect(await runnerCall(owner, "")).toEqual([]);
+  const runner = await runnerCall(client, "redeem", {
+    ...data,
+    limit: "actions",
+  });
+  expect(runner.id).toBe(ticket.deviceId);
+  expect((await runnerCall(owner, ""))[0]).toMatchObject({
+    approved: false,
+    scope: "actions",
+  });
+  await expect(
+    runnerCall(client, "redeem", { ...data, limit: "actions" }),
+  ).rejects.toThrow("already used");
+  await expect(
+    runnerCall(owner, "approve", { id: runner.id, scope: "both" }),
+  ).rejects.toThrow("capability");
+  const second = await issue();
+  expect(await runnerCall(owner, "cancel-pair", { code: second.code })).toEqual(
+    { removed: true },
+  );
+  await expect(
+    runnerCall(client, "redeem", {
+      ...data,
+      code: second.code,
+      limit: "actions",
+    }),
+  ).rejects.toThrow("already used");
+});
 test("idle runners wake for work and reauthenticate before receiving it", async () => {
   const owner = setup();
   const { code } = await runnerCall(owner, "pair", {});
