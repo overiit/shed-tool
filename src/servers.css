@@ -238,7 +238,8 @@
 .surfaceDialog:has(.projectBrowser) > .dialogbody {
   gap: 0;
 }
-.inviteMember .localWarning {
+.inviteMember .localWarning,
+.invitationScope .localWarning {
   color: var(--accent);
 }
 .inviteMember form {
@@ -1024,19 +1025,46 @@
   color: var(--muted);
 }
 .inviteDestination {
+  display: grid;
+  gap: 6px;
   border-bottom: 1px solid var(--line);
   padding-bottom: 12px;
   overflow-wrap: anywhere;
 }
-.serverDirectory .inviteMember {
+.inviteMember,
+.grantReceipt {
   display: grid;
   gap: 12px;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
-.serverDirectory .inviteMember code {
+.grantReceipt code {
   display: block;
   overflow-wrap: anywhere;
-  padding-block: 10px;
+  user-select: all;
+}
+.grantReceipt input {
+  width: 100%;
+}
+.grantReceipt details[open] summary {
+  margin-bottom: 12px;
+}
+.inviteMember label {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  min-width: 0;
+}
+.inviteMember label :is(input, select) {
+  min-width: 0;
+  margin: 0;
+}
+.invitationScope strong {
+  color: var(--text);
+}
+.inviteMember p,
+.inviteMember h3 {
+  margin: 0;
 }
 
 .teamTestRow {

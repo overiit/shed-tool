@@ -2482,6 +2482,8 @@ function Workbench({
         {ws.client && ws.session?.owner ? (
           <OwnerTools
             compact
+            key={ws.client.config.url + "/" + ws.session.project.id}
+            projectName={ws.session.project.name}
             client={ws.client}
             notify={notify}
             lockInvite={lock}
@@ -2767,6 +2769,8 @@ function Workbench({
       />
     ) : modal === "Team sync" ? (
       <Team
+        locked={locked}
+        lockInvite={lock}
         projectName={projectTitle}
         revision={buildLabel}
         workspace={ws}
@@ -3680,7 +3684,7 @@ function Workbench({
                       >
                         <Users />
                         {page === "Team work" && ws.session?.owner
-                          ? "Invite a teammate"
+                          ? "Invite to server"
                           : "Share"}
                       </button>
                     </>
@@ -4507,7 +4511,7 @@ function Workbench({
                   }
                 >
                   {isPreference(modal) ? (
-                    <Preferences page={modal} select={setModal}>
+                    <Preferences page={modal} select={setModal} locked={locked}>
                       {overlay}
                     </Preferences>
                   ) : (

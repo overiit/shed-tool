@@ -99,17 +99,18 @@ try {
     await p.getByLabel(/dish.png \(license/).check();
     await btn("Share selected");
     await label("Member label").fill("Playtester");
-    await btn("Create invitation");
+    await btn("Test on this computer");
+    await btn("Create test invitation");
+    await p.getByText("Other ways to join").click();
     invitation = await p.locator("dialog code:visible").last().innerText();
-    await p
-      .getByRole("button", { name: "Copy code", exact: true })
-      .locator("..")
-      .getByText("Done")
-      .click();
+    await p.locator(".inviteMember").getByText("Done").click();
     await label("Member label").fill("Observer");
-    await btn("Create invitation");
+    await btn("Test on this computer");
+    await btn("Create test invitation");
+    await p.getByText("Other ways to join").click();
     await p.getByRole("button", { name: "Copy code", exact: true }).waitFor();
     const observer = await p.locator("dialog code:visible").last().innerText();
+    await p.locator(".inviteMember").getByText("Done").click();
     await p.keyboard.press("Escape");
     await desktop("observer", async (b) => {
       const peer = b.p;

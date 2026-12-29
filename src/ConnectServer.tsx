@@ -11,6 +11,7 @@ import {
 } from "../sync/client";
 import { base, parseInvite, remember, type Host } from "./hosts";
 import { VersionCheck } from "./ConnectionCheck";
+import { InvitationScope } from "./Invitation";
 
 export function ConnectServer({
   busy,
@@ -246,8 +247,7 @@ export function ConnectServer({
         </small>
       ) : initial.invitation ? (
         <small>
-          Next, choose a local folder or download a new copy. Your existing work
-          stays local unless you choose to share it.
+          Choose a folder next. Existing work stays private unless shared.
         </small>
       ) : fromLink ? (
         <small>
@@ -304,6 +304,9 @@ export function ConnectServer({
             Nothing is shared until you link a project.
           </small>
         </>
+      )}
+      {invite && !replace && !rejected && !redeemed && url.trim() && (
+        <InvitationScope url={url} />
       )}
       <div className="row">
         {replace ? (

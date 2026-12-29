@@ -33,6 +33,7 @@ export function localAddress(url: string) {
     name === "[::1]" ||
     name === "0.0.0.0" ||
     name === "[::]" ||
+    /^\[::ffff:(?:7f[0-9a-f]{2}:[0-9a-f]+|0:0)\]$/.test(name) ||
     /^127\.\d+\.\d+\.\d+$/.test(name)
   );
 }
@@ -52,9 +53,16 @@ export async function invitationAddress(
   current: string,
   publicUrl: string,
   signal?: AbortSignal,
+  testHere = false,
 ) {
   const address = projectUrl(current);
-  if (!publicUrl.trim()) return address;
+  if (!publicUrl.trim()) {
+    if (localAddress(address) && !testHere)
+      throw Error(
+        "Enter a reachable HTTPS address or choose Test on this computer.",
+      );
+    return address;
+  }
   let target: string;
   try {
     const host = projectUrl(publicUrl);

@@ -1039,7 +1039,7 @@ export function Servers({
                       </button>
                       {loaded && owner && !linked && (
                         <button
-                          title={"Invite to " + row.name}
+                          title={"Invite to server, open " + row.name + " first"}
                           disabled={busy}
                           onClick={() => {
                             fail("");
@@ -1218,7 +1218,7 @@ export function Servers({
                 base(config.url) === host.url &&
                 invite && (
                   <button className="primary" onClick={invite}>
-                    Invite a teammate
+                    Invite to server
                   </button>
                 )}
               <div className="row wrap directoryFoot">
@@ -1363,15 +1363,14 @@ function DirectoryInvite({
         </>
       ) : verified ? (
         <>
-          <div className="inviteDestination">
-            <strong>{verified.name}</strong>
-            <ServerIdentity url={host.url} />
-          </div>
           <OwnerTools
             compact
-            holdUntilDone
+            projectName={verified.name}
             client={verified.client}
-            lockInvite={lock}
+            lockInvite={(pending) => {
+              if (!pending) notify("");
+              lock(pending);
+            }}
             notify={notify}
           />
           {notice && <small role="status">{notice}</small>}

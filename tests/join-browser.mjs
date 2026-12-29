@@ -52,7 +52,9 @@ await browserFixture("join-browser", async (a, open, origin) =>
         } else {
           await p.getByText("Sasha / Member").waitFor();
           assert.equal(
-            await p.getByTitle("Invite to Kitchen Studio").count(),
+            await p
+              .getByTitle("Invite to server, open Kitchen Studio first")
+              .count(),
             0,
           );
           await p
@@ -121,6 +123,7 @@ await browserFixture("join-browser", async (a, open, origin) =>
       }
     }
     await inviteFromDirectory(open, url, key);
+    await memberKey(a);
   }),
 );
 
@@ -139,10 +142,24 @@ async function inviteFromDirectory(open, url, key) {
   await admin.getByLabel("Nickname").fill("Alex");
   await btn(admin, "Connect server");
   await admin.route("**/v1/session", (route) => route.abort(), { times: 1 });
-  await admin.getByTitle("Invite to Kitchen Studio").click();
+  await admin.getByTitle("Invite to server, open Kitchen Studio first").click();
   await btn(admin, "Retry verification");
   await admin.getByLabel("Member label").fill("Level designer");
+  await admin.getByText(/Members can view and update every project/).waitFor();
+  await admin.getByText("Opens Kitchen Studio first.").waitFor();
+  assert(
+    await admin
+      .getByRole("button", { name: "Create invitation", exact: true })
+      .isDisabled(),
+  );
   await admin.screenshot({ path: ".context/screens/directory-invite.png" });
+  const test = admin.getByRole("button", {
+    name: "Test on this computer",
+    exact: true,
+  });
+  await test.focus();
+  await admin.keyboard.press("Space");
+  await admin.getByText(/Only for testing here/).waitFor();
   await admin.evaluate(() =>
     Object.defineProperty(navigator, "clipboard", {
       value: {
@@ -159,7 +176,7 @@ async function inviteFromDirectory(open, url, key) {
     await pending;
     await route.continue();
   });
-  await btn(admin, "Create invitation");
+  await btn(admin, "Create test invitation");
   await admin.getByText("Please wait...", { exact: true }).waitFor();
   assert(await admin.locator(".backToProjects").isDisabled());
   assert(
@@ -168,18 +185,57 @@ async function inviteFromDirectory(open, url, key) {
   await admin.keyboard.press("Escape");
   assert(await admin.locator(".inviteMember").isVisible());
   release();
-  await btn(admin, "Copy invitation link");
+  await admin
+    .getByRole("button", { name: "Copy test link", exact: true })
+    .waitFor();
+  assert.equal(await admin.locator(".inviteMember code").count(), 0);
+  assert(
+    await admin
+      .getByRole("button", { name: "Copy test link", exact: true })
+      .evaluate((el) => el === document.activeElement),
+  );
+  await admin.keyboard.press("Enter");
+  await admin.getByText(/Clipboard unavailable/).waitFor();
   const link = await admin
     .getByLabel("Invitation link", { exact: true })
     .inputValue();
   assert(
     link.startsWith(new URL(url).origin + "/p/") && link.includes("#invite="),
   );
+  assert(
+    await admin
+      .getByLabel("Invitation link", { exact: true })
+      .evaluate(
+        (el) =>
+          el === document.activeElement &&
+          el.selectionStart === 0 &&
+          el.selectionEnd === el.value.length,
+      ),
+  );
+  await btn(admin, "Copy test link");
+  await admin.waitForFunction(() => {
+    const el = document.activeElement;
+    return (
+      el.getAttribute("aria-label") === "Invitation link" &&
+      el.selectionStart === 0 &&
+      el.selectionEnd === el.value.length
+    );
+  });
+  await admin.getByText("Other ways to join").focus();
+  await admin.keyboard.press("Enter");
+  await admin.getByRole("button", { name: "Copy code", exact: true }).waitFor();
+  assert(
+    (await admin.locator(".inviteMember code").last().innerText()) ===
+      link.split("#invite=")[1],
+  );
   await admin.keyboard.press("Escape");
   assert(await admin.locator(".backToProjects").isDisabled());
   await btn(admin, "Done");
+  const publicLink = await checkPublicAddress(admin, url, link, btn);
   await admin.locator(".backToProjects").click();
-  await admin.getByTitle("Invite to Kitchen Studio").waitFor();
+  await admin
+    .getByTitle("Invite to server, open Kitchen Studio first")
+    .waitFor();
   assert.deepEqual(background, []);
   assert.equal(
     await admin.evaluate(() => JSON.parse(localStorage.projects).length),
@@ -190,6 +246,12 @@ async function inviteFromDirectory(open, url, key) {
   await reviewer.getByTitle("Server projects", { exact: true }).click();
   await reviewer.getByLabel("Server address").fill(link);
   await reviewer.getByLabel("Nickname").fill("Kim");
+  await reviewer
+    .getByText(/Members can view and update every project/)
+    .waitFor();
+  await reviewer
+    .getByText(/works only on the computer running the server/)
+    .waitFor();
   await btn(reviewer, "Accept invitation");
   await reviewer.getByText(/Matching project found/).waitFor();
   await btn(reviewer, "Link and open");
@@ -199,4 +261,210 @@ async function inviteFromDirectory(open, url, key) {
     .filter({ hasText: "Check reflections" })
     .waitFor();
   assert.equal(await reviewer.locator(".taskCard").count(), 2);
+  await redeemPublicLink(await open(), url, publicLink, btn);
+}
+
+async function checkPublicAddress(admin, url, testLink, btn) {
+  const path = new URL(testLink).pathname;
+  const publicHost = "https://studio.example.org";
+  const connected = new URL(url).origin;
+  const localInstance = await fetch(connected + path + "/v1/instance");
+  const instance = await localInstance.json();
+  let valid = false;
+  const probes = [];
+  let grants = 0;
+  admin.on("request", (r) => {
+    if (r.method() === "POST" && r.url() === connected + path + "/v1/invites")
+      grants++;
+  });
+  await admin.route(publicHost + "/**", async (route) => {
+    const request = route.request();
+    const headers = await request.allHeaders();
+    assert(!headers.authorization && !headers.cookie && !headers.referer);
+    assert.equal(request.method(), "GET");
+    probes.push(request.url());
+    await route.fulfill({
+      status: 200,
+      headers: {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Expose-Headers":
+          "X-Shed-Version,X-Shed-Protocol,X-Shed-Min-Protocol",
+        ...Object.fromEntries(
+          [...localInstance.headers].filter(([key]) =>
+            key.startsWith("x-shed-"),
+          ),
+        ),
+      },
+      json: valid ? instance : { instance: crypto.randomUUID() },
+    });
+  });
+  await admin.evaluate(() =>
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (text) => {
+          window.copied = text;
+        },
+      },
+      configurable: true,
+    }),
+  );
+  const address = admin.getByLabel("Public server address", { exact: true });
+  await admin.getByLabel("Member label").fill("Playtester");
+  assert.equal(await address.inputValue(), "");
+  await address.fill(publicHost);
+  await btn(admin, "Create invitation");
+  await admin.getByText(/different Shed server/).waitFor();
+  assert.equal(grants, 0);
+  valid = true;
+  await address.press("Enter");
+  await admin
+    .getByRole("button", { name: "Copy invitation link", exact: true })
+    .waitFor();
+  assert.equal(grants, 1);
+  assert.deepEqual(probes, [
+    publicHost + path + "/v1/instance",
+    publicHost + path + "/v1/instance",
+  ]);
+  assert.equal(await admin.locator(".inviteMember code").count(), 0);
+  await btn(admin, "Copy invitation link");
+  await admin.getByText("Invitation link copied", { exact: true }).waitFor();
+  assert(
+    await admin.evaluate(
+      (expected) =>
+        window.copied.startsWith(expected) &&
+        !document.body.innerText.includes(window.copied.split("#invite=")[1]),
+      publicHost + path + "#invite=",
+    ),
+  );
+  await admin.screenshot({ path: ".context/screens/verified-invite.png" });
+  await admin.setViewportSize({ width: 410, height: 790 });
+  assert(
+    await admin
+      .locator("dialog[open]")
+      .evaluate((el) => el.clientWidth >= el.scrollWidth),
+  );
+  await admin.screenshot({
+    path: ".context/screens/verified-invite-narrow.png",
+  });
+  await admin.setViewportSize({ width: 1440, height: 940 });
+  const publicLink = await admin.evaluate(() => window.copied);
+  await admin.evaluate(() => {
+    navigator.clipboard.writeText = undefined;
+  });
+  await btn(admin, "Copy invitation link");
+  await admin.getByText(/Clipboard unavailable/).waitFor();
+  assert.equal(
+    await admin.getByText("Invitation link copied", { exact: true }).count(),
+    0,
+  );
+  await btn(admin, "Done");
+  return publicLink;
+}
+
+async function memberKey(page) {
+  const btn = (name) => page.getByRole("button", { name, exact: true }).click();
+  await btn("Settings");
+  await btn("Team sync");
+  await page.getByLabel("Member label").fill("Artist");
+  await btn("Test on this computer");
+  const mode = page.getByLabel("Access method");
+  await mode.selectOption("API key");
+  await mode.selectOption("Invitation");
+  assert(
+    await page
+      .getByRole("button", { name: "Create invitation", exact: true })
+      .isDisabled(),
+  );
+  await mode.selectOption("API key");
+  await btn("Create API key");
+  await page.getByText(/Save this key privately/).waitFor();
+  const general = page
+    .getByRole("navigation", { name: "Settings categories" })
+    .getByRole("button", { name: "General", exact: true });
+  assert(await general.isDisabled());
+  const disconnect = page.getByRole("button", {
+    name: "Disconnect",
+    exact: true,
+  });
+  assert(await disconnect.isDisabled());
+  await page.keyboard.press("Escape");
+  assert(await page.locator("dialog[open]").isVisible());
+  assert(
+    await page
+      .getByRole("button", { name: "Copy key", exact: true })
+      .evaluate((el) => el === document.activeElement),
+  );
+  await page.getByText(/For another device, use the HTTPS address/).waitFor();
+  assert.equal(await page.getByText(/Test link for this computer/).count(), 0);
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, "clipboard", {
+      value: {},
+      configurable: true,
+    }),
+  );
+  await btn("Copy key");
+  await page.getByText(/Clipboard unavailable/).waitFor();
+  assert(
+    await page
+      .getByLabel("Member key", { exact: true })
+      .evaluate(
+        (el) =>
+          el === document.activeElement &&
+          el.selectionStart === 0 &&
+          el.selectionEnd === el.value.length,
+      ),
+  );
+  await page
+    .locator(".inviteMember")
+    .getByRole("button", { name: "Done" })
+    .click();
+  assert.equal(await page.locator(".inviteMember code").count(), 0);
+  await page.waitForFunction(() =>
+    document.activeElement
+      ?.closest("label")
+      ?.textContent?.includes("Member label"),
+  );
+  assert(!(await general.isDisabled()));
+  assert(!(await disconnect.isDisabled()));
+}
+
+async function redeemPublicLink(page, url, link, btn) {
+  const destination = new URL(link);
+  const origin = new URL(page.url()).origin;
+  const path = destination.pathname;
+  let joined = false;
+  await page.route(destination.origin + "/**", async (route) => {
+    const req = route.request();
+    const { pathname, search } = new URL(req.url());
+    const target = pathname + search;
+    assert(
+      [
+        path + "/v1/version",
+        path + "/v1/join",
+        "/v1/version",
+        "/v1/projects?view=directory",
+      ].includes(target),
+    );
+    if (pathname === path + "/v1/join") {
+      assert.equal(req.method(), "POST");
+      assert(!req.headers().authorization);
+      joined = true;
+    }
+    const response = await route.fetch({
+      url: new URL(target, url).href,
+      maxRedirects: 0,
+      headers: { ...req.headers(), origin },
+    });
+    assert.equal(response.headers()["access-control-allow-origin"], origin);
+    await route.fulfill({ response });
+  });
+  await page.getByTitle("Server projects", { exact: true }).click();
+  await page.getByLabel("Server address").fill(link);
+  await page.getByLabel("Nickname").fill("Sky");
+  await btn(page, "Accept invitation");
+  await page.getByText(/Matching project found/).waitFor();
+  assert(joined);
+  await page
+    .getByRole("heading", { name: "Kitchen Studio", exact: true })
+    .waitFor();
 }

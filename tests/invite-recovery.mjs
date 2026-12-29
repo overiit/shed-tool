@@ -68,6 +68,8 @@ await browserFixture("join-browser", async (second, open, origin) =>
     await field(page, "Team invitation link").fill(link);
     await btn(page, "Join team");
     await field(page, "Nickname").fill("Alex");
+    await page.getByText(/Members can view and update every project/).waitFor();
+    await screen(page, "invite-scope");
     await page.route("**/v1/join", (r) => r.abort(), { times: 1 });
     await btn(page, "Accept invitation");
     await page
