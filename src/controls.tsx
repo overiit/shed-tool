@@ -8,6 +8,7 @@ export function Pop({
   title,
   label,
   children,
+  onDismiss,
   wide = false,
   cls = "",
   tabIndex,
@@ -15,6 +16,7 @@ export function Pop({
   title: string;
   label: ReactNode;
   children: (close: () => void) => ReactNode;
+  onDismiss?: () => void;
   wide?: boolean;
   cls?: string;
   tabIndex?: number;
@@ -56,6 +58,9 @@ export function Pop({
       <div
         ref={ref}
         popover="auto"
+        onToggle={(e) => {
+          if (e.newState === "closed") onDismiss?.();
+        }}
         role="dialog"
         aria-label={title}
         className={"shedPop" + (wide ? " modelsPop" : "")}

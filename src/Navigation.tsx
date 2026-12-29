@@ -217,11 +217,17 @@ export function Switcher({
     local &&
     current?.server &&
     !items.some((ref) => ref.path === current.path && !ref.server) &&
-    (!query || searchText("This computer local " + current.path, query));
+    (!query ||
+      searchText(
+        "This computer local " +
+          (/[\\/]/.test(query) ? current.path : leaf(current.path)),
+        query,
+      ));
   const variants = same.length > 1 || offerLocal;
   return (
     <Pop
       title="Switch project"
+      onDismiss={() => Q("")}
       cls={compact ? "switcher compactProject" : "switcher"}
       label={
         <>

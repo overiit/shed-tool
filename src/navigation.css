@@ -481,7 +481,9 @@
   flex: none;
 }
 @media (max-width: 930px) {
-  .desktop .top .switcher.compactProject .currentProject,
+  .desktop .top .switcher.compactProject {
+    min-width: 88px;
+  }
   .desktop .top .switcher.compactProject > svg:last-child {
     display: none;
   }
