@@ -1,3 +1,4 @@
+import { readFeedback } from "./feedback";
 import { rememberName } from "./projects";
 import {
   activityFor,
@@ -523,7 +524,11 @@ export class Workspace {
           (unavailable ? "\n\n[Attachment unavailable]" : ""),
         author: v.role === "assistant" ? v.author || "Agent" : e.nickname,
         parent: v.parent,
-        pin,
+        feedback:
+          v.role === "comment" && v.parent
+            ? readFeedback(v.feedback)
+            : undefined,
+          pin,
         resolved:
           v.role === "comment" && v.parent && typeof v.resolved === "boolean"
             ? v.resolved
@@ -1110,7 +1115,7 @@ export class Workspace {
     parent: string,
     text: string,
     attachments: Attachment[] = [],
-    note?: Pick<Message, "pin" | "resolved">,
+    note?: Pick<Message, "pin" | "resolved" | "feedback">,
   ) => {
     const source = this.p.messages.find((m) => m.id === parent);
     if (
@@ -1123,10 +1128,33 @@ export class Workspace {
       );
       return false;
     }
+    if (
+      note?.feedback &&
+      (source.role === "comment" ||
+        source.branch !== chat.branch ||
+        !this.client ||
+        chat.privateChat ||
+        !source.sharedProject ||
+        source.sharedProject !== this.client.config.projectId ||
+        !!note.pin)
+    ) {
+      this.notify(
+        "Connect and select a shared message before requesting feedback.",
+      );
+      return false;
+    }
+    if (
+      !chat.privateChat &&
+      (source.privateChat || attachments.some((a) => a.privateChat))
+    ) {
+      this.notify("Private content cannot be posted in a team thread.");
+      return false;
+    }
     const m: Message = {
       id: uuid(),
       role: "comment",
       pin: note?.pin,
+      feedback: note?.feedback,
       resolved: note?.resolved,
       branch: chat.branch,
       thread: chat.id,
