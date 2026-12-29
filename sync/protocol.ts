@@ -1,5 +1,6 @@
 import type { VersionInfo } from "./version";
 export const MAX_FILE = 64 * 1024 * 1024;
+export const BUILD_CHUNK = 8 * 1024 * 1024;
 export const MAX_EVENT = 1024 * 1024;
 export const PRESENCE_TTL = 30_000;
 export type Project = { id: string; name: string; repo: string };

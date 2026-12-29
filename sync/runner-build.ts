@@ -1,10 +1,90 @@
 import { Zip, ZipPassThrough } from "fflate";
-import { open, lstat, readdir, realpath } from "node:fs/promises";
+import { openPromise, parseExtraFields } from "yauzl";
+import { open, lstat, readdir, realpath, unlink } from "node:fs/promises";
 import { closeSync, openSync, writeSync, statfsSync } from "node:fs";
 import { join, basename, relative } from "node:path";
 import { uploadBuild } from "./client";
 
 import { outputPath } from "./runner-api";
+type Names = Map<
+  string,
+  { name: string; directory: boolean; explicit: boolean }
+>;
+function checkName(names: Names, path: string, directory: boolean) {
+  try {
+    const components = outputPath(path).split("/");
+    let name = "";
+    for (const [i, part] of components.entries()) {
+      name += (i ? "/" : "") + part;
+      const key = name.normalize("NFC").toLowerCase();
+      const prev = names.get(key);
+      const explicit = i === components.length - 1;
+      const folder = !explicit || directory;
+      if (
+        prev &&
+        (prev.directory !== folder ||
+          prev.name !== name ||
+          (prev.explicit && explicit))
+      )
+        throw Error("Duplicate or incompatible filename.");
+      if (!prev || explicit)
+        names.set(key, { name, directory: folder, explicit });
+    }
+  } catch (e) {
+    const display = path.replace(/[^\x20-\x7e]/g, "?").slice(0, 200);
+    throw Error("Build entry " + display + ": " + String(e));
+  }
+}
+async function checkZip(path: string, signal: AbortSignal) {
+  const file = await openPromise(path, {
+    strictFileNames: true,
+    autoClose: false,
+  });
+  try {
+    const names: Names = new Map();
+    let total = 0,
+      files = 0;
+    if (file.entryCount > 65535)
+      throw Error("A build ZIP can include at most 65,535 entries.");
+    for await (const entry of file.eachEntry()) {
+      signal.throwIfAborted();
+      const directory = entry.fileName.endsWith("/");
+      checkName(
+        names,
+        directory ? entry.fileName.slice(0, -1) : entry.fileName,
+        directory,
+      );
+      const mode = (entry.externalFileAttributes >>> 16) & 0xf000;
+      if (
+        (mode && mode !== (directory ? 0x4000 : 0x8000)) ||
+        entry.isEncrypted() ||
+        ![0, 8].includes(entry.compressionMethod)
+      )
+        throw Error(
+          "Build ZIPs need plain files and folders without links or encryption. Use Store or Deflate.",
+        );
+      const local = await file.readLocalFileHeaderPromise(entry);
+      if (
+        !local.fileName.equals(entry.fileNameRaw) ||
+        local.generalPurposeBitFlag !== entry.generalPurposeBitFlag ||
+        local.compressionMethod !== entry.compressionMethod ||
+        [...entry.extraFields, ...parseExtraFields(local.extraField)].some(
+          (field) => field.id === 0x7075,
+        )
+      )
+        throw Error(
+          "Ambiguous ZIP entry. Rebuild the archive with UTF-8 filenames.",
+        );
+      total += entry.uncompressedSize;
+      if (!Number.isSafeInteger(total) || total > 8 * 1024 ** 3)
+        throw Error("Unpacked build exceeds 8 GiB.");
+      if (!directory) files++;
+    }
+    if (!files) throw Error("Build ZIP has no files.");
+  } finally {
+    file.close();
+  }
+}
 export async function freshOutput(root: string, path: string) {
   let dir = root;
   for (const part of outputPath(path).split("/")) {
@@ -51,8 +131,48 @@ export async function archiveOutput(
   if (info.isFile()) {
     if (!/\.zip$/i.test(path))
       throw Error("Select the folder containing the build, or a ZIP file.");
-    return join(root, path);
+    if (info.size > 8 * 1024 ** 3)
+      throw Error("Choose a ZIP archive up to 8 GiB.");
+    const input = await open(join(root, path), "r");
+    try {
+      const current = await input.stat();
+      if (
+        current.ino !== info.ino ||
+        current.dev !== info.dev ||
+        current.nlink !== 1 ||
+        current.size !== info.size
+      )
+        throw Error("Build archive changed during inspection.");
+      const snapshot = await open(target, "wx", 0o600);
+      try {
+        try {
+          let size = 0;
+          for await (const chunk of input.createReadStream({
+            autoClose: false,
+            highWaterMark: 262144,
+          })) {
+            signal.throwIfAborted();
+            size += chunk.length;
+            if (size > info.size)
+              throw Error("Build archive changed during inspection.");
+            await snapshot.writeFile(chunk);
+          }
+          if (size !== info.size)
+            throw Error("Build archive changed during inspection.");
+        } finally {
+          await snapshot.close();
+        }
+        await checkZip(target, signal);
+        return target;
+      } catch (e) {
+        await unlink(target).catch(() => {});
+        throw e;
+      }
+    } finally {
+      await input.close();
+    }
   }
+  const names: Names = new Map();
   let count = 0,
     total = 0;
   const zipFile = openSync(target, "wx", 0o600);
@@ -77,18 +197,16 @@ export async function archiveOutput(
         signal.throwIfAborted();
         if (file.includes("\\") || file.includes("/"))
           throw Error("Unsupported filename in build output.");
-        try {
-          outputPath(file);
-        } catch {
-          throw Error(
-            "Unsupported filename in build output: " +
-              dir +
-              file +
-              ". Choose a portable name.",
-          );
-        }
+        if (
+          file === ".DS_Store" ||
+          file === "Thumbs.db" ||
+          file === "__MACOSX" ||
+          file.startsWith("._")
+        )
+          continue;
         const name = dir + file;
         const item = await inspect(root, path + "/" + name);
+        checkName(names, name, item.isDirectory());
         if (item.isDirectory()) {
           await walk(name + "/");
           continue;

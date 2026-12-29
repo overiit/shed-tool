@@ -60,17 +60,25 @@ flags to reuse them. Use `--clear-actions` to remove them all.
 After a successful build, Shed packages the specified folder or uploads
 the specified ZIP in verified 8 MiB parts. The runner needs space for a
 temporary ZIP. Keep folders below 4 GiB and 65,535 files. Provide your own
-ZIP up to 8 GiB for larger exports. Use a new destination containing only
-files you intend to send. Links and special files in folders are rejected.
-For app bundles that rely on symlinks, create a ZIP in your build script.
-Check prebuilt archives for secrets and unsafe paths yourself.
+ZIP up to 8 GiB for larger exports (also 8 GiB unpacked and 65,535 entries).
+Use a new destination containing only files you intend to send. The runner
+checks folder and ZIP names for hidden paths, common credential names, links
+and duplicates. Use plain files with Store or Deflate compression. For app
+bundles that rely on symlinks, build an installer or disk image and place
+that in the output folder. Inspect the contents before sharing. Shed cannot
+detect secrets embedded in files, nested archives or executable code.
 
 The person who started the build and the server owner can find it under
 **Runners > Recent builds** for up to 24 hours. Removing access to the runner
-also removes that person's access to its builds. **Download ZIP** uses your
-account. Webviews without streaming file access support private downloads
-up to 512 MiB. **Create link** gives access to anyone with the link for one
-day. Copy it to download in another browser.
+also removes that person's access to its builds. **Save ZIP as...** uses your
+account. Choose a new filename and keep Recent builds open during the transfer.
+The desktop app verifies each part against the server manifest before saving.
+An interrupted connection retries the affected 8 MiB part up to three times.
+Closing this tab cancels the save. Pick a local disk that supports download
+safety information (NTFS on Windows). Browsers without a file picker can
+download up to 128 MiB. Prebuilt ZIPs require room for a private copy.
+It never extracts or launches the ZIP. Only run builds from people you trust.
+**Create link** gives access to anyone with the link for one day.
 Revoke it early in **Share a playtest**. No public link exists until you
 create one. Removing a private build leaves existing playtest links active.
 
