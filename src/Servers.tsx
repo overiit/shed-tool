@@ -1,3 +1,4 @@
+import { scanCheckouts, type Destination } from "./AvailableProjects";
 import { useDownload, downloadFolder } from "./Download";
 import type { ProjectRef } from "./projects";
 import { useEffect, useState } from "react";
@@ -59,6 +60,7 @@ export type LinkProject = (
   profileId?: string,
 ) => Promise<void>;
 export function Servers({
+  destination,
   lockInvite,
   invitation,
   ws,
@@ -70,6 +72,7 @@ export function Servers({
   local,
 }: {
   lockInvite?: (busy: boolean) => void;
+  destination?: Destination;
   invitation?: Invitation;
   local: () => void;
   ws?: Workspace;
@@ -274,6 +277,34 @@ export function Servers({
       const location = config || ws?.p.previousLink;
       const requested = sessionStorage.getItem("openHost");
       sessionStorage.removeItem("openHost");
+      if (destination) {
+        const server = saved.find((h) => h.url === destination.server);
+        if (!server) {
+          show(true);
+          throw Error(
+            "Server removed. Connect it again to see available projects.",
+          );
+        }
+        select(server);
+        const rows = await load(server);
+        const row = rows.find((p) => p.id === destination.projectId);
+        if (!row || row.repo !== destination.repo)
+          throw Error(
+            "The shared project changed. Choose a project from the updated list.",
+          );
+        if (
+          recent.some(
+            (ref) => ref.server === server.url && ref.projectId === row.id,
+          )
+        )
+          throw Error(
+            "This project is already linked. Open its saved folder below.",
+          );
+        pick(row);
+        folder(destination.folder || "");
+        copy(destination.download);
+        return;
+      }
       const first =
         saved.find((h) => h.url === requested) ||
         saved.find((h) => location && h.url === base(location.url)) ||
@@ -285,28 +316,13 @@ export function Servers({
       select(first);
       await load(first);
     });
-    const paths = Array.from(
-      new Set([current, ...recent.map((p) => p.path)]),
-    ).filter(Boolean);
-    let stopped = false;
-    async function scan() {
-      while (!stopped && paths.length) {
-        const p = paths.shift()!;
-        let timer = 0;
-        const remote = await Promise.race([
-          git<string>(p, "remoteUrl").catch(() => ""),
-          new Promise<string>((resolve) => {
-            timer = window.setTimeout(() => resolve(""), 6000);
-          }),
-        ]);
-        clearTimeout(timer);
-        if (!stopped) found((prev) => ({ ...prev, [p]: remote }));
-      }
-    }
-    for (let i = 0; i < 4; i++) void scan();
-    return () => {
-      stopped = true;
-    };
+    const scan = new AbortController();
+    scanCheckouts(
+      [current, ...recent.map((p) => p.path)],
+      (path, remote) => found((prev) => ({ ...prev, [path]: remote || "" })),
+      scan.signal,
+    );
+    return () => scan.abort();
   }, []);
   async function connect(
     row: DirectoryProject,

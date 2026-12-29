@@ -48,6 +48,7 @@ mockIPC(
           stashes: [],
         };
       case "git/remoteUrl":
+        if (window.queryRemote) return window.queryRemote(data.root);
         return window.ssh
           ? "ssh://git@example.org/studio/kitchen.git"
           : "https://example.org/studio/kitchen.git";

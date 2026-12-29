@@ -178,7 +178,7 @@ await browserFixture("join-browser", async (p, open, origin) =>
       for (const name of labels)
         assert(!JSON.stringify(profiles).includes(name));
       await p.keyboard.press("Control+Shift+o");
-      const find = label("Find recent projects");
+      const find = label("Find a project");
       await find.waitFor();
       const entries = switcher.locator("button");
       for (const [index, name] of labels.entries()) {

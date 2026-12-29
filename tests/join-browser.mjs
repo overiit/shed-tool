@@ -85,7 +85,7 @@ await browserFixture("join-browser", async (a, open, origin) =>
           assert.equal(await a.locator(".taskCard").count(), 2);
           assert.equal(await p.locator(".taskCard").count(), 2);
           await p.keyboard.press("Control+Shift+o");
-          const find = label("Find recent projects");
+          const find = label("Find a project");
           await find.fill("local");
           await find.press("Enter");
           await p

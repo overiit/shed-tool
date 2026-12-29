@@ -1652,7 +1652,7 @@ dialog {
   }
 }
 @media (max-width: 940px) {
-  .top > button:not(.title) {
+  .top > button:not(.title, .compactProject) {
     font-size: 0;
     gap: 0;
   }

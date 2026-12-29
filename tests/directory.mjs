@@ -180,7 +180,7 @@ try {
             .waitFor();
           await p.locator(".toast").waitFor({ state: "hidden" });
           await snap("team-and-local");
-          const search = label("Find recent projects");
+          const search = label("Find a project");
           await search.fill("local");
           assert.equal(await menu.locator(".profileRows button").count(), 1);
           await search.press("Enter");
