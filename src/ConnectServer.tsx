@@ -9,7 +9,14 @@ import {
   directory,
   type Config,
 } from "../sync/client";
-import { base, parseInvite, remember, type Host } from "./hosts";
+import {
+  base,
+  currentSignIn,
+  parseInvite,
+  remember,
+  savedHosts,
+  type Host,
+} from "./hosts";
 import { VersionCheck } from "./ConnectionCheck";
 import { InvitationScope } from "./Invitation";
 
@@ -24,16 +31,37 @@ export function ConnectServer({
 }: {
   busy: boolean;
   clearError: () => void;
-  initial: Pick<Host, "url" | "nickname"> & { invitation?: Invitation };
+  initial: Pick<Host, "url" | "nickname"> & {
+    invitation?: Invitation;
+    repair?: boolean;
+  };
   hosts: Host[];
-  submit: (connect: () => Promise<Config>, invited: boolean) => void;
+  submit: (
+    connect: () => Promise<Config>,
+    invited: boolean,
+    previous?: Host,
+  ) => void;
   saved: (h: Host) => void;
   cancel?: () => void;
 }) {
   const [url, address] = useState(initial.invitation?.url || initial.url);
   const [nick, nickname] = useState(initial.nickname);
   const [secret, key] = useState(initial.invitation?.code || "");
-  const [invite, useInvite] = useState(!!initial.invitation || !initial.url);
+  const editing =
+    !initial.invitation && hosts.find((h) => h.url === initial.url);
+  const [mode, choose] = useState(
+    initial.invitation || initial.repair || !initial.url
+      ? "Invitation code"
+      : editing
+        ? "Saved sign-in"
+        : "API key",
+  );
+  const invite = mode === "Invitation code";
+  const previous =
+    editing && url === initial.url && !initial.repair ? editing : undefined;
+  const keep = mode === "Saved sign-in" && previous;
+  const valid =
+    !!nick.trim() && (keep ? nick.trim() !== keep.nickname : !!secret.trim());
   const [fromLink, linked] = useState(!!initial.invitation);
   const [error, fail] = useState("");
   const [redeemed, retain] = useState<Config>();
@@ -49,6 +77,7 @@ export function ConnectServer({
     change(text);
   }
   function change(value: string) {
+    if (keep) choose("API key");
     report(undefined);
     clearError();
     fail("");
@@ -59,7 +88,7 @@ export function ConnectServer({
         changeLink(false);
         address(link.url);
         linked(true);
-        useInvite(true);
+        choose("Invitation code");
         key(link.code);
         return;
       }
@@ -90,9 +119,20 @@ export function ConnectServer({
       return redeemed;
     }
     const server = base(url);
+    if (keep) {
+      if (server !== keep.url) throw Error("Check the saved server address.");
+      const current = currentSignIn(await savedHosts(), keep);
+      return { ...current, nickname: nick.trim() };
+    }
     if (!invite)
       return { url: server, key: secret.trim(), nickname: nick.trim() };
-    const prior = hosts.find((h) => h.url === server);
+    const prior = (await savedHosts()).find(
+      (h) =>
+        h.url === server &&
+        hosts.some(
+          (previous) => previous.url === server && previous.key === h.key,
+        ),
+    );
     if (prior) {
       try {
         const { projects } = await directory(server, prior.key);
@@ -160,8 +200,8 @@ export function ConnectServer({
         e.preventDefault();
         if (busy || rejected) return;
         if (replace) return replacement(draft);
-        if (!secret.trim() || !nick.trim()) return;
-        submit(connect, invite);
+        if (!valid) return;
+        submit(connect, invite, keep || undefined);
       }}
     >
       {replace ? (
@@ -198,9 +238,11 @@ export function ConnectServer({
       ) : (
         <>
           <h3>
-            {initial.url && hosts.some((h) => h.url === initial.url)
-              ? "Edit connection"
-              : "Connect to a server"}
+            {initial.repair
+              ? "Sign in again"
+              : editing
+                ? "Edit connection"
+                : "Connect to a server"}
           </h3>
           <label>
             {initial.url
@@ -231,7 +273,7 @@ export function ConnectServer({
       <label>
         Nickname
         <input
-          autoFocus={!!initial.invitation}
+          autoFocus={!!initial.invitation || !!keep}
           maxLength={64}
           required
           disabled={busy || !!redeemed}
@@ -264,55 +306,67 @@ export function ConnectServer({
       ) : (
         <>
           <div className="seg row" role="group" aria-label="Connect with">
-            {["Invitation code", "API key"].map((kind, i) => (
+            {[
+              ...(previous ? ["Saved sign-in"] : []),
+              "Invitation code",
+              "API key",
+            ].map((kind) => (
               <button
                 type="button"
-                disabled={busy || !!redeemed}
+                disabled={busy}
                 key={kind}
-                aria-pressed={invite === (i === 0)}
+                aria-pressed={mode === kind}
                 onClick={() => {
-                  if (invite !== (i === 0)) {
-                    clearError();
-                    report(undefined);
-                    useInvite(i === 0);
-                    key("");
-                  }
+                  if (mode === kind) return;
+                  clearError();
+                  report(undefined);
+                  choose(kind);
+                  key("");
                 }}
               >
                 {kind}
               </button>
             ))}
           </div>
-          <input
-            aria-label={invite ? "Invitation code" : "API key"}
-            placeholder={
-              invite ? "One-time invitation code" : "Paste your API key"
-            }
-            required
-            autoComplete="off"
-            type="password"
-            disabled={busy || !!redeemed}
-            value={secret}
-            onChange={(e) => {
-              clearError();
-              report(undefined);
-              key(e.target.value);
-            }}
-          />
-          <small>
-            {savedAddress
-              ? "Shed will use your saved sign-in if it still works. Your code will stay unused. Paste a full invitation link to open a specific project."
-              : invite
-                ? "Use a one-time invitation from the server owner."
-                : "You can find this key on your server or ask the owner for an invitation."}{" "}
-            Nothing is shared until you link a project.
-          </small>
+          {keep ? (
+            <small>
+              Uses your saved sign-in for new project links. Already linked
+              projects keep their current nickname.
+            </small>
+          ) : (
+            <>
+              <input
+                aria-label={invite ? "Invitation code" : "API key"}
+                placeholder={
+                  invite ? "One-time invitation code" : "Paste your API key"
+                }
+                required
+                autoComplete="off"
+                type="password"
+                disabled={busy || !!redeemed}
+                value={secret}
+                onChange={(e) => {
+                  clearError();
+                  report(undefined);
+                  key(e.target.value);
+                }}
+              />
+              <small>
+                {savedAddress
+                  ? "Shed will use your saved sign-in if it still works. Your code will stay unused. Paste a full invitation link to open a specific project."
+                  : invite
+                    ? "Use a one-time invitation from the server owner."
+                    : "You can find this key on your server or ask the owner for an invitation."}{" "}
+                Nothing is shared until you link a project.
+              </small>
+            </>
+          )}
         </>
       )}
       {invite && !replace && !rejected && !redeemed && url.trim() && (
         <InvitationScope url={url} />
       )}
-      {!replace && !rejected && !redeemed && (
+      {!keep && !replace && !rejected && !redeemed && (
         <small>Shed saves your sign-in on this device.</small>
       )}
       <div className="row">
@@ -324,19 +378,19 @@ export function ConnectServer({
           !rejected && (
             <button
               className="primary"
-              disabled={
-                busy || replace || !!error || !secret.trim() || !nick.trim()
-              }
+              disabled={busy || replace || !!error || !valid}
             >
-              {redeemed
-                ? "Retry connection"
-                : issue?.retry
-                  ? "Retry invitation"
-                  : invite
-                    ? returning
-                      ? "Continue"
-                      : "Accept invitation"
-                    : "Connect server"}
+              {keep
+                ? "Save nickname"
+                : redeemed
+                  ? "Retry connection"
+                  : issue?.retry
+                    ? "Retry invitation"
+                    : invite
+                      ? returning
+                        ? "Continue"
+                        : "Accept invitation"
+                      : "Connect server"}
             </button>
           )
         )}

@@ -1,6 +1,12 @@
 import { useEffect, useState } from "react";
 import { Server } from "lucide-react";
-import { directory, type DirectoryProject } from "../sync/client";
+import {
+  directory,
+  GatewayError,
+  HttpError,
+  ProtocolError,
+  type DirectoryProject,
+} from "../sync/client";
 import { matchingFolders, type CheckoutAddresses } from "../sync/repository";
 import { savedHosts } from "./hosts";
 import { serverName } from "./server-labels";
@@ -8,19 +14,39 @@ import { scanCheckouts } from "./checkout-scan";
 import { projectLabel, type ProjectRef } from "./projects";
 import { searchText } from "./search";
 
-export type Destination = {
-  server: string;
-  projectId: string;
-  folder?: string;
-  repo: string;
-  download: boolean;
-  incomplete: boolean;
-};
+export type Destination =
+  | { server: string; repair: true; incomplete?: never }
+  | {
+      server: string;
+      projectId: string;
+      folder?: string;
+      repo: string;
+      download: boolean;
+      incomplete: boolean;
+    };
 type Result = {
   server: string;
   rows: DirectoryProject[];
-  unavailable?: boolean;
+  problem?: ReturnType<typeof directoryIssue>;
 };
+
+function directoryIssue(error: unknown) {
+  if (error instanceof GatewayError)
+    return "proxy unavailable. Check access with the owner.";
+  if (error instanceof ProtocolError)
+    return "could not verify Shed. Check the address and version.";
+  if (error instanceof HttpError) {
+    if (error.code === 401) return "rejected";
+    if (error.code === 403) return "access denied. Ask the owner for access.";
+    if (error.code === 429) return "too many requests. Retry later.";
+  }
+  if (
+    error instanceof SyntaxError ||
+    (error instanceof Error && error.message === "Invalid project directory.")
+  )
+    return "invalid project list. Check the server version.";
+  return "unavailable";
+}
 
 export function AvailableProjects({
   items,
@@ -90,8 +116,8 @@ export function AvailableProjects({
                 signal,
               );
             }
-          } catch {
-            result = { server, rows: [], unavailable: true };
+          } catch (error) {
+            result = { server, rows: [], problem: directoryIssue(error) };
           }
           if (!signal.aborted) set((prev) => [...prev, result]);
         }
@@ -123,7 +149,7 @@ export function AvailableProjects({
       return { server, name, label, matches };
     })
     .filter((g) => g.matches.length);
-  const missing = failed || results.some((r) => r.unavailable);
+  const missing = failed || results.some((r) => r.problem);
   return (
     <>
       {groups.map(({ server, name, label, matches }) => (
@@ -200,19 +226,36 @@ export function AvailableProjects({
         <p>No matching projects.</p>
       )}
       {busy && <p role="status">Checking servers...</p>}
-      {missing && (
-        <>
-          <p>
-            {results
-              .filter((r) => r.unavailable)
-              .map((r) => serverName(r.server) || new URL(r.server).host)
-              .join(", ") || "Saved servers"}{" "}
-            unavailable
+      {results.map(({ server, problem }) => {
+        if (!problem) return null;
+        const name =
+          serverName(server) || projectLabel({ server, id: "", path: "" });
+        return problem === "rejected" ? (
+          <section className="availableProjects" key={server}>
+            <button
+              title={server}
+              onClick={() => open({ server, repair: true })}
+            >
+              <Server />
+              <span className="grow">
+                <strong>{name}</strong>
+                <small>Sign-in rejected</small>
+              </span>
+              <small>Sign in again</small>
+            </button>
+          </section>
+        ) : (
+          <p key={server} title={server}>
+            {name} {problem}
           </p>
-          <button disabled={busy} onClick={() => retry((i) => i + 1)}>
-            Retry servers
-          </button>
-        </>
+        );
+      })}
+      {failed && <p>Cannot read saved servers on this device.</p>}
+      {(failed ||
+        results.some((r) => r.problem && r.problem !== "rejected")) && (
+        <button disabled={busy} onClick={() => retry((i) => i + 1)}>
+          Retry servers
+        </button>
       )}
     </>
   );
