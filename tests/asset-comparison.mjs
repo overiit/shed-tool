@@ -28,11 +28,15 @@ const sound = (length, rate) =>
     "wav",
     ["-af", "afade=t=in:d=1,afade=t=out:st=" + (length - 2) + ":d=2"],
   );
-const frame = (color, video = false) =>
+const frame = (color, video = false, scale = 1) =>
   fixture(
     "color=c=0x20323d:s=480x270:d=4:r=12,drawbox=x=0:y=160:w=480:h=110:color=0x304c53:t=fill,drawbox=x=110:y=110:w=260:h=80:color=0x734430:t=fill,drawbox=x=120:y=190:w=20:h=64:color=0x522d2a:t=fill,drawbox=x=340:y=190:w=20:h=64:color=0x522d2a:t=fill,drawbox=x=200:y=78:w=80:h=32:color=" +
       color +
-      ":t=fill",
+      ":t=fill,scale=iw*" +
+      scale +
+      ":ih*" +
+      scale +
+      ":flags=neighbor",
     video ? "webm" : "image2pipe",
     video
       ? ["-c:v", "libvpx", "-deadline", "realtime"]
@@ -40,11 +44,12 @@ const frame = (color, video = false) =>
   );
 
 await browserFixture("asset-comparison", async (p) => {
-  const open = async (path, before, after) => {
+  const open = async (path, before, after, references) => {
     await p.evaluate((args) => window.compareAsset(args), {
       path,
       before,
       after,
+      references,
     });
     await p.getByText(path, { exact: true }).waitFor();
   };
@@ -165,6 +170,116 @@ await browserFixture("asset-comparison", async (p) => {
   assert.deepEqual(pixels[0], [0, 0, 0, 255]);
   assert.notDeepEqual(pixels[1], pixels[0]);
   await snap("compare-difference");
+  const original = frame(a),
+    larger = frame(b, false, 2);
+  const bytes = (value) => Buffer.from(value, "base64").length;
+  const sizeText = (value) => bytes(value).toLocaleString("en-US") + " B";
+  await open("art/restaurant/pass.png", original, larger, {
+    usedBy: [
+      "scenes/restaurant/Kitchen.tscn",
+      "scenes/tutorial/FirstService.tscn",
+      "themes/restaurant/ServiceCounter.tres",
+    ],
+  });
+  const labels = p.locator(".versionLabel");
+  const verifyLabels = async () => {
+    await labels.nth(1).getByText("960 x 540 px").waitFor();
+    await labels.first().getByText("480 x 270 px").waitFor();
+    await labels.first().getByText(sizeText(original)).waitFor();
+    await labels.nth(1).getByText(sizeText(larger)).waitFor();
+    assert(
+      (await p.locator(".compareAction").first().innerText()).includes(
+        (bytes(larger) - bytes(original)).toLocaleString("en-US") +
+          " bytes larger",
+      ),
+    );
+  };
+  await verifyLabels();
+  assert.equal(
+    await p.evaluate(() => window.calls.some((x) => x.op === "related")),
+    false,
+  );
+  const toggle = () => p.locator(".assetReferences summary").click();
+  await toggle();
+  await p.getByText("scenes/restaurant/Kitchen.tscn").waitFor();
+  await snap("compare-impact");
+  await button("scenes/restaurant/Kitchen.tscn");
+  assert.equal(
+    await p.evaluate(() => window.opened),
+    "scenes/restaurant/Kitchen.tscn",
+  );
+  const revision = p.getByLabel("Compare from");
+  await revision.selectOption("refs/heads/production");
+  await labels.first().getByText("960 x 540 px").waitFor();
+  await p.getByText("Identical contents").waitFor();
+  await revision.selectOption("HEAD");
+  await verifyLabels();
+  await button("Swipe comparison");
+  await verifyLabels();
+  await button("Difference");
+  await verifyLabels();
+  await revision.selectOption("refs/heads/production");
+  await labels.first().getByText("960 x 540 px").waitFor();
+  await p.getByText("0 changed pixels.", { exact: false }).waitFor();
+  await revision.selectOption("HEAD");
+  await verifyLabels();
+  await p.setViewportSize({ width: 430, height: 680 });
+  await snap("compare-impact-narrow");
+  assert(
+    (await p.locator(".compareAction small").first().boundingBox()).height < 48,
+  );
+  assert(
+    await p
+      .locator(".fileCompare")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+  );
+  assert.equal(
+    await p.evaluate(
+      () => window.calls.filter((x) => x.op === "related").length,
+    ),
+    1,
+  );
+  await title("Refresh comparison");
+  await verifyLabels();
+  await p.locator(".assetReferences[open] li").first().waitFor();
+  await p.evaluate(() => window.renderHead("f45ba711"));
+  await p.waitForFunction(
+    () => window.calls.filter((x) => x.op === "related").length === 3,
+  );
+  await verifyLabels();
+  await p.evaluate(() => window.showInspector());
+  await p.getByText("Used by (3)").click();
+  await button("scenes/restaurant/Kitchen.tscn");
+  assert.equal(
+    await p.evaluate(() => window.shown),
+    "scenes/restaurant/Kitchen.tscn",
+  );
+  await open("art/restaurant/plate.png", larger, original, {
+    usedBy: [],
+    limited: true,
+    failOnce: true,
+  });
+  await toggle();
+  await p.getByText(/Could not check references/).waitFor();
+  await button("Retry");
+  await p.getByText(/Scan limit reached/).waitFor();
+  await p.getByText(/No matching references/).waitFor();
+  await p.getByText(/bytes smaller/).waitFor();
+  await labels.first().getByText("960 x 540 px").waitFor();
+  await labels.last().getByText("480 x 270 px").waitFor();
+  await toggle();
+  await p.getByText(/Scan limit reached/).waitFor({ state: "detached" });
+  await title("Refresh comparison");
+  await p.waitForFunction(
+    () => window.calls.filter((x) => x.op === "file").length === 4,
+  );
+  assert.equal(
+    await p.evaluate(
+      () => window.calls.filter((x) => x.op === "related").length,
+    ),
+    2,
+  );
+  await p.setViewportSize({ width: 1440, height: 940 });
   await open(
     "audio/missing.wav",
     Buffer.from(
@@ -181,6 +296,6 @@ await browserFixture("asset-comparison", async (p) => {
     ["file", "file", "history"],
   );
   console.log(
-    "Linked audio, video, seek, narrow layout, attachments, swipe, differences and LFS fallback passed",
+    "Linked audio, video, seek, narrow layout, attachments, swipe, differences, dimensions, file sizes, reference checks and LFS fallback passed",
   );
 });
