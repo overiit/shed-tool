@@ -302,3 +302,64 @@ test("a stopped lead and repeated specialist turns count once per emitted report
     [],
   );
 });
+
+test("a shared replica cannot rewrite a local report or its link", () => {
+  const [own] = reports("local", [
+    {
+      ...row,
+      events: [
+        { ...row.events[0], usage: { model: "model-a", input_tokens: 1 } },
+      ],
+    },
+  ]);
+  const [remote] = reports("remote", [
+    {
+      ...row,
+      sharedProject: "other",
+      events: [
+        {
+          ...row.events[0],
+          usage: {
+            model: "model-a",
+            input_tokens: 1,
+            output_tokens: 1,
+            total_cost_usd: 2,
+          },
+        },
+      ],
+    },
+  ]);
+  for (const rows of [
+    [own, remote],
+    [remote, own],
+  ]) {
+    expect(deduplicate(rows, "", (r) => r.project === "remote")).toEqual([own]);
+  }
+});
+test("malformed fields never count as a price and tie breaks preserve interrupted state", () => {
+  const [bad] = reports("a", [
+    {
+      ...row,
+      events: [
+        {
+          ...row.events[0],
+          usage: {
+            cached_input_tokens: -1,
+            output_tokens: "missing",
+            total_cost_usd: -4,
+          },
+        },
+      ],
+    },
+  ]);
+  expect(bad.usage).toEqual({});
+  expect(bad.incomplete).toBe(true);
+  const stopped = { ...bad, stopped: "interrupted" as const };
+  expect(deduplicate([bad, stopped])).toEqual([stopped]);
+  expect(deduplicate([stopped, bad])).toEqual([stopped]);
+  expect(
+    reports("a", [
+      { ...row, events: [{ ...row.events[0], usage: { other: "absent" } }] },
+    ]),
+  ).toEqual([]);
+});

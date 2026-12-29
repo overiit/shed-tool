@@ -105,7 +105,8 @@ function scan(
       const data = e.usage as Record<string, unknown>;
       const id = JSON.stringify([e.id || m.id, index++]);
       const { usage, incomplete } = readUsage(data);
-      if (!Object.keys(usage).length) continue;
+      if (!Object.keys(usage).length && !fields.some((name) => name in data))
+        continue;
       const specialist = /^(Codex|Claude Code) usage$/i.exec(e.text)?.[1];
       const name = specialist || m.author;
       const provider = /^codex$/i.test(name)
@@ -183,7 +184,12 @@ export function deduplicate(
     if (branch && row.branch !== branch) continue;
     const id = row.source === "private" ? "private:" + row.id : row.id;
     const was = seen.get(id);
-    if (localTarget?.(row) && !links.has(id)) links.set(id, row);
+    const link = links.get(id);
+    if (
+      localTarget?.(row) &&
+      (!link || priority[row.source] > priority[link.source])
+    )
+      links.set(id, row);
     if (
       !was ||
       priority[row.source] > priority[was.source] ||
@@ -193,7 +199,12 @@ export function deduplicate(
   }
   for (const [id, location] of links) {
     const row = seen.get(id)!;
-    if (row !== location && !localTarget?.(row))
+    if (
+      row !== location &&
+      row.source === location.source &&
+      row.key === location.key &&
+      !localTarget?.(row)
+    )
       seen.set(id, {
         ...row,
         project: location.project,
@@ -208,6 +219,7 @@ export function deduplicate(
 function prefer(row: Report, previous: Report) {
   const score = (r: Report) =>
     Object.keys(r.usage).length +
+    (r.stopped ? 0.5 : 0) +
     (r.incomplete ? 0 : 4) +
     (r.usage.total_cost_usd === undefined ? 0 : 16);
   return score(row) !== score(previous)

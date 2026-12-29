@@ -107,15 +107,23 @@ await browserFixture("usage-browser", async (page, open, origin) => {
     await stats.textContent(),
     /Private draft|local-draft|sensitive/,
   );
-  const extra = await open(() => {
-    window.multiple = true;
-  });
-  extra.on("request", (r) => {
+  const context = await page
+    .context()
+    .browser()
+    .newContext({ viewport: { width: 1440, height: 1040 } });
+  context.on("request", (r) => {
     if (
-      ![origin + "/geist.woff2", origin + "/geist-mono.woff2"].includes(r.url())
+      ![
+        origin + "/",
+        origin + "/geist.woff2",
+        origin + "/geist-mono.woff2",
+      ].includes(r.url())
     )
       network.push(r.url());
   });
+  const extra = await open(() => {
+    window.multiple = true;
+  }, context);
   const summary = extra.locator(".usageStats");
   await extra.getByLabel("Usage period").selectOption("1");
   await summary.getByText("Known tokens").waitFor();

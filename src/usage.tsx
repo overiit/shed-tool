@@ -148,6 +148,7 @@ function summarize(rows: Report[], rates: Rates) {
     estimate = 0,
     reportedCount = 0,
     missing = 0,
+    needRates = 0,
     partial = 0,
     specialists = 0,
     stopped = 0;
@@ -160,6 +161,13 @@ function summarize(rows: Report[], rates: Rates) {
     if (row.usage.total_cost_usd !== undefined) reportedCount++;
     estimate += fee.estimated;
     missing += fee.missing;
+    if (
+      fee.missing &&
+      !row.incomplete &&
+      !row.key.endsWith(" / Unknown model") &&
+      Object.values(row.usage).some((n) => n > 0)
+    )
+      needRates++;
     if (row.incomplete) partial++;
     if (row.specialist) specialists++;
     if (row.stopped) stopped++;
@@ -171,6 +179,7 @@ function summarize(rows: Report[], rates: Rates) {
     reportedCount,
     estimate,
     missing,
+    needRates,
     count: rows.length,
     partial,
     specialists,
@@ -761,6 +770,12 @@ export function UsageSummary({
             {aggregate.reportedCount + aggregate.missing < aggregate.count &&
               usd(aggregate.estimate) + " estimated. "}
             {aggregate.missing > 0 && aggregate.missing + " unpriced. "}
+            {aggregate.needRates > 0 &&
+              (aggregate.needRates === 1
+                ? "Set model rates below for one report. "
+                : "Set model rates below for " +
+                  aggregate.needRates +
+                  " reports. ")}
             {aggregate.specialists > 0 &&
               (aggregate.specialists === 1
                 ? "1 specialist report. "
