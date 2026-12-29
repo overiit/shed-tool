@@ -730,6 +730,7 @@ fn is_media(path: &Path) -> bool {
             | "m4a"
             | "flac"
             | "glb"
+            | "blend"
             | "gltf"
             | "obj"
             | "stl"

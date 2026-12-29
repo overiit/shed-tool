@@ -4,6 +4,12 @@ Run one optional service per trusted team. A server key grants access to all pro
 
 ## Host it
 
+For private use in the desktop app, go to **Settings > Host sync > Start private server**. Choose **Open server projects** to share a checkout or connect to a saved project. Turn on **Start when Shed opens** to reconnect on startup. Stopping the server or quitting Shed pauses sync. Each port has its own data folder at `~/.shed/servers/private/<port>`. Stop the server before backing up the whole folder, including its private `owner.key`. Keep that file private and restore it with the matching database.
+
+The managed service listens on 127.0.0.1. Other computers need an HTTPS reverse proxy and the external URL. Use an invitation for each teammate. For a server that stays online after Shed exits, use the standalone service below. **Manual terminal server** retains the separate terminal-managed setup and prints its own key on first launch.
+
+The desktop stores an account handle and authenticates with a new session token each time the managed server starts. Runners pair once and keep their own credentials. Use the default user profile folder or ensure only your account can access a custom `SHED_SERVERS` path. On Windows the folder inherits its parent's permissions. The private key requires a filesystem supporting hard links.
+
 For a Linux server behind a domain, follow the [Docker Compose guide](../docs/docker.md). The instructions below cover running the server directly.
 
 Use `bun run sync` from the repository root or build a self-contained executable for the current host with `bun run sync:compile`. Run the resulting `shed-sync` binary in a private, writable location outside a public web root. No database or object storage service is required. The server uses Bun's [SQLite integration](https://bun.sh/docs/runtime/sqlite).
@@ -16,14 +22,14 @@ bun run sync
 ```
 
 - Initial startup prints a random owner API key once unless you supply `SHED_OWNER_KEY`. Save it privately. Use a random secret of 24 to 256 printable ASCII characters without spaces. Supplying another owner key on startup rotates it. The database stores key and invite hashes.
-- Create projects from Team sync. The original project stays at the server root for existing clients. A fresh server reserves Default for that route. Each additional project has a unique ID, SQLite database, event stream, presence and runner registrations. All projects share a key directory and storage backend. Keep the entire data directory between upgrades. Its default is `.shed-sync` relative to the working directory.
+- The server owner can create projects from Server projects. The original project stays at the server root for existing clients. A fresh server reserves Default for that route. Each additional project has a unique ID, SQLite database, event stream, presence and runner registrations. All projects share a key directory and storage backend. Keep the entire data directory between upgrades. Its default is `.shed-sync` relative to the working directory.
 - `SHED_HOST` defaults to `127.0.0.1` and `SHED_PORT` defaults to `4320`. Use a private HTTPS reverse proxy for remote access. Allow uploads up to 64 MiB and long polls of up to 25 seconds. Keep authorization headers intact and out of logs. Limit requests and storage at the host. A single server process owns the database and live notifications.
 - `SHED_ORIGINS` optionally replaces the comma-separated browser allowlist. Defaults include `http://tauri.localhost`, `https://tauri.localhost`, `tauri://localhost`, and the localhost and 127.0.0.1 HTTP origins on ports 1420, 4317 and 5173. Native clients without an Origin header still need a valid token.
-- Back up the entire data directory while stopped. Restore the matching media files with SQLite. The event log is append-only. Removing a card or revoking a key does not erase prior events or downloaded copies. There is no automatic garbage collection or storage quota.
+- [Back up and restore](../docs/backups.md) while stopped. The event log is append-only. Removing a card or revoking a key does not erase prior events or downloaded copies. There is no automatic garbage collection or storage quota.
 
 ## Connect a team
 
-1. Open a local project and enter the server address, nickname and API key. Accept the sharing notice and choose **Choose project**. Select the corresponding project or create one. A Git remote is optional. Reuse the server and key when opening other repositories. For runners, copy the exact project URL shown in Shed, including any `/p/<id>` suffix.
+1. Open a local project and enter the server address, nickname and API key. Accept the sharing notice and choose **Choose project**. Select the corresponding project. Only the server owner can create one. A Git remote is optional. Reuse the server and key when opening other repositories. For runners, copy the exact project URL shown in Shed, including any `/p/<id>` suffix.
 2. As owner, choose a member label and create a 24-hour, one-time invitation. Send the address and code privately. The recipient chooses Invitation code. Alternatively issue a generated or custom member key. Invites create a member key when redeemed. Revoking a member key ends its future server access.
 3. Everyone with a valid key can read the entire project history, download its media and append updates. The server stamps events and presence with the key ID and label. Issue a separate key per person. Nicknames and device IDs remain self-declared. This is a trusted-team service. The server and storage provider can read shared content. Review agent transcripts, tool output and attachments for secrets. The desktop stores the API key locally in IndexedDB for reconnect. Cursor and unsent typing text each require opt-in.
 4. To transfer work, commit and push a branch through Git. Share the revision and selected conversation. This also sends earlier messages, replies, tool activity and attachments from that thread. Drafts and local checkpoint IDs stay local. Wait for the sync outbox to drain before signing off. Your teammate can fetch that branch, verify the revision, restore LFS files, open the conversation and run the project locally while your device is offline. Without a Git remote, transfer Git objects separately. This service cannot recover unpushed edits.
@@ -106,7 +112,8 @@ without headers are treated as protocol 1. Runners must send both headers.
 | --- | --- |
 | GET version | Public. Returns `{release,protocol,minimum}`. |
 | GET projects | Any member lists `{id,name,repo,path}` records. Append the selected path to the server URL before adding `/v1/` for project requests. |
-| POST projects | Any member sends `{name,repo?}`. Returns the new project record. |
+| GET projects?view=directory | Members get their owner flag, the projects list and the unused root ID if present. Legacy servers return the original array. |
+| POST projects | Owner only. Send a name and optional credential-free Git remote. Duplicate names and equivalent HTTPS/SSH remotes return 409. |
 | POST diagnostics | Test a temporary storage write and read. Returns backend, object count and bytes. |
 | POST playtests | Send `{name,revision,days,parts}` with ordered uploaded part hashes. Returns a single-use disclosure of the download token. |
 | GET playtests | List active links and download counts without tokens. |
@@ -150,6 +157,8 @@ Media may also include a MIME type and relative `source`. Keep the source as met
 An unreadable or oversized local attachment becomes exactly `{"unavailable":true}`. Never include the local path, filename, annotation or error with that placeholder. The rest of the conversation and revision can still transfer. The desktop marks a message as shared after receiving its final echo from the server. An upload refused by the host can be retried from Rejected uploads or shared again after discarding its rejected queue entries.
 
 Use an entry with `type: "handoff"`, the pushed revision hash as its `body`, and the same branch and thread in the envelope and payload.
+
+The `workspaces` event contains a list of `{branch,title,head?}` records for visible workspaces on one device. The optional commit ID can describe an unpushed commit. Compare it with the Git remote before offering updates. A cached remote reference alone cannot establish that the branch still exists.
 
 Tasks, docs and licenses include a new unique `revision` per edit and a `baseRevision` matching the last seen revision. Apply updates in server sequence order. Keep the latest local draft visible during older echoes and reconcile offline edits after reaching the final replay page. Resume a stored cursor only for the same project ID. When a base differs from the accepted revision, the desktop keeps a separate conflict copy under `conflict-{projectId}-{seq}`. Edits from a stale local form also save to a new record. Review both copies and archive the redundant one after combining changes. Other entry types use whole-record timestamp ordering.
 
