@@ -21,12 +21,18 @@ function useQueue(ws: Workspace) {
     if (!client) return;
     let active = true;
     let timer: number;
+    let timeout: number;
     async function read() {
       if (!client) return;
       try {
-        const [pending, failed] = await Promise.all([
-          client.pending(),
-          client.failed(),
+        const [pending, failed] = await Promise.race([
+          Promise.all([client.pending(), client.failed()]),
+          new Promise<never>((_, reject) => {
+            timeout = window.setTimeout(
+              () => reject(Error("Queue timeout")),
+              8000,
+            );
+          }),
         ]);
         if (active)
           show({
@@ -38,13 +44,15 @@ function useQueue(ws: Workspace) {
           });
       } catch {
         if (active)
-          show({
+          show((old) => ({
             client,
-            pending: 0,
-            failed: [],
+            pending: old?.client === client ? old.pending : 0,
+            failed: old?.client === client ? old.failed : [],
             downloads: ws.pendingMedia(),
             error: true,
-          });
+          }));
+      } finally {
+        clearTimeout(timeout);
       }
       if (active) timer = window.setTimeout(read, 2000);
     }
@@ -52,6 +60,7 @@ function useQueue(ws: Workspace) {
     return () => {
       active = false;
       clearTimeout(timer);
+      clearTimeout(timeout);
     };
   }, [ws, client, status, tick]);
   return {
@@ -75,13 +84,15 @@ export function SyncStatus({
   const [error, warn] = useState("");
   const linked = !!p.config;
   const connected = linked && !!client && status === "Connected";
-  const connecting = linked && (status === "Connecting" || status === "Local");
+  const connecting = linked && ws.connecting;
   const incompatible = session?.version && !compatible(session.version);
   const offline =
     !connected && !connecting && linked && status.startsWith("Offline");
   const rejected = queue?.failed ?? [];
   const downloads = queue?.downloads ?? [];
-  const missing = downloads.filter((item) => item.failed);
+  const missing = downloads
+    .filter((item) => item.failed)
+    .sort((a, b) => Number(!!b.retry) - Number(!!a.retry));
   const pending = queue?.pending ?? 0;
   const local = linked ? ws.localEntries() : [];
   const copies = linked
@@ -90,7 +101,7 @@ export function SyncStatus({
           !e.deleted &&
           (e.type === "doc" || e.type === "task") &&
           (e.sharedProject === p.config?.projectId || !e.sharedProject) &&
-          / \((conflict|local) copy\)$/.test(e.title),
+          e.needsReview,
       )
     : [];
   const waiting =
@@ -142,8 +153,12 @@ export function SyncStatus({
     try {
       await action();
       refresh();
-    } catch {
-      warn("Could not retry. Check the connection in Team sync.");
+    } catch (reason) {
+      warn(
+        reason instanceof Error
+          ? reason.message
+          : "Could not retry. Check the connection in Team sync.",
+      );
     } finally {
       wait(false);
     }
@@ -181,7 +196,9 @@ export function SyncStatus({
                   : incompatible
                     ? "Sync paused. Your app and server need compatible versions."
                     : connected
-                      ? "Connected. Your team receives new messages, agent activity, attachments, tasks, docs and shared actions."
+                      ? attention
+                        ? "Connected. Some changes still need review."
+                        : "Connected. Shared chats, tasks and documents sync with your team."
                       : connecting
                         ? "Checking the connection to your team."
                         : offline && client
@@ -258,21 +275,50 @@ export function SyncStatus({
                         Retry files before their messages. Review older versions
                         before sending again.
                       </p>
-                      {rejected.slice(0, 3).map((item) => (
-                        <button
-                          key={item.seq}
-                          disabled={busy || !connected}
-                          onClick={() =>
-                            attempt(() => client!.resolveFailed(item.seq, true))
-                          }
-                        >
-                          <span>
-                            {item.title}
-                            <small>{item.reason}</small>
-                          </span>
-                          <b>Retry</b>
-                        </button>
-                      ))}
+                      {[...rejected]
+                        .sort((a, b) => Number(b.file) - Number(a.file))
+                        .slice(0, 3)
+                        .map((item) => (
+                          <button
+                            key={item.seq}
+                            disabled={
+                              busy ||
+                              !connected ||
+                              queue?.error ||
+                              (!item.file && rejected.some((f) => f.file))
+                            }
+                            onClick={() =>
+                              attempt(async () => {
+                                const entry =
+                                  item.entry &&
+                                  p.entries.find((e) => e.id === item.entry);
+                                if (
+                                  item.entry &&
+                                  (!entry || entry.revision !== item.revision)
+                                ) {
+                                  open("Team sync");
+                                  return;
+                                }
+                                await client!.resolveFailed(item.seq, true);
+                              })
+                            }
+                          >
+                            <span>
+                              {item.title}
+                              <small>{item.reason}</small>
+                            </span>
+                            <b>
+                              {item.entry &&
+                              !p.entries.some(
+                                (e) =>
+                                  e.id === item.entry &&
+                                  e.revision === item.revision,
+                              )
+                                ? "Review"
+                                : "Retry"}
+                            </b>
+                          </button>
+                        ))}
                       {rejected.length > 3 && (
                         <button onClick={() => open("Team sync")}>
                           Review more rejected updates
@@ -283,7 +329,7 @@ export function SyncStatus({
                   {!!missing.length && (
                     <>
                       <strong>Files not downloaded</strong>
-                      {missing.slice(0, 3).map((item) => (
+                      {missing.map((item) => (
                         <button
                           key={item.id}
                           disabled={!connected || !item.retry}
@@ -302,7 +348,7 @@ export function SyncStatus({
                     <>
                       <strong>Review copies</strong>
                       <p>
-                        Two versions were kept. Compare them before renaming or
+                        Two versions were kept. Compare them before editing or
                         archiving a copy.
                       </p>
                       {copies.map((item) => (

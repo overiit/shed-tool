@@ -22,7 +22,15 @@ await desktop("sync-status", async ({ p, btn, title, label, snap, tmp }) => {
         SHED_DATA: tmp,
       },
     });
-    const [line] = await once(server.stdout, "data");
+    const [line] = await Promise.race([
+      once(server.stdout, "data", { signal: AbortSignal.timeout(15000) }),
+      once(server, "exit").then(() => {
+        throw Error("Server stopped before startup");
+      }),
+      once(server, "error").then(([error]) => {
+        throw error;
+      }),
+    ]);
     return line.toString().trim().split(" at ")[1];
   };
   const stop = async () => {
@@ -141,6 +149,11 @@ await desktop("sync-status", async ({ p, btn, title, label, snap, tmp }) => {
       await label("Title").inputValue(),
       "Check music cues (conflict copy)",
     );
+    await p
+      .locator("dialog[open]")
+      .getByText("Alternate mix")
+      .first()
+      .waitFor();
     await p.keyboard.press("Escape");
     await title("Server projects");
     await p.locator(".serverProject").filter({ hasText: "Linked" }).waitFor();

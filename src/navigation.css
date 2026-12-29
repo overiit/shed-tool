@@ -327,6 +327,8 @@
   padding: 12px;
 }
 .syncSummary {
+  max-height: min(74vh, 590px);
+  overflow: auto;
   display: grid;
   gap: 8px;
   line-height: 1.45;

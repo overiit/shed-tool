@@ -97,6 +97,9 @@ export class Workspace {
     return pending.catch((e) => this.notify("Unable to save workspace: " + e));
   };
   private opening?: SyncClient;
+  get connecting() {
+    return !!this.opening;
+  }
   private media = new WeakMap<File, string>();
   private failedMedia = new Set<RemoteRow>();
   private queuedMessages = new Map<string, string>();
@@ -214,7 +217,10 @@ export class Workspace {
         throw e;
       }
     } finally {
-      if (this.opening === client) this.opening = undefined;
+      if (this.opening === client) {
+        this.opening = undefined;
+        this.render();
+      }
     }
   };
   stopSync = () => {
@@ -475,6 +481,7 @@ export class Workspace {
         localOnly: false,
         baseRevision: v.baseRevision,
         type: v.type,
+        needsReview: conflict || prior?.needsReview,
         title: v.title + (conflict ? " (conflict copy)" : ""),
         body: v.body,
         updated: v.updated,
@@ -534,6 +541,7 @@ export class Workspace {
         this.p.entries.push({
           ...local,
           id: uuid(),
+          needsReview: true,
           title: local.title + " (local copy)",
           revision: uuid(),
           baseRevision: undefined,
@@ -700,6 +708,7 @@ export class Workspace {
       const delta = "role" in item ? this.stream.capture(item) : undefined;
       const copy = structuredClone({
         ...item,
+        needsReview: undefined,
         ...delta?.payload,
         attachments: undefined,
         runnerOrigin: undefined,
@@ -816,6 +825,7 @@ export class Workspace {
       ) {
         copy = true;
         row.id = uuid();
+        row.needsReview = true;
         row.title += " (conflict copy)";
         row.deleted = false;
         row.baseRevision = undefined;
@@ -845,6 +855,12 @@ export class Workspace {
             : prior.baseRevision
           : prior?.revision;
       }
+      if (
+        !copy &&
+        prior?.needsReview &&
+        (prior.title !== row.title || prior.body !== row.body)
+      )
+        delete row.needsReview;
       row.revision = uuid();
     }
     row.sharedProject =
