@@ -84,6 +84,7 @@ export type Message = {
   events: EventLine[];
   runnerOrigin?: { url: string; project: string; keyId: string };
   remoteAction?: {
+    origin?: Message["runnerOrigin"];
     source?: { head: string; tree: string; count: number };
     name: string;
     device: string;

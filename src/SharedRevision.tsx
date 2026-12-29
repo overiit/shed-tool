@@ -2,9 +2,32 @@ import { useEffect, useState, useRef } from "react";
 import { GitBranch, ArrowDownToLine, Copy, RefreshCw } from "lucide-react";
 import { git, slug, type Repo, type Tree } from "./native";
 import type { Report } from "./SharedWorkspaces";
-import { addChat, uuid, type Entry } from "./state";
+import { addChat, uuid, type Entry, type Message } from "./state";
 import type { Workspace } from "./session";
 
+export function copyMessages(
+  rows: Message[],
+  thread: string,
+  branch: string,
+): Message[] {
+  const visible = rows.filter(
+    (m) => !m.privateChat && !m.attachments.some((a) => a.privateChat),
+  );
+  const ids = new Map(visible.map((m) => [m.id, uuid()]));
+  return visible.map((m) => ({
+    ...m,
+    id: ids.get(m.id)!,
+    thread,
+    branch,
+    parent: m.parent ? ids.get(m.parent) : undefined,
+    checkpoint: undefined,
+    runnerOrigin: undefined,
+    remoteAction: undefined,
+    live: undefined,
+    state: m.state === "working" ? "interrupted" : m.state,
+    sharedProject: undefined,
+  }));
+}
 export type SharedRequest = {
   row: Entry;
   reports?: Report[];
@@ -187,20 +210,8 @@ export function SharedRevision({
         );
         const c = addChat(p, branch);
         c.title = p.chats.find((x) => x.id === thread)?.title || row.title;
-        const ids = new Map(rows.map((m) => [m.id, uuid()]));
-        for (const m of rows)
-          p.messages.push({
-            ...m,
-            id: ids.get(m.id)!,
-            thread: c.id,
-            branch,
-            parent: m.parent ? ids.get(m.parent) : undefined,
-            checkpoint: undefined,
-            runnerOrigin: undefined,
-            live: undefined,
-            state: m.state === "working" ? "interrupted" : m.state,
-            sharedProject: undefined,
-          });
+        for (const row of copyMessages(rows, c.id, branch))
+          p.messages.push(row);
         thread = c.id;
         partial.current!.chat = thread;
       }

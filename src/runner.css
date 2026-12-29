@@ -271,3 +271,49 @@
   margin-top: 7px;
   line-height: 1.45;
 }
+
+.runnerLast {
+  text-align: left;
+  border-bottom: 1px solid var(--stroke);
+  padding: 8px 0 14px;
+  font-size: 13px;
+}
+.runnerLast .grow {
+  overflow-wrap: anywhere;
+}
+.runnerLast small,
+.runnerHistory small {
+  display: block;
+  color: var(--hint);
+  line-height: 1.55;
+}
+.runnerLast [data-failed="true"],
+.runnerHistory [data-failed="true"] {
+  color: var(--accent);
+}
+.runnerHistory,
+.runnerHistory .runnerCard {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.runnerHistory select {
+  max-width: 100%;
+}
+.runnerHistory p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.resultFiles {
+  padding-top: 10px;
+  border-top: 1px solid var(--stroke);
+  font-size: 13px;
+}
+.resultFiles [role="status"] {
+  margin-top: 5px;
+}
+.runnerHistory .activity {
+  margin: 0;
+}

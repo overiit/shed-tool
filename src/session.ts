@@ -1744,6 +1744,7 @@ export class Workspace {
     if (privateChat) (this.p.privateRuns ??= {})[root] = m.id;
     if (device && action)
       m.remoteAction = {
+        origin: m.runnerOrigin,
         name: action,
         device: device.name,
         platform: device.platform,

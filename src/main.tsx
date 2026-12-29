@@ -2695,6 +2695,21 @@ function Workbench({
     ) : modal === "Runners" ? (
       <Runner
         initialCommand={runnerCommand}
+        openResult={(message) => {
+          if (
+            message.branch !== branch ||
+            message.privateChat ||
+            ws.isPrivate(message.thread) ||
+            !p.chats.some((c) => c.id === message.thread && c.branch === branch)
+          )
+            return;
+          void jump({
+            root,
+            page: "Chat",
+            thread: message.thread,
+            item: message.id,
+          }).catch(fail);
+        }}
         projectRoot={primary?.bare ? undefined : (primary?.path ?? root)}
         refresh={refresh}
         launch={(args) => program("Runner", { name: "runner", args })}

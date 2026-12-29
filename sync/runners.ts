@@ -75,6 +75,23 @@ const maxBody = 48 * 1024 * 1024;
 const canUse = (d: Device, m: Member) => !!m.owner || d.access === m.id;
 
 export class RunnerRoutes {
+  private waiting = new Map<string, () => void>();
+
+  private waitForJob(device: string, signal: AbortSignal) {
+    return new Promise<void>((resolve) => {
+      const wake = () => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", wake);
+        this.waiting.delete(device);
+        resolve();
+      };
+      const timer = setTimeout(wake, 2000);
+      this.waiting.set(device, wake);
+      signal.addEventListener("abort", wake, { once: true });
+      if (signal.aborted) wake();
+    });
+  }
+
   private checks = new Map<string, { time: number; check: BuildCheck }>();
   private db: Database;
   constructor(db: Database) {
@@ -326,12 +343,19 @@ export class RunnerRoutes {
             return { task: JSON.parse(work.payload), sender: work.sender };
           })
           .immediate();
+        const requestCheck =
+          supportsChecks && now - (this.checks.get(d.id)?.time ?? 0) > 12000;
+        const wait = data.wait === true && !task && !this.waiting.has(d.id);
+        if (wait && !requestCheck && data.actions === undefined) {
+          await this.waitForJob(d.id, req.signal);
+          if (!runner()?.approved)
+            return out({ approved: false, cancel: true });
+          return out({ approved: true, task: null, pollAgain: true });
+        }
         return out({
           approved: true,
-          requestCheck:
-            (supportsChecks &&
-              now - (this.checks.get(d.id)?.time ?? 0) > 12000) ||
-            undefined,
+          pollAgain: (wait && data.actions !== undefined) || undefined,
+          requestCheck: requestCheck || undefined,
           task: task?.task ?? null,
           sender: task?.sender,
           reuse: !!task && !!previous(task.task.id),
@@ -624,6 +648,7 @@ export class RunnerRoutes {
           data.action,
         );
       }
+      this.waiting.get(d.id)?.();
       return out({ id: data.id });
     }
     const data = await body(req, 4096);
@@ -792,6 +817,7 @@ export class RunnerRoutes {
           "UPDATE runner_jobs SET state='cancelled',payload='',result='{}' WHERE device=? AND state IN ('queued','running')",
         ).run(data.id);
       }).immediate();
+      this.waiting.get(current.id)?.();
       return out({ removed: true });
     }
     return error("Unknown runner route.", 404);
