@@ -25,7 +25,14 @@ import {
   Users,
 } from "lucide-react";
 import { call } from "./native";
-import { profiles, suggestions, type Suggestion } from "./project-profile";
+import {
+  profiles,
+  canDiscover,
+  suggestions,
+  previewScript,
+  scriptKey,
+  type Suggestion,
+} from "./project-profile";
 import { Pop } from "./controls";
 import type { Entry } from "./state";
 import { searchText } from "./search";
@@ -127,11 +134,111 @@ export function General({ project }: { project: string }) {
     </>
   );
 }
+const readPackage = (root: string) =>
+  call<string>("assets", root, "readText", { path: "package.json" });
+
+function ScriptLines({ lines }: { lines: string[] }) {
+  return (
+    <div className="scriptLines">
+      {lines.map((line) => (
+        <small key={line}>{line}</small>
+      ))}
+    </div>
+  );
+}
+
+export function ScriptReview({
+  root,
+  command,
+  branch,
+}: {
+  root: string;
+  command: string;
+  branch: string;
+}) {
+  const name = scriptKey(command);
+  return name ? (
+    <ScriptSnapshot
+      key={JSON.stringify([root, name, branch])}
+      root={root}
+      name={name}
+      branch={branch}
+    />
+  ) : null;
+}
+
+function ScriptSnapshot({
+  root,
+  name,
+  branch,
+}: {
+  root: string;
+  name: string;
+  branch: string;
+}) {
+  const [lines, set] = useState<string[]>();
+  const [error, warn] = useState("");
+  const [version, refresh] = useState(0);
+  useEffect(() => {
+    let current = true;
+    const timeout = setTimeout(() => {
+      void readPackage(root)
+        .then((text) => previewScript(name, text))
+        .then((value) => {
+          if (current) set(value);
+        })
+        .catch((e) => {
+          if (current)
+            warn(
+              e instanceof Error
+                ? e.message
+                : "Cannot read package.json. Check the command before running it.",
+            );
+        });
+    }, 120);
+    return () => {
+      current = false;
+      clearTimeout(timeout);
+    };
+  }, [version, root, name]);
+  return (
+    <section className="scriptReview" aria-label="Package script">
+      <div className="row">
+        <strong className="grow">package.json{branch && " / " + branch}</strong>
+        <button
+          disabled={!lines && !error}
+          onClick={() => {
+            set(undefined);
+            warn("");
+            refresh((n) => n + 1);
+          }}
+        >
+          Refresh
+        </button>
+      </div>
+      <div aria-live="polite">
+        {error ? (
+          <small role="alert">{error}</small>
+        ) : lines ? (
+          <ScriptLines lines={lines} />
+        ) : (
+          <small>Reading script...</small>
+        )}
+      </div>
+      <small>
+        Hooks depend on the package manager. Shortcuts run the script as it
+        exists at launch, even if it changes.
+      </small>
+    </section>
+  );
+}
 type LocalSetup = {
   root: string;
   paths: string[];
   entries: Entry[];
   save: (items: Suggestion[]) => Promise<void>;
+  back?: boolean;
+  notify?: (message: string) => void;
 };
 function LocalActions({
   local,
@@ -146,6 +253,13 @@ function LocalActions({
   const [checked, select] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const active = useRef(true);
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
   const saved = (command: string) =>
     entries.some(
       (e) => e.type === "action" && !e.deleted && e.body.trim() === command,
@@ -154,34 +268,64 @@ function LocalActions({
     items?.filter(
       (item) => !saved(item.command) && checked.includes(item.command),
     ) ?? [];
-  const inspect = async () => {
+  const inspect = async (recheck = false) => {
     setLoading(true);
     setError("");
-    select([]);
     const next: Suggestion[] = [];
     const errors: string[] = [];
+    const notices: string[] = [];
+    let packageFailed = false;
     for (const kind of kinds) {
       try {
-        const text =
-          kind === "JavaScript"
-            ? await call<string>("assets", root, "readText", {
-                path: "package.json",
-              })
-            : "";
-        next.push(...suggestions(kind, paths, text));
+        const text = kind === "JavaScript" ? await readPackage(root) : "";
+        next.push(
+          ...suggestions(kind, paths, text, (notice) => notices.push(notice)),
+        );
       } catch (e) {
-        errors.push(String(e));
+        if (kind === "JavaScript") packageFailed = true;
+        errors.push(e instanceof Error ? e.message : String(e));
       }
     }
+    if (!active.current) return;
+    if (
+      recheck &&
+      picked.length &&
+      picked.every((item) =>
+        next.some(
+          (action) =>
+            action.command === item.command &&
+            JSON.stringify(action.scripts) === JSON.stringify(item.scripts),
+        ),
+      )
+    ) {
+      try {
+        await local.save(picked);
+      } catch (e) {
+        const message = "Could not save actions. " + String(e);
+        if (active.current) setError(message);
+        else local.notify?.(message);
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+    if (recheck && packageFailed) {
+      setError([...errors, ...notices].join(" "));
+      setLoading(false);
+      return;
+    }
+    if (recheck)
+      errors.unshift("The commands changed. Review them again before saving.");
+    select([]);
     setItems(next);
-    setError(errors.join(" "));
+    setError([...errors, ...notices].join(" "));
     setLoading(false);
   };
   return (
     <>
       <p>
         {items?.length
-          ? "Choose the actions you want in this project. Saving them won't run any commands."
+          ? "Choose local actions to save. Nothing runs or gets shared."
           : kinds.includes("JavaScript")
             ? "Read package.json to find development, build and test commands."
             : "Use project files to suggest build and test commands."}{" "}
@@ -191,7 +335,17 @@ function LocalActions({
       {error && <p role="alert">{error}</p>}
       {!!items?.length && (
         <>
-          <div className="setupOptions">
+          <div className="setupCount row">
+            <strong className="grow">Available commands</strong>
+            <small role="status">
+              {picked.length} selected / {items.length} found
+            </small>
+          </div>
+          <div
+            className="setupOptions"
+            role="group"
+            aria-label="Available commands"
+          >
             {items.map(({ command, title, scripts }, i) => {
               const exists = saved(command);
               return (
@@ -200,7 +354,7 @@ function LocalActions({
                     type="checkbox"
                     aria-label={title}
                     aria-describedby={"setup-command-" + i}
-                    disabled={exists}
+                    disabled={exists || loading}
                     checked={exists || checked.includes(command)}
                     onChange={(event) =>
                       select(
@@ -218,17 +372,16 @@ function LocalActions({
                       </strong>
                       <code>{command}</code>
                     </div>
-                    {scripts?.map((script) => (
-                      <small key={script}>{script}</small>
-                    ))}
+                    {scripts && <ScriptLines lines={scripts} />}
                   </div>
                 </label>
               );
             })}
           </div>
           <small>
-            Saved in Project actions on this computer until you choose to share.
-            Review scripts before running. Hooks depend on your package manager.
+            Review commands before running.{" "}
+            {kinds.includes("JavaScript") &&
+              "Scripts come from package.json. Hooks depend on the package manager."}
           </small>
         </>
       )}
@@ -239,11 +392,11 @@ function LocalActions({
         </p>
       )}
       <footer className="row">
-        <button onClick={skip}>Skip setup</button>
+        <button onClick={skip}>{local.back ? "Back" : "Skip setup"}</button>
         <div className="grow" />
         <button
           className={items ? "" : "primary"}
-          onClick={inspect}
+          onClick={() => void inspect()}
           disabled={loading}
         >
           {loading ? "Reading..." : items ? "Check again" : "Find actions"}
@@ -252,15 +405,7 @@ function LocalActions({
           <button
             className="primary"
             disabled={!picked.length || loading}
-            onClick={async () => {
-              setLoading(true);
-              try {
-                await local.save(picked);
-              } catch (e) {
-                setError("Could not save actions. " + String(e));
-                setLoading(false);
-              }
-            }}
+            onClick={() => void inspect(true)}
           >
             Save selected
           </button>
@@ -285,7 +430,7 @@ export function ProjectSetup({
   const kinds = useMemo(() => profiles(local?.paths ?? []), [local?.paths]);
   const kind = kinds[0];
   const game = ["Godot", "Unity", "Unreal"].includes(kind);
-  const offline = local && !game && kind !== "Other";
+  const offline = local && canDiscover(kinds);
   return (
     <section className="projectSetup">
       <h3>Get started with {project}</h3>
@@ -316,7 +461,11 @@ export function ProjectSetup({
         </div>
       )}
       {offline && !agent ? (
-        <LocalActions key={kinds.join(",")} local={local} skip={skip} />
+        <LocalActions
+          key={JSON.stringify([local.root, kinds])}
+          local={local}
+          skip={skip}
+        />
       ) : (
         <>
           <p>

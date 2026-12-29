@@ -1,3 +1,8 @@
+import {
+  canDiscover,
+  saveDiscovered,
+  profiles as projectKinds,
+} from "./project-profile";
 import { SyncStatus } from "./SyncStatus";
 import { summaryPrompt, unseen } from "./catchup";
 import { PhotoNotes } from "./PhotoNotes";
@@ -27,6 +32,7 @@ import {
   General,
   Preferences,
   ProjectSetup,
+  ScriptReview,
   Hints,
   LaunchMenu,
   WorkspaceTools,
@@ -654,6 +660,7 @@ function Workbench({
     [shortcut, setShortcut] = useState<Shortcut | "">(""),
     [shortcutError, setShortcutError] = useState(""),
     [choice, setChoice] = useState<Shortcut>("run"),
+    [setupOrigin, setSetupOrigin] = useState("Project actions"),
     [runCmd, setRunCmd] = useState(""),
     [actionName, setActionName] = useState("");
   const menu = useContext(RightClick),
@@ -2350,35 +2357,42 @@ function Workbench({
       />
     ) : modal === "Settings" ? (
       <General project={ws.key} />
-    ) : modal === "Welcome to your project" || modal === "Project setup" ? (
+    ) : modal === "Welcome to your project" ||
+      modal === "Project setup" ||
+      modal === "Find project actions" ? (
       <ProjectSetup
         key={root}
         local={{
           root,
           paths,
           entries,
+          back: modal === "Find project actions",
+          notify,
           save: async (items) => {
-            const added: Entry[] = items.map((item) => ({
-              ...entry("action", item.title, item.command),
-              localOnly: true,
-              privateAction: true,
-              actionGroup: "Project scripts",
-            }));
-            p.entries.push(...added);
+            if (current.current !== root)
+              throw Error("The workspace changed. Check again.");
             try {
-              await ws.flush(true);
-            } catch (error) {
-              p.entries = p.entries.filter((row) => !added.includes(row));
+              await saveDiscovered(p, items, () => ws.flush(true));
+            } finally {
               ws.render();
-              throw error;
             }
-            ws.render();
-            close();
+            if (current.current !== root) return;
+            if (modal === "Welcome to your project")
+              localStorage.setItem("setup." + ws.key, "done");
+            setModal((old) =>
+              old !== modal
+                ? old
+                : modal === "Find project actions"
+                  ? setupOrigin
+                  : "",
+            );
             notify("Saved in Project actions. Nothing was run.");
           },
         }}
         project={projectTitle}
-        skip={close}
+        skip={
+          modal === "Find project actions" ? () => setModal(setupOrigin) : close
+        }
         submit={(item) => {
           void newWorkspace(
             undefined,
@@ -2782,6 +2796,14 @@ function Workbench({
     ) : Object.values(shortcutTitles).includes(modal) ? (
       <ChooseShortcut
         slot={choice}
+        discover={
+          canDiscover(projectKinds(paths))
+            ? () => {
+                setSetupOrigin(shortcutTitles[choice]);
+                setModal("Find project actions");
+              }
+            : undefined
+        }
         reset={
           play.invalid ||
           play.lapsed === choice ||
@@ -2829,6 +2851,7 @@ function Workbench({
           value={runCmd}
           onChange={(e) => setRunCmd(e.target.value)}
         />
+        <ScriptReview command={runCmd} root={root} branch={branch} />
         <div className="row actionFields">
           <label>
             Group
@@ -3056,6 +3079,17 @@ function Workbench({
               </button>
             </div>
           ))}
+        {canDiscover(projectKinds(paths)) && (
+          <button
+            className="choice"
+            onClick={() => {
+              setSetupOrigin("Project actions");
+              setModal("Find project actions");
+            }}
+          >
+            Find project actions locally
+          </button>
+        )}
         <button className="choice" onClick={() => actions("", "")}>
           <Plus />
           Add action

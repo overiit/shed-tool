@@ -57,12 +57,14 @@ export function ChooseShortcut({
   reset,
   items,
   choose,
+  discover,
   ask,
 }: {
   slot: Shortcut;
   reset?: () => void;
   items: Entry[];
   choose: (item?: Entry) => void;
+  discover?: () => void;
   ask: () => void;
 }) {
   const actions = items.filter((e) => e.type === "action");
@@ -98,6 +100,12 @@ export function ChooseShortcut({
             </button>
           ))}
         </>
+      )}
+      {discover && (
+        <button className="choice" onClick={discover}>
+          <ListChecks />
+          Find project actions locally
+        </button>
       )}
       <button className="choice" onClick={() => choose()}>
         <Terminal />
