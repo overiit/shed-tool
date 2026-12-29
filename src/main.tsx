@@ -1989,6 +1989,31 @@ function Workbench({
       <General project={ws.key} />
     ) : modal === "Welcome to your project" || modal === "Project setup" ? (
       <ProjectSetup
+        key={root}
+        local={{
+          root,
+          paths,
+          entries,
+          save: async (items) => {
+            const added: Entry[] = items.map((item) => ({
+              ...entry("action", item.title, item.command),
+              localOnly: true,
+              privateAction: true,
+              actionGroup: "Project scripts",
+            }));
+            p.entries.push(...added);
+            try {
+              await ws.flush(true);
+            } catch (error) {
+              p.entries = p.entries.filter((row) => !added.includes(row));
+              ws.render();
+              throw error;
+            }
+            ws.render();
+            close();
+            notify("Saved in Project actions. Nothing was run.");
+          },
+        }}
         project={leaf(ws.key)}
         skip={close}
         submit={(item) => {

@@ -504,3 +504,37 @@ test("disconnected actions and settings are opt-in after reconnecting", async ()
   expect(p.entries[0].pendingEvent).toBe("retry");
   expect(p.entries[1].localOnly).toBe(true);
 });
+
+test("discovered actions stay local through edits until shared", async () => {
+  const p = blank();
+  const ws = new Workspace(
+    "root",
+    p,
+    () => {},
+    () => {},
+  );
+  ws.save = () => {};
+  let sent = 0;
+  ws.client = {
+    profile: { nickname: "Sam" },
+    config: { projectId: "team" },
+    publish: async () => String(++sent),
+  } as unknown as NonNullable<Workspace["client"]>;
+  ws.edit({
+    id: "cmd",
+    type: "action",
+    title: "Test",
+    body: "bun run test",
+    privateAction: true,
+    localOnly: true,
+    attachments: [],
+    updated: 1,
+  });
+  ws.edit({ ...p.entries[0], title: "Test project" });
+  await ws["pending"];
+  expect(sent).toBe(0);
+  ws.shareLocal(["cmd"]);
+  await ws["pending"];
+  expect(sent).toBe(1);
+  expect(p.entries[0].privateAction).toBeUndefined();
+});
