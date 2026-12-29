@@ -54,11 +54,13 @@ To free disk space, right-click a secondary workspace and choose **Close workspa
 
 ### Working from a task
 
-Select a task and choose **Start in new workspace**. The attached task holds its title and description. Type additional instructions or leave the composer empty. **Advanced** controls the starting revision and automatic naming. After creation, use the task link above the composer to return to the board. The task shows its creator and branch.
+Select a task and choose **Start in new workspace**. The attached task holds its title and description. Type additional instructions or leave the composer empty. New workspaces and branches start from the latest local commit on the primary branch. Shed uses the local branch named by origin/HEAD, then main or master, then the primary checkout. This does not fetch or pull. **Advanced** lets you choose a different starting revision and control automatic naming. After creation, use the task link above the composer to return to the board. The task shows its creator and branch.
 
 **Assets** opens a full page for the current workspace from the sidebar. Collapse it to keep browsing beside a chat. **Main workspace** identifies the original checkout. Its actual branch appears beside it.
 
 Team work lists shared workspaces and conversations. For an optional note on an exact pushed commit, right-click a workspace and choose **Revision notes**. Review the conversation before sharing earlier messages and attachments.
+
+Choose **Check version** to compare your checkout with the latest push. **Update and open** moves a clean branch forward without a merge commit. If you have local edits or different commits, choose **Open separate copy** to keep both versions. Starting from a shared chat copies its synced messages into the new workspace. If Git is offline, Shed labels the last downloaded version and leaves your branch in place. Team sync shares branch names, titles and commit IDs. Push changes through Git before teammates need them.
 
 ## Install
 
@@ -199,6 +201,7 @@ Build the standalone desktop executable with `bun run desktop:build`. It is writ
 - Use **Project actions > More > Select Godot** to choose a specific executable. Shed can also detect a project engine or use Godot from PATH. Put `code` on PATH for editor launches. The app searches for project.godot including nested game directories. For other engines use **Project actions** to save commands or ask the selected agent for suggestions. Inspect commands before running them.
 - Agent capabilities vary by CLI version, account and model. Image generation and delegation use provider features. Read-only mode, CLI sandbox settings and session status are surfaced in the app. A provider may deny commands or lack the requested tool.
 - Dictation, capture, media codecs and 3D rendering depend on the webview, hardware and OS permissions. Imported models can need separate textures. Use the original application for formats without an embedded viewer.
+- Blender files show the saved thumbnail, scene and object counts, and detected relative paths. Select an object name to comment or compare two saved versions. Shed reads the file without launching Blender or running embedded scripts. Counts may be partial after 128 MiB of decoded data. Device attachments and comparison copies have a 24 MiB preview limit. Previews can be missing or out of date. Export a GLB to rotate the model.
 
 ## Workspace guide
 
@@ -255,7 +258,7 @@ node sync/browser.mjs --compiled
 bun run verify
 ```
 
-For media fixtures, install FFmpeg and run `node tests/media.mjs`. With Godot 4 on PATH, `node tests/playtest.mjs` opens a temporary scene, stops it and checks for incompatible engines. Run `node tests/actions.mjs` and `node tests/prompts.mjs` to exercise the action and prompt workflows. To opt in to a real read-only provider test, run `node tests/review.mjs --live`. This uses authenticated Claude and Codex accounts and can consume provider usage.
+For media fixtures, install FFmpeg and run `node tests/media.mjs`. Set `SHED_BLENDER` to the Blender executable and run `node tests/blender.mjs` to create and compare temporary scenes from factory settings. With Godot 4 on PATH, `node tests/playtest.mjs` opens a temporary scene, stops it and checks for incompatible engines. Run `node tests/actions.mjs` and `node tests/prompts.mjs` to exercise the action and prompt workflows. To opt in to a real read-only provider test, run `node tests/review.mjs --live`. This uses authenticated Claude and Codex accounts and can consume provider usage.
 
 For optional live integration checks, run `node tests/live.mjs --live image` or replace `image` with `access` (Windows file listing and Git status in both sandbox modes), `codex`, `claude`, `switch`, `codex-test` or `build`. These use your signed-in accounts and may cost money. They check image decoding, real delegation, interrupted handoff, a sandboxed Node test and a Claude Git command followed by a file write. Other shell commands can require approval and be denied by the provider. No permission bypass is enabled. On Windows, a Codex provisioning error means the local shell could not start. See [Windows sandbox troubleshooting](docs/install.md#codex-cannot-list-files-on-windows). You can also review and run a command directly in the workspace terminal.
 

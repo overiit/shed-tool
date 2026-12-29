@@ -33,6 +33,61 @@ fn load(root: &Path, path: &str) -> String {
 }
 
 #[test]
+fn primary_branch_order_is_independent_of_the_active_checkout() {
+    let (_temp, root) = repo();
+    save(&root, "item", "Main");
+    let main = query(&root, &["rev-parse", "HEAD"]).unwrap();
+    query(&root, &["switch", "-c", "stable"]).unwrap();
+    save(&root, "item", "Stable");
+    let stable = query(&root, &["rev-parse", "HEAD"]).unwrap();
+    query(&root, &["switch", "-c", "experiment"]).unwrap();
+    save(&root, "item", "Experimental");
+    let base = || creation_base(&root, &json!({})).unwrap().unwrap();
+    assert_eq!(base(), main);
+    query(&root, &["update-ref", "refs/remotes/origin/stable", &main]).unwrap();
+    query(
+        &root,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/stable",
+        ],
+    )
+    .unwrap();
+    assert_eq!(base(), stable);
+    run(&root, "worktree", json!({"name":"review"})).unwrap();
+    assert_eq!(query(&root, &["rev-parse", "review"]).unwrap(), stable);
+    query(&root, &["branch", "-D", "stable"]).unwrap();
+    assert_eq!(base(), main);
+    query(&root, &["branch", "-m", "main", "master"]).unwrap();
+    assert_eq!(base(), main);
+}
+
+#[test]
+fn nested_branches_and_workspaces_start_at_primary() {
+    let (_temp, root) = repo();
+    save(&root, "shared", "Primary");
+    query(&root, &["branch", "-m", "trunk"]).unwrap();
+    let primary = query(&root, &["rev-parse", "HEAD"]).unwrap();
+    let tree = run(&root, "worktree", json!({"name":"side"})).unwrap();
+    let side = Path::new(tree["path"].as_str().unwrap());
+    save(side, "draft", "Draft");
+    let draft = query(side, &["rev-parse", "HEAD"]).unwrap();
+    assert_ne!(primary, draft);
+    run(side, "worktree", json!({"name":"another"})).unwrap();
+    run(side, "branch", json!({"name":"new-branch"})).unwrap();
+    run(side, "branch", json!({"name":"fork","base":"HEAD"})).unwrap();
+    run(side, "worktree", json!({"name":"custom","base":"side"})).unwrap();
+    run(side, "worktree", json!({"name":"fork","existing":true})).unwrap();
+    for name in ["another", "new-branch"] {
+        assert_eq!(query(side, &["rev-parse", name]).unwrap(), primary);
+    }
+    for name in ["custom", "fork"] {
+        assert_eq!(query(side, &["rev-parse", name]).unwrap(), draft);
+    }
+}
+
+#[test]
 fn remote_runner_patch_roundtrip() {
     let (_temp, root) = repo();
     save(&root, "map", "base");
@@ -427,6 +482,158 @@ fn preview_abort_and_continue_merge() {
     run(&root, "resolve", json!({"path":"scene","side":"theirs"})).unwrap();
     run(&root, "continue", json!({})).unwrap();
     assert_eq!(load(&root, "scene"), "their scene");
+}
+
+#[test]
+fn shared_revision_checks_both_clones_before_advancing() {
+    let (temp, root) = repo();
+    save(&root, "scene", "base");
+    let origin = temp.path().join("origin.git");
+    std::fs::create_dir(&origin).unwrap();
+    query(&origin, &["init", "--bare", "-b", "main"]).unwrap();
+    query(
+        &root,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    )
+    .unwrap();
+    let check =
+        |at: &Path, branch: &str| run(at, "sharedRevision", json!({"name":branch})).unwrap();
+    assert_eq!(check(&root, "main")["source"], "missing");
+    run(&root, "push", json!({})).unwrap();
+    let clone = |dir: &str| {
+        let dest = temp.path().join(dir);
+        run(&dest, "clone", json!({"url":origin})).unwrap();
+        identity(&dest);
+        dest
+    };
+    let a = clone("sender");
+    let b = clone("recipient");
+    let review = || {
+        let mut v = check(&b, "main");
+        v["name"] = json!("main");
+        v
+    };
+    assert_eq!(review()["relation"], "same");
+    save(&a, "scene", "two");
+    run(&a, "push", json!({})).unwrap();
+    let old = review();
+    assert_eq!(old["relation"], "behind");
+    assert_eq!(old["count"], 1);
+    assert_eq!(load(&b, "scene"), "base");
+    save(&a, "scene", "three");
+    run(&a, "push", json!({})).unwrap();
+    let advance = |params: Value| run(&b, "advanceShared", params);
+    assert!(advance(old.clone()).is_err());
+    let fresh = review();
+    fs::write(b.join("scene"), "local changes").unwrap();
+    assert!(advance(fresh.clone()).is_err());
+    assert_eq!(review()["dirty"], true);
+    assert_eq!(load(&b, "scene"), "local changes");
+    let copy = run(
+        &b,
+        "worktree",
+        json!({"name":"review","base":fresh["target"]}),
+    )
+    .unwrap();
+    assert_eq!(
+        load(Path::new(copy["path"].as_str().unwrap()), "scene"),
+        "three"
+    );
+    assert_eq!(load(&b, "scene"), "local changes");
+    fs::write(b.join("scene"), "base").unwrap();
+    fs::write(b.join("note"), "untracked").unwrap();
+    assert!(advance(fresh.clone()).is_err());
+    fs::remove_file(b.join("note")).unwrap();
+    fs::rename(&origin, temp.path().join("offline")).unwrap();
+    let cached = review();
+    assert_eq!(cached["source"], "offline");
+    assert_eq!(cached["target"], fresh["target"]);
+    assert!(advance(fresh.clone()).is_err());
+    fs::rename(temp.path().join("offline"), &origin).unwrap();
+    with_agent(&b, || {
+        assert!(advance(fresh.clone()).is_err());
+        Ok(Value::Null)
+    })
+    .unwrap();
+    advance(fresh.clone()).unwrap();
+    assert_eq!(load(&b, "scene"), "three");
+    let pinned = run(
+        &b,
+        "sharedRevision",
+        json!({"name":"main","expected":old["target"]}),
+    )
+    .unwrap();
+    assert_eq!(pinned["relation"], "ahead");
+    assert_eq!(pinned["target"], old["target"]);
+    assert!(run(&b, "sharedRevision", json!({"name":"--help"})).is_err());
+    assert!(run(
+        &b,
+        "sharedRevision",
+        json!({"name":"main","expected":"HEAD"})
+    )
+    .is_err());
+    save(&b, "scene", "mine");
+    assert_eq!(review()["relation"], "ahead");
+    save(&a, "scene", "theirs");
+    run(&a, "push", json!({})).unwrap();
+    let split = review();
+    assert_eq!(split["relation"], "different");
+    assert!(advance(split).is_err());
+    assert_eq!(load(&b, "scene"), "mine");
+    query(&a, &["push", "origin", "HEAD:refs/heads/levels/new"]).unwrap();
+    let pushed = check(&b, "levels/new");
+    assert_eq!(pushed["source"], "live");
+    query(
+        &a,
+        &["push", "--force", "origin", "HEAD~2:refs/heads/levels/new"],
+    )
+    .unwrap();
+    let restored = run(
+        &b,
+        "sharedRevision",
+        json!({"name":"levels/new","expected":pushed["target"]}),
+    )
+    .unwrap();
+    assert_eq!(restored["target"], pushed["target"]);
+    assert_ne!(restored["pushed"], pushed["target"]);
+    let unrelated = run(
+        &b,
+        "sharedRevision",
+        json!({"name":"levels/new","expected":revision(&b,"HEAD").unwrap()}),
+    )
+    .unwrap();
+    assert!(unrelated["target"].is_null());
+    query(&a, &["push", "origin", "--delete", "levels/new"]).unwrap();
+    let deleted = check(&b, "levels/new");
+    assert_eq!(deleted["source"], "missing");
+    assert_eq!(deleted["target"], restored["pushed"]);
+    assert!(run(
+        &b,
+        "worktree",
+        json!({"name":"levels/new","base":"origin/levels/new","expected":deleted["target"]})
+    )
+    .is_err());
+}
+
+#[test]
+fn shared_ref_conflict_and_network_timeout() {
+    let (temp, root) = repo();
+    save(&root, "map", "base");
+    let remote = temp.path().join("remote.git");
+    std::fs::create_dir(&remote).unwrap();
+    query(&remote, &["init", "--bare", "-b", "main"]).unwrap();
+    query(
+        &root,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    )
+    .unwrap();
+    query(&root, &["push", "origin", "HEAD:refs/heads/levels"]).unwrap();
+    query(&remote, &["update-ref", "-d", "refs/heads/levels"]).unwrap();
+    let head = revision(&root, "HEAD").unwrap();
+    query(&remote, &["update-ref", "refs/heads/levels/new", &head]).unwrap();
+    let result = run(&root, "sharedRevision", json!({"name":"levels/new"})).unwrap();
+    assert_eq!(result["source"], "refs");
+    assert_eq!(revision(&root, "refs/remotes/origin/levels").unwrap(), head);
 }
 
 #[test]

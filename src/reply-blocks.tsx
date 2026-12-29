@@ -63,7 +63,7 @@ export function fileVisual(path: string) {
     path.split(/[\\/]/).includes("..")
   )
     return;
-  if (/\.(glb|gltf|obj|stl)$/i.test(path)) return "model";
+  if (/\.(glb|gltf|obj|stl|blend)$/i.test(path)) return "model";
   return path.match(/\.(graph|chart|scene|canvas)\.json$/i)?.[1].toLowerCase();
 }
 
