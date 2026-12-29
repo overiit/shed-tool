@@ -60,6 +60,8 @@ Select a task and choose **Start in new workspace**. The attached task holds its
 
 Team work lists shared workspaces and conversations. For an optional note on an exact pushed commit, right-click a workspace and choose **Revision notes**. Review the conversation before sharing earlier messages and attachments.
 
+Choose **Check version** to compare your checkout with the latest push. **Update and open** moves a clean branch forward without a merge commit. If you have local edits or different commits, choose **Open separate copy** to keep both versions. Starting from a shared chat copies its synced messages into the new workspace. If Git is offline, Shed labels the last downloaded version and leaves your branch in place. Team sync shares branch names, titles and commit IDs. Push changes through Git before teammates need them.
+
 ## Install
 
 Pick a package on [GitHub Releases](https://github.com/overiit/shed-tool/releases/latest). Git is required for local projects. You can start with one computer and add a sync server later.

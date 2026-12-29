@@ -364,7 +364,8 @@ export function Servers({
               Your private chats stay under This computer. The shared project
               uses the same folder and starts with separate chats. Copied items
               are independent. Server members see new chats, attachments and
-              workspace names. Push code with Git.
+              workspace names and commit IDs, even before you push. Push code
+              with Git.
             </p>
             <div className="row">
               <button
@@ -473,8 +474,9 @@ export function Servers({
             </label>
             {current && !config && !clone && current === path && copyChoice}
             <p>
-              New chats, attachments and tasks are visible to server members.
-              Push your code to share changes to project files.
+              Server members see new chats, attachments, tasks, branch names and
+              commit IDs, including unpushed IDs. Push your code to share
+              changes to project files.
             </p>
             <div className="row">
               <button

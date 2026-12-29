@@ -158,6 +158,8 @@ An unreadable or oversized local attachment becomes exactly `{"unavailable":true
 
 Use an entry with `type: "handoff"`, the pushed revision hash as its `body`, and the same branch and thread in the envelope and payload.
 
+The `workspaces` event contains a list of `{branch,title,head?}` records for visible workspaces on one device. The optional commit ID can describe an unpushed commit. Compare it with the Git remote before offering updates. A cached remote reference alone cannot establish that the branch still exists.
+
 Tasks, docs and licenses include a new unique `revision` per edit and a `baseRevision` matching the last seen revision. Apply updates in server sequence order. Keep the latest local draft visible during older echoes and reconcile offline edits after reaching the final replay page. Resume a stored cursor only for the same project ID. When a base differs from the accepted revision, the desktop keeps a separate conflict copy under `conflict-{projectId}-{seq}`. Edits from a stale local form also save to a new record. Review both copies and archive the redundant one after combining changes. Other entry types use whole-record timestamp ordering.
 
 Example team reply:

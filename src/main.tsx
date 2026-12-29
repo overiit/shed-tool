@@ -3,6 +3,7 @@ import {
   SharedWorkspaces,
   sharedTrees,
 } from "./SharedWorkspaces";
+import { SharedRevision, type SharedRequest } from "./SharedRevision";
 import {
   Commands,
   FindBar,
@@ -1262,105 +1263,16 @@ function Workbench({
       setCreating(false);
     }
   }
-  async function follow(row: Entry) {
-    const name = row.branch;
-    if (!name) return;
-    const expected = row.type === "handoff" ? row.body : "";
-    if (expected && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(expected))
-      throw Error("Invalid shared revision");
-    let status = await git<Repo>(root, "status");
-    let tree = status.worktrees.find((t) => t.branch === name);
-    let local = status.branches.find((b) => !b.remote && b.name === name);
-    if (!tree || expected) {
-      if (
-        !(await confirmAction(
-          "Open " +
-            name +
-            (expected ? " at " + expected.slice(0, 8) : "") +
-            "? Local edits will be kept.",
-        ))
-      )
-        return;
-      if (status.remote && (!local || (expected && local.head !== expected))) {
-        await git(root, "fetch");
-        status = await git<Repo>(root, "status");
-        local = status.branches.find((b) => !b.remote && b.name === name);
-      }
-      if (
-        expected &&
-        ((local && local.head !== expected) ||
-          (tree &&
-            (tree.head !== expected ||
-              (await git<Repo>(tree.path, "status")).changes.length)) ||
-          (!local &&
-            !status.branches.some(
-              (b) =>
-                b.remote &&
-                b.name === status.remote + "/" + name &&
-                b.head === expected,
-            )))
-      ) {
-        if (row.thread && ws.waitingForMedia(row.thread))
-          throw Error(
-            "Open Team sync to retry missing attachments or continue without a file before copying this chat.",
-          );
-        const fork = slug(
-          name + "-review",
-          status.branches.map((b) => b.name),
-        );
-        if (
-          !(await confirmAction(
-            "This revision differs from your workspace. Create " +
-              fork +
-              " and copy the conversation?",
-          ))
-        )
-          return;
-        const dest = await git(root, "worktree", {
-          name: fork,
-          base: expected,
-        });
-        const c = addChat(p, fork);
-        c.title = row.title;
-        const rows = p.messages.filter((m) => m.thread === row.thread),
-          ids = new Map(rows.map((m) => [m.id, uuid()]));
-        for (const m of rows)
-          p.messages.push({
-            ...m,
-            id: ids.get(m.id)!,
-            thread: c.id,
-            branch: fork,
-            parent: m.parent ? ids.get(m.parent) : undefined,
-            checkpoint: undefined,
-          });
-        save();
-        return jump({ root: dest.path, page: "Chat", thread: c.id });
-      }
-      if (!tree) {
-        if (!local && !status.remote)
-          throw Error("Add a Git remote to download this branch.");
-        if (
-          !local &&
-          !status.branches.some(
-            (b) => b.remote && b.name === status.remote + "/" + name,
-          )
-        )
-          throw Error(
-            "This branch has not been pushed yet. You can read its conversation in Team work.",
-          );
-        tree = await git(root, "worktree", {
-          name,
-          existing: !!local,
-          base: status.remote + "/" + name,
-        });
-      }
-    }
-    if (tree) {
-      const actual = await git<Repo>(tree.path, "status");
-      if (expected && actual.head !== expected)
-        throw Error("Revision changed. Reopen the shared revision.");
-      await jump({ root: tree.path, page: "Chat", thread: row.thread || "" });
-    }
+  const [shared, reviewShared] = useState<SharedRequest>();
+  function follow(row: Entry, reports?: SharedRequest["reports"]) {
+    if (!row.branch) return;
+    reviewShared({
+      row,
+      reports,
+      project: p.config?.projectId,
+      local: trees.find((t) => t.branch === row.branch),
+    });
+    setModal("Open shared work");
   }
   useEffect(() => {
     current.current = root;
@@ -2395,6 +2307,17 @@ function Workbench({
           selectProject(ws);
         }}
         notify={notify}
+      />
+    ) : modal === "Open shared work" && shared ? (
+      <SharedRevision
+        root={root}
+        ws={ws}
+        request={shared}
+        back={() => panel("Team work")}
+        open={(path, thread) => {
+          ws.changedRoots.add(path);
+          return jump({ root: path, page: "Chat", thread: thread || "" });
+        }}
       />
     ) : modal === "Team work" && !p.config ? (
       <Servers
