@@ -26,6 +26,52 @@ pub(super) fn available(root: &Path) -> Result<Value> {
     Ok(json!(fs2::available_space(parent(root)?).map_err(err)?))
 }
 
+pub(super) fn suggest(home: &Path, name: &str) -> Option<PathBuf> {
+    let projects = home.join("Projects");
+    let base = if projects.symlink_metadata().is_ok_and(|info| info.is_dir()) {
+        &projects
+    } else {
+        home
+    };
+    if !base.is_absolute()
+        || !base.is_dir()
+        || base
+            .ancestors()
+            .any(|dir| dir.join(".git").try_exists().unwrap_or(true))
+    {
+        return None;
+    }
+    let stem = name.split('.').next()?.to_ascii_uppercase();
+    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "NUL" | "AUX")
+        || (stem.chars().count() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.ends_with([
+                '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '\u{b9}', '\u{b2}', '\u{b3}',
+            ]));
+    let name = if name.is_empty()
+        || name.len() > 96
+        || name.starts_with(['.', '-', ' '])
+        || name.ends_with(['.', ' '])
+        || reserved
+        || !name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | ' ' | '.'))
+    {
+        "checkout"
+    } else {
+        name
+    };
+    (1..=99)
+        .map(|i| {
+            if i == 1 {
+                base.join(name)
+            } else {
+                base.join(format!("{name}-{i}"))
+            }
+        })
+        .find(|path| destination(path).is_ok())
+}
+
 fn destination(root: &Path) -> Result<()> {
     match root.symlink_metadata() {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -405,6 +451,35 @@ mod tests {
         assert!(message.contains("access"));
         assert!(!message.contains("private"));
     }
+    #[test]
+    fn suggests_a_free_folder_without_writing() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path();
+        for name in [
+            "..",
+            ".git",
+            "a/b",
+            r"a\b",
+            "COM1",
+            "COM\u{b9}",
+            "LPT\u{b2}.txt",
+            "Aux.log",
+            "ABC.",
+            "x:y",
+            "",
+        ] {
+            assert_eq!(suggest(home, name), Some(home.join("checkout")));
+        }
+        let base = home.join("Projects");
+        let taken = base.join("Room");
+        fs::create_dir_all(&taken).unwrap();
+        fs::write(base.join("Room-2"), "keep").unwrap();
+        assert_eq!(suggest(home, "Room"), Some(base.join("Room-3")));
+        assert!(!base.join("Room-3").exists());
+        fs::create_dir(base.join(".git")).unwrap();
+        assert_eq!(suggest(home, "Room"), None);
+    }
+
     #[test]
     fn destination_claimed_while_cloning_is_untouched() {
         let dir = tempfile::tempdir().unwrap();

@@ -44,7 +44,12 @@ await browserFixture("join-browser", async (p, open, origin) =>
         return new Promise((resolve) => {
           window.finishScan = () => {
             delete window.queryRemote;
-            resolve("https://example.org/studio/kitchen.git");
+            resolve({
+              choices: [
+                "https://example.org/studio/fork.git",
+                "https://example.org/studio/kitchen.git",
+              ],
+            });
           };
         });
       };
@@ -78,7 +83,59 @@ await browserFixture("join-browser", async (p, open, origin) =>
     await search.fill("film");
     await search.press("Enter");
     await p.getByText("Download a copy", { exact: true }).waitFor();
-    assert.equal(await label("Local checkout").inputValue(), "");
+    await p.getByText(/Shed will create this folder/).waitFor();
+    assert.equal(
+      await label("Local checkout").inputValue(),
+      "/home/robin/Projects/film",
+    );
+    await p.getByText("16 GiB free").waitFor();
+    await snap("download-folder");
+    await p.evaluate(() => {
+      window.download = (path) => {
+        window.savedPath = path;
+        throw Error("Choose a new folder name. Existing folder.");
+      };
+      window.suggest = (name) => "/home/robin/Projects/" + name + "-2";
+    });
+    await click("Download and open");
+    await p.waitForFunction(() =>
+      document
+        .querySelector('input[aria-label="Local checkout"]')
+        ?.value.endsWith("/film-2"),
+    );
+    assert.equal(
+      await p.evaluate(() => window.savedPath),
+      "/home/robin/Projects/film",
+    );
+    await p.evaluate(() => {
+      window.download = () => {
+        throw Error("Access denied by Git");
+      };
+      window.suggest = () => "/unwanted";
+    });
+    await click("Download and open");
+    await p.getByText(/Access denied by Git/).waitFor();
+    assert.equal(
+      await label("Local checkout").inputValue(),
+      "/home/robin/Projects/film-2",
+    );
+    await click("I have the folder");
+    await p.evaluate(() => {
+      window.suggest = (name) =>
+        new Promise((resolve) => {
+          window.finishLocation = () => resolve("/late/" + name);
+        });
+    });
+    await click("Download a copy");
+    await p.waitForFunction(() => window.finishLocation !== undefined);
+    await label("Local checkout").fill("/games/movie");
+    await p.evaluate(() => window.finishLocation());
+    await p.waitForTimeout(100);
+    assert.equal(await label("Local checkout").inputValue(), "/games/movie");
+    await p.evaluate(() => {
+      delete window.suggest;
+      delete window.download;
+    });
     await close();
     await p.setViewportSize({ width: 490, height: 680 });
     await p.locator("button.compactProject").waitFor();
@@ -138,6 +195,22 @@ await browserFixture("join-browser", async (p, open, origin) =>
     await p.unroute(route);
     await click("Retry servers");
     await available.getByText("Cinematics").waitFor();
+    await p.evaluate(() => {
+      window.download = () => {
+        window.failOpen = true;
+      };
+    });
+    await available.getByText("Cinematics").click();
+    await p.getByText(/Shed will create this folder/).waitFor();
+    await click("Download and open");
+    await p.getByText(/Folder unavailable/).waitFor();
+    await p
+      .getByRole("button", { name: "Link and open", exact: true })
+      .waitFor();
+    assert.equal(
+      await label("Local checkout").inputValue(),
+      "/home/robin/Projects/film",
+    );
     console.log(
       "Discover, filter, download preview, archive race, link, narrow layout and no duplicate passed",
     );

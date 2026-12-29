@@ -1,5 +1,11 @@
-import { scanCheckouts, type Destination } from "./AvailableProjects";
-import { useDownload, downloadFolder } from "./Download";
+import {
+  scanCheckouts,
+  checkRemote,
+  accepts,
+  type Result as RemoteCheck,
+} from "./checkout-scan";
+import type { Destination } from "./AvailableProjects";
+import { useDownload, downloadFolder, useSuggestedFolder } from "./Download";
 import type { ProjectRef } from "./projects";
 import { useEffect, useState } from "react";
 import { savedHosts, forgetHost, remember, base, type Host } from "./hosts";
@@ -41,10 +47,11 @@ import {
 } from "../sync/client";
 import {
   matchingFolders,
+  type CheckoutAddresses,
   repositoryOptions,
   repositoryId as identity,
 } from "../sync/repository";
-import { git, leaf, slug } from "./native";
+import { leaf, slug } from "./native";
 import { description, installCopy, publishedCopy } from "./ProjectCopy";
 import type { ProjectCopy } from "../sync/protocol";
 import { OwnerTools } from "./Team";
@@ -105,15 +112,23 @@ export function Servers({
     [url, address] = useState(""),
     [selected, pick] = useState<DirectoryProject>(),
     [localRow, chooseLocal] = useState<string>(),
-    [path, folder] = useState(""),
-    [clone, copy] = useState(false),
+    [chosen, folder] = useState<string>(),
+    [clone, copy] = useState<boolean>(),
     [transport, selectTransport] = useState(""),
-    [remotes, found] = useState<Record<string, string>>({}),
+    [review, record] = useState<RemoteCheck>(),
+    [addressChoice, chooseAddress] = useState<string>(),
+    [remotes, found] = useState<CheckoutAddresses>({}),
     [filter, search] = useState(""),
     [include, share] = useState(false),
     [creating, create] = useState(false),
     [name, rename] = useState(ws ? leaf(ws.key) : "");
-  const transfer = useDownload(path, !!selected && clone);
+  const { proposed, refresh } = useSuggestedFolder(
+    clone && selected && chosen === undefined
+      ? selected.repo || slug(selected.name, [])
+      : "",
+  );
+  const path = chosen ?? proposed;
+  const transfer = useDownload(path, !!selected && !!clone);
   const config = ws?.p.config;
   const current = ws?.key || "";
   const [available, setAvailable] = useState<ProjectCopy | null>();
@@ -148,14 +163,49 @@ export function Servers({
     ws?.p.entries.filter(
       (e) => !e.deleted && e.sharedProject && ["task", "doc"].includes(e.type),
     ).length || 0;
-  const origin = remotes[current] || "";
-  const matching = (repo: string) =>
-    matchingFolders(repo, [current, ...recent.map((ref) => ref.path)], remotes);
+  const origin = review?.choices
+    ? addressChoice !== undefined && accepts(review, addressChoice)
+      ? addressChoice
+      : null
+    : review?.url;
+  const checkProblem = review?.problem;
+  function updateCheck(path: string, result: RemoteCheck) {
+    if (path === current) {
+      record(result);
+      chooseAddress((old) =>
+        old !== undefined &&
+        result.choices &&
+        (old ? result.choices.includes(old) : result.choices.length === 0)
+          ? old
+          : undefined,
+      );
+    }
+    found((prev) => ({ ...prev, [path]: result.choices || result.url }));
+  }
+  const paths = [current, ...recent.map((ref) => ref.path)].filter(Boolean);
+  const checking = paths.some((p) => !Object.hasOwn(remotes, p));
+  const incomplete = paths.some((p) => remotes[p] === null);
+  const matching = (repo: string) => matchingFolders(repo, paths, remotes);
   const options = repositoryOptions(selected?.repo || "");
   const source = options.find((item) => item.url === transport) || options[0];
   const candidates = matching(selected?.repo || "");
+  const firstMatch = candidates[0];
+  useEffect(() => {
+    if (
+      !selected ||
+      clone !== undefined ||
+      (selected.repo && checking && !firstMatch)
+    )
+      return;
+    folder(
+      (!checking || firstMatch === current) && candidates.length === 1
+        ? firstMatch
+        : undefined,
+    );
+    copy(!firstMatch && !!selected.repo);
+  }, [selected, clone, checking, firstMatch]);
   const sameRepo = (p: DirectoryProject) =>
-    !!identity(origin) && identity(p.repo) === identity(origin);
+    !!origin && !!identity(origin) && identity(p.repo) === identity(origin);
   const match = rows.find(sameRepo);
   const savedMatch = !match && archived?.find(sameRepo);
   async function change(
@@ -301,7 +351,7 @@ export function Servers({
             "This project is already linked. Open its saved folder below.",
           );
         pick(row);
-        folder(destination.folder || "");
+        folder(destination.folder || undefined);
         copy(destination.download);
         return;
       }
@@ -316,20 +366,19 @@ export function Servers({
       select(first);
       await load(first);
     });
-    const scan = new AbortController();
-    scanCheckouts(
-      [current, ...recent.map((p) => p.path)],
-      (path, remote) => found((prev) => ({ ...prev, [path]: remote || "" })),
-      scan.signal,
-    );
-    return () => scan.abort();
   }, []);
+  useEffect(() => {
+    const scan = new AbortController();
+    scanCheckouts(paths, updateCheck, scan.signal);
+    return () => scan.abort();
+  }, [JSON.stringify(paths)]);
   async function connect(
     row: DirectoryProject,
     local: string,
     checkout = "",
     created = false,
     download?: ProjectCopy,
+    checked?: RemoteCheck,
   ) {
     const target = projectUrl(host!.url, row.path);
     if (
@@ -337,31 +386,52 @@ export function Servers({
       !repositoryOptions(row.repo).some((option) => option.url === checkout)
     )
       throw Error("Unsupported Git remote. Open a local checkout instead.");
-    if (download) {
+    if (checkout || download) {
+      const suggested = proposed === local;
       try {
+        if (checkout) await transfer.download(local, checkout);
+        else if (download) {
+          if (
+            !(await installCopy(
+              { ...host!, url: target },
+              row,
+              download,
+              local,
+              setTransfer,
+            ))
+          )
+            return;
+        }
+      } catch (error) {
         if (
-          !(await installCopy(
-            { ...host!, url: target },
-            row,
-            download,
-            local,
-            setTransfer,
-          ))
-        )
-          return;
+          suggested &&
+          (error instanceof Error ? error.message : String(error)).startsWith(
+            "Choose a new folder name",
+          )
+        ) {
+          refresh();
+          folder(undefined);
+        }
+        throw error;
       } finally {
         setTransfer(undefined);
       }
-    } else if (!checkout) {
-      const remote = await git<string | null>(local, "remoteUrl");
+      folder(local);
+    } else {
+      const result = checked ?? (await checkRemote(local, true));
+      const problem = result.problem;
+      if (created && !accepts(result, row.repo))
+        throw Error(
+          "Project shared. " +
+            (problem || "The Git address changed.") +
+            " Retry to link this folder.",
+        );
       if (
         !created &&
-        (remote === null ||
-          !row.repo ||
-          !identity(remote) ||
-          identity(remote) !== identity(row.repo)) &&
+        (!row.repo || !accepts(result, row.repo)) &&
         !(await confirmAction(
-          "The Git remote cannot be matched. Link this folder to " +
+          (problem ? problem + " " : "The Git remote cannot be matched. ") +
+            "Link this folder to " +
             row.name +
             " on " +
             host!.url +
@@ -370,7 +440,6 @@ export function Servers({
       )
         return;
     }
-    if (checkout) await transfer.download(local, checkout);
     try {
       await link(
         local,
@@ -566,12 +635,10 @@ export function Servers({
                       "Your sign-in is saved. The invited project is unavailable. Ask the owner to check whether it was archived.",
                     );
                   if (target) {
-                    const local = matching(target.repo)[0];
                     share(false);
                     selectTransport("");
                     pick(target);
-                    folder(local || "");
-                    copy(!local && !!target.repo);
+                    copy(undefined);
                   }
                 }).finally(() => {
                   if (invited) lockInvite?.(false);
@@ -609,7 +676,9 @@ export function Servers({
             </label>
             <small>
               {origin ||
-                "No Git remote. Files stay here. After sharing, you can publish a committed copy in Settings > Team sync."}
+                (review?.choices
+                  ? "No Git address will be sent. Files stay here. If the project is already on this server, link it instead."
+                  : "No Git remote. Files stay here. After sharing, you can publish a committed copy in Settings > Team sync.")}
             </small>
             {copyChoice}
             {skipped > 0 && (
@@ -632,11 +701,27 @@ export function Servers({
                     );
                     archiveList(old);
                     list(fresh);
-                    const existing = fresh.find(
-                      (p) =>
-                        identity(origin) &&
-                        identity(p.repo) === identity(origin),
-                    );
+                    const check = await checkRemote(current, true);
+                    if (
+                      origin == null ||
+                      !(
+                        check.url === origin ||
+                        (review?.choices &&
+                          check.choices &&
+                          (origin
+                            ? check.choices.includes(origin)
+                            : !check.choices.length))
+                      )
+                    ) {
+                      updateCheck(current, check);
+                      create(false);
+                      throw Error(
+                        check.url === null && !check.choices
+                          ? "Could not verify the Git address. Nothing was shared."
+                          : "The Git address changed. Review it before sharing.",
+                      );
+                    }
+                    const existing = fresh.find(sameRepo);
                     if (existing) {
                       create(false);
                       pick(existing);
@@ -661,7 +746,7 @@ export function Servers({
                     });
                     list([row, ...fresh]);
                     createdRow(row);
-                    await connect(row, current, "", true);
+                    await connect(row, current, "", true, undefined, check);
                   })
                 }
               >
@@ -678,11 +763,35 @@ export function Servers({
               </button>
             </div>
           </>
+        ) : selected && clone === undefined ? (
+          <>
+            <small role="status">Checking folders...</small>
+            <div className="row">
+              <button
+                onClick={() => {
+                  copy(false);
+                  folder("");
+                }}
+              >
+                Choose folder
+              </button>
+              <button
+                onClick={() => {
+                  copy(true);
+                  folder(undefined);
+                }}
+              >
+                Download anyway
+              </button>
+              <button onClick={() => pick(undefined)}>Cancel</button>
+            </div>
+          </>
         ) : selected ? (
           <>
             <h3>{selected.name}</h3>
-            {destination?.incomplete &&
-              selected.id === destination.projectId &&
+            {(incomplete ||
+              (destination?.incomplete &&
+                selected.id === destination.projectId)) &&
               clone && (
                 <small role="status">
                   Some recent folders could not be checked. If you already have
@@ -731,7 +840,7 @@ export function Servers({
                   disabled={busy}
                   onClick={() => {
                     copy(true);
-                    folder("");
+                    folder(undefined);
                   }}
                 >
                   Download a copy
@@ -762,7 +871,8 @@ export function Servers({
                 <small>{source.url}</small>
               </label>
             )}
-            {!clone && candidates.length > 1 && (
+            {!clone &&
+            (candidates.length > 1 || (candidates.length && !path)) ? (
               <div className="folderMatches">
                 <strong>Matching folders</strong>
                 {candidates.map((dir) => (
@@ -782,7 +892,7 @@ export function Servers({
                   </button>
                 ))}
               </div>
-            )}
+            ) : null}
             <label>
               {clone ? "Save to a new folder" : "Project folder"}
               <div className="row">
@@ -813,6 +923,12 @@ export function Servers({
                 </button>
               </div>
             </label>
+            {clone && proposed && (
+              <small>
+                Shed will create this folder when you start the download. You
+                can change its name or location.
+              </small>
+            )}
             {!clone && candidates.includes(path) && (
               <div className="matchedFolder">
                 <CircleCheck size={16} />{" "}
@@ -906,22 +1022,75 @@ export function Servers({
                   </button>
                 </div>
               )}
+              {review?.choices && owner && ws && !config && (
+                <label>
+                  Git address for teammates
+                  <small>{review.problem}</small>
+                  <select
+                    aria-label="Git address for teammates"
+                    value={addressChoice ?? "-"}
+                    disabled={busy}
+                    onChange={(e) =>
+                      chooseAddress(
+                        e.target.value === "-" ? undefined : e.target.value,
+                      )
+                    }
+                  >
+                    <option value="-">
+                      {review.choices.length
+                        ? "Select an address"
+                        : "No supported address"}
+                    </option>
+                    {review.choices.length ? (
+                      review.choices.map((url) => (
+                        <option key={url} value={url}>
+                          {url}
+                        </option>
+                      ))
+                    ) : (
+                      <option value="">Share without a Git address</option>
+                    )}
+                  </select>
+                </label>
+              )}
               {canShare && (
                 <div className="serverShare row">
                   <CloudUpload />
                   <div className="grow">
                     <strong>{leaf(current)}</strong>
-                    <small>{origin || "Local repository"}</small>
+                    <small>
+                      {origin === undefined
+                        ? "Checking folder..."
+                        : origin === null
+                          ? review?.choices
+                            ? "Select an option above"
+                            : checkProblem
+                          : origin || "Local repository"}
+                    </small>
                   </div>
                   <button
                     className="primary"
-                    disabled={busy || !loaded || !(current in remotes)}
+                    disabled={
+                      busy ||
+                      !loaded ||
+                      origin === undefined ||
+                      (origin === null && !!review?.choices)
+                    }
                     onClick={() => {
+                      if (origin === null)
+                        return void run(async () => {
+                          const result = await checkRemote(current, true);
+                          updateCheck(current, result);
+                          if (result.url === null && !result.choices)
+                            throw Error(result.problem);
+                        });
                       share(false);
                       create(true);
                     }}
                   >
-                    Share with server
+                    {origin === null && !review?.choices
+                      ? "Retry check"
+                      : "Share with server"}
                   </button>
                 </div>
               )}
@@ -942,11 +1111,13 @@ export function Servers({
                   {filter
                     ? "No matching projects."
                     : owner
-                      ? canShare
-                        ? "Share the open project first. Then invite teammates to join."
-                        : savedMatch
-                          ? "Restore the archived project to resume sharing."
-                          : "Open a repository to share it here."
+                      ? canShare && origin === null && !review?.choices
+                        ? "Shed needs to verify this folder before you can share it."
+                        : canShare
+                          ? "Share the open project first. Then invite teammates to join."
+                          : savedMatch
+                            ? "Restore the archived project to resume sharing."
+                            : "Open a repository to share it here."
                       : "No projects yet. Ask the owner to share one."}
                 </p>
               )}
@@ -966,8 +1137,7 @@ export function Servers({
                   share(false);
                   selectTransport("");
                   pick(row);
-                  folder(local || "");
-                  copy(!local && !!row.repo);
+                  copy(undefined);
                   fail("");
                 };
                 const openSaved = (existing: Pick<ProjectRef, "path" | "id">) =>
@@ -1029,11 +1199,13 @@ export function Servers({
                                 ? "Linked"
                                 : saved
                                   ? "Open"
-                                  : local
-                                    ? "Link project"
-                                    : row.repo
-                                      ? "Download"
-                                      : "Add folder"}
+                                  : checking && row.repo && !local
+                                    ? "Checking folders..."
+                                    : local
+                                      ? "Link project"
+                                      : row.repo
+                                        ? "Download"
+                                        : "Add folder"}
                         </small>
                         <ArrowRight />
                       </button>
