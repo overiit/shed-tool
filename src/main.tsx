@@ -1403,11 +1403,16 @@ function Workbench({
     selectTerm((prev) => ({ ...prev, [root]: id }));
     setTermOpen(true);
   }
-  function terminal(cmd?: string, create = false, name?: string) {
+  function terminal(
+    cmd?: string,
+    create = false,
+    name?: string,
+    shortcut?: Shortcut,
+  ) {
     setModal("");
     if (cmd || !term || create) {
       const id = uuid();
-      terminals.start(ws, { id, root, cmd, name });
+      terminals.start(ws, { id, root, cmd, name, shortcut });
       activate(id);
       return id;
     }
@@ -2332,7 +2337,9 @@ function Workbench({
       <ChooseShortcut
         slot={choice}
         reset={
-          play.lapsed === choice || (play.stored[choice] && !play.saved[choice])
+          play.invalid ||
+          play.lapsed === choice ||
+          (play.stored[choice] && !play.saved[choice])
             ? () => {
                 try {
                   if (play.invalid) forgetShortcuts(ws.key, root);
@@ -3384,6 +3391,7 @@ function Workbench({
                         <section className="conversation channel flexcol grow">
                           <Feed
                             currentVersion={play.inline}
+                            runningVersion={play.running}
                             suggestWorkspace={(prompt) =>
                               newWorkspace(undefined, [], prompt)
                             }

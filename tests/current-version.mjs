@@ -56,7 +56,7 @@ await desktop("current-version", async (app) => {
     .click();
   await p
     .locator(".playCurrent")
-    .getByText("Stopped", { exact: true })
+    .getByText(/^Stopped/)
     .waitFor();
   await reply(app, "Suggest kitchen commands again");
   await snap("current-software");
@@ -96,9 +96,28 @@ await desktop("current-version", async (app) => {
   await inline.getByText("Build failed").click();
   await btn("Hide");
   await inline.getByRole("button", { name: "Stop", exact: true }).click();
-  await inline.getByText("Stopped", { exact: true }).waitFor();
+  await inline.getByText(/^Stopped/).waitFor();
   await inline.getByText("Tests passed").click();
   assert.equal(readFileSync(join(repo, "ready.txt"), "utf8").trim(), "shipped");
+  await btn("Hide");
+  await title("Run and build options");
+  await btn("Review test command");
+  await label("Shell command").fill("ping -n 40 127.0.0.1");
+  await btn("Save shortcut");
+  await btn("Test");
+  await btn("Hide");
+  await title("Run and build options");
+  await btn("Review test command");
+  await label("Shell command").fill("exit 4");
+  await btn("Save shortcut");
+  await inline.getByText("Stop tests").waitFor();
+  await label("Message").fill("Inspect the kitchen again");
+  await title("Send");
+  await p.getByTitle("Send", { exact: true }).waitFor();
+  await inline.getByText("Stop tests").click();
+  await inline.getByText("Tests: stopped").waitFor();
+  await btn("Test");
+  await inline.getByText("Tests failed").waitFor();
   await btn("Hide");
   await title("Run and build options");
   await btn("Open in terminal");
@@ -210,7 +229,7 @@ func _ready():
     .click();
   await p
     .locator(".playCurrent")
-    .getByText("Stopped", { exact: true })
+    .getByText(/^Stopped/)
     .waitFor();
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
   await p.evaluate(() => {

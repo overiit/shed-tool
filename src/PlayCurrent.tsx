@@ -143,6 +143,7 @@ export function useCurrentVersion({
     command?: string,
     create?: boolean,
     name?: string,
+    shortcut?: Shortcut,
   ) => string | undefined;
   activate: (id: string) => void;
   stop: (t: TerminalTab) => void;
@@ -154,25 +155,30 @@ export function useCurrentVersion({
   const playing = tabs.find(
     (t) => t.exit == null && t.program?.name === "play",
   );
-  const active = (item?: Entry) =>
-    item && tabs.find((t) => t.exit == null && t.cmd === item.body);
-  const job = playing || active(primary);
-  const builder = active(saved.build);
-  const testing = active(saved.test);
-  const preparing = active(saved.prepare);
+  const active = (slot: Shortcut) =>
+    tabs.find((t) => t.exit == null && t.shortcut === slot);
+  const builder = active("build");
+  const testing = active("test");
+  const preparing = active("prepare");
+  const job = playing || active("run") || preparing;
   const blocked = (cmd: string) =>
     !!(
       (cmd === saved.prepare?.body && builder) ||
       (cmd === saved.build?.body && preparing)
     );
   const run = (item: Entry) => {
-    const running = active(item);
+    const checked = shortcuts(root, items, project).saved;
+    const slot = (Object.keys(checked) as Shortcut[]).find(
+      (k) => checked[k] === item,
+    );
+    const running = slot
+      ? active(slot)
+      : tabs.find((t) => t.exit == null && t.cmd === item.body);
     if (running) return stop(running);
-    if (!Object.values(shortcuts(root, items, project).saved).includes(item))
-      return review(item);
+    if (!slot) return review(item);
     if (blocked(item.body))
       return notify("Wait for the current build to finish.");
-    terminal(item.body, false, item.title);
+    terminal(item.body, false, item.title, slot);
   };
   const [pending, setPending] = useState<{
     root: string;
@@ -194,7 +200,7 @@ export function useCurrentVersion({
       if (builder) return notify("Wait for the current build to finish.");
       if (shortcuts(root, items, project).saved.prepare !== prep)
         return review(prep);
-      const id = terminal(prep.body, false, prep.title);
+      const id = terminal(prep.body, false, prep.title, "prepare");
       if (id) setPending({ root, branch, id, action: { ...prep } });
     } else launch("play", godot);
   };
@@ -204,10 +210,12 @@ export function useCurrentVersion({
     job ||
       last(
         (t) =>
-          t.program?.name === "play" || (!!t.cmd && t.cmd === primary?.body),
+          t.program?.name === "play" ||
+          t.shortcut === "run" ||
+          t.shortcut === "prepare",
       ),
-    testing || last((t) => !!t.cmd && t.cmd === saved.test?.body),
-    builder || last((t) => !!t.cmd && t.cmd === saved.build?.body),
+    testing || last((t) => t.shortcut === "test"),
+    builder || last((t) => t.shortcut === "build"),
   ];
   const currentBuild = pending && tabs.find((t) => t.id === pending.id);
   const pendingRef = useRef(pending);
@@ -267,19 +275,17 @@ export function useCurrentVersion({
   function status(tab: TerminalTab) {
     if (tab.stopped) {
       const verb = tab.exit == null ? "Stopping..." : "Stopped";
-      if (tab.cmd && tab.cmd === saved.build?.body)
-        return "Build: " + verb.toLowerCase();
-      if (tab.cmd && tab.cmd === saved.test?.body)
-        return "Tests: " + verb.toLowerCase();
+      if (tab.shortcut === "build") return "Build: " + verb.toLowerCase();
+      if (tab.shortcut === "test") return "Tests: " + verb.toLowerCase();
       return verb;
     }
-    if (tab.cmd && tab.cmd === saved.test?.body)
+    if (tab.shortcut === "test")
       return tab.exit == null
         ? "Testing..."
         : tab.exit === 0
           ? "Tests passed"
           : "Tests failed";
-    if (tab.cmd && tab.cmd === saved.build?.body)
+    if (tab.shortcut === "build")
       return tab.exit == null
         ? "Building..."
         : tab.exit === 0
@@ -332,14 +338,22 @@ export function useCurrentVersion({
             return (
               <div className="launchList">
                 <button
-                  disabled={!builder && !!preparing}
+                  disabled={builder?.stopped || (!builder && !!preparing)}
                   onClick={act(() =>
-                    saved.build ? run(saved.build) : setup("build"),
+                    builder
+                      ? stop(builder)
+                      : saved.build
+                        ? run(saved.build)
+                        : setup("build"),
                   )}
                   title={saved.build?.body}
                 >
                   {builder ? <Square /> : <Hammer />}
-                  {builder ? "Stop build" : buildLabel}
+                  {builder
+                    ? "Stop build"
+                    : stored.build && !saved.build
+                      ? "Review build command"
+                      : buildLabel}
                   <small>{saved.build?.title || "Set up"}</small>
                 </button>
                 <button
@@ -380,14 +394,21 @@ export function useCurrentVersion({
           }}
         </Pop>
       </div>
-      {saved.test && (
+      {(stored.test || testing) && (
         <button
+          disabled={testing?.stopped}
           className="outline"
-          title={saved.test.body}
-          onClick={() => run(saved.test!)}
+          title={testing?.cmd || saved.test?.body}
+          onClick={() =>
+            testing
+              ? stop(testing)
+              : saved.test
+                ? run(saved.test)
+                : setup("test")
+          }
         >
           {testing ? <Square /> : <FlaskConical />}
-          {testing ? "Stop tests" : "Test"}
+          {testing ? "Stop tests" : saved.test ? "Test" : "Review test command"}
         </button>
       )}
       <span className="runBranch" title={"Runs files saved on disk in " + root}>
@@ -406,6 +427,14 @@ export function useCurrentVersion({
           >
             {failed ? <CircleAlert /> : <Terminal />}
             {status(tab)}
+            {tab.finished && (
+              <time dateTime={new Date(tab.finished).toISOString()}>
+                {new Date(tab.finished).toLocaleTimeString([], {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
+              </time>
+            )}
           </button>
         );
       })}
@@ -413,6 +442,7 @@ export function useCurrentVersion({
   );
   return {
     inline,
+    running: !!(job || builder || testing),
     button: game || saved.run || lapsed || job ? control(false) : null,
     saved,
     blocked,
