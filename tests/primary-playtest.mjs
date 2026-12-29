@@ -38,6 +38,9 @@ script = ExtResource("1")
       `extends Node
 
 func _ready():
+    var profile = FileAccess.open("res://profile.txt", FileAccess.WRITE)
+    profile.store_string(ProjectSettings.globalize_path("user://"))
+    profile.close()
     var check = FileAccess.open("res://launched.txt", FileAccess.WRITE)
     check.store_string(str(OS.get_process_id()))
     check.close()
@@ -95,6 +98,12 @@ func _ready():
       await p.getByText("Light the kitchen at dusk").first().waitFor();
     };
     await open();
+    await btn("Check engine");
+    await btn("Continue");
+    await p
+      .locator(".primaryTest")
+      .getByText(/Godot 4\..*export template/i)
+      .waitFor();
     if (!(await p.locator(".primaryTest").innerText()).includes("Users"))
       await snap("primary-local");
     await btn("Check for updates");
@@ -152,8 +161,12 @@ func _ready():
     await btn("Show primary test");
     const stop = async () => {
       await p.locator(".terminalPanel .stopRun").click();
-      for (let n = 0; n < 60 && previews().length; n++) await delay(150);
+      const profiles = () =>
+        readdirSync(tmp).filter((n) => n.startsWith("shed-godot-"));
+      for (let n = 0; n < 60 && (previews().length || profiles().length); n++)
+        await delay(150);
       assert.deepEqual(previews(), []);
+      assert.deepEqual(profiles(), []);
       await btn("Back to workspace");
     };
     await stop();
@@ -166,6 +179,10 @@ func _ready():
     await btn("Continue");
     const mark = () => join(tmp, previews()[0] || "", "files", "launched.txt");
     for (let n = 0; n < 100 && !existsSync(mark()); n++) await delay(200);
+    assert.match(
+      readFileSync(join(mark(), "..", "profile.txt"), "utf8"),
+      /shed-godot-/,
+    );
     const pid = Number(readFileSync(mark(), "utf8"));
     assert.ok(pid > 1);
     process.kill(pid, 0);
@@ -178,6 +195,18 @@ func _ready():
     );
     await stop();
     assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+    await open();
+    await p
+      .getByRole("checkbox", { name: "Use temporary Godot saves" })
+      .uncheck();
+    await btn("Test version");
+    await btn("Continue");
+    for (let n = 0; n < 100 && !existsSync(mark()); n++) await delay(200);
+    assert.doesNotMatch(
+      readFileSync(join(mark(), "..", "profile.txt"), "utf8"),
+      /shed-godot-/,
+    );
+    await stop();
     assert.equal(
       readFileSync(join(repo, "version.txt"), "utf8"),
       "PRIMARY-EDIT",

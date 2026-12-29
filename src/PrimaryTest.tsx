@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Download, Play, GitBranch } from "lucide-react";
 import { onTransfer, type Progress } from "./Download";
-import { git } from "./native";
+import { call, git } from "./native";
 import { confirmAction } from "./confirm";
 import type { PrimaryRun, Program } from "./terminal";
 
@@ -55,6 +55,54 @@ function DownloadStatus({
             ? " / 30 min limit"
             : " / Stops after 10 min without Git activity or 4 hours total")}
       </small>
+    </div>
+  );
+}
+
+function EngineCheck({ engine, root }: { engine: string; root: string }) {
+  const [busy, checking] = useState(false);
+  const [status, report] = useState("");
+  async function check() {
+    if (
+      !(await confirmAction(
+        "Run this trusted executable with --version and look for installed export templates? This will not launch the game.\n\n" +
+          engine,
+      ))
+    )
+      return;
+    checking(true);
+    try {
+      const result = await call<{
+        version: string;
+        import: boolean;
+        templates: boolean;
+      }>("pty", root, "checkEngine", { engine, approved: true });
+      report(
+        "Godot " +
+          result.version +
+          ". " +
+          (result.import
+            ? "Project compatibility is checked at launch."
+            : "Automatic import requires Godot 4.1 or later.") +
+          (result.templates
+            ? " Export template files found in your normal setup."
+            : " No export templates found in the default folder. Only needed to export a build."),
+      );
+    } catch (e) {
+      report(String(e));
+    } finally {
+      checking(false);
+    }
+  }
+  return (
+    <div>
+      <div className="row">
+        <small className="grow">{engine}</small>
+        <button className="outline" disabled={busy} onClick={check}>
+          {busy ? "Checking..." : "Check engine"}
+        </button>
+      </div>
+      {status && <small role="status">{status}</small>}
     </div>
   );
 }
@@ -153,6 +201,13 @@ export function PrimaryTest({
   const [picked, pickProject] = useState("");
   const godot = tip?.projects.includes(picked) ? picked : tip?.projects[0];
   const command = useCommand || !godot;
+  const [temporarySaves, setTemporary] = useState(true);
+  useEffect(() => setTemporary(true), [tip?.sha, godot, command, engine]);
+  const saveNotice = command
+    ? "Custom commands can overwrite your regular saves and app data."
+    : temporarySaves
+      ? "Temporary saves are deleted on exit. Engine wrappers can ignore this setting. Cloud saves and custom paths can still change."
+      : "This test can overwrite your regular saves.";
   const missing = tip
     ? tip.missing +
       " missing Git LFS asset" +
@@ -267,7 +322,9 @@ export function PrimaryTest({
           (remote || shared ? source : branch) +
           " at " +
           tip.sha.slice(0, 10) +
-          " on this device? Only run trusted code. It can download files, change saves and access other folders.\n\n" +
+          " on this device? Only run trusted code. It can download files and access other folders.\n\n" +
+          saveNotice +
+          "\n\n" +
           (shared ? (info?.address || "Git address hidden") + "\n\n" : "") +
           steps,
       ))
@@ -286,7 +343,9 @@ export function PrimaryTest({
         pin: staged,
       },
       command ? cmd.trim() : undefined,
-      command ? undefined : { name: "preview", args: [godot!], engine },
+      command
+        ? undefined
+        : { name: "preview", args: [godot!], engine, temporarySaves },
     );
   }
   return (
@@ -370,6 +429,9 @@ export function PrimaryTest({
                   </label>
                 ),
             )}
+            {tip.missing === 0 && (
+              <small>No missing Git LFS assets detected.</small>
+            )}
             {tip.missing > 0 && (
               <div role="status" className="row">
                 <small className="grow">
@@ -412,7 +474,7 @@ export function PrimaryTest({
                 />
                 <small>
                   Use a foreground command. The temporary folder is removed when
-                  it exits.
+                  it exits. {saveNotice}
                 </small>
               </label>
             ) : (
@@ -432,11 +494,33 @@ export function PrimaryTest({
                     </select>
                   </label>
                 )}
-                <small>
-                  {engine
-                    ? engine + (godot === "." ? "" : " (folder: " + godot + ")")
-                    : "Select a Godot executable in Project actions first."}
-                </small>
+                {godot !== "." && tip.projects.length === 1 && (
+                  <small>Project folder: {godot}</small>
+                )}
+                {engine ? (
+                  <EngineCheck key={engine} engine={engine} root={root} />
+                ) : (
+                  <small>
+                    Select a Godot executable in Project actions first.
+                  </small>
+                )}
+                <div>
+                  <label className="row">
+                    <input
+                      type="checkbox"
+                      checked={temporarySaves}
+                      onChange={(e) => setTemporary(e.target.checked)}
+                    />
+                    Use temporary Godot saves
+                  </label>
+                  <small>{saveNotice}</small>
+                  {temporarySaves && (
+                    <small style={{ display: "block", marginTop: 4 }}>
+                      Imports and setup may lose access to your usual tool
+                      settings and export templates.
+                    </small>
+                  )}
+                </div>
                 <details open={!!prepare || undefined}>
                   <summary>Build before playing</summary>
                   <label>
