@@ -1,22 +1,21 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, GitBranch, Square, X } from "lucide-react";
 import { AttachIcon } from "./chat-actions";
 import { chipsForThread } from "./context";
-import { PreviewImage, type Attachment } from "./media";
+import { Gallery, kind, PreviewImage, type Attachment } from "./media";
 import {
   pinsFor,
   slot,
   draftKey,
   imageFor,
   type NoteView,
-  type Pin,
+  noteMark,
+  pinLabel,
 } from "./pins";
 import type { Chat, Message } from "./state";
 import type { Workspace } from "./session";
 
 type Select = (view?: NoteView) => void;
-const coordinates = ({ x, y }: Pin) =>
-  Math.round(x * 100) + "%, " + Math.round(y * 100) + "%";
 export function NoteLinks({
   parent,
   rows,
@@ -65,7 +64,11 @@ export function photoNotes(
   current: NoteView | undefined,
   select: Select,
 ) {
-  return (item: Attachment) => {
+  const selected =
+    current && current.parent === parent.id && current.thread === parent.thread
+      ? imageFor(parent, current)
+      : undefined;
+  const render = (item: Attachment) => {
     const image = slot(parent, item),
       name = item.name;
     const view = { parent: parent.id, thread: parent.thread, image, name };
@@ -74,34 +77,67 @@ export function photoNotes(
       current.image === image &&
       current.name === name;
     const draft = active && current.draft;
+    const entries = pinsFor(rows, view);
+    const timed = entries
+      .flatMap(({ row, point, done }) =>
+        point.time !== undefined ? [{ row, time: point.time, done }] : [],
+      )
+      .sort((a, b) => a.time - b.time);
+    const time = active
+      ? (current.draft?.time ??
+        timed.find((entry) => entry.row.id === current.active)?.time)
+      : undefined;
+    const choose = (id: string) => select({ ...view, active: id });
     return {
       active,
+      seek: active && time !== undefined ? { time, view: current } : undefined,
+      placeTime: (time: number) =>
+        select({ ...view, draft: { time, image, name } }),
+      timeline: timed.map(({ row, done }) => (
+        <button
+          type="button"
+          className="timePin"
+          key={row.id}
+          aria-current={active && current.active === row.id}
+          title={row.author + " / " + row.text}
+          onClick={() => choose(row.id)}
+        >
+          {done && <Check />}
+          {pinLabel(row.pin!)}
+        </button>
+      )),
       place: (x: number, y: number) =>
         select({ ...view, draft: { x, y, image, name } }),
       close: () => select(),
       markers: (
         <>
-          {pinsFor(rows, view).map(({ row, point, done }, i) => (
-            <button
-              type="button"
-              className="photoMarker"
-              key={row.id}
-              aria-current={active && current.active === row.id}
-              title={
-                "Note " +
-                (i + 1) +
-                " by " +
-                row.author +
-                (done ? " (done)" : "")
-              }
-              data-done={done}
-              onClick={() => select({ ...view, active: row.id })}
-              style={{ left: point.x * 100 + "%", top: point.y * 100 + "%" }}
-            >
-              {i + 1}
-            </button>
-          ))}
-          {draft && (
+          {entries.map(
+            ({ row, point, done }, i) =>
+              point.time === undefined && (
+                <button
+                  type="button"
+                  className="photoMarker"
+                  key={row.id}
+                  aria-current={active && current.active === row.id}
+                  title={
+                    "Note " +
+                    (i + 1) +
+                    " by " +
+                    row.author +
+                    (done ? " (done)" : "")
+                  }
+                  data-done={done}
+                  onClick={() => select({ ...view, active: row.id })}
+                  style={{
+                    left: point.x * 100 + "%",
+                    top: point.y * 100 + "%",
+                  }}
+                >
+                  {i + 1}
+                </button>
+              ),
+          )}
+          {draft && draft.time === undefined && (
             <span
               className="photoMarker"
               style={{ left: draft.x * 100 + "%", top: draft.y * 100 + "%" }}
@@ -113,6 +149,7 @@ export function photoNotes(
       ),
     };
   };
+  return Object.assign(render, { selected });
 }
 function Line({ row }: { row: Message }) {
   return (
@@ -146,6 +183,16 @@ export function PhotoNotes({
   attach: (items: Attachment[]) => void;
 }) {
   const image = imageFor(parent, view);
+  const timed = image && ["Audio", "Video"].includes(kind(image));
+  const [small, narrow] = useState(
+    () => matchMedia("(max-width:760px)").matches,
+  );
+  useEffect(() => {
+    const query = matchMedia("(max-width:760px)");
+    const update = () => narrow(query.matches);
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
   const entries = pinsFor(ws.p.messages, view);
   const selected = entries.find((x) => x.row.id === view.active);
   const input = useRef<HTMLTextAreaElement>(null),
@@ -194,7 +241,16 @@ export function PhotoNotes({
         <span title={view.name}>{view.name}</span>
       </div>
       {!image ? (
-        <p>Image unavailable. Notes are still readable.</p>
+        <p>File unavailable. Notes are still readable.</p>
+      ) : timed ? (
+        small && (
+          <div className="photoSmall">
+            <Gallery
+              items={[image]}
+              notes={photoNotes(parent, ws.p.messages, view, select)}
+            />
+          </div>
+        )
       ) : (
         <div className="photoSmall">
           <div className="pinImage">
@@ -209,7 +265,7 @@ export function PhotoNotes({
       >
         {entries.map(({ point, row, done, replies }, i) => {
           const current = selected?.row === row;
-          const label = coordinates(point);
+          const label = pinLabel(point);
           const choose = () =>
             select({ ...view, active: row.id, draft: undefined });
           return (
@@ -220,12 +276,13 @@ export function PhotoNotes({
               key={row.id}
             >
               <button
-                className="noteNumber"
+                className={point.time !== undefined ? "timePin" : "noteNumber"}
+                aria-current={current}
                 aria-label={"Select note " + (i + 1)}
                 title={label}
                 onClick={choose}
               >
-                {i + 1}
+                {point.time !== undefined ? label : i + 1}
               </button>
               <div className="grow">
                 <div onClick={choose}>
@@ -251,16 +308,11 @@ export function PhotoNotes({
                   </button>
                   {current && image ? (
                     <button
-                      title="Attach this note, replies and image to the composer"
+                      title="Attach this note, replies and media to the composer"
                       onClick={() => {
                         const marked = {
                           ...image,
-                          mark: {
-                            x: point.x,
-                            y: point.y,
-                            label,
-                            note: row.text,
-                          },
+                          mark: noteMark(point, row.text),
                         };
                         attach(
                           chipsForThread(chat, [
@@ -289,7 +341,9 @@ export function PhotoNotes({
         <div className="photoForm">
           <label htmlFor="noteEntry">
             {view.draft
-              ? "New note"
+              ? view.draft.time === undefined
+                ? "New note"
+                : "New note at " + pinLabel(view.draft)
               : "Reply to note " + (entries.indexOf(selected!) + 1)}
           </label>
           <textarea
@@ -330,19 +384,14 @@ export function PhotoNotes({
           </div>
           {image && view.draft && (
             <button
-              title="Attach this spot to the composer without posting a note"
+              title="Attach to the composer without posting a note"
               onClick={() => {
                 if (!view.draft) return;
                 attach([
                   {
                     ...image,
                     privateChat: chat.privateChat || image.privateChat,
-                    mark: {
-                      x: view.draft.x,
-                      y: view.draft.y,
-                      label: coordinates(view.draft),
-                      note: value.trim(),
-                    },
+                    mark: noteMark(view.draft, value.trim()),
                   },
                 ]);
                 edit("");

@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test";
-import { readPin, pinsFor, slot, imageFor } from "../src/pins";
+import {
+  noteMark,
+  timecode,
+  readPin,
+  pinsFor,
+  slot,
+  imageFor,
+} from "../src/pins";
 import type { Message } from "../src/state";
 
 const view = { parent: "screen", thread: "root", image: 2, name: "dish.png" };
@@ -63,4 +70,20 @@ test("simultaneous resolution changes converge independent of delivery order", (
   ] as Message[];
   expect(pinsFor(rows, view)[0].done).toBe(false);
   expect(pinsFor(rows.reverse(), view)[0].done).toBe(false);
+});
+
+test("media notes keep precise times and reject mixed coordinates", () => {
+  const p = { image: 0, name: "clip.webm", time: 0 };
+  expect(readPin(p)).toEqual(p);
+  expect(noteMark(p, "start")).toEqual({
+    time: 0,
+    label: "0:00.00",
+    note: "start",
+  });
+  expect(noteMark({ ...p, time: 1.0348 }, "start").time).toBe(1.0348);
+  expect(timecode(59.999)).toBe("1:00.00");
+  expect(timecode(3721.23)).toBe("62:01.23");
+  for (const time of [-1, NaN, Infinity, "1", null])
+    expect(readPin({ ...p, time })).toBeUndefined();
+  expect(readPin({ ...p, x: 0.3, y: 0.1 })).toBeUndefined();
 });

@@ -1,3 +1,4 @@
+import { sound } from "./test-sound.mjs";
 import { desktop } from "./harness.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -61,6 +62,10 @@ try {
     await title("Refresh");
     await label("Message").fill("Check the shared image @dish");
     await p.locator(".refMenu button").first().click();
+    await p
+      .locator(".composer input[type=file]")
+      .first()
+      .setInputFiles(sound());
     await title("Send");
     await p
       .locator(".answer strong")
@@ -130,6 +135,21 @@ try {
     await btn("Reopen");
     await title("Close notes");
     assert.equal(await p.locator(".composer .draftFile").count(), 0);
+    await p.locator(".feed .mediaTabs").getByTitle("tray.wav").click();
+    await p.locator(".feed audio").evaluate(async (el) => {
+      if (!el.readyState)
+        await new Promise((r) =>
+          el.addEventListener("loadedmetadata", r, { once: true }),
+        );
+      el.currentTime = 1.25;
+    });
+    await btn("Note at playhead");
+    await label("New note at 0:01.25").fill(
+      "Can the tray sound fade out here?",
+    );
+    await btn("Add note");
+    await title("Close notes");
+    await p.locator(".feed .mediaTabs").getByTitle("dish.png").click();
     const sent = [];
     p.on("request", (r) => {
       if (r.url().startsWith(url) && r.postDataBuffer())
@@ -287,6 +307,23 @@ try {
     await p.locator(".composer .draftFile").getByText("thread.md").waitFor();
     assert.equal(await p.locator(".feed article").count(), count);
     await title("Close notes");
+    await btn("1 note / tray.wav");
+    await p
+      .locator(".photoEntry")
+      .getByText("Can the tray sound fade out here?")
+      .waitFor();
+    await p.waitForFunction(
+      () =>
+        Math.abs(document.querySelector(".feed audio")?.currentTime - 1.25) <
+        0.01,
+    );
+    await a.label("Reply to note 1").fill("A faster fade would help.");
+    await p.locator(".photoForm button").click();
+    await p.getByText("A faster fade would help.").waitFor();
+    await btn("Mark done");
+    await btn("Reopen");
+    await title("Close notes");
+    assert.equal(await p.locator(".feed article").count(), count);
     await btn("Project actions");
     await p.getByRole("button", { name: "More actions" }).click();
     await p.locator("dialog").getByText("Playtest").first().waitFor();
