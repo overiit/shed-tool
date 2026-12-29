@@ -93,7 +93,8 @@ export function Servers({
     try {
       await fn();
     } catch (e) {
-      fail(await connectionError(e));
+      if (!(e instanceof DOMException && e.name === "AbortError"))
+        fail(await connectionError(e));
     } finally {
       wait(false);
     }
@@ -191,7 +192,7 @@ export function Servers({
         local,
         checkout,
         { ...host!, url: target, projectId: row.id },
-        include && (created || (!checkout && current === local && !config)),
+        !config && include && (created || (!checkout && current === local)),
       );
     } catch (e) {
       if (
@@ -223,6 +224,13 @@ export function Servers({
       Include existing tasks, docs and actions with their files
     </label>
   );
+  const reconnect =
+    loaded &&
+    host &&
+    config &&
+    base(config.url) === host.url &&
+    config.key !== host.key &&
+    rows.find((row) => row.id === config.projectId);
   const visible = rows.filter(
     (p) =>
       (p.id !== emptyRoot || config?.projectId === p.id) &&
@@ -525,6 +533,23 @@ export function Servers({
                   <Settings2 />
                 </button>
               </div>
+              {reconnect && (
+                <div className="serverShare row">
+                  <div className="grow">
+                    <strong>New sign-in available</strong>
+                    <small>{reconnect.name} still uses the previous key.</small>
+                  </div>
+                  <button
+                    disabled={busy}
+                    className="primary"
+                    onClick={() =>
+                      run(() => connect(reconnect, current, "", true))
+                    }
+                  >
+                    Reconnect project
+                  </button>
+                </div>
+              )}
               {ws && !config && loaded && owner && !match && (
                 <div className="serverShare row">
                   <CloudUpload />
@@ -611,7 +636,8 @@ export function Servers({
                   </button>
                 );
               })}
-              {ws?.session?.owner &&
+              {!reconnect &&
+                ws?.session?.owner &&
                 config &&
                 base(config.url) === host.url &&
                 invite && (
