@@ -1153,6 +1153,7 @@ export class Workspace {
     if (
       note?.feedback &&
       (source.role === "comment" ||
+        source.branch !== chat.branch ||
         !this.client ||
         chat.privateChat ||
         !source.sharedProject ||

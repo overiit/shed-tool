@@ -110,6 +110,7 @@ export function visibleToTeam(m: Message, ws: Workspace) {
 }
 type Replies = {
   ws: Workspace;
+  thread?: string;
   notes?: NoteView;
   select: (m?: Message | NoteView) => void;
   attach: (file: Attachment) => void;
@@ -280,6 +281,9 @@ export function SharedWorkspaces({
   useEffect(() => {
     replies.select();
   }, [tab, name, reading]);
+  useEffect(() => {
+    if (replies.thread && current?.id !== replies.thread) replies.select();
+  }, [current?.id, replies.thread]);
   const here = local.find((t) => t.branch === name);
   const jump = (thread?: string) =>
     follow({ ...entry("task", name), branch: name, thread }, info?.reports);
@@ -345,7 +349,12 @@ export function SharedWorkspaces({
                   data-team-branch={key}
                   aria-pressed={name === key}
                   onClick={() =>
-                    pick(key, byBranch.get(key)?.[0].source.thread)
+                    pick(
+                      key,
+                      key === name && !requestsOnly
+                        ? current?.id
+                        : byBranch.get(key)?.[0].source.thread,
+                    )
                   }
                 >
                   <GitBranch />

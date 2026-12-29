@@ -136,6 +136,7 @@ export type Project = {
     {
       text: string;
       attachments: Attachment[];
+      feedback?: boolean;
       photo?: import("./pins").NoteView;
     }
   >;
