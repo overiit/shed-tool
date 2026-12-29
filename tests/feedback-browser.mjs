@@ -97,6 +97,7 @@ await browserFixture("feedback-browser", async (a, open, origin) =>
       .locator(".teamQuestions")
       .getByText("Robin / Needs work / 89ab3201")
       .waitFor();
+    await b.getByText(/Result shared for 89ab3201/).waitFor();
     const reviews = outgoing.filter((e) => e.payload?.feedback?.tested);
     assert.equal(reviews.length, 1);
     assert.equal(reviews[0].payload.role, "comment");
@@ -115,6 +116,8 @@ await browserFixture("feedback-browser", async (a, open, origin) =>
         assert.equal(await a.locator(".testResult button").count(), 0);
         if (mode === "cancel") await a.evaluate(() => window.stopShell());
         await a.evaluate(() => window.releaseInput());
+        if (mode === "cancel")
+          await a.waitForFunction(() => window.cancelledShell);
       }
       if (mode !== "failed start")
         assert.deepEqual(await a.evaluate(() => window.input), [
@@ -127,7 +130,7 @@ await browserFixture("feedback-browser", async (a, open, origin) =>
     await a.getByRole("button", { name: "Continue", exact: true }).click();
     await b
       .locator(".teamQuestions")
-      .getByText(/1 Pass \/ 1 Needs work/)
+      .getByText(/2 reports \/ 1 Pass \/ 1 Needs work/)
       .waitFor();
     await localDraft.fill("");
     await b.getByTitle("Close thread").click();

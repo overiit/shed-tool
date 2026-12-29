@@ -40,7 +40,12 @@ function Fixture() {
     });
   };
   window.shellFailed = !!terminals.tabs.at(-1)?.launchFailed;
-  window.stopShell = () => stopTerminal(terminals.tabs.at(-1));
+  window.cancelledShell = terminals.tabs.at(-1)?.exit === 130;
+  window.stopShell = async () => {
+    const tab = terminals.tabs.at(-1);
+    await stopTerminal(tab);
+    await emit("pty", { id: tab.id, closed: true, exit: 130 });
+  };
   const [preview, review] = useState();
   const [parent, select] = useState();
   const [, render] = useState(0);

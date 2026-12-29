@@ -116,11 +116,16 @@ export function requestsFor(messages: Message[]) {
     const text =
       matching.length === 1
         ? latest.author + " / " + verdict
-        : pass + " Pass / " + (matching.length - pass) + " Needs work";
+        : matching.length +
+          " reports / " +
+          pass +
+          " Pass / " +
+          (matching.length - pass) +
+          " Needs work";
     row.summary = {
       tested,
       text:
-        (others ? "Latest: " : "") +
+        (others ? "Latest / " : "") +
         text +
         " / " +
         tested.slice(0, 8) +
