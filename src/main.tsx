@@ -3635,7 +3635,7 @@ function Workbench({
                       ) : (
                         <GitActions {...gitProps} />
                       )}
-                      <div className="launch row">
+                      <div className="launch row" {...play.header}>
                         {!play.visible && play.button}
                         <LaunchMenu
                           quiet={play.visible || !play.button}
