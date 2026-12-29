@@ -24,6 +24,44 @@
 .runnerFilters select {
   min-width: 120px;
 }
+.runnerPanel .runnerFilters select.runnerCommand {
+  flex-basis: 100%;
+}
+.runnerReview {
+  display: grid;
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+.runnerReview p {
+  margin: 0;
+  line-height: 1.55;
+}
+.runnerReview small,
+.runnerReview code {
+  display: block;
+  font-size: 12px;
+  color: var(--hint);
+  margin-top: 4px;
+}
+.runnerReview ul {
+  list-style: none;
+  max-height: 26vh;
+  overflow: auto;
+  background: var(--side);
+  padding: 6px 12px;
+  margin: 8px 0;
+  border-radius: var(--radius);
+}
+.runnerReview li {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  align-items: baseline;
+  padding: 4px 0;
+}
+.runnerReview bdi,
+.runnerReview code {
+  user-select: text;
+}
 .runnerProgress {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

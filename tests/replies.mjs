@@ -78,6 +78,8 @@ try {
       json: {
         state: "failed",
         events: [],
+        after: 0,
+        more: false,
         result: { error: "Build stopped", patch: "YWJj" },
       },
     }),
@@ -91,6 +93,8 @@ try {
         ? [
             {
               id: "test",
+              name: "Mac",
+              platform: "darwin / arm64",
               approved: true,
               online: true,
               actions: ["Build"],
@@ -120,7 +124,13 @@ try {
   await p.route("**/v1/runners/status", (r) =>
     r.fulfill({
       headers,
-      json: { state: "done", events: [], result: { patch: "YWJj" } },
+      json: {
+        state: "done",
+        events: [],
+        after: 0,
+        more: false,
+        result: { patch: "YWJj" },
+      },
     }),
   );
   assert.deepEqual(await p.evaluate(() => window.recover(true)), [

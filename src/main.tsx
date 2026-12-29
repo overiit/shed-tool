@@ -80,6 +80,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Server,
   Settings,
   Square,
   Terminal,
@@ -619,6 +620,7 @@ function Workbench({
     [page, setPage] = useState(p.place?.page || "Chat"),
     [item, setItem] = useState(p.place?.item),
     [teamVisit, revisitTeam] = useState(0),
+    [runnerCommand, setRunnerCommand] = useState(""),
     [modal, setModal] = useState(() =>
       reviewLocal
         ? "Copy local work"
@@ -2018,7 +2020,18 @@ function Workbench({
     panel("Team work");
   }
   const entries = p.entries.filter((x) => !x.deleted);
+  const findRunner =
+    ws.client && !chat.privateChat && !chat.investigation
+      ? (name = "") => {
+          setRunnerCommand(name.trim());
+          setModal("Runners");
+        }
+      : undefined;
+  useEffect(() => {
+    if (modal !== "Runners") setRunnerCommand("");
+  }, [modal]);
   const play = useCurrentVersion({
+    findRunner,
     primaryLabel,
     root,
     project: ws.id,
@@ -2716,6 +2729,7 @@ function Workbench({
       </>
     ) : modal === "Runners" ? (
       <Runner
+        initialCommand={runnerCommand}
         projectRoot={primary?.bare ? undefined : (primary?.path ?? root)}
         refresh={refresh}
         launch={(args) => program("Runner", { name: "runner", args })}
@@ -3062,6 +3076,16 @@ function Workbench({
                 </small>
                 <code>{e.body}</code>
               </button>
+              {findRunner && (
+                <button
+                  className="outline"
+                  title={"Find devices offering " + e.title}
+                  onClick={() => findRunner(e.title)}
+                >
+                  <Server />
+                  Find runner
+                </button>
+              )}
               <button
                 title="Remove action"
                 onClick={() => {

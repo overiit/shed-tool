@@ -1615,7 +1615,7 @@ export class Workspace {
     c: Chat & { onResult?: (message: Message) => void },
     continuing = false,
     action?: string,
-    once?: Device,
+    once?: Device & { review?: Target["review"] },
     queued?: QueuedPrompt,
   ) {
     if (this.verifying)
@@ -1641,6 +1641,8 @@ export class Workspace {
     );
     if (action && !device?.actions.includes(action))
       throw Error("Select an approved runner action.");
+    if (action && !once?.review)
+      throw Error("Review this workspace in Runners before sending a command.");
     if (device && !this.client)
       throw Error("Connect to your runner server first.");
     if (!c.investigation && this.waitingForMedia(c.id))
@@ -1751,7 +1753,7 @@ export class Workspace {
     this.publish(m);
     const job: Job = {
       remote: device
-        ? { device, config: this.client!.config, action }
+        ? { device, config: this.client!.config, action, review: once?.review }
         : undefined,
       preparation: new AbortController(),
       message: m,

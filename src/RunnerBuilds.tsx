@@ -6,6 +6,7 @@ import type { Entry } from "./state";
 import { saveBuild } from "./save-build";
 import { confirmAction } from "./confirm";
 import { setupTip } from "./build-help";
+import { searchText } from "./search";
 
 export type JobSpec = { name: string; command: string; output: string };
 export function actionArgs(specs: JobSpec[]) {
@@ -186,6 +187,7 @@ export function RecentBuilds({
   job?: string;
 }) {
   const [builds, set] = useState<RunnerBuild[]>(),
+    [query, search] = useState(""),
     [loadError, report] = useState(""),
     [attempt, retry] = useState(0),
     [error, warn] = useState(""),
@@ -281,6 +283,9 @@ export function RecentBuilds({
       wait(false);
     }
   }
+  const visible = builds?.filter(
+    (b) => !query.trim() || searchText(b.name + " " + b.revision, query),
+  );
   return (
     <div className="runnerList">
       {!job && (
@@ -339,7 +344,22 @@ export function RecentBuilds({
             : "No builds yet. Run a command with an output folder on a paired device."}
         </p>
       )}
-      {builds?.map((build) => (
+      {!job && ((builds?.length ?? 0) > 1 || query) && (
+        <input
+          role="searchbox"
+          aria-label="Find a build"
+          placeholder="Find a build, device or revision"
+          value={query}
+          onChange={(e) => search(e.target.value)}
+        />
+      )}
+      {!!builds?.length && !visible?.length && (
+        <p>
+          No matching builds.{" "}
+          <button onClick={() => search("")}>Show all</button>
+        </p>
+      )}
+      {visible?.map((build) => (
         <section key={build.id} className="runnerCard">
           <div className="row wrap">
             <PackageOpen />

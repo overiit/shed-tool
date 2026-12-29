@@ -24,6 +24,14 @@ your commands need on the runner. Keep the bundled `shed-agent` helper beside
 5. Check the returned files in Changes and playtest locally. Select This computer
    to go back to local execution. Disconnecting resets device selections.
 
+## Pick a build machine
+
+Select **Find runner** beside a saved project action or **Build on a runner** from the play menu. Shed matches the command name exactly. It does not send the local command or verify that the runner uses the same script. Check the command with the person managing the runner.
+
+Choose a platform and select **Build a ZIP** for downloadable results. Review the commit and saved file changes before choosing **Run once**. Renames appear as a deletion and an addition. A changed commit or file snapshot requires another review. The file list stays on this computer. The changes themselves go through the sync server when submitted.
+
+Open **View build** on the finished job in chat, or search **Recent builds** by device, ZIP name or short commit ID. Save and inspect the ZIP before running anything from it.
+
 ## If a build fails
 
 Open the failed action in chat. Shed looks for common errors in the last part of the local runner log. Follow the suggested check or expand **Runner log** for details. The copy button copies just the guidance, without command output or device names. Opening **Runners**, **Changes** or **Files** never restarts the action.

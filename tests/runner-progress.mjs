@@ -165,7 +165,7 @@ else {
             })
           : r.continue();
       });
-      async function choose(name, filter) {
+      async function choose(name, filter, editAfterReview = false) {
         await title("Execution device");
         await label("Runner capability").selectOption(filter);
         await label("Runner platform").selectOption({
@@ -193,8 +193,24 @@ else {
           .getByText(name, { exact: true })
           .first()
           .click();
-        await btn("Continue");
+        await p
+          .getByRole("dialog", { name: "Review runner command" })
+          .waitFor();
+        if (editAfterReview)
+          writeFileSync(join(repo, "card-asd.gd"), "var speed = 20\n");
+        else
+          await p
+            .locator(".runnerReview")
+            .getByText("card-asd.gd", { exact: true })
+            .waitFor();
+        await btn("Run once");
       }
+      await choose("Export game", "zip", true);
+      await p
+        .getByText(/No workspace files were sent/)
+        .first()
+        .waitFor({ timeout: 30000 });
+      assert.equal(submissions, 0);
       await choose("Export game", "zip");
       await latest.getByText("Running command").waitFor({ timeout: 45000 });
       await latest.getByText("Heartbeat just now").waitFor();
@@ -231,7 +247,7 @@ else {
       const zip = unzipSync(new Uint8Array(await download.arrayBuffer()));
       assert.equal(
         Buffer.from(zip["card-asd.gd"]).toString().trim(),
-        "var speed = 10",
+        "var speed = 20",
       );
       await btn("Hide build");
       await choose("Check gameplay", "check");

@@ -126,6 +126,17 @@ export function RunnerProgress({
           {job.device} / {deviceOS(job.platform)}
         </small>
       </div>
+      {job.source && (
+        <small
+          title={"Commit " + job.source.head + " / Tree " + job.source.tree}
+        >
+          {job.source.head.slice(0, 12)} /{" "}
+          {job.source.count
+            ? job.source.count +
+              (job.source.count === 1 ? " changed file" : " changed files")
+            : "Committed files only"}
+        </small>
+      )}
       <div className="row wrap">
         <strong role="status" className="grow">
           {status}

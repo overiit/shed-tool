@@ -3,7 +3,7 @@ import { InvestigationContext } from "./InvestigationContext";
 import { requestsFor, question } from "./feedback";
 import { confirmAction as confirmRun } from "./confirm";
 import { Activity, activityLabel } from "./Activity";
-import { actionConsent } from "./runner-client";
+import { reviewAction } from "./RunnerReview";
 import { RunnerProgress, actionStatus } from "./RunnerProgress";
 import { ResponseText, responseText } from "./response";
 import { AttachIcon, CopyAction } from "./chat-actions";
@@ -730,9 +730,12 @@ export function Feed({
                                   "Select an available device and action in Runners.",
                                 );
                               const device = matches[0];
-                              if (
-                                await confirmRun(actionConsent(device, action))
-                              ) {
+                              const approved = await reviewAction(
+                                root,
+                                device,
+                                action,
+                              );
+                              if (approved) {
                                 if (ws.client !== client)
                                   throw Error(
                                     "Server changed. Review the action again.",
@@ -742,7 +745,7 @@ export function Feed({
                                   chat,
                                   false,
                                   action,
-                                  device,
+                                  approved,
                                 );
                               }
                             } catch (e) {

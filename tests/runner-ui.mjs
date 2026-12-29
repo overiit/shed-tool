@@ -85,6 +85,13 @@ try {
           bytes: zip.length,
           expires: Date.now() + 86000000,
         },
+        {
+          id: "2",
+          name: "Kitchen-macOS.zip",
+          revision: "Packaging laptop / macOS / 1ff8a354",
+          bytes: zip.length,
+          expires: Date.now() + 86000000,
+        },
       ],
     }),
   );
@@ -125,6 +132,16 @@ try {
           approved: true,
           online: true,
           actions: ["Profile"],
+        },
+        {
+          id: "portable",
+          name: "Packaging laptop",
+          platform: "darwin / arm64",
+          approved: true,
+          online: true,
+          scope: "actions",
+          actions: ["Check the project"],
+          builds: [],
         },
         {
           id: "old",
@@ -224,12 +241,22 @@ try {
   );
   const capabilities = p.getByLabel("Runner capability");
   await capabilities.selectOption("zip");
-  assert.equal(await p.getByText("Check the project").count(), 0);
+  assert.equal(
+    await p.locator(".runnerActions").getByText("Check the project").count(),
+    0,
+  );
   await p.getByText("Builds and tests only / 2 commands / 1 ZIP").waitFor();
   await p.getByText("Build Windows", { exact: true }).waitFor();
   await capabilities.selectOption("check");
-  assert.equal(await p.getByText("Build Windows").count(), 0);
-  await p.getByText("Check the project").waitFor();
+  assert.equal(
+    await p.locator(".runnerActions").getByText("Build Windows").count(),
+    0,
+  );
+  await p
+    .locator(".runnerActions")
+    .getByText("Check the project")
+    .first()
+    .waitFor();
   await capabilities.selectOption("agent");
   assert.equal(await p.getByText("Kitchen PC").count(), 0);
   await capabilities.selectOption("all");
@@ -262,14 +289,54 @@ try {
   await p.getByText(/Choose where your agent works/).waitFor();
   await p.setViewportSize({ width: 375, height: 720 });
   await shot("narrow");
+  await p.evaluate(() => window.changeChat("missing"));
+  await p.getByText(/No approved device offers/).waitFor();
+  await p.getByRole("button", { name: "Show all" }).click();
+  const command = p.getByLabel("Runner command");
+  await command.selectOption("Check the project");
+  await p.getByText("Packaging laptop").waitFor();
+  await p.getByText("Kitchen PC").waitFor();
+  await shot("targets-narrow");
+  await p.setViewportSize({ width: 980, height: 940 });
+  await shot("targets");
+  await p.setViewportSize({ width: 375, height: 720 });
+  await p.getByLabel("Runner platform").selectOption("macOS / arm64");
+  assert.equal(await p.getByText("Kitchen PC").count(), 0);
+  assert.equal(
+    await command.locator("option:checked").innerText(),
+    "Check the project (1 ready)",
+  );
+  await p.locator(".runnerActions").getByText("Check the project").click();
+  await p.getByText("3 saved changes included").waitFor();
+  await p.getByText("scenes/restaurant/Kitchen.tscn").waitFor();
+  const consent = p.getByRole("dialog", { name: "Review runner command" });
+  const reviewShot = async (name) => {
+    if (process.env.SHED_SCREENSHOTS)
+      await consent.screenshot({
+        path: process.env.SHED_SCREENSHOTS + "/runner-" + name + ".png",
+      });
+  };
+  await reviewShot("sources-narrow");
+  await consent.getByRole("button", { name: "Cancel" }).click();
+  assert.equal(await p.locator("body").getAttribute("data-sent"), null);
+  await command.selectOption("");
+  assert.equal(
+    await p.getByLabel("Runner platform").inputValue(),
+    "macOS / arm64",
+  );
+  await p.getByLabel("Runner platform").selectOption("");
   await p.setViewportSize({ width: 980, height: 940 });
   await p.getByText("Build Windows", { exact: true }).click();
-  await p.getByText("Continue", { exact: true }).click();
+  await reviewShot("sources");
+  await consent.getByRole("button", { name: "Run once" }).click();
   await p.locator('body[data-sent="Build Windows"]').waitFor();
   await p.getByText("Profile", { exact: true }).click();
-  await p.getByText("Continue", { exact: true }).click();
+  await consent.getByRole("button", { name: "Run once" }).click();
   await p.locator('body[data-sent="Profile"]').waitFor();
   await p.getByText("Recent builds", { exact: true }).click();
+  await p.getByLabel("Find a build").fill("missing device");
+  await p.getByText(/No matching builds/).waitFor();
+  await p.getByLabel("Find a build").fill("a92b406e kitchen");
   await p.getByText("Create link", { exact: true }).waitFor();
   await shot("builds");
   const save = p.getByRole("button", { name: "Save ZIP as..." });

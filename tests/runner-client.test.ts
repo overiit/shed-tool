@@ -50,6 +50,7 @@ function fixture(
     config,
     device,
     action: action ? "Export" : undefined,
+    review: action ? { head: "head", tree: "tree", count: 0 } : undefined,
   };
   const message: Message = {
     id: "remote-id",
@@ -148,6 +149,16 @@ function fixture(
   return { ws, job, run, message, calls };
 }
 
+test("changed files or a different commit invalidate runner command consent", async () => {
+  for (const field of ["head", "tree"] as const) {
+    const { job, run, calls, message } = fixture(true, () => ready);
+    job.remote.review![field] = "changed";
+    await expect(run()).rejects.toThrow("No workspace files were sent");
+    expect(calls.submit).toBe(0);
+    expect(message.runnerOrigin).toBeUndefined();
+  }
+});
+
 for (const action of [false, true]) {
   const kind = action ? "action" : "agent";
   test(
@@ -164,6 +175,12 @@ for (const action of [false, true]) {
       });
       const result = await run();
       expect(result.text).toBe("Finished");
+      if (action)
+        expect(message.remoteAction?.source).toEqual({
+          head: "head",
+          tree: "tree",
+          count: 0,
+        });
       expect(calls).toMatchObject({ submit: 1, cancel: 0, status: 3 });
       expect(message.events.some((e) => e.text === "Runner reconnected")).toBe(
         true,

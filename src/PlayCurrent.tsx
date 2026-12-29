@@ -10,6 +10,7 @@ import {
   ListChecks,
   CircleAlert,
   FileText,
+  Server,
 } from "lucide-react";
 import { Pop } from "./controls";
 import { WorkspaceTools } from "./Preferences";
@@ -137,6 +138,7 @@ export function useCurrentVersion({
   stop,
   more,
   report,
+  findRunner,
 }: {
   primaryLabel?: string;
   root: string;
@@ -161,6 +163,7 @@ export function useCurrentVersion({
   stop: (t: TerminalTab) => void;
   more: () => void;
   report?: () => void;
+  findRunner?: (name?: string) => void;
 }) {
   const { saved, lapsed, stored, invalid } = shortcuts(root, items, project);
   const game = godot !== undefined;
@@ -398,6 +401,13 @@ export function useCurrentVersion({
                       : buildLabel}
                   <small>{saved.build?.title || "Set up"}</small>
                 </button>
+                {findRunner && (
+                  <button onClick={act(() => findRunner(saved.build?.title))}>
+                    <Server />
+                    Build on a runner
+                    <small>{saved.build?.title || "Devices"}</small>
+                  </button>
+                )}
                 <button
                   onClick={act(() =>
                     saved.test ? review(saved.test) : setup("test"),

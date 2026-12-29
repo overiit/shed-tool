@@ -160,6 +160,10 @@ Object.assign(window, {
       queuedMessages: new Map(),
       session: { keyId: "mine" },
       canRecover: Workspace.prototype.canRecover,
+      finishInvestigation: Reflect.get(
+        Workspace.prototype,
+        "finishInvestigation",
+      ),
       isPrivate: Reflect.get(Workspace.prototype, "isPrivate"),
       p: { messages: [message], chats: [{ id: message.thread }] },
       save() {},
@@ -196,8 +200,9 @@ Object.assign(window, {
       const res = await runRemote(
         {
           config: ws.client.config,
-          device: { id: "test", name: "Mac" },
+          device: { id: "test", name: "Mac", platform: "darwin / arm64" },
           action: "Build",
+          review: { head: "base", tree: "initial", count: 0 },
         } as Target,
         "root",
         message,
