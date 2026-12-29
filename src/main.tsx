@@ -1375,7 +1375,8 @@ function Workbench({
       });
   }
   useEffect(() => {
-    if (modal === "AI accounts") void refreshAccounts();
+    if (modal === "AI accounts" || modal === "Usage history")
+      void refreshAccounts();
     return () => {
       accountVersion.current++;
     };
@@ -2037,6 +2038,24 @@ function Workbench({
       <Archive ws={ws} />
     ) : modal === "Change license" ? (
       <License done={() => setModal("Settings")} />
+    ) : modal === "Usage history" ? (
+      <>
+        <UsageSummary
+          messages={p.messages}
+          project={ws.key}
+          projects={recent()}
+        />
+        <div className="row wrap">
+          <button onClick={() => setModal("AI accounts")}>
+            Manage accounts
+          </button>
+          <small>
+            {[accounts?.codex?.version, accounts?.claude?.version]
+              .filter(Boolean)
+              .join(" / ")}
+          </small>
+        </div>
+      </>
     ) : modal === "AI accounts" ? (
       <>
         <Accounts root={root} refresh={refreshAccounts} />
@@ -2093,7 +2112,9 @@ function Workbench({
           are blocked. Review those commands and run them in the workspace
           terminal.
         </p>
-        <UsageSummary messages={p.messages} />
+        <button className="outline" onClick={() => setModal("Usage history")}>
+          View usage history
+        </button>
       </>
     ) : modal === "Extensions" ? (
       <Extensions
@@ -3499,7 +3520,7 @@ function Workbench({
                     )}
                   </button>
                   <div className="grow" />
-                  <button onClick={() => setModal("AI accounts")}>
+                  <button onClick={() => setModal("Usage history")}>
                     {providers[chat.agent]} / Usage
                   </button>
                   <button

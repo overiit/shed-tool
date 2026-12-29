@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Download,
   Archive,
+  ChartColumn,
   Boxes,
   Database,
   Folder,
@@ -28,6 +29,7 @@ import type { Attachment } from "./media";
 const sections = [
   ["Settings", Settings2, "Personal"],
   ["AI accounts", Plug],
+  ["Usage history", ChartColumn],
   ["Updates", Download],
   ["Change license", ShieldCheck],
   ["Project setup", LayoutGrid, "Project"],

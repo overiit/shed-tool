@@ -380,6 +380,7 @@ export class Workspace {
           title: v.title,
         });
       const row: SharedMessage = {
+        usageSource: "shared",
         live,
         id: v.id,
         thread: e.thread,
@@ -703,6 +704,7 @@ export class Workspace {
         ...delta?.payload,
         attachments: undefined,
         runnerOrigin: undefined,
+        usageSource: undefined,
         checkpoint: undefined,
         sharedProject: undefined,
         localOnly: undefined,
@@ -1100,6 +1102,7 @@ export class Workspace {
       role: "assistant",
       at: at + 1,
       author: action ? device!.name : providers[agent],
+      usageSource: device ? "runner" : "local",
       attachments: [],
       text: "",
       state: "working",
@@ -1238,7 +1241,7 @@ export class Workspace {
         if (e.type === "usage" && e.usage && typeof e.usage === "object") {
           const delegated = /^(Codex|Claude Code) usage$/i.test(e.text);
           const model = delegated ? options.specialist?.model : options.model;
-          if (model) e.usage = { ...e.usage, model };
+          if (model && !("model" in e.usage)) e.usage = { ...e.usage, model };
         }
         if (e.type === "text") m.text += e.text;
         else {
