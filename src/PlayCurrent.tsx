@@ -487,6 +487,10 @@ export function useCurrentVersion({
   );
   return {
     inline,
+    project,
+    setup,
+    stop,
+    review,
     visible,
     header,
     running: !!(job || builder || testing),

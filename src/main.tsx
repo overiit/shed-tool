@@ -1631,6 +1631,7 @@ function Workbench({
         name,
         shortcut,
         report: cmd && name ? describeRun(repo, chat, !!checking) : undefined,
+        checkProject: play.project,
       });
       activate(id);
       return id;
@@ -4276,6 +4277,8 @@ function Workbench({
                   </button>
                   <DevServices
                     key={root}
+                    play={play}
+                    repo={repo}
                     tabs={localTerms}
                     checks={terminals.checks.get(ws)?.get(root)}
                     notify={notify}

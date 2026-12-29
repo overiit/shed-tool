@@ -9,6 +9,7 @@ import type { Workspace } from "./session";
 import { powerShellScript } from "../sync/action-shell";
 import { call } from "./native";
 import { useChecks } from "./DevServices";
+import type { CheckInput } from "./check-meta";
 export type Program = {
   name: "runner" | "sync" | "play" | "editor" | "auth" | "preview";
   args: string[];
@@ -35,6 +36,7 @@ export type TerminalTab = {
   exit?: number;
   stopped?: boolean;
   shortcut?: Shortcut;
+  checkProject?: string;
   finished?: number;
   launchFailed?: boolean;
   report?: RunDetails;
@@ -60,6 +62,11 @@ export function useTerminalPool() {
         program={t.program}
         report={t.report}
         preview={t.preview}
+        before={
+          t.shortcut === "build" || t.shortcut === "test"
+            ? () => checks.before(t)
+            : undefined
+        }
         service={(origins) =>
           update((prev) =>
             prev.map((row) =>
@@ -72,8 +79,8 @@ export function useTerminalPool() {
             ? (log) => checks.attach(t, log)
             : undefined
         }
-        ended={(exit, launchFailed, log) => {
-          checks.finished(t.id, exit, log || "");
+        ended={(exit, launchFailed, log, metadata) => {
+          checks.finished(t.id, exit, log || "", metadata);
           t.project.changedRoots.add(t.root);
           update((prev) =>
             prev.map((row) =>
@@ -103,12 +110,13 @@ export function TerminalDock({ mount }: { mount: HTMLDivElement }) {
 const starting = new Map<string, Promise<void>>();
 const preparing = new Map<string, () => void>();
 export async function stopTerminal({ root, id, preview }: TerminalTab) {
-  if (preview) preparing.get(id)?.();
-  else await starting.get(id);
+  preparing.get(id)?.();
+  if (!preview) await starting.get(id);
   await call("pty", root, "stop", { id });
 }
 export function Shell({
   saveLog,
+  before,
   service,
   id,
   root,
@@ -126,7 +134,13 @@ export function Shell({
   preview?: PrimaryRun;
   service?: (origins: string[]) => void;
   saveLog?: (log: string) => void;
-  ended: (code: number, launchFailed?: boolean, log?: string) => void;
+  before?: () => Promise<CheckInput>;
+  ended: (
+    code: number,
+    launchFailed?: boolean,
+    log?: string,
+    metadata?: CheckInput,
+  ) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const instance = useRef<Terminal | null>(null);
@@ -162,7 +176,8 @@ export function Shell({
     let visible = false;
     let draining = false;
     let cancelled = false;
-    if (preview)
+    let metadata: CheckInput | undefined;
+    if (preview || before)
       preparing.set(id, () => {
         cancelled = true;
       });
@@ -210,7 +225,7 @@ export function Shell({
             ready = false;
             finished = true;
             draining = !!saveLog && e.exit !== 0;
-            ended(e.exit ?? -1, false, draining ? tail() : "");
+            ended(e.exit ?? -1, false, draining ? tail() : "", metadata);
             term.writeln(
               "\r\nProcess exited with code " + (e.exit ?? "unknown"),
               () => {
@@ -227,6 +242,13 @@ export function Shell({
       if (stopped) {
         off();
         return;
+      }
+      if (before) {
+        metadata = await before();
+        if (stopped || cancelled) {
+          if (!stopped) ended(1);
+          return;
+        }
       }
       if (preview) {
         term.writeln(
@@ -273,7 +295,7 @@ export function Shell({
         if (stopped) return;
         if (preview) void send("close").catch(() => {});
         fail(e);
-        ended(1, true, String(e).slice(-12000));
+        ended(1, true, String(e).slice(-12000), metadata);
       })
       .finally(() => {
         preparing.delete(id);

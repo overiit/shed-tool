@@ -899,3 +899,47 @@
 .dialogbody .runReport :is(label, p, select, textarea) {
   margin: 0;
 }
+.desktop .statusBar button.checksButton[data-state="failed"],
+.projectChecks .checkOutcome[data-result="Failed"] {
+  color: var(--error, #ee9388);
+}
+.desktop .statusBar button.checksButton[data-state="passed"],
+.projectChecks .checkOutcome[data-result="Passed"] {
+  color: #97cca0;
+}
+.projectChecks {
+  display: grid;
+  gap: 14px;
+}
+.projectChecks .row {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.projectChecks section {
+  border-block-start: 1px solid var(--line);
+  padding-top: 16px;
+  display: grid;
+  gap: 8px;
+}
+.projectChecks .checkOutcome {
+  color: var(--muted);
+  font-size: 13px;
+  margin-left: auto;
+}
+.projectChecks .checkOutcome[data-result="Out of date"] {
+  color: var(--accent);
+}
+.projectChecks code {
+  max-height: 7em;
+  overflow: auto;
+  font:
+    12px/1.6 geist-mono,
+    monospace;
+  white-space: pre-wrap;
+  user-select: text;
+}
+.projectChecks .grow {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

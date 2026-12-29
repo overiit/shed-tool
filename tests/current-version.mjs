@@ -185,6 +185,11 @@ await desktop("current-version", async (app) => {
   await label("Shell command").fill("ping -n 40 127.0.0.1");
   await btn("Save shortcut");
   await btn("Test");
+  await p
+    .locator(".xterm-rows:visible")
+    .getByText(/127.0.0.1/)
+    .first()
+    .waitFor();
   await btn("Hide");
   await title("Run and build options");
   await btn("Review test command");

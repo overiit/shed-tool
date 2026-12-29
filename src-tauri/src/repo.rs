@@ -10,6 +10,8 @@ mod bundle;
 mod checkpoint;
 #[path = "repo/download.rs"]
 pub(crate) mod download;
+#[path = "repo/checks.rs"]
+mod checks;
 #[path = "repo/maintenance.rs"]
 mod maintenance;
 #[path = "repo/primary.rs"]
@@ -647,6 +649,7 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
     let root = top.as_path();
     let value = match op {
         "bundlePreview" | "bundleExport" => return bundle::prepare(root, op, &args),
+        "checkState" => return checks::state(root),
         "primaryInfo" | "primaryFetch" | "primaryAssets" => return primary::info(root, &args, op),
         "init" | "clone" | "status" | "open" => return status::info(root),
         "remoteUrl" => {
