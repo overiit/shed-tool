@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import { Team } from "../src/Team";
+import { ConnectServer } from "../src/ConnectServer";
 import { Workspace } from "../src/session";
 import { load, newChat } from "../src/state";
 import {
@@ -33,6 +34,7 @@ const probe = {
 };
 Object.assign(window, { probe });
 function View() {
+  const [opening, show] = useState(false);
   const [config, C] = useState<Config>(),
     [session, S] = useState<Session>(),
     [status, A] = useState("Local"),
@@ -53,29 +55,42 @@ function View() {
     probe.client = client;
     C(client.config);
     S(result);
+    show(false);
   }
   probe.connect = connect;
   return (
     <dialog open style={{ margin: "auto", inset: 0 }} className="surfaceDialog">
       <div className="dialogbody">
         <header className="row">
-          <h2>Team sync</h2>
+          <h2>{opening ? "Server projects" : "Team sync"}</h2>
         </header>
-        <Team
-          client={probe.client}
-          config={config}
-          session={session}
-          status={status}
-          peers={peers}
-          connect={(config) => connect(config)}
-          disconnect={() => {
-            probe.client?.stop();
-            probe.client = undefined;
-            C(undefined);
-            S(undefined);
-          }}
-          notify={console.log}
-        />
+        {opening ? (
+          <ConnectServer
+            busy={false}
+            clearError={() => {}}
+            initial={{ url: "", nickname: "" }}
+            hosts={[]}
+            saved={connect}
+            submit={(read) => void read().then((c) => connect(c))}
+          />
+        ) : (
+          <Team
+            openServers={() => show(true)}
+            client={probe.client}
+            config={config}
+            session={session}
+            status={status}
+            peers={peers}
+            connect={(config) => connect(config)}
+            disconnect={() => {
+              probe.client?.stop();
+              probe.client = undefined;
+              C(undefined);
+              S(undefined);
+            }}
+            notify={console.log}
+          />
+        )}
       </div>
     </dialog>
   );

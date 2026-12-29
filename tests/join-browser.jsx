@@ -59,4 +59,13 @@ mockIPC(
   },
   { shouldMockEvents: true },
 );
-void import("../src/main");
+async function start() {
+  if (window.oldOffline) {
+    const { load, store } = await import("../src/state");
+    const project = await load(root);
+    project.previousLink = { url: "http://127.0.0.1:4320" };
+    await store(root, project);
+  }
+  await import("../src/main");
+}
+void start();

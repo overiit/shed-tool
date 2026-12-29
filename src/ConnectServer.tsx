@@ -308,6 +308,9 @@ export function ConnectServer({
       {invite && !replace && !rejected && !redeemed && url.trim() && (
         <InvitationScope url={url} />
       )}
+      {!replace && !rejected && !redeemed && (
+        <small>Shed saves your sign-in on this device.</small>
+      )}
       <div className="row">
         {replace ? (
           <button className="primary" disabled={!draft.trim()}>

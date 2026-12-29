@@ -418,11 +418,16 @@ export function Servers({
   const matchesFilter = (p: DirectoryProject) =>
     (p.name + " " + p.repo).toLowerCase().includes(filter.toLowerCase());
   const hiddenRows = archived?.filter(matchesFilter) || [];
-  const connection = manage && (
-    <button className="outline" onClick={manage}>
-      {config ? "Manage project sync" : "Advanced connection"}
-    </button>
-  );
+  const savedLink = config || ws?.p.previousLink;
+  const connection =
+    manage &&
+    !form &&
+    savedLink?.projectId &&
+    base(savedLink.url) === host?.url && (
+      <button className="outline" disabled={busy || issuing} onClick={manage}>
+        {config ? "Manage project sync" : "Open sync settings"}
+      </button>
+    );
   const availableRows = rows.filter(
     (p) => p.id !== emptyRoot || config?.projectId === p.id || p === match,
   );

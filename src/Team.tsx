@@ -3,29 +3,19 @@ import { PublishCopy } from "./ProjectCopy";
 import { confirmAction } from "./confirm";
 import { connectionError, VersionCheck } from "./ConnectionCheck";
 import { base, invitationAddress, localAddress } from "./hosts";
-import {
-  GrantReceipt,
-  InvitationScope,
-  memberScope,
-  type Grant,
-} from "./Invitation";
+import { GrantReceipt, memberScope, type Grant } from "./Invitation";
 import { Storage } from "./Storage";
 import { Diagnostics, Playtests } from "./ServerTools";
 import { describeVersion, compatible } from "../sync/version";
 import type { Workspace } from "./session";
 import type { FailedItem } from "../sync/outbox";
 import { Clipboard, KeyRound, Link2, RefreshCw, Users } from "lucide-react";
-import {
+import type {
   SyncClient,
-  projects,
-  directory as readDirectory,
-  projectUrl,
-  HttpError,
-  type DirectoryProject,
-  type AccessKey,
-  type Config,
-  type Presence,
-  type Session,
+  AccessKey,
+  Config,
+  Presence,
+  Session,
 } from "../sync/client";
 
 type Props = {
@@ -39,12 +29,14 @@ type Props = {
   session?: Session;
   status: string;
   peers: Presence[];
-  connect: (config: Config, explicitKey: boolean) => Promise<void>;
+  openServers: () => void;
+  connect: (config: Config) => Promise<void>;
   disconnect: () => void;
   notify: (message: string) => void;
 };
 
 const muted = { color: "var(--muted)", fontSize: 12, lineHeight: 1.55 };
+const fieldset = { border: 0, margin: 0, padding: 0, minWidth: 0 };
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 type PresenceOptions = Pick<
@@ -446,33 +438,20 @@ export function Team({
   session,
   status,
   peers,
+  openServers,
   connect,
   disconnect,
   notify,
 }: Props) {
-  const [address, setAddress] = useState(
-    config?.url || "http://127.0.0.1:4320",
-  );
+  const previous = workspace?.p.previousLink;
   const [nickname, setNickname] = useState(config?.nickname || "");
   const [options, setOptions] = useState<PresenceOptions>({
     shareTyping: config?.shareTyping,
     shareCursor: config?.shareCursor,
     shareFilenames: config?.shareFilenames,
   });
-  const [auth, setAuth] = useState<"key" | "code">("key");
   const [secret, setSecret] = useState("");
-  const [owner, isOwner] = useState(false);
-  const [directory, list] = useState<DirectoryProject[]>();
-  const [target, choose] = useState("");
-  const [name, rename] = useState(projectName || "");
-  const [repo, remote] = useState("");
-  function reset() {
-    list(undefined);
-    choose("");
-    setError("");
-  }
   const [busy, setBusy] = useState(false);
-  const [accepted, setAccepted] = useState(false);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(0);
   const [failed, setFailed] = useState<FailedItem[]>([]);
@@ -518,72 +497,33 @@ export function Team({
     };
   }, [client, session]);
   async function save() {
+    if (busy || locked || !nickname.trim()) return;
+    const link =
+      config ||
+      (previous?.projectId && secret.trim()
+        ? { ...previous, key: secret.trim() }
+        : undefined);
+    if (!link) return;
     setBusy(true);
+    lockInvite?.(true);
     setError("");
     try {
-      let next = config;
-      if (!next) {
-        if (!accepted)
-          throw Error("Review the sharing notice before connecting.");
-        if (auth === "code") {
-          next = await SyncClient.join(address, secret, nickname.trim());
-          setAuth("key");
-          setSecret(next.key);
-        } else {
-          if (!directory) {
-            try {
-              const {
-                projects: all,
-                owner,
-                emptyRoot,
-              } = await readDirectory(address, secret.trim());
-              const rows = all.filter((p) => p.id !== emptyRoot);
-              isOwner(owner);
-              list(rows);
-              choose(
-                rows.find((p) => p.path && address.endsWith(p.path))?.id ||
-                  (owner ? "new" : ""),
-              );
-              return;
-            } catch (e) {
-              if (!(e instanceof HttpError && e.code === 404)) throw e;
-            }
-          }
-          let selected = directory?.find((p) => p.id === target);
-          if (directory && target === "new") {
-            [selected] = await projects(address, secret.trim(), {
-              name: name.trim(),
-              repo: repo.trim(),
-            });
-            list([...directory, selected]);
-            choose(selected.id);
-          }
-          if (directory && !selected) throw Error("Choose a project.");
-          next = {
-            url: projectUrl(address, selected?.path),
-            projectId: selected?.id,
-            key: secret.trim(),
-            nickname: nickname.trim(),
-          };
-        }
-      }
-      await connect(
-        { ...next, ...options, nickname: nickname.trim() },
-        !config && auth === "key",
-      );
+      await connect({ ...link, ...options, nickname: nickname.trim() });
       setSecret("");
-      reset();
-      setAccepted(false);
-      notify("Sync settings saved");
+      notify(config ? "Sync settings saved" : "Project reconnected");
     } catch (e) {
       if (!(e instanceof DOMException && e.name === "AbortError"))
         setError(await connectionError(e));
     } finally {
+      lockInvite?.(false);
       setBusy(false);
     }
   }
   const identity = (
-    <>
+    <fieldset
+      style={fieldset}
+      disabled={busy || locked || (!!config && !config.projectId)}
+    >
       <label>
         Nickname
         <input
@@ -596,18 +536,8 @@ export function Team({
         />
       </label>
       <SharingOptions value={options} change={setOptions} />
-    </>
+    </fieldset>
   );
-  const leave = () => {
-    select([]);
-    setFailed([]);
-    setLeaving(false);
-    setSecret("");
-    setAccepted(false);
-    setError("");
-    disconnect();
-    reset();
-  };
   return (
     <div style={{ display: "grid", gap: 14, overflowWrap: "anywhere" }}>
       {downloads.length > 0 && (
@@ -789,7 +719,18 @@ export function Team({
                 }}
               >
                 {identity}
-                <button className="outline" disabled={busy || !nickname.trim()}>
+                {!config.projectId && (
+                  <p role="status">
+                    This server must verify the project ID before you can change
+                    your profile. Check your connection and sign-in.
+                  </p>
+                )}
+                <button
+                  className="outline"
+                  disabled={
+                    locked || busy || !config.projectId || !nickname.trim()
+                  }
+                >
                   Save profile
                 </button>
               </form>
@@ -812,24 +753,32 @@ export function Team({
             ))}
           </section>
           {client && session?.owner && (
-            <OwnerTools
-              key={client.config.url + "/" + session.project.id}
-              client={client}
-              lockInvite={lockInvite}
-              projectName={session.project.name}
-              notify={notify}
-            />
+            <fieldset disabled={busy} style={fieldset}>
+              <OwnerTools
+                key={client.config.url + "/" + session.project.id}
+                client={client}
+                lockInvite={lockInvite}
+                projectName={session.project.name}
+                notify={notify}
+              />
+            </fieldset>
           )}
           {leaving ? (
             <div>
               <p>
                 Disconnect from sync? Shared copies remain on the server.
-                Pending uploads stay on this device. Reconnect this project and
-                confirm the sign-in to resume them.
+                Pending uploads stay on this device.{" "}
+                {config.projectId
+                  ? "Reconnect this project and confirm the sign-in to resume them."
+                  : "This profile has no verified project ID. Shed cannot match pending uploads automatically if you disconnect."}
               </p>
               <div className="row">
                 <button onClick={() => setLeaving(false)}>Cancel</button>
-                <button className="outline" disabled={locked} onClick={leave}>
+                <button
+                  className="outline"
+                  disabled={locked}
+                  onClick={disconnect}
+                >
                   Confirm disconnect
                 </button>
               </div>
@@ -845,172 +794,85 @@ export function Team({
           )}
         </>
       ) : (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void save();
-          }}
-        >
-          <p>
-            Connect an optional team server to this project. You can keep
-            working locally without one.
-          </p>
-          <label>
-            Server address
-            <input
-              required
-              type="url"
-              autoComplete="off"
-              value={address}
-              onChange={(e) => {
-                reset();
-                setAddress(e.target.value);
-              }}
-            />
-          </label>
-          <VersionCheck key={address} address={address} />
-          <div className="row">
-            <button
-              type="button"
-              className={auth === "key" ? "outline" : ""}
-              aria-pressed={auth === "key"}
-              onClick={() => {
-                setAuth("key");
-                reset();
-                setSecret("");
-              }}
-            >
-              <KeyRound />
-              API key
-            </button>
-            <button
-              type="button"
-              className={auth === "code" ? "outline" : ""}
-              aria-pressed={auth === "code"}
-              onClick={() => {
-                setAuth("code");
-                reset();
-                setSecret("");
-              }}
-            >
-              <Link2 />
-              Invitation code
-            </button>
-          </div>
-          <input
-            aria-label={auth === "code" ? "Invitation code" : "API key"}
-            type="password"
-            autoComplete="off"
-            required
-            maxLength={256}
-            placeholder={
-              auth === "code"
-                ? "Paste a one-time invitation"
-                : "Paste a member or owner key"
-            }
-            value={secret}
-            onChange={(e) => {
-              reset();
-              setSecret(e.target.value);
-            }}
-          />
-          {identity}
-          {auth === "code" && <InvitationScope url={address} />}
-          {auth === "key" && accepted && secret.trim() && !directory && (
-            <Diagnostics
-              config={{ url: address, key: secret.trim(), nickname }}
-              pending={0}
-              failed={0}
-            />
-          )}
-          {directory && auth === "key" && (
+        <section>
+          <h3>{previous ? "Sync is paused" : "Local project"}</h3>
+          {previous ? (
             <>
-              <label>
-                Server project
-                <select
-                  autoFocus
-                  value={target}
-                  onChange={(e) => choose(e.target.value)}
-                >
-                  {!owner && (
-                    <option value="" disabled>
-                      {directory.length
-                        ? "Select a project"
-                        : "Ask the owner to share a project"}
-                    </option>
-                  )}
-                  {owner && <option value="new">Create a new project</option>}
-                  {directory.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {target === "new" ? (
-                <>
-                  <label>
-                    Project name
-                    <input
-                      required
-                      maxLength={96}
-                      value={name}
-                      onChange={(e) => rename(e.target.value)}
-                    />
-                  </label>
-                  <label>
-                    Git remote (optional)
-                    <input
-                      placeholder="https://github.com/team/game.git"
-                      value={repo}
-                      onChange={(e) => remote(e.target.value)}
-                    />
-                  </label>
-                </>
-              ) : (
-                <small>
-                  {directory.find((p) => p.id === target)?.repo ||
-                    "No remote configured"}
-                </small>
-              )}
+              <strong>{projectName}</strong>
+              <p style={muted}>
+                <bdi dir="ltr">{base(previous.url)}</bdi>
+              </p>
+              <p>
+                {previous.projectId
+                  ? "Open the saved project in Server projects and choose Reconnect for this folder. Pending uploads stay here until you confirm the sign-in."
+                  : "This profile has no saved project ID. Shed cannot resume its uploads automatically. If Server projects cannot list the project, ask the owner to update the server."}
+              </p>
             </>
+          ) : (
+            <p>
+              Join a team or share {projectName || "this project"}. Your local
+              chats and tasks stay private. The team project opens separately
+              and can use this folder.
+            </p>
           )}
-          <p style={muted}>
-            This advanced connection converts the current profile to a shared
-            project. To keep a separate personal profile, use Server projects
-            instead. Share new team messages, agent activity, attached files,
-            tasks, actions, docs, handoffs, asset license notes, preferences,
-            workspace titles, branch names, commit IDs and presence with this
-            server. Sharing a revision also sends the selected conversation and
-            its attachments, including earlier messages. Shared history is
-            visible to everyone with a server key. Messages and command output
-            can include local paths and personal information. Your API key is
-            stored on this device in IndexedDB to reconnect. Use New private
-            chat to keep a conversation out of team sync.
-          </p>
-          <label className="row">
-            <input
-              style={{ width: 15 }}
-              required
-              type="checkbox"
-              checked={accepted}
-              onChange={(e) => setAccepted(e.target.checked)}
-            />
-            I trust this server and agree to share these updates.
-          </label>
           <button
             className="primary"
-            disabled={busy || !accepted || !secret.trim() || !nickname.trim()}
+            onClick={openServers}
+            disabled={locked || busy}
           >
-            {busy
-              ? "Connecting..."
-              : auth === "key" && !directory
-                ? "Choose project"
-                : target === "new"
-                  ? "Create and connect"
-                  : "Connect"}
+            <Link2 /> Open Server projects
           </button>
-        </form>
+          {previous?.projectId && (
+            <details
+              style={{ marginTop: 16 }}
+              onToggle={(e) => {
+                if (!e.currentTarget.open) {
+                  setSecret("");
+                  setError("");
+                }
+              }}
+            >
+              <summary>Reconnect without a project list</summary>
+              <p>
+                For older servers only. Use your own key to resume this exact
+                project. This saves the key on this device and resumes sharing
+                with all members after confirmation.
+              </p>
+              <code style={{ display: "block" }}>
+                <bdi dir="ltr">{previous.url}</bdi>
+              </code>
+              <small>Project ID {previous.projectId}</small>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void save();
+                }}
+              >
+                <label>
+                  API key
+                  <input
+                    required
+                    disabled={busy}
+                    type="password"
+                    autoComplete="off"
+                    maxLength={256}
+                    value={secret}
+                    onChange={(e) => setSecret(e.target.value)}
+                  />
+                </label>
+                {identity}
+                <button
+                  className="outline"
+                  disabled={
+                    locked || busy || !nickname.trim() || !secret.trim()
+                  }
+                >
+                  {busy ? "Checking..." : "Review sign-in"}
+                </button>
+              </form>
+            </details>
+          )}
+        </section>
       )}
       {error && <p role="alert">{error}</p>}
     </div>

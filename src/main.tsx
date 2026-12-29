@@ -1921,7 +1921,9 @@ function Workbench({
     review,
   };
   function panel(name: string, branch?: string) {
-    if (name === "Team work" && p.config) {
+    if (!p.config && (name === "Team work" || name === "Share project"))
+      return setModal("Server projects");
+    if (name === "Team work") {
       if (branch) revisitTeam((i) => i + 1);
       setModal("");
       void go(name, branch);
@@ -2322,7 +2324,7 @@ function Workbench({
           { name: "Open workspace folder", run: () => launch("folder") },
           ...[...sections, ...pages, "Assets", "Branches"].map((name) => ({
             name: name === "Docs" ? "Project docs" : name,
-            run: () => go(name),
+            run: () => (name === "Team work" ? panel(name) : go(name)),
           })),
           ...[
             "Settings",
@@ -2461,8 +2463,7 @@ function Workbench({
           Rename
         </button>
       </form>
-    ) : modal === "Server projects" ||
-      (modal === "Share project" && !p.config) ? (
+    ) : modal === "Server projects" ? (
       <Servers
         destination={destination}
         lockInvite={lock}
@@ -2489,7 +2490,7 @@ function Workbench({
             lockInvite={lock}
           />
         ) : (
-          <ShareGuide connected={!!ws.client} owner={false} select={setModal} />
+          <ShareGuide connected={!!ws.client} owner={false} select={panel} />
         )}
         <p>
           Give teammates Git access or a copy of the folder. Push the branch
@@ -2769,6 +2770,8 @@ function Workbench({
       />
     ) : modal === "Team sync" ? (
       <Team
+        key={JSON.stringify([ws.id, p.config?.url, p.config?.projectId])}
+        openServers={() => panel("Server projects")}
         locked={locked}
         lockInvite={lock}
         projectName={projectTitle}
@@ -2779,20 +2782,18 @@ function Workbench({
         session={ws.session}
         status={ws.status}
         peers={ws.peers}
-        connect={async (config, explicitKey) => {
-          const scope = recent().find((p) => p.id === ws.id);
+        connect={async (config) => {
+          const scope = ws.p.config || ws.p.previousLink;
           if (
-            (ws.id !== ws.key || scope?.server) &&
-            (!scope ||
-              scope.server !== serverBase(config.url) ||
-              scope.projectId !== config.projectId)
+            !scope?.projectId ||
+            scope.url !== config.url ||
+            scope.projectId !== config.projectId
           )
             throw Error(
               "Use Server projects to open a different project separately.",
             );
           await connectProject(ws, config, "settings", projectTitle);
           selectProject(ws);
-          if (ws.p.config) await remember(ws.p.config, explicitKey);
         }}
         disconnect={() => {
           ws.disconnect();
@@ -2820,20 +2821,6 @@ function Workbench({
           .map((t) => t.path)}
         lock={lock}
         close={() => setModal((old) => (old === "Copy local work" ? "" : old))}
-      />
-    ) : modal === "Team work" && !p.config ? (
-      <Servers
-        lockInvite={lock}
-        recent={recent()}
-        ws={ws}
-        local={() => panel("Projects")}
-        link={link}
-        openProject={async (id) => {
-          if (id !== ws.id) await choose(id, "profile", undefined, true);
-          close();
-        }}
-        invite={() => panel("Share project")}
-        manage={() => panel("Team sync")}
       />
     ) : Object.values(shortcutTitles).includes(modal) ? (
       <ChooseShortcut
@@ -3680,7 +3667,7 @@ function Workbench({
                       />
                       <button
                         className="outline"
-                        onClick={() => setModal("Share project")}
+                        onClick={() => panel("Share project")}
                       >
                         <Users />
                         {page === "Team work" && ws.session?.owner
@@ -4502,12 +4489,9 @@ function Workbench({
                   close={close}
                   wide={
                     isPreference(modal) ||
-                    [
-                      "Search",
-                      "Team work",
-                      "Compare versions",
-                      "Team sync",
-                    ].includes(modal)
+                    ["Search", "Server projects", "Compare versions"].includes(
+                      modal,
+                    )
                   }
                 >
                   {isPreference(modal) ? (
