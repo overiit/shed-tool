@@ -313,18 +313,22 @@ function App() {
         "Launch the desktop build with bun start to access projects.",
       );
     const saved =
-      op === "open" && !joining && !focus
-        ? recent().find((p) => p.id === path)
-        : undefined;
-    let repo = await git<Repo>(saved?.path || path, op, { url });
+      op === "profile" ? recent().find((p) => p.id === path) : undefined;
+    let repo = await git<Repo>(
+      saved?.path || path,
+      op === "profile" ? "open" : op,
+      { url },
+    );
     const key = repo.worktrees[0]?.path || repo.root;
     if (focus && focus.ws.key !== key)
       throw Error("This folder no longer belongs to the project.");
-    const legacy = joining
-      ? cache.current.has(key)
-        ? cache.current.get(key)!.p.config
-        : await storedConfig(key)
-      : undefined;
+    const cached = cache.current.get(key)?.p;
+    const legacy =
+      !saved && !focus
+        ? cached
+          ? cached.config || cached.previousLink
+          : await storedConfig(key)
+        : undefined;
     const id =
       focus?.ws.id ??
       saved?.id ??
@@ -408,7 +412,7 @@ function App() {
   useEffect(() => {
     const last = localStorage.getItem("last");
     if (licensed && last)
-      choose(last, "open", undefined, true)
+      choose(last, "profile", undefined, true)
         .catch((e) => notify(String(e)))
         .finally(() => restore(false));
     const flush = () => cache.current.forEach((w) => w.flush());
@@ -441,7 +445,7 @@ function App() {
                 recent={recent()}
                 link={link}
                 openProject={async (id) => {
-                  await choose(id, "open", undefined, true);
+                  await choose(id, "profile", undefined, true);
                   showDirectory(false);
                 }}
               />
@@ -2044,7 +2048,7 @@ function Workbench({
         ws={ws}
         link={link}
         openProject={async (id) => {
-          await choose(id, "open", undefined, id !== ws.id);
+          await choose(id, "profile", undefined, id !== ws.id);
           close();
         }}
         invite={() => panel("Share project")}
@@ -2306,7 +2310,7 @@ function Workbench({
         connect={async (config, explicitKey) => {
           const scope = recent().find((p) => p.id === ws.id);
           if (
-            ws.id !== ws.key &&
+            (ws.id !== ws.key || scope?.server) &&
             (!scope ||
               scope.server !== serverBase(config.url) ||
               scope.projectId !== config.projectId)
@@ -2330,7 +2334,7 @@ function Workbench({
         ws={ws}
         link={link}
         openProject={async (id) => {
-          await choose(id, "open", undefined, id !== ws.id);
+          await choose(id, "profile", undefined, id !== ws.id);
           close();
         }}
         invite={() => panel("Share project")}
@@ -2842,7 +2846,12 @@ function Workbench({
                       more={() => panel("Projects")}
                       pick={async (path) => {
                         try {
-                          await choose(path, "open", undefined, path !== ws.id);
+                          await choose(
+                            path,
+                            "profile",
+                            undefined,
+                            path !== ws.id,
+                          );
                         } catch (e) {
                           fail(e);
                         }

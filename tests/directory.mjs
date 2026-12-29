@@ -47,6 +47,7 @@ try {
         await title("Server projects");
         if (first) await snap("connect-server");
         await label("Server address").fill(url);
+        await btn("API key");
         await label("API key").fill(first ? key : member.key);
         await label("Nickname").fill(author);
         await btn("Connect server");
@@ -192,9 +193,9 @@ try {
         new URL(shared.path, url).href + "#invite=" + code,
       );
       await label("Nickname").fill("Chris");
-      assert.equal(await label("Invitation code").inputValue(), code);
+      await p.getByText(/Invitation recognized/).waitFor();
       await btn("Accept invitation");
-      await btn("Use local folder");
+      await btn("I have the folder");
       await label("Local checkout").fill(repo);
       await btn("Link and open");
       await p

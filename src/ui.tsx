@@ -336,7 +336,7 @@ export function Projects({
           <button
             disabled={busy}
             className="choice"
-            onClick={() => submit(ref.id, "open", true)}
+            onClick={() => submit(ref.id, "profile", true)}
           >
             <FolderOpen />
             <span>

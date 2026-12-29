@@ -31,13 +31,15 @@ export function profileFor(
   path: string,
   config?: Config,
   list = recent(),
-  legacy?: Config,
+  legacy?: Pick<Config, "url" | "projectId">,
 ) {
   if (!config) {
-    const local = list.find((p) => p.path === path && !p.server);
+    const local = list.find(
+      (p) => p.path === path && !p.server && !(legacy && p.id === path),
+    );
     return (
       local?.id ??
-      (list.some((p) => p.id === path && p.server)
+      (legacy || list.some((p) => p.id === path && p.server)
         ? JSON.stringify(["local", path])
         : path)
     );
@@ -60,14 +62,14 @@ export function profileFor(
 }
 
 export function describeProject(ws: Workspace): ProjectRef {
-  const c = ws.p.config;
+  const c = ws.p.config || ws.p.previousLink;
   const previous = recent().find((p) => p.id === ws.id);
-  if (!c && previous?.server && ws.id !== ws.key)
-    return { ...previous, offline: true };
+
   return {
     id: ws.id,
     path: ws.key,
     server: c && projectUrl(c.url, ""),
+    offline: !!c && !ws.p.config,
     projectId: c?.projectId,
     title: ws.session?.project.name || previous?.title,
   };

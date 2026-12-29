@@ -217,6 +217,10 @@ export class Workspace {
       }
       this.p.cursorProject = session.project.id;
       this.p.config = { ...client.config };
+      this.p.previousLink = {
+        url: client.config.url,
+        projectId: client.config.projectId,
+      };
       this.session = session;
       for (const row of [...this.p.messages, ...this.p.entries])
         this.restoreMedia(client, row);
@@ -244,6 +248,8 @@ export class Workspace {
     this.recoverQueue();
     this.targets.clear();
     this.stopSync();
+    const c = this.p.config;
+    if (c) this.p.previousLink = { url: c.url, projectId: c.projectId };
     this.p.config = undefined;
     this.peers = [];
     this.session = undefined;

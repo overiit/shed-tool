@@ -172,7 +172,7 @@ export async function desktop(name, run, liveReview = false, checkout) {
       browser = undefined;
       p = undefined;
       await launch();
-      await p.locator(".treeNav").waitFor();
+      await p.locator(".shell.desktop").waitFor();
       return p;
     }
     await launch();
