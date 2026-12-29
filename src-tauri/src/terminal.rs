@@ -122,6 +122,10 @@ fn program(root: &Path, args: &Value) -> Result<CommandBuilder, String> {
         cmd.env("SHED_DATA", data);
         cmd.env("SHED_PORT", port.to_string());
         cmd.env("SHED_HOST", "127.0.0.1");
+    } else if params.len() >= 2 && params[params.len() - 2] == "--pair" {
+        cmd.args(&params[..params.len() - 2]);
+        cmd.env("SHED_PAIR_CODE", params.last().unwrap());
+        cmd.arg("--pair-env");
     } else {
         cmd.args(params);
     }

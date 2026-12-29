@@ -8,10 +8,11 @@
   gap: 12px;
   min-width: 0;
 }
-.runnerPanel > header nav {
+.runnerPanel .runnerTabs {
   gap: 2px;
   flex-wrap: wrap;
 }
+.runnerChoice button[aria-pressed="true"],
 .runnerPanel > header button[aria-pressed="true"] {
   color: var(--ink);
   background: var(--stroke);
@@ -95,15 +96,48 @@
 .runnerPanel .row > svg {
   flex: none;
 }
+.runnerPanel .scopeField {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.runnerPanel .runnerSettings code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.runnerPanel p {
+  margin: 0;
+}
+.runnerPanel select {
+  max-width: 100%;
+}
+.runnerPanel [role="alert"] {
+  color: var(--error, #ee9388);
+}
+.runnerChoice button {
+  flex: 1;
+}
 .runnerPanel > header {
   gap: 0;
 }
 @media (max-width: 460px) {
-  .runnerPanel > header nav button {
+  .runnerPanel .runnerTabs button {
     padding-inline: 6px;
     font-size: 12px;
   }
   .runnerCard .row > .grow {
     flex-basis: 60%;
   }
+}
+.runnerPanel .runnerCard details select,
+.runnerPanel .scopeField select {
+  width: auto;
+  min-width: 140px;
+  flex: 1;
+}
+.runnerPanel .scopeField span {
+  min-width: 135px;
 }

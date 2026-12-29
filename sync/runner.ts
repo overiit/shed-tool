@@ -34,6 +34,7 @@ import { endpoint, HttpError, checkServer } from "./client";
 import { APP_VERSION, PROTOCOL, describeVersion } from "./version";
 import { isText } from "./protocol";
 import { runnerAccounts } from "./runner-accounts";
+import { validScope, allowed } from "./runner-scope";
 import {
   runnerCall,
   outputPath,
@@ -50,7 +51,7 @@ export function sameDirectory(a: string, b: string) {
 }
 
 const help =
-  "shed-runner --server URL --repo PATH [--pair CODE] [--name NAME] [--action NAME=COMMAND] [--output NAME=PATH] [--clear-actions] [--account MEMBER_ID:codex=NAME] [--clear-accounts] [--worker PATH] [--timeout SECONDS] [--once]\nStart only on a trusted machine with an existing checkout. Runners dial out to sync. Each job runs in a disposable Git worktree with this user's permissions. Actions are defined here, never by the client. After pairing, confirm the runner ID in server settings. Repeat --action to offer build or test commands. Add --output for a new, ignored build folder or ZIP. Stop before changing actions. Repeat --account to replace all mappings for codex and claude. Sign in here using shed-agent --login codex --account NAME. Use owner for the server owner.";
+  "shed-runner --server URL --repo PATH [--pair-stdin] [--allow actions|agents|both] [--name NAME] [--action NAME=COMMAND] [--output NAME=PATH] [--clear-actions] [--account MEMBER_ID:codex=NAME] [--clear-accounts] [--worker PATH] [--timeout SECONDS] [--once]\nStart only on a trusted machine with an existing checkout. Runners dial out to sync. Each job runs in a disposable Git worktree with this user's permissions. Actions are defined here, never by the client. After pairing, confirm the runner ID in server settings. Repeat --action to offer build or test commands. Add --output for a new, ignored build folder or ZIP. Stop before changing actions. Repeat --account to replace all mappings for codex and claude. Sign in here using shed-agent --login codex --account NAME. Use owner for the server owner.";
 const windows = process.platform === "win32";
 const environment = Object.fromEntries(
   Object.entries(process.env).filter(
@@ -618,6 +619,55 @@ async function runJob(
   }
 }
 
+async function pairingCode() {
+  const stdin = process.stdin,
+    interactive = stdin.isTTY;
+  if (interactive) {
+    if (typeof stdin.setRawMode !== "function")
+      throw Error("Use a terminal supporting hidden input.");
+    stdin.setRawMode(true);
+    process.stderr.write(
+      "Paste the one-time pairing code, then press Enter (hidden): ",
+    );
+  }
+  try {
+    return await new Promise<string>((resolve, reject) => {
+      let text = "";
+      function finish(cancel = false) {
+        stdin.off("data", onData);
+        stdin.off("end", onEnd);
+        stdin.off("error", onError);
+        stdin.pause();
+        if (cancel || !/^pair_[a-zA-Z0-9_-]{43}$/.test(text.trim()))
+          reject(
+            Error(
+              "Pairing cancelled or invalid code. Get a fresh code in Settings > Runners.",
+            ),
+          );
+        else resolve(text.trim());
+      }
+      const onData = (chunk: Buffer | string) => {
+        for (const char of chunk.toString()) {
+          if (char === "\r" || char === "\n") return finish();
+          if (char === "\x03" || char === "\x04" || text.length > 128)
+            return finish(true);
+          if (char === "\x7f" || char === "\b") text = text.slice(0, -1);
+          else text += char;
+        }
+      };
+      const onEnd = () => finish(),
+        onError = () => finish(true);
+      stdin.on("data", onData).once("end", onEnd).once("error", onError);
+      stdin.resume();
+    });
+  } finally {
+    if (interactive) {
+      stdin.setRawMode(false);
+      process.stderr.write("\n");
+    }
+  }
+}
+
 export async function runRunner(argv: string[]) {
   const { values: v } = parseArgs({
     args: argv,
@@ -628,6 +678,9 @@ export async function runRunner(argv: string[]) {
       name: { type: "string" },
       server: { type: "string" },
       pair: { type: "string" },
+      "pair-stdin": { type: "boolean" },
+      "pair-env": { type: "boolean" },
+      allow: { type: "string" },
       worker: { type: "string" },
       "state-dir": { type: "string" },
       timeout: { type: "string" },
@@ -649,6 +702,13 @@ export async function runRunner(argv: string[]) {
     return;
   }
   if (!v.server || !v.repo) throw Error(help);
+  if ([v.pair, v["pair-stdin"], v["pair-env"]].filter(Boolean).length > 1)
+    throw Error("Choose one pairing method.");
+  if (v["pair-env"]) {
+    v.pair = process.env.SHED_PAIR_CODE;
+    delete process.env.SHED_PAIR_CODE;
+    if (!v.pair) throw Error("Pairing code unavailable. Generate a new code.");
+  }
   const url = endpoint(v.server);
   const repo = realpathSync(v.repo);
   const top = await git(repo, "rev-parse", "--show-toplevel").catch(() => "");
@@ -661,7 +721,9 @@ export async function runRunner(argv: string[]) {
   if (!existsSync(worker))
     throw Error("Install shed-agent next to shed-runner or pass --worker.");
   const directory = resolve(
-    v["state-dir"] || join(homedir(), ".shed", "runners"),
+    v["state-dir"] ||
+      process.env.SHED_RUNNER_STORE ||
+      join(homedir(), ".shed", "runners"),
   );
   let ancestor = directory;
   while (!existsSync(ancestor) && dirname(ancestor) !== ancestor)
@@ -683,13 +745,20 @@ export async function runRunner(argv: string[]) {
   const stored = existsSync(filename)
     ? JSON.parse(readFileSync(filename, "utf8"))
     : undefined;
+  if (v["pair-stdin"]) v.pair = await pairingCode();
+  const limit = v.allow ?? stored?.limit ?? "both";
+  if (!validScope(limit))
+    throw Error("Choose --allow actions, agents or both.");
+  if (!v.pair && v.allow && limit !== (stored?.limit ?? "both"))
+    throw Error("Pair this device again to change its capability limit.");
   if (v["clear-actions"] && (v.action || v.output))
     throw Error("Choose --action or --clear-actions.");
   let specs: string[] =
-    v.action || (v["clear-actions"] ? [] : stored?.actions || []);
+    v.action || (v.pair || v["clear-actions"] ? [] : stored?.actions || []);
   let outputSpecs: string[] =
-    v.output || (v.action || v["clear-actions"] ? [] : stored?.outputs || []);
-  if (v["merge-actions"]) {
+    v.output ||
+    (v.pair || v.action || v["clear-actions"] ? [] : stored?.outputs || []);
+  if (v["merge-actions"] && !v.pair) {
     if (!v.action) throw Error("Supply --action when merging saved commands.");
     const changed = new Set(v.action.map((item) => item.split("=")[0]));
     const keep = (item: string) => !changed.has(item.split("=")[0]);
@@ -717,6 +786,10 @@ export async function runRunner(argv: string[]) {
     actions.set(spec.slice(0, pos), spec.slice(pos + 1));
   }
   const names = Array.from(actions.keys());
+  if (limit === "actions" && !names.length)
+    throw Error(
+      "Builds and tests runners need a command. Keep saved actions or add an --action before starting.",
+    );
   const outputs = new Map<string, string>();
   for (const spec of outputSpecs) {
     const pos = spec.indexOf("="),
@@ -734,6 +807,7 @@ export async function runRunner(argv: string[]) {
       JSON.stringify({
         id: device.id,
         key: device.key,
+        limit,
         actions: specs,
         outputs: outputSpecs,
         accounts: mappings,
@@ -753,6 +827,7 @@ export async function runRunner(argv: string[]) {
       "Shed runner";
     const device = await runnerCall({ url, key: "" }, "redeem", {
       code: v.pair,
+      limit,
       name,
       platform: process.platform + " / " + process.arch,
       actions: names,
@@ -820,6 +895,21 @@ export async function runRunner(argv: string[]) {
             }
           }
           if (!accepted) continue;
+          if (!allowed(limit, response.task.kind)) {
+            await runnerCall(
+              config,
+              "finish",
+              {
+                id: ack.id,
+                result: {
+                  error: "Job blocked by the device capability limit.",
+                },
+              },
+              controller.signal,
+            );
+            if (v.once) break;
+            continue;
+          }
           await runJob(
             config,
             response.task,

@@ -1274,6 +1274,7 @@ export class Workspace {
             request,
             job.preparation.signal,
             event,
+            () => this.flush(true),
           )
         : await call("agent", root, "run", request);
       clearTimeout(tail);
