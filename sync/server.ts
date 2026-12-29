@@ -14,7 +14,7 @@ import {
 import { RunnerRoutes } from "./runners";
 import { playtests, buildStore } from "./playtests";
 import { createStorage } from "./storage";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import {
   mkdirSync,
   lstatSync,
@@ -144,6 +144,7 @@ function serve(
     CREATE TABLE IF NOT EXISTS project (id TEXT PRIMARY KEY, name TEXT NOT NULL, repo TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS keys (id TEXT PRIMARY KEY, label TEXT NOT NULL, digest TEXT UNIQUE NOT NULL, owner INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS invites (digest TEXT PRIMARY KEY, label TEXT NOT NULL, expires INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS join_receipts (digest TEXT PRIMARY KEY, salt TEXT NOT NULL, key_id TEXT NOT NULL, project_id TEXT NOT NULL, expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, created INTEGER NOT NULL, raw TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, size INTEGER NOT NULL);
   `);
@@ -176,16 +177,6 @@ function serve(
     keyInsert.run(id, label, hash(key));
     return { id, key };
   };
-  const redeem = db.transaction((digest: string) => {
-    const invite = db
-      .query<{ label: string }, [string, number]>(
-        "SELECT label FROM invites WHERE digest=? AND expires>?",
-      )
-      .get(digest, Date.now());
-    if (!invite) throw new Failure(403, "Invitation is invalid or expired.");
-    db.query("DELETE FROM invites WHERE digest=?").run(digest);
-    return grant(invite.label);
-  });
   db.transaction(() => {
     const columns = db.query("PRAGMA table_info(project)").all() as {
       name: string;
@@ -271,6 +262,63 @@ function serve(
     return created;
   });
   const location = (p: Project) => (p.id === project.id ? "" : "/p/" + p.id);
+  const unavailable = "Invitation unavailable. Ask the owner for a new link.";
+  const redeem = db.transaction(
+    (code: string, scope: string, claim?: string) => {
+      const now = Date.now();
+      const digest = hash(code);
+      const receipt = claim && hash(JSON.stringify([scope, digest, claim]));
+      const prior = receipt
+        ? db
+            .query<
+              { salt: string; key_id: string; project_id: string },
+              [string, number]
+            >(
+              "SELECT salt,key_id,project_id FROM join_receipts WHERE digest=? AND expires>?",
+            )
+            .get(receipt, now)
+        : null;
+      const invite = prior
+        ? null
+        : db
+            .query<
+              { label: string; project_id: string | null },
+              [string, number]
+            >(
+              "SELECT label,project_id FROM invites WHERE digest=? AND expires>?",
+            )
+            .get(digest, now);
+      if (!prior && !invite) throw new Failure(403, unavailable);
+      const joined = byId.get(
+        prior?.project_id ?? invite?.project_id ?? project.id,
+      );
+      if (!joined || (scope && scope !== joined.id))
+        throw new Failure(403, unavailable);
+      const salt = prior?.salt ?? randomBytes(32).toString("hex");
+      const key = claim
+        ? "shed_" +
+          Buffer.from(
+            hkdfSync("sha256", claim, salt, "shed.join.v1", 32),
+          ).toString("base64url")
+        : issue();
+      if (prior && keyLookup.get(hash(key))?.id !== prior.key_id)
+        throw new Failure(403, unavailable);
+      if (archived.get(joined.id)) throw new Failure(503, paused);
+      const target = { project: joined, path: location(joined) };
+      if (prior) return { ...target, key, id: prior.key_id };
+      const member = grant(invite!.label, key);
+      db.query("DELETE FROM invites WHERE digest=?").run(digest);
+      if (receipt)
+        db.query("INSERT INTO join_receipts VALUES(?,?,?,?,?)").run(
+          receipt,
+          salt,
+          member.id,
+          joined.id,
+          now + 600000,
+        );
+      return { ...target, ...member };
+    },
+  );
   const entry = (p: Project) => ({ ...p, path: location(p) });
   if (
     !db
@@ -445,24 +493,16 @@ function serve(
           return error(incompatibility(VERSION, protocol), 426);
         try {
           if (method === "POST" && path === "join") {
-            const { code } = await body(req, 4096);
-            if (!isText(code, 128)) return error("Enter an invitation code.");
-            const digest = hash(code);
-            const target = registry
-              .query<{ project_id: string | null }, [string]>(
-                "SELECT project_id FROM invites WHERE digest=?",
-              )
-              .get(digest);
-            const joined = target?.project_id
-              ? byId.get(target.project_id)
-              : readProject.get();
-            if (!joined) return error("Unknown project.", 404);
-            if (archived.get(joined.id)) return error(paused, 503);
-            return out({
-              ...redeem.immediate(digest),
-              project: joined,
-              path: location(joined),
-            });
+            const { code, claim } = await body(req, 4096);
+            if (
+              !isText(code, 128) ||
+              (claim !== undefined &&
+                (typeof claim !== "string" || !isFileId(claim)))
+            )
+              return error(unavailable, 403);
+            const scope =
+              /^\/p\/([a-f0-9-]{36})\/v1\/join$/.exec(url.pathname)?.[1] || "";
+            return out(redeem.immediate(code, scope, claim));
           }
           const token = req.headers.get("authorization") || "";
           const digest = hash(token.slice(7));
@@ -752,6 +792,9 @@ function serve(
                   .run(id).changes
               )
                 return error("Unknown member.", 404);
+              registry
+                .query("DELETE FROM join_receipts WHERE key_id=?")
+                .run(id);
               for (const scope of scopes.values()) {
                 for (const [device, p] of scope.peers)
                   if (p.keyId === id) scope.peers.delete(device);
@@ -776,6 +819,9 @@ function serve(
                 expires = Date.now() + 86400000;
               registry
                 .query("DELETE FROM invites WHERE expires<=?")
+                .run(Date.now());
+              registry
+                .query("DELETE FROM join_receipts WHERE expires<=?")
                 .run(Date.now());
               registry
                 .query("INSERT INTO invites VALUES(?,?,?,?)")

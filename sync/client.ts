@@ -219,11 +219,69 @@ export async function projects(
 }
 
 export { BUILD_CHUNK };
+function hex(bytes: Uint8Array) {
+  return Array.from(bytes, (v) => v.toString(16).padStart(2, "0")).join("");
+}
 export async function hash(data: ArrayBuffer) {
-  const value = await crypto.subtle.digest("SHA-256", data);
-  return Array.from(new Uint8Array(value), (v) =>
-    v.toString(16).padStart(2, "0"),
-  ).join("");
+  return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", data)));
+}
+export class InvitationError extends Error {
+  constructor(readonly retry: boolean) {
+    super(
+      retry
+        ? "No confirmation came back. Retry in this window within 10 minutes. If recovery fails, ask the owner to revoke any unused sign-in before inviting you again."
+        : "This invitation may have expired, been used or been revoked. Ask the owner for a new link.",
+    );
+  }
+}
+const inflight = new Map<string, Promise<Config>>();
+const joinClaims = new Map<string, { claim: string; expires: number }>();
+function retryClaim(fingerprint: string) {
+  const now = Date.now();
+  for (const [id, value] of joinClaims)
+    if (value.expires <= now) joinClaims.delete(id);
+  const claim =
+    joinClaims.get(fingerprint)?.claim ??
+    hex(crypto.getRandomValues(new Uint8Array(32)));
+  joinClaims.set(fingerprint, { claim, expires: now + 660000 });
+  return claim;
+}
+async function redeemInvitation(
+  server: string,
+  code: string,
+  nickname: string,
+  fingerprint: string,
+): Promise<Config> {
+  await checkServer(server);
+  const claim = retryClaim(fingerprint);
+  try {
+    const response = await request(server + "/v1/join", {
+      method: "POST",
+      body: JSON.stringify({ code, claim }),
+    });
+    const data = await response.json();
+    const id = data?.project?.id;
+    const url = projectUrl(server, data?.path);
+    if (
+      !isId(id) ||
+      typeof data?.key !== "string" ||
+      !/^shed_[A-Za-z0-9_-]{43}$/.test(data.key) ||
+      (data.path !== "" && data.path !== "/p/" + id) ||
+      (server !== projectUrl(server, "") &&
+        server !== projectUrl(server, "/p/" + id))
+    )
+      throw new InvitationError(true);
+    return { url, key: data.key, nickname, projectId: id };
+  } catch (error) {
+    if (error instanceof HttpError) {
+      if (error.code === 403 && !(error instanceof GatewayError)) {
+        joinClaims.delete(fingerprint);
+        throw new InvitationError(false);
+      }
+      throw error;
+    }
+    throw new InvitationError(true);
+  }
 }
 
 export type LinkIdentity = Pick<
@@ -253,6 +311,7 @@ export class HttpError extends Error {
     this.code = code;
   }
 }
+export class GatewayError extends HttpError {}
 export class ProtocolError extends HttpError {
   constructor(
     readonly server?: VersionInfo,
@@ -308,6 +367,15 @@ export async function request(
     if (response.status === 426 && (!info || !compatible(info))) {
       void response.body?.cancel().catch(() => {});
       throw new ProtocolError(info);
+    }
+    if (!info && /\/v1\/(?:projects|join|session)(?:\?|$)/.test(url)) {
+      void response.body?.cancel().catch(() => {});
+      throw new GatewayError(
+        response.status,
+        "HTTP " +
+          response.status +
+          " without Shed headers. Check proxy access and routing.",
+      );
     }
     const reason = await response.json().catch(() => ({}));
     throw new HttpError(
@@ -511,22 +579,26 @@ export class SyncClient {
     url: string,
     code: string,
     nickname: string,
+    save?: (member: Config) => Promise<void>,
   ): Promise<Config> {
     const server = endpoint(url);
     if (!isText(nickname, 64) || !isText(code, 128))
       throw Error("Enter your nickname and an invitation code.");
-    await checkServer(server);
-    const response = await request(server + "/v1/join", {
-      method: "POST",
-      body: JSON.stringify({ code: code.trim() }),
-    });
-    const data = await response.json();
-    return {
-      url: projectUrl(server, data.path),
-      key: data.key,
-      nickname,
-      projectId: data.project.id,
-    };
+    const fingerprint = await hash(
+      new TextEncoder().encode(JSON.stringify([server, code.trim()])).buffer,
+    );
+    const result =
+      inflight.get(fingerprint) ??
+      redeemInvitation(server, code.trim(), nickname, fingerprint);
+    inflight.set(fingerprint, result);
+    try {
+      const member = await result;
+      await save?.(member);
+      joinClaims.delete(fingerprint);
+      return member;
+    } finally {
+      inflight.delete(fingerprint);
+    }
   }
   private get signal() {
     return this.lifetime.signal;
