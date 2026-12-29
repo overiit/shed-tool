@@ -2,7 +2,7 @@ import { browserFixture } from "./browser-fixture.mjs";
 import { mkdirSync } from "node:fs";
 import assert from "node:assert/strict";
 mkdirSync(".context/screens", { recursive: true });
-await browserFixture("project-tour", async (p) => {
+await browserFixture("project-tour", async (p, open) => {
   const button = (name) => p.getByRole("button", { name, exact: true });
   const box = (name) => p.getByRole("checkbox", { name, exact: true });
   await button("Find actions").click();
@@ -67,6 +67,24 @@ await browserFixture("project-tour", async (p) => {
       ),
     ),
   );
+  const mixed = await open(() => (window.mixed = true));
+  const click = (name) =>
+    mixed.getByRole("button", { name, exact: true }).click();
+  await click("Find actions");
+  await mixed.getByText(/Multiple .NET projects/).waitFor();
+  await mixed.getByLabel("Check", { exact: true }).check();
+  await mixed.evaluate(() => (window.scripts.check = "new check"));
+  await click("Save selected");
+  await mixed.getByText(/commands changed/).waitFor();
+  await mixed.getByText('check = "new check"').waitFor();
+  await mixed.getByLabel("Check", { exact: true }).check();
+  await mixed.evaluate(() => (window.pendingSave = true));
+  await click("Save selected");
+  await mixed.waitForFunction(() => window.failFlush !== undefined);
+  await mixed.keyboard.press("Escape");
+  await mixed.getByRole("dialog", { name: "Set up run" }).waitFor();
+  await mixed.evaluate(() => window.failFlush());
+  await mixed.waitForFunction(() => window.failure?.includes("No space"));
   console.log(
     "Project setup, script refresh, keyboard selection, cancellation and narrow layout passed",
   );

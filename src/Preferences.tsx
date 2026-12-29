@@ -274,6 +274,7 @@ function LocalActions({
     const next: Suggestion[] = [];
     const errors: string[] = [];
     const notices: string[] = [];
+    let packageFailed = false;
     for (const kind of kinds) {
       try {
         const text = kind === "JavaScript" ? await readPackage(root) : "";
@@ -281,7 +282,8 @@ function LocalActions({
           ...suggestions(kind, paths, text, (notice) => notices.push(notice)),
         );
       } catch (e) {
-        errors.push(String(e));
+        if (kind === "JavaScript") packageFailed = true;
+        errors.push(e instanceof Error ? e.message : String(e));
       }
     }
     if (!active.current) return;
@@ -307,7 +309,7 @@ function LocalActions({
       }
       return;
     }
-    if (recheck && errors.length) {
+    if (recheck && packageFailed) {
       setError([...errors, ...notices].join(" "));
       setLoading(false);
       return;

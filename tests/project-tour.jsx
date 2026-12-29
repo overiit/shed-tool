@@ -32,6 +32,7 @@ window.__TAURI_INTERNALS__ = {
   },
 };
 const paths = [
+  ...(window.mixed ? ["demo.csproj", "editor.csproj"] : []),
   "tsconfig.json",
   "bun.lock",
   "package.json",
@@ -73,9 +74,16 @@ function Fixture() {
             root,
             paths,
             entries: window.saved,
+            notify: (message) => (window.failure = message),
             back: page === "Find project actions",
             save: async (items) => {
-              await saveDiscovered(project, items, async () => {});
+              await saveDiscovered(project, items, async () => {
+                if (window.pendingSave)
+                  await new Promise(
+                    (_, reject) =>
+                      (window.failFlush = () => reject(Error("No space"))),
+                  );
+              });
               choose();
             },
           }}

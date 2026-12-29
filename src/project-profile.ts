@@ -164,7 +164,9 @@ function fromPackage(
         },
       ];
     } catch (e) {
-      notice?.("Skipped " + key + ". " + String(e));
+      notice?.(
+        "Skipped " + key + ". " + (e instanceof Error ? e.message : String(e)),
+      );
       return [];
     }
   });
