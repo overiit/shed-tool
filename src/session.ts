@@ -1207,18 +1207,20 @@ export class Workspace {
       }
       row.revision = uuid();
     }
-    const privateCopy =
+    const holdCopy =
       copy ||
       (!shareCopy &&
         !!prior?.reviewSource &&
         (!prior.sharedProject || !!prior.localOnly));
-    row.sharedProject = privateCopy
+    row.sharedProject = copy
       ? undefined
-      : (this.client?.config.projectId ??
-        this.p.config?.projectId ??
-        prior?.sharedProject ??
-        row.sharedProject);
-    row.awaitingEcho = !privateCopy && !!this.publishingClient();
+      : holdCopy
+        ? prior?.sharedProject
+        : (this.client?.config.projectId ??
+          this.p.config?.projectId ??
+          prior?.sharedProject ??
+          row.sharedProject);
+    row.awaitingEcho = !holdCopy && !!this.publishingClient();
     row.localOnly = !row.awaitingEcho;
     row.pendingEvent = undefined;
     if (row.type === "task") {
@@ -1233,7 +1235,7 @@ export class Workspace {
     upsert(this.p.entries, row);
     if (copy && this.client && row.incoming)
       this.restoreMedia(this.client, row);
-    if (!privateCopy) this.publish(row);
+    if (!holdCopy) this.publish(row);
     this.save();
     return true;
   };
