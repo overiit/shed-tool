@@ -90,7 +90,7 @@ await browserFixture("account-reconnect", async (p, _open, origin) =>
     assert(await p.evaluate(() => window.hasClient()));
     assert.equal((await snapshot()).account, "original");
     await p.unroute("**/v1/session");
-    for (const status of [401, 503]) {
+    for (const status of [401, 404, 429, 503]) {
       await p.route("**/v1/session", (route) =>
         route.fulfill({ status, json: { error: "Test rejection" } }),
       );
@@ -168,7 +168,58 @@ await browserFixture("account-reconnect", async (p, _open, origin) =>
     await checkEvents(2, renewed.id);
     await p.waitForFunction(() => window.recovered());
     assert.equal(await p.evaluate(() => window.openCount), 2);
-    for (const body of ["first", "next"]) {
+    let lost = 0,
+      replayed = 0;
+    for (const cancel of [true, false]) {
+      const release = Promise.withResolvers();
+      await p.route("**/v1/session", async (route) => {
+        await release.promise;
+        await route.continue();
+      });
+      const changing = p.evaluate(
+        (key) =>
+          window.rejoin(key).then(
+            () => true,
+            () => false,
+          ),
+        owner,
+      );
+      await button("Continue");
+      await p.waitForFunction(() => window.verifying());
+      if (cancel) {
+        await p.evaluate(() => window.stopSync());
+      } else {
+        await p.route("**/v1/projects/**/events", async (route) => {
+          if (route.request().method() !== "POST") return route.continue();
+          const sender = (await route.request().allHeaders()).authorization;
+          if (sender === "Bearer " + renewed.key) {
+            lost++;
+            await route.fetch();
+            return route.abort();
+          }
+          if (sender === "Bearer " + owner) replayed++;
+          return route.continue();
+        });
+        await p.evaluate(() => window.editTask("during"));
+        await checkEvents(3, renewed.id);
+      }
+      release.resolve();
+      assert.equal(await changing, !cancel);
+      assert.equal(await p.evaluate(() => window.verifying()), false);
+      await p.unroute("**/v1/session");
+      if (cancel) {
+        assert.equal((await snapshot()).account, "new");
+        await p.evaluate(() => {
+          window.startOriginal();
+          return window.original.then(() => true);
+        });
+      }
+    }
+    await p.waitForFunction(() => window.recovered(3));
+    assert(lost > 0 && replayed > 0);
+    await checkEvents(3, renewed.id);
+    assert.equal((await snapshot()).account, "original");
+    for (const body of ["first", "next", "during"]) {
       const digest = createHash("sha256").update(body).digest("hex");
       const response = await fetch(
         url + "/v1/projects/" + kitchen.id + "/files/" + digest,

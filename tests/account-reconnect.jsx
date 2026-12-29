@@ -75,9 +75,7 @@ window.setup = async ({ url, owner, key, projects }) => {
       ws.p.config?.queueId === queueId && ws.p.config?.deviceId === deviceId,
     sharesTyping: !!ws.p.config?.shareTyping,
   });
-  window.queue = async (disconnect) => {
-    const client = ws.client;
-    const text = disconnect ? "next" : "first";
+  window.editTask = async (text) => {
     const file = new File([text], text + ".txt", { type: "text/plain" });
     ws.edit({
       type: "task",
@@ -87,15 +85,21 @@ window.setup = async ({ url, owner, key, projects }) => {
       attachments: [{ name: file.name, file, url: "" }],
     });
     await ws.pending;
+  };
+  window.queue = async (disconnect) => {
+    const client = ws.client;
+    await window.editTask(disconnect ? "next" : "first");
     const queued = await client.pending();
     if (disconnect) ws.disconnect();
     else ws.stopSync();
     return queued;
   };
-  window.recovered = async () => {
+  window.stopSync = ws.stopSync;
+  window.verifying = () => ws.verifying;
+  window.recovered = async (count = 2) => {
     const entries = ws.p.entries;
     return (
-      entries.length === 2 &&
+      entries.length === count &&
       entries.every(
         (e) => !e.localOnly && !e.awaitingEcho && e.attachments.length === 1,
       ) &&

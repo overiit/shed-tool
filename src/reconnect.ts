@@ -105,12 +105,7 @@ export async function connectProject(
       throw Error(
         "Sign-in unchanged. Connect to the server to verify your new key, then try again. Pending changes stay on this device.",
       );
-    if (
-      changing &&
-      ws.p.config === current &&
-      e instanceof HttpError &&
-      (e.code >= 500 || [401, 403, 409].includes(e.code))
-    )
+    if (changing && ws.p.config === current && e instanceof HttpError)
       throw Error(
         "Sign-in unchanged. Pending changes stay on this device. " + e.message,
       );
