@@ -59,6 +59,7 @@ import { Frame } from "./Frame";
 import { UsageSummary } from "./usage";
 import { Playtests } from "./ServerTools";
 import { ProfileLock } from "./profile-lock";
+import { useSharedTools } from "./SharedTools";
 import { confirmAction } from "./confirm";
 import { createRoot } from "react-dom/client";
 import { useContext, useMemo, useEffect, useRef, useState } from "react";
@@ -2080,7 +2081,27 @@ function Workbench({
     panel("Team work");
   }
   const entries = p.entries.filter((x) => !x.deleted);
+  const workspaceTools = useSharedTools(
+    root,
+    branch,
+    modal === "Project actions" || modal === "Prepare playtest",
+    fail,
+  );
+  const nativeBuild =
+    /Windows/i.test(navigator.userAgent) &&
+    paths.includes("tools/build.ps1") &&
+    paths.some((path) => path.endsWith(".gdextension"));
   const play = useCurrentVersion({
+    beforePlay: (prepared) => {
+      if (!nativeBuild) return false;
+      if (workspaceTools.tools === undefined) {
+        notify("Checking workspace tools. Try again in a moment.");
+        return true;
+      }
+      if (prepared && (!workspaceTools.tools || workspaceTools.tools.linked)) return false;
+      setModal("Prepare playtest");
+      return true;
+    },
     version: checking
       ? undefined
       : { head: repo.head, changed: repo.changes.length },
@@ -2957,11 +2978,55 @@ function Workbench({
           </button>
         </footer>
       </>
+    ) : modal === "Prepare playtest" ? (
+      <div className="actionLibrary">
+        <p>
+          This game uses a native extension. Build it in this workspace before
+          opening Godot.
+        </p>
+        {workspaceTools.panel}
+        <h4>Build before playing</h4>
+        <code>{play.saved.prepare?.body || "./tools/build.ps1"}</code>
+        {play.saved.prepare && (
+          <button
+            className="primary"
+            onClick={() => {
+              setModal("");
+              play.buildHere();
+            }}
+          >
+            Build and play now
+          </button>
+        )}
+        <button
+          className={play.saved.prepare ? "choice" : "primary"}
+          onClick={() =>
+            actions(
+              play.saved.prepare?.title || "Build before playing",
+              play.saved.prepare?.body || "./tools/build.ps1",
+              play.saved.prepare,
+              "prepare",
+            )
+          }
+        >
+          Review build command
+        </button>
+        <button
+          className="choice"
+          onClick={() => {
+            setModal("");
+            launch("play", godot);
+          }}
+        >
+          Play without building
+        </button>
+      </div>
     ) : modal === "Project actions" ? (
       <div className="actionLibrary">
         <small>
           {branch} / {leaf(root)}
         </small>
+        {workspaceTools.panel}
         <h4>Open and run</h4>
         <div className="actionGrid">
           {godot !== undefined && (

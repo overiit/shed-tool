@@ -1069,3 +1069,34 @@ fn distinguish_missing_and_ambiguous_remotes() {
     .unwrap();
     assert_eq!(address(), choices);
 }
+
+#[test]
+fn shared_tools_are_opt_in_and_removable() {
+    let (_temp, root) = repo();
+    save(&root, ".gitignore", ".context/\n");
+    let source = root.join(".context/tools");
+    fs::create_dir_all(&source).unwrap();
+    fs::write(source.join("engine"), "original").unwrap();
+    fs::write(root.join(".context/private"), "private").unwrap();
+    let added = run(&root, "worktree", json!({"name":"tools"})).unwrap();
+    let side = Path::new(added["path"].as_str().unwrap());
+    let dest = side.join(".context/tools");
+    let share = |flag| run(side, "sharedTools", json!({"share":flag}));
+    assert_eq!(run(side, "sharedTools", json!({})).unwrap()["linked"], false);
+    assert!(!dest.exists());
+    assert_eq!(share(true).unwrap()["linked"], true);
+    assert_eq!(share(true).unwrap()["linked"], true);
+    assert!(!side.join(".context/private").exists());
+    assert_eq!(load(&dest, "engine"), "original");
+    fs::write(source.join("engine"), "updated").unwrap();
+    assert_eq!(load(&dest, "engine"), "updated");
+    assert_eq!(share(false).unwrap()["linked"], false);
+    assert!(!dest.exists());
+    assert_eq!(load(&source, "engine"), "updated");
+    fs::create_dir(&dest).unwrap();
+    assert!(share(true).is_err());
+    assert!(share(false).is_err());
+    fs::remove_dir(&dest).unwrap();
+    fs::write(side.join(".gitignore"), "").unwrap();
+    assert!(share(true).is_err());
+}

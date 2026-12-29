@@ -130,6 +130,7 @@ export function useCurrentVersion({
   tabs,
   godot,
   ready,
+  beforePlay,
   setup,
   review,
   launch,
@@ -150,6 +151,7 @@ export function useCurrentVersion({
   tabs: TerminalTab[];
   godot?: string;
   ready: boolean;
+  beforePlay?: (prepared: boolean) => boolean;
   setup: (slot: Shortcut) => void;
   review: (entry: Entry) => void;
   launch: (mode: string, path?: string) => unknown;
@@ -206,13 +208,14 @@ export function useCurrentVersion({
   }>();
   const canPlay = game && ready;
   const unavailable = !primary && !game;
-  const start = () => {
+  const start = (reviewed = false) => {
     if (job) return stop(job);
     const expired = shortcuts(root, items, project).lapsed;
     if (expired) return setup(expired);
     if (saved.run) return run(saved.run);
     if (!game) return setup("run");
     if (!ready) return more();
+    if (!reviewed && beforePlay?.(!!saved.prepare)) return;
     if (saved.prepare) {
       const prep = saved.prepare;
       if (builder) return notify("Wait for the current build to finish.");
@@ -373,7 +376,7 @@ export function useCurrentVersion({
                   "\nUses your normal saves. Other versions of this game may share them."
                 : (primary?.body || label) + "\n" + context
         }
-        onClick={start}
+        onClick={() => start()}
       >
         <Icon />
         {label}
@@ -615,6 +618,7 @@ export function useCurrentVersion({
     review,
     running: !!(job || builder || testing),
     button,
+    buildHere: () => start(true),
     saved,
     blocked,
     stored,

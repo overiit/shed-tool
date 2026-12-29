@@ -25,6 +25,8 @@ mod status;
 #[path = "repo/storage.rs"]
 mod storage;
 pub use maintenance::with_agent;
+#[path = "repo/tools.rs"]
+mod tools;
 #[cfg(test)]
 #[path = "repo/tests.rs"]
 mod tests;
@@ -758,6 +760,7 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
     }
     let root = top.as_path();
     let value = match op {
+        "sharedTools" => return tools::shared(root, &args),
         "checkState" => return checks::state(root),
         "init" | "clone" | "status" | "open" => return status::info(root),
         "history" => return status::history(root, &args),

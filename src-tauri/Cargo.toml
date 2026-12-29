@@ -33,6 +33,7 @@ zstd = { version = "0.13", default-features = false }
 png = "0.18"
 
 [target.'cfg(windows)'.dependencies]
+junction = "1"
 toml = { version = "1", default-features = false, features = ["parse", "std"] }
 
 [target.'cfg(unix)'.dependencies]

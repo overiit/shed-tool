@@ -343,3 +343,17 @@ Push to `main` in a GitHub repository with Actions enabled to run [Release Shed]
 All five platform jobs must pass before publishing. The workflow uploads five full packages, a per-user Windows installer, five standalone server downloads and SHA256SUMS. Tags and filenames use the release version, independent of the GitHub run number. Each first-parent commit on main after the last change to [VERSION](VERSION) advances the patch by one. Multiple commits per push can skip numbers. To start a new minor or major series, change VERSION to e.g. `0.3.0` or `1.0.0` in the release commit. Leave it unchanged for normal patches. Reruns keep the same version. If uploading fails, rerun the failed job to complete the draft. Repeating an already published run leaves it alone. A build that finishes after main advances will not claim Latest.
 
 `node tests/release.mjs` exercises the publishing script with fake files and a local CLI stub. It makes no GitHub requests.
+
+### Shared tools in linked workspaces
+
+Keep project tools in the main checkout's ignored `.context/tools` folder.
+In a linked workspace, open **Project actions** and select **Share tools from main**.
+Both checkouts must ignore the folder. Shed leaves existing folders alone.
+A Windows junction or Unix symbolic link makes the same tools available to both
+checkouts. Share only with trusted workspaces since writes affect both.
+Build outputs, imports and other context stay separate. Use **Disconnect tools**
+before removing a workspace. The original tools stay in place.
+
+On Windows, Playtest offers to review `./tools/build.ps1` for Godot projects with
+a native extension. Check the script before saving it. **Build and play** waits
+for a successful build before starting Godot.
