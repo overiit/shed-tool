@@ -588,7 +588,8 @@ export function Team({
       setAccepted(false);
       notify("Sync settings saved");
     } catch (e) {
-      setError(await connectionError(e));
+      if (!(e instanceof DOMException && e.name === "AbortError"))
+        setError(await connectionError(e));
     } finally {
       setBusy(false);
     }
@@ -821,7 +822,8 @@ export function Team({
             <div>
               <p>
                 Disconnect from sync? Shared copies remain on the server.
-                Pending uploads need the same key to resume.
+                Pending uploads stay on this device. Reconnect this project and
+                confirm the sign-in to resume them.
               </p>
               <div className="row">
                 <button onClick={() => setLeaving(false)}>Cancel</button>

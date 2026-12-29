@@ -136,6 +136,8 @@ export class Workspace {
     return pending.catch((e) => this.notify("Unable to save workspace: " + e));
   };
   private opening?: SyncClient;
+  verifying = false;
+  connectionSettled = Promise.resolve();
   get connecting() {
     return !!this.opening;
   }
@@ -174,7 +176,15 @@ export class Workspace {
     if (this.client) this.reconcile(this.client);
     this.save();
   }
-  connect = async (config: Config) => {
+  connect = async (config: Config, requireOnline = false) => {
+    if (this.verifying || (requireOnline && this.opening))
+      throw Error("Wait for the current sign-in to finish.");
+    if (requireOnline && this.jobs.size)
+      throw Error(
+        this.p.config
+          ? "Finish active jobs before changing the project sign-in."
+          : "Finish active jobs before linking this project so local work stays private.",
+      );
     let status = "Connecting";
     let activate!: () => void;
     const installed = new Promise<void>((ready) => (activate = ready));
@@ -237,6 +247,8 @@ export class Workspace {
     });
     this.opening?.stop();
     this.opening = client;
+    this.verifying = requireOnline;
+    this.connectionSettled = installed;
     try {
       const priorLink = this.p.config || this.p.previousLink;
       const previousScope = activityScope(priorLink);
@@ -249,6 +261,7 @@ export class Workspace {
           ? Math.min(this.p.lastSeq, this.p.investigationCursor ?? 0)
           : 0,
         cursorProject,
+        requireOnline,
       );
       if (this.opening !== client) return;
       this.client?.stop();
@@ -293,6 +306,7 @@ export class Workspace {
       activate();
       if (this.opening === client) {
         this.opening = undefined;
+        this.verifying = false;
         this.render();
       }
     }
@@ -300,6 +314,7 @@ export class Workspace {
   stopSync = () => {
     this.opening?.stop();
     this.opening = undefined;
+    this.verifying = false;
     this.client?.stop();
     this.client = undefined;
   };
@@ -1400,6 +1415,8 @@ export class Workspace {
     once?: Device,
     queued?: QueuedPrompt,
   ) {
+    if (this.verifying)
+      throw Error("Wait for the new sign-in to finish before starting a job.");
     if (queued) this.checkTarget(root, c, queued);
     const input = queued ?? c;
     if (action && c.investigation)
