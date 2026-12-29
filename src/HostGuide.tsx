@@ -3,14 +3,9 @@ import { Check, Copy } from "lucide-react";
 import { APP_VERSION } from "../sync/version";
 import { VersionCheck } from "./ConnectionCheck";
 import { localAddress } from "./hosts";
-import {
-  repository,
-  installServer,
-  dockerGuide,
-  resumeServer,
-} from "./hosting";
+import { repository, installServer, resumeServer } from "./hosting";
 
-const { tag, release, compose } = installServer(APP_VERSION);
+const { tag, release, dockerGuide, compose } = installServer(APP_VERSION);
 export type Setup = { server: string; method: string };
 const setupKey = "shed.hostGuide";
 function restore() {
@@ -26,7 +21,9 @@ function restore() {
   } catch {}
 }
 export function clearSetup() {
-  localStorage.removeItem(setupKey);
+  try {
+    localStorage.removeItem(setupKey);
+  } catch {}
 }
 function hostname(input: string) {
   const host = input
@@ -103,9 +100,14 @@ export function HostGuide({
   const server = host ? "https://" + host : "";
   const coolify = method === "Coolify";
   useEffect(() => {
-    if (server)
-      localStorage.setItem(setupKey, JSON.stringify({ server, method, step }));
-    else clearSetup();
+    try {
+      if (server)
+        localStorage.setItem(
+          setupKey,
+          JSON.stringify({ server, method, step }),
+        );
+      else clearSetup();
+    } catch {}
   }, [server, method, step]);
   return (
     <section className="hostGuide">
@@ -148,7 +150,8 @@ export function HostGuide({
       {domain && !host && (
         <small role="alert">
           Use a domain such as sync.example.org. Leave out paths, ports,
-          credentials and invitation codes.
+          credentials and invitation codes. Use punycode for international
+          domains.
         </small>
       )}
       {server && (
@@ -165,33 +168,53 @@ export function HostGuide({
               </button>
             ))}
           </div>
+          {step === 0 && APP_VERSION !== release && (
+            <small>
+              This preview uses the compatible stable server {tag}. Check the
+              deployed version before signing in.
+            </small>
+          )}
           {step === 0 &&
             (coolify ? (
               <div>
                 <strong>Create a Compose application</strong>
                 <p>
-                  In Coolify, select Docker Compose and use this Git repository
-                  {" at " + tag}. Use / as the base directory and only
-                  /compose.yaml. Set the build argument SHED_VERSION to{" "}
-                  {release}.
+                  Use Docker Compose with base directory / and only
+                  /compose.yaml. Select the release tag as the Git source. If
+                  your host cannot pin a tag, use the Docker Compose
+                  instructions instead.
                 </p>
                 <Snippet name="repository address" text={repository} />
+                <div className="setupValues">
+                  <div>
+                    Git tag
+                    <Snippet name="release tag" text={tag} />
+                  </div>
+                  <div>
+                    Build variable
+                    <Snippet
+                      name="build variable"
+                      text={"SHED_VERSION=" + release}
+                    />
+                  </div>
+                </div>
 
                 <strong>Set the owner key</strong>
                 <p>
-                  Use your password manager to create 64 random hexadecimal
-                  characters. Save them as the private runtime variable{" "}
-                  <code>SHED_OWNER_KEY</code>. Never set a build argument. Keep
-                  the same key and volume on redeploy.
+                  Run <code>openssl rand -hex 32</code> in a private shell. Save
+                  the result in your password manager. Set it as the private
+                  runtime variable <code>SHED_OWNER_KEY</code>. Never set a
+                  build argument. Keep the same key and volume on redeploy.
                 </p>
               </div>
             ) : (
               <div>
                 <strong>Install on a new Linux server</strong>
                 <p>
-                  Use a private shell with Docker Compose, Git, curl and
-                  OpenSSL. Run once in a directory without a shed-tool folder.
-                  For existing servers, use the backup and upgrade guide below.
+                  Use a private Linux shell with Docker Compose, Git, curl, ss
+                  and OpenSSL. Run once in a directory without a shed-tool
+                  folder. For existing servers, use the backup and upgrade guide
+                  below.
                 </p>
 
                 <Snippet name="setup commands" text={compose} />
@@ -202,9 +225,9 @@ export function HostGuide({
                 <details>
                   <summary>Resume after a build failure</summary>
                   <p>
-                    From the same directory, reuse your saved owner key and
-                    release. If setup failed before saving them, inspect the
-                    folder before retrying.
+                    If only a shed-setup folder exists, keep it private and
+                    repeat installation. Otherwise use this command from the
+                    original directory to reuse your key and release.
                   </p>
                   <Snippet name="resume commands" text={resumeServer} />
                 </details>
