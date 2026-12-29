@@ -106,8 +106,8 @@ async function body(req: Request, limit = MAX_EVENT) {
 
 export function startSync(
   env: Env,
-  uploadTimeout = 180000,
   sessionHash?: string,
+  uploadTimeout = 180000,
 ) {
   const root = resolve(env.SHED_DATA || ".shed-sync");
   if (env.SHED_OWNER_KEY && !/^[\x21-\x7e]{24,256}$/.test(env.SHED_OWNER_KEY))
@@ -116,7 +116,7 @@ export function startSync(
     );
   const release = lockData(root);
   try {
-    return serve(env, root, release, uploadTimeout, sessionHash);
+    return serve(env, root, release, sessionHash, uploadTimeout);
   } catch (e) {
     release();
     throw e;
@@ -126,8 +126,8 @@ function serve(
   env: Env,
   root: string,
   release: () => void,
+  sessionHash: string | undefined,
   uploadTimeout: number,
-  sessionHash?: string,
 ) {
   const origins = env.SHED_ORIGINS?.split(",").map((s) => s.trim()) || defaults;
   Database.MAX_QUERY_CACHE_SIZE = Math.max(Database.MAX_QUERY_CACHE_SIZE, 128);
@@ -1226,7 +1226,6 @@ async function managedServer() {
       SHED_PORT: String(port),
       SHED_OWNER_KEY: key,
     },
-    undefined,
     hash(login[1]),
   );
   console.log("ready " + service.server.port + " " + hash(key));
