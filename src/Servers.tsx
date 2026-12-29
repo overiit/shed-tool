@@ -8,6 +8,8 @@ import type { Invitation } from "./ProjectStart";
 import { ConnectServer } from "./ConnectServer";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
+  UserPlus,
+  ArrowLeft,
   LaptopMinimal,
   RefreshCw,
   FolderOpen,
@@ -19,6 +21,7 @@ import {
   MoreHorizontal,
 } from "lucide-react";
 import {
+  SyncClient,
   directory,
   updateProject,
   HttpError,
@@ -35,7 +38,7 @@ import {
   repositoryId as identity,
 } from "../sync/repository";
 import { git, leaf } from "./native";
-import { connectionError } from "./Team";
+import { connectionError, OwnerTools } from "./Team";
 import type { Workspace } from "./session";
 import { confirmAction } from "./confirm";
 
@@ -69,6 +72,8 @@ export function Servers({
   const [hosts, setHosts] = useState<Host[]>([]),
     [host, select] = useState<Host>(),
     [incoming, offer] = useState(invitation),
+    [issuing, setIssuing] = useState(false),
+    [grant, inviteTo] = useState<{ target: DirectoryProject; host: string }>(),
     [localMode, localOnly] = useState(false),
     [form, show] = useState(false),
     [busy, wait] = useState(false),
@@ -342,12 +347,14 @@ export function Servers({
         <ProjectLocations
           hosts={hosts}
           active={localMode ? "" : form ? undefined : host?.url}
-          busy={busy}
+          busy={busy || issuing}
           add={() => {
+            inviteTo(undefined);
             offer(undefined);
             add();
           }}
           select={(h) => {
+            inviteTo(undefined);
             offer(undefined);
             localOnly(!h);
             pick(undefined);
@@ -370,7 +377,24 @@ export function Servers({
             Connecting...
           </small>
         )}
-        {localMode ? (
+        {!incoming &&
+        grant &&
+        owner &&
+        host &&
+        host.url === grant.host &&
+        loaded ? (
+          <DirectoryInvite
+            key={grant.host + grant.target.id}
+            busy={issuing}
+            lock={(pending) => {
+              setIssuing(pending);
+              lockInvite?.(pending);
+            }}
+            host={host}
+            project={grant.target}
+            back={() => inviteTo(undefined)}
+          />
+        ) : localMode ? (
           <>
             <h3>This computer</h3>
             <p>
@@ -820,6 +844,18 @@ export function Servers({
                         </small>
                         <ArrowRight />
                       </button>
+                      {loaded && owner && !linked && (
+                        <button
+                          title={"Invite to " + row.name}
+                          disabled={busy}
+                          onClick={() => {
+                            fail("");
+                            inviteTo({ target: row, host: host.url });
+                          }}
+                        >
+                          <UserPlus />
+                        </button>
+                      )}
                       {loaded && archived && (
                         <button
                           title={"Manage " + row.name}
@@ -1010,5 +1046,79 @@ export function Servers({
         )}
       </section>
     </section>
+  );
+}
+
+function DirectoryInvite({
+  host,
+  project,
+  back,
+  lock,
+  busy,
+}: {
+  lock: (pending: boolean) => void;
+  busy: boolean;
+  host: Host;
+  project: DirectoryProject;
+  back: () => void;
+}) {
+  const [verified, ready] = useState<{ client: SyncClient; name: string }>();
+  const [error, fail] = useState("");
+  const [notice, notify] = useState("");
+  const [attempt, retry] = useState(0);
+  useEffect(() => {
+    ready(undefined);
+    fail("");
+    notify("");
+    const client = new SyncClient({
+      nickname: host.nickname,
+      key: host.key,
+      url: projectUrl(host.url, project.path),
+      projectId: project.id,
+    });
+    let active = true;
+    client
+      .verifyOwner()
+      .then(({ name }) => {
+        if (active) ready({ client, name });
+      })
+      .catch(async (e) => {
+        const message = await connectionError(e);
+        if (active) fail(message);
+      });
+    return () => {
+      active = false;
+      client.stop();
+    };
+  }, [host.url, host.key, host.nickname, project.id, project.path, attempt]);
+  return (
+    <>
+      <button className="backToProjects" disabled={busy} onClick={back}>
+        <ArrowLeft /> Server projects
+      </button>
+      {error ? (
+        <>
+          <p role="alert">{error}</p>
+          <button onClick={() => retry(attempt + 1)}>Retry verification</button>
+        </>
+      ) : verified ? (
+        <>
+          <div className="inviteDestination">
+            <strong>{verified.name}</strong>
+            <small>{new URL(host.url).host}</small>
+          </div>
+          <OwnerTools
+            compact
+            holdUntilDone
+            client={verified.client}
+            lockInvite={lock}
+            notify={notify}
+          />
+          {notice && <small role="status">{notice}</small>}
+        </>
+      ) : (
+        <p role="status">Checking owner access...</p>
+      )}
+    </>
   );
 }

@@ -2349,6 +2349,7 @@ function Workbench({
     ) : modal === "Server projects" ||
       (modal === "Share project" && !p.config) ? (
       <Servers
+        lockInvite={lock}
         recent={recent()}
         ws={ws}
         local={() => panel("Projects")}
@@ -2363,7 +2364,12 @@ function Workbench({
     ) : modal === "Share project" ? (
       <>
         {ws.client && ws.session?.owner ? (
-          <OwnerTools compact client={ws.client} notify={notify} />
+          <OwnerTools
+            compact
+            client={ws.client}
+            notify={notify}
+            lockInvite={lock}
+          />
         ) : (
           <ShareGuide connected={!!ws.client} owner={false} select={setModal} />
         )}
@@ -2691,6 +2697,7 @@ function Workbench({
       />
     ) : modal === "Team work" && !p.config ? (
       <Servers
+        lockInvite={lock}
         recent={recent()}
         ws={ws}
         local={() => panel("Projects")}

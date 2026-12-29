@@ -134,8 +134,12 @@ export function OwnerTools({
   client,
   notify,
   compact = false,
+  lockInvite,
+  holdUntilDone = false,
 }: {
+  holdUntilDone?: boolean;
   compact?: boolean;
+  lockInvite?: (pending: boolean) => void;
   client: SyncClient;
   notify: Props["notify"];
 }) {
@@ -160,11 +164,20 @@ export function OwnerTools({
   async function run(action: () => Promise<void>) {
     setError("");
     setBusy(true);
+    lockInvite?.(true);
     try {
       await action();
-      await refresh();
     } catch (e) {
       setError(errorText(e));
+      lockInvite?.(false);
+      setBusy(false);
+      return;
+    }
+    if (!holdUntilDone) lockInvite?.(false);
+    try {
+      await refresh();
+    } catch (e) {
+      setError("Saved, but the list could not be refreshed. " + errorText(e));
     } finally {
       setBusy(false);
     }
@@ -187,15 +200,22 @@ export function OwnerTools({
     setLabel("");
     setCustom("");
   }
+  const [manualLink, showLink] = useState(false);
+  const link = issued?.expires
+    ? inviteLink(issued.address || client.config.url, issued.value)
+    : "";
   const copy = async (
     value: string,
     message = "Copied. Share it privately.",
   ) => {
     try {
       await navigator.clipboard.writeText(value);
+      setError("");
+      showLink(false);
       notify(message);
     } catch {
-      setError("Clipboard unavailable. Select the code and copy it manually.");
+      if (value === link) showLink(true);
+      setError("Clipboard unavailable. Select the text and copy it manually.");
     }
   };
   return (
@@ -230,6 +250,16 @@ export function OwnerTools({
               : ""}
           </p>
           <code style={{ userSelect: "all" }}>{issued.value}</code>
+          {manualLink && (
+            <label>
+              Invitation link
+              <input
+                readOnly
+                value={link}
+                onFocus={(e) => e.currentTarget.select()}
+              />
+            </label>
+          )}
           {issued.address && (
             <div className={localAddress(issued.address) ? "localWarning" : ""}>
               {localAddress(issued.address)
@@ -257,17 +287,7 @@ export function OwnerTools({
               </button>
             )}
             {issued.expires && (
-              <button
-                className="primary"
-                onClick={() =>
-                  copy(
-                    inviteLink(
-                      issued.address || client.config.url,
-                      issued.value,
-                    ),
-                  )
-                }
-              >
+              <button className="primary" onClick={() => copy(link)}>
                 <Link2 /> Copy invitation link
               </button>
             )}
@@ -282,6 +302,9 @@ export function OwnerTools({
               onClick={() => {
                 setDomain("");
                 setIssued(undefined);
+                showLink(false);
+                if (holdUntilDone) lockInvite?.(false);
+                setError("");
               }}
             >
               Done
