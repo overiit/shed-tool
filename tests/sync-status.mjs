@@ -60,7 +60,7 @@ await desktop("sync-status", async ({ p, btn, title, label, snap, tmp }) => {
       .first()
       .waitFor();
     await p.keyboard.press("Escape");
-    await p.locator("aside").getByText("Tasks").first().click();
+    await p.locator(".navscroll").getByText("Tasks").first().click();
     await stop();
     const add = async (name) => {
       await btn("New task");

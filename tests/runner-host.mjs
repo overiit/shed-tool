@@ -25,6 +25,7 @@ await desktop("runner-host", async ({ p, label, btn, title, tmp, snap }) => {
     const url = line.toString().trim().split(" at ")[1];
     await title("Server projects");
     await label("Server address").fill(url);
+    await btn("API key");
     await label("API key").fill(key);
     await label("Nickname").fill("Kitchen");
     await btn("Connect server");
