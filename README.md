@@ -24,7 +24,7 @@ In this demo an expired order kept firing a signal on every frame. We asked Code
 - **Assets.** Compare images, preview audio and video, inspect models, and organize files with tags and attributes.
 - **Teams.** Share selected work through a self-hosted sync server. Pair optional runners for work on other machines.
 
-**Hosting on Coolify?** Follow the [Coolify setup](docs/docker.md#coolify) for a runtime owner key, persistent storage and HTTPS on your domain.
+**Hosting on Coolify?** Follow the [Coolify setup](docs/docker.md#coolify) for a generated or configured owner key, persistent storage and HTTPS on your domain.
 
 ## Shortcuts
 
@@ -155,7 +155,7 @@ All server members can discover projects. Use separate servers for separate trus
 
 The bottom-right corner shows your Shed version. Open it for **Team sync**. Each connection checks the server's supported protocol range independently. An incompatible server pauses transfers for that connection. Update the indicated side and reconnect to resume pending work. Upgrade older servers that predate version negotiation before connecting new clients. Back up the data directory before upgrades.
 
-Local work needs no services. To host a project, choose **Settings > Host sync**, start the service and save the first-boot key privately. The server stays up while its terminal tab is hidden. For a permanent service use the CLI with the same data directory (`~/.shed/servers/PORT` by default in the app). Configure an HTTPS proxy for remote connections. Connect using **Team sync**. The private local object store works immediately. A server owner can configure a hosted bucket and migrate existing media in either direction. See [storage and setup](sync/README.md).
+Local work needs no services. To host a project privately, choose **Settings > Host sync > Start private server**, then **Open server projects**. The private server stops when Shed exits. For a permanent service use the CLI or Docker and configure an HTTPS proxy for remote connections. Open the server address to see setup instructions. New standalone servers save a private `owner.key` file unless you supply a key. The private local object store works immediately. A server owner can configure a hosted bucket and migrate existing media in either direction. See [storage and setup](sync/README.md).
 
 Use **Settings > Runners** to pair another checkout or start a runner here. See [pairing and access](sync/RUNNERS.md). Run `shed runner` with the same options as `shed-runner`. In a local chat, ask for a build on an available device. Review a proposed action before sending the workspace. This uses the device once without moving the conversation. To delegate future messages, change the execution device. Playtest locally after reviewing the returned patch.
 

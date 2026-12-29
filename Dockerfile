@@ -19,4 +19,4 @@ ENV SHED_DATA=/data SHED_HOST=0.0.0.0 SHED_PORT=4320
 USER bun
 EXPOSE 4320
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD ["bun","-e","if (!(await fetch('http://127.0.0.1:4320/v1/version')).ok) process.exit(1)"]
-ENTRYPOINT ["/bin/sh", "-ec", "if [ -f /run/secrets/owner ]; then SHED_OWNER_KEY=\"$(cat /run/secrets/owner)\"; fi; : \"${SHED_OWNER_KEY:?Set SHED_OWNER_KEY at runtime or mount /run/secrets/owner}\"; export SHED_OWNER_KEY; exec bun server.js"]
+ENTRYPOINT ["/bin/sh", "-ec", "if [ -e /run/secrets/owner ]; then SHED_OWNER_KEY=\"$(cat /run/secrets/owner)\"; : \"${SHED_OWNER_KEY:?Empty owner secret}\"; export SHED_OWNER_KEY; fi; exec bun server.js"]

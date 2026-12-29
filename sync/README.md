@@ -6,7 +6,7 @@ Run one optional service per trusted team. A server key grants access to all pro
 
 For private use in the desktop app, go to **Settings > Host sync > Start private server**. Choose **Open server projects** to share a checkout or connect to a saved project. Turn on **Start when Shed opens** to reconnect on startup. Stopping the server or quitting Shed pauses sync. Each port has its own data folder at `~/.shed/servers/private/<port>`. Stop the server before backing up the whole folder, including its private `owner.key`. Keep that file private and restore it with the matching database.
 
-The managed service listens on 127.0.0.1. Other computers need an HTTPS reverse proxy and the external URL. Use an invitation for each teammate. For a server that stays online after Shed exits, use the standalone service below. **Manual terminal server** retains the separate terminal-managed setup and prints its own key on first launch.
+The managed service listens on 127.0.0.1. Other computers need an HTTPS reverse proxy and the external URL. Use an invitation for each teammate. For a server that stays online after Shed exits, use the standalone service below. **Manual terminal server** retains the separate terminal-managed setup and saves its own first-launch key in `~/.shed/servers/PORT/owner.key`.
 
 The desktop stores an account handle and authenticates with a new session token each time the managed server starts. Runners pair once and keep their own credentials. Use the default user profile folder or ensure only your account can access a custom `SHED_SERVERS` path. On Windows the folder inherits its parent's permissions. The private key requires a filesystem supporting hard links.
 
@@ -21,7 +21,14 @@ $env:SHED_DATA = Join-Path $HOME "ShedData/Workshop"
 bun run sync
 ```
 
-- Initial startup prints a random owner API key once unless you supply `SHED_OWNER_KEY`. Save it privately. Use a random secret of 24 to 256 printable ASCII characters without spaces. Supplying another owner key on startup rotates it. The database stores key and invite hashes.
+1. Open the address printed by the server, usually `http://127.0.0.1:4320`. This public setup page does not show keys or accept sign-ins.
+2. On a fresh install, open `owner.key` privately in the data folder (`$HOME/ShedData/Workshop` above, otherwise `.shed-sync` by default). Save the key in a password manager. Keep the whole data folder outside any repository, accessible only to your account. The filesystem must support hard links to create a generated key.
+3. In Shed open your repository, choose **Server projects** and add the server address and your nickname. Select **API key**, paste the key and choose **Connect server**. Choose **Share with server**, check what to include and select **Share project**. Send each teammate a private invitation.
+
+If you set `SHED_OWNER_KEY` before first launch, use that key. Supplying a different value on startup rotates the owner key. Use 24 to 256 random printable ASCII characters without spaces, such as a 64-digit random hex string. Keep it out of logs and shell history. The database stores key and invite hashes. Existing servers, including restored backups, retain their owner hash when no variable is set. Editing or deleting `owner.key` does not change it. After rotation an older key file is obsolete. If the key is lost, set a new private runtime key and restart the service.
+
+If first launch is interrupted, restart using the same folder. Shed recovers a staged key only when its hash matches the database. A pre-existing key file alone cannot claim ownership. Check that you selected the right database before setting a new runtime key. On a filesystem without hard links, provide `SHED_OWNER_KEY` on first launch.
+
 - The server owner can create projects from Server projects. The original project stays at the server root for existing clients. A fresh server reserves Default for that route. Each additional project has a unique ID, SQLite database, event stream, presence and runner registrations. All projects share a key directory and storage backend. Keep the entire data directory between upgrades. Its default is `.shed-sync` relative to the working directory.
 - `SHED_HOST` defaults to `127.0.0.1` and `SHED_PORT` defaults to `4320`. Use a private HTTPS reverse proxy for remote access. Allow uploads up to 64 MiB and long polls of up to 25 seconds. Keep authorization headers intact and out of logs. Limit requests and storage at the host. A single server process owns the database and live notifications.
 - `SHED_ORIGINS` optionally replaces the comma-separated browser allowlist. Defaults include `http://tauri.localhost`, `https://tauri.localhost`, `tauri://localhost`, and the localhost and 127.0.0.1 HTTP origins on ports 1420, 4317 and 5173. Native clients without an Origin header still need a valid token.

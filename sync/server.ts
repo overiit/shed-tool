@@ -14,18 +14,15 @@ import {
 import { RunnerRoutes } from "./runners";
 import { playtests, buildStore } from "./playtests";
 import { createStorage } from "./storage";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
+import { hash, setupOwner, stageOwner } from "./owner";
 import {
   mkdirSync,
   lstatSync,
   readFileSync,
   chmodSync,
-  closeSync,
-  fsyncSync,
   linkSync,
-  openSync,
   unlinkSync,
-  writeFileSync,
   existsSync,
 } from "node:fs";
 import { createInterface } from "node:readline";
@@ -49,8 +46,6 @@ import {
 
 type Env = Record<string, string | undefined>;
 type Member = { id: string; label: string; owner: number };
-const hash = (bytes: string | Uint8Array) =>
-  createHash("sha256").update(bytes).digest("hex");
 const issue = () => "shed_" + randomBytes(32).toString("base64url");
 const defaults = [
   "http://tauri.localhost",
@@ -155,22 +150,20 @@ function serve(
   const keyLookup = db.query<Member, [string]>(
     "SELECT id,label,owner FROM keys WHERE digest=?",
   );
-  const owner = db.query("SELECT id FROM keys WHERE owner=1").get();
   if (
     sessionHash &&
-    owner &&
+    db.query("SELECT id FROM keys WHERE owner=1").get() &&
     !keyLookup.get(hash(env.SHED_OWNER_KEY || ""))?.owner
   ) {
     db.close();
     throw new HostFailure("credential");
   }
-  if (!owner || env.SHED_OWNER_KEY) {
-    const token = env.SHED_OWNER_KEY || issue();
-    db.query(
-      "INSERT INTO keys VALUES('owner','Owner',?,1) ON CONFLICT(id) DO UPDATE SET digest=excluded.digest",
-    ).run(hash(token));
-    if (!env.SHED_OWNER_KEY)
-      console.log("Save this first-boot owner key privately: " + token);
+  let generatedOwner;
+  try {
+    generatedOwner = setupOwner(db, root, env.SHED_OWNER_KEY);
+  } catch (e) {
+    db.close();
+    throw e;
   }
   const grant = (label: string, key = issue()) => {
     const id = randomUUID();
@@ -1087,6 +1080,7 @@ function serve(
   });
   return {
     server,
+    generatedOwner,
     project,
     collect,
     async close() {
@@ -1114,15 +1108,14 @@ class HostFailure extends Error {}
 function createOwnerKey(path: string) {
   const pending = path + ".tmp";
   if (existsSync(pending) && lstatSync(pending).isFile()) unlinkSync(pending);
-  const file = openSync(pending, "wx", 0o600);
+  stageOwner(pending);
   try {
-    writeFileSync(file, randomBytes(32).toString("hex"));
-    fsyncSync(file);
+    linkSync(pending, path);
   } finally {
-    closeSync(file);
+    try {
+      unlinkSync(pending);
+    } catch {}
   }
-  linkSync(pending, path);
-  unlinkSync(pending);
 }
 async function managedServer() {
   const input = createInterface({ input: process.stdin });
@@ -1209,6 +1202,18 @@ if (import.meta.main && process.argv.slice(2).includes("--managed")) {
     }
     process.exit(0);
   }
-  const { server } = startSync(process.env);
+  const { server, generatedOwner } = startSync(process.env);
   console.log("Shed sync at " + server.url);
+  if (generatedOwner) {
+    console.log(
+      "Private owner key saved to " +
+        resolve(process.env.SHED_DATA || ".shed-sync", "owner.key").replace(
+          /[\x00-\x1f\x7f-\x9f]/g,
+          "?",
+        ),
+    );
+    console.log(
+      "Open the server address for setup instructions. Save the key privately. Never send it to teammates.",
+    );
+  }
 }

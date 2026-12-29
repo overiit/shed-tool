@@ -1,10 +1,20 @@
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  rmSync,
+  readFileSync,
+  writeFileSync,
+  existsSync,
+  linkSync,
+  readdirSync,
+  renameSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { startSync } from "./server";
+import { setupOwner } from "./owner";
 import { invitationAddress, localAddress } from "../src/hosts";
 import { VERSION, compatible, serverHeaders } from "./version";
 import { ProtocolError, SyncClient, checkServer, directory } from "./client";
@@ -118,6 +128,135 @@ async function request(
   const data = await res.json();
   if (!res.ok) throw Error(data.error);
   return data;
+}
+test("a fresh owner can publish privately and recover without exposing or trusting the key file", async () => {
+  const generated = { SHED_OWNER_KEY: "" };
+  const first = init(generated);
+  expect(first.generatedOwner).toBe(true);
+  const path = join(root, "owner.key");
+  const key = readFileSync(path, "utf8");
+  const project = await request(
+    "projects",
+    "POST",
+    { name: "Private kitchen" },
+    key,
+  );
+  const member = (await request("keys", "POST", { label: "Studio" }, key)).key;
+  expect(
+    (await call("projects", "POST", { name: "Other" }, member)).status,
+  ).toBe(403);
+  expect(
+    (await request("projects", "GET", undefined, member)).some(
+      (p: { id: string }) => p.id === project.id,
+    ),
+  ).toBe(true);
+  const home = await (await fetch(first.server.url)).text();
+  for (const value of [key, member, project.name, project.id, root])
+    expect(home.includes(value)).toBe(false);
+  await servers.pop()!.close();
+  writeFileSync(path, owner);
+  expect(serve(generated).generatedOwner).toBe(false);
+  expect((await call("session")).status).toBe(401);
+  expect((await request("session", "GET", undefined, key)).owner).toBe(true);
+  await servers.pop()!.close();
+  rmSync(path);
+  expect(serve(generated).generatedOwner).toBe(false);
+  expect(existsSync(path)).toBe(false);
+  expect((await request("session", "GET", undefined, key)).owner).toBe(true);
+  await servers.pop()!.close();
+  serve();
+  expect((await call("session", "GET", undefined, key)).status).toBe(401);
+  expect((await request("session")).owner).toBe(true);
+});
+test("a new server refuses to overwrite an existing owner file or use it for first login", () => {
+  root = mkdtempSync(join(tmpdir(), "shed-existing-key-"));
+  dirs.push(root);
+  const path = join(root, "owner.key");
+  writeFileSync(path, owner);
+  expect(() => serve({ SHED_OWNER_KEY: "" })).toThrow(
+    "No existing key was replaced",
+  );
+  expect(readFileSync(path, "utf8") === owner).toBe(true);
+});
+test("a restart promotes only a staged key matching the committed owner", async () => {
+  const generated = { SHED_OWNER_KEY: "" };
+  init(generated);
+  const path = join(root, "owner.key");
+  const key = readFileSync(path, "utf8");
+  await servers.pop()!.close();
+  const planted = "d".repeat(64);
+  const fake = path + "." + crypto.randomUUID() + ".tmp";
+  const pending = path + "." + crypto.randomUUID() + ".tmp";
+  writeFileSync(fake, planted, { mode: 0o600 });
+  renameSync(path, pending);
+  writeFileSync(path, planted, { mode: 0o600 });
+  expect(serve(generated).generatedOwner).toBe(false);
+  expect((await call("session", "GET", undefined, planted)).status).toBe(401);
+  expect(readFileSync(path, "utf8") === planted).toBe(true);
+  expect(existsSync(pending)).toBe(true);
+  await servers.pop()!.close();
+  rmSync(path);
+  expect(serve(generated).generatedOwner).toBe(true);
+  expect(existsSync(fake) || existsSync(pending)).toBe(false);
+  expect(readFileSync(path, "utf8") === key).toBe(true);
+  expect((await call("session", "GET", undefined, planted)).status).toBe(401);
+  expect((await request("session", "GET", undefined, key)).owner).toBe(true);
+});
+for (const failure of ["insert", "link", "cleanup"]) {
+  test(
+    "first boot survives a failed " + failure + " and a restart",
+    async () => {
+      init();
+      await servers.pop()!.close();
+      const db = new Database(join(root, "shed.sqlite"));
+      const path = join(root, "owner.key");
+      const staged = () =>
+        readdirSync(root).filter(
+          (name) => name.startsWith("owner.key.") && name.endsWith(".tmp"),
+        );
+      try {
+        db.exec("DELETE FROM keys");
+        if (failure === "insert")
+          db.exec(
+            "CREATE TRIGGER reject_owner BEFORE INSERT ON keys BEGIN SELECT RAISE(ABORT,'disk full'); END;",
+          );
+        const create = () =>
+          setupOwner(db, root, undefined, {
+            link:
+              failure === "link"
+                ? () => {
+                    throw Object.assign(Error(), { code: "ENOTSUP" });
+                  }
+                : linkSync,
+            remove: () => {
+              throw Object.assign(Error(), { code: "EBUSY" });
+            },
+          });
+        if (failure === "cleanup") expect(create()).toBe(true);
+        else {
+          expect(create).toThrow(
+            failure === "link" ? /ENOTSUP.*SHED_OWNER_KEY/ : /Cannot install/,
+          );
+          expect(
+            db.query("SELECT id FROM keys WHERE owner=1").get(),
+          ).toBeNull();
+          expect(existsSync(path)).toBe(false);
+        }
+        db.exec("DROP TRIGGER IF EXISTS reject_owner");
+      } finally {
+        db.close();
+      }
+      expect(staged()).toHaveLength(1);
+      const prior = readFileSync(join(root, staged()[0]), "utf8");
+      serve({ SHED_OWNER_KEY: "" });
+      expect(staged()).toHaveLength(0);
+      const active = readFileSync(path, "utf8");
+      expect(active === prior).toBe(failure === "cleanup");
+      expect((await request("session", "GET", undefined, active)).owner).toBe(
+        true,
+      );
+    },
+  );
 }
 test("owner copies stay scoped, pinned and removable", async () => {
   init();

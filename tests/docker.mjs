@@ -24,6 +24,7 @@ const env = Object.fromEntries(
   Object.entries(process.env).filter(([k]) => !/^(SHED|COMPOSE)_/.test(k)),
 );
 let hosted = false;
+let generate = false;
 const docker = (args, input) =>
   execFileSync(
     "docker",
@@ -42,7 +43,11 @@ const docker = (args, input) =>
       env: {
         ...env,
         COMPOSE_DISABLE_ENV_FILE: "1",
-        ...(hosted ? { SHED_OWNER_KEY: key } : { SHED_OWNER_FILE: file }),
+        ...(hosted
+          ? generate
+            ? {}
+            : { SHED_OWNER_KEY: key }
+          : { SHED_OWNER_FILE: file }),
         SHED_VERSION: process.env.SHED_VERSION || "0.2.123",
         SHED_HTTP_PORT: "0",
       },
@@ -115,6 +120,11 @@ try {
   assert(base.volumes.every((v) => v.type === "volume"));
   assert.equal(base.environment.SHED_OWNER_KEY, key);
   assert(!JSON.stringify(base.build).includes(key));
+  generate = true;
+  assert(
+    !JSON.parse(compose("config", "--format", "json")).services.sync.environment
+      .SHED_OWNER_KEY,
+  );
   hosted = false;
   writeFileSync(file, key + "\n");
   chmodSync(file, 0o444);
@@ -133,7 +143,54 @@ try {
     let created = false;
     try {
       compose("build", "sync");
+      chmodSync(file, 0o600);
+      writeFileSync(file, "");
+      chmodSync(file, 0o444);
+      assert.throws(() =>
+        compose("up", "-d", "--wait", "--wait-timeout", "15"),
+      );
+      assert(compose("logs", "sync").includes("Empty owner secret"));
+      compose("down", "--volumes");
+      chmodSync(file, 0o600);
+      writeFileSync(file, key + "\n");
+      chmodSync(file, 0o444);
       hosted = true;
+      compose("up", "-d", "--wait", "--wait-timeout", "120");
+      const probe = () =>
+        compose(
+          "exec",
+          "-T",
+          "sync",
+          "bun",
+          "-e",
+          `
+        const key=await Bun.file("/data/owner.key").text();
+        if(!/^[a-f0-9]{64}$/.test(key))process.exit(1);
+        const response=await fetch("http://127.0.0.1:4320/v1/session",{headers:{Authorization:"Bearer "+key}});
+        const user=await response.json();
+        if(!response.ok||!user.owner)process.exit(1);
+        console.log(user.project.id)
+      `,
+        );
+      const generatedProject = probe();
+      assert(generatedProject);
+      assert(!/[a-f0-9]{64}/.test(compose("logs", "sync")));
+      compose("down");
+      compose(
+        "run",
+        "--rm",
+        "--no-deps",
+        "-T",
+        "--entrypoint",
+        "bun",
+        "sync",
+        "-e",
+        'import {renameSync} from "node:fs"; renameSync("/data/owner.key","/data/owner.key."+crypto.randomUUID()+".tmp")',
+      );
+      compose("up", "-d", "--wait", "--wait-timeout", "120");
+      assert.equal(probe(), generatedProject);
+      compose("down");
+      generate = false;
       compose("up", "-d", "--wait", "--wait-timeout", "120");
       const projectId = compose(
         "exec",
@@ -143,7 +200,7 @@ try {
         "-e",
         `const response=await fetch("http://127.0.0.1:4320/v1/session",{headers:{Authorization:"Bearer "+process.env.SHED_OWNER_KEY}});if(!response.ok)process.exit(1);console.log((await response.json()).project.id)`,
       );
-      assert(projectId);
+      assert.equal(projectId, generatedProject);
       compose("down");
       hosted = false;
       const previous = await check();
