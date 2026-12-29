@@ -1,4 +1,4 @@
-import { desktop } from "./harness.mjs";
+import { addFromBranch, desktop } from "./harness.mjs";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -146,10 +146,7 @@ try {
           await btn("New task");
           await label("Title").fill("Test the counter");
           await btn("Save");
-          await p
-            .locator("aside .branchrow")
-            .filter({ hasText: "dining-room" })
-            .click();
+          await addFromBranch(p, "dining-room");
           await p.locator(".top[aria-label$=dining-room]").waitFor();
           await label("Message").fill("Look at the restaurant");
           const upload = (match) =>

@@ -194,7 +194,7 @@ await desktop(
     await choose("Codex", false);
     await label("Workspace prompt").fill("Brighten the garden");
     await p.locator(".workspaceAdvanced summary").click();
-    await p.getByLabel("Name with Codex using prompt text").check();
+    await p.getByText("Named by Codex").waitFor();
     await btn("Start in new workspace");
     await response("Workspace ready.", ["input_tokens"]);
     await p

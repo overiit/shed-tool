@@ -3,6 +3,14 @@ import {
   saveDiscovered,
   profiles as projectKinds,
 } from "./project-profile";
+import { BranchPicker } from "./BranchPicker";
+import {
+  branchChoices,
+  inShed,
+  treeKey,
+  workspaceName,
+  type BranchChoice,
+} from "./workspace-branches";
 import { SyncStatus } from "./SyncStatus";
 import { summaryPrompt, unseen } from "./catchup";
 import { ShareLocalWork, localSource } from "./ShareLocalWork";
@@ -13,7 +21,6 @@ import {
   SharedWorkspaces,
   visibleToTeam,
   Transcript,
-  sharedTrees,
 } from "./SharedWorkspaces";
 import { SharedRevision, type SharedRequest } from "./SharedRevision";
 import {
@@ -176,7 +183,7 @@ type ActivityJump = {
   from?: Place;
 };
 type ReturnPoint = { ws: Workspace; place: Place };
-const branchOf = (r: Repo) => r.branch || "detached-" + r.head.slice(0, 8);
+const branchOf = treeKey;
 const sections = ["Chat", "Changes", "Files", "Checkpoints"];
 const gitPages = ["Changes", "Branches", "Checkpoints"];
 async function snapshot(a: Attachment) {
@@ -648,7 +655,6 @@ function Workbench({
     ),
     [manualBase, setBase] = useState(p.pending?.manualBase || ""),
     [creating, setCreating] = useState(false),
-    [named, setNamed] = useState(false),
     [shortcut, setShortcut] = useState<Shortcut | "">(""),
     [shortcutError, setShortcutError] = useState(""),
     [choice, setChoice] = useState<Shortcut>("run"),
@@ -736,7 +742,9 @@ function Workbench({
   const [snapshots] = useState(() => new WorkspaceCache());
   const [checking, setChecking] = useState<"pending" | "failed" | null>(null);
   const titleOf = (tree: Tree) =>
-    p.titles[tree.branch] || tree.branch || tree.head.slice(0, 8);
+    Object.hasOwn(p.titles, treeKey(tree))
+      ? p.titles[treeKey(tree)]
+      : treeKey(tree);
   const recentPlaces = useRef(new Map<string, Place>());
   const [closingTree, closeWorkspace] = useState<Tree>();
   const [reopening, setReopening] = useState("");
@@ -851,13 +859,21 @@ function Workbench({
       );
     }
   }
-  async function reopen(name: string) {
+  async function reopen(name: string, choice?: BranchChoice) {
+    if (reopening) return;
     setReopening(name);
     try {
-      const tree = await git<Tree>(home.path, "worktree", {
-        name,
-        existing: true,
-      });
+      if (choice?.tree) {
+        await openWorkspace(choice.tree.path);
+        return;
+      }
+      const tree = await git<Tree>(
+        root,
+        "worktree",
+        choice?.remote
+          ? { name, base: choice.ref, trackingHead: choice.head }
+          : { name, existing: true, expected: choice?.head },
+      );
       const from = p.closedPaths?.["branch:" + name] ?? tree.path;
       await authorizeTree(
         tree.path,
@@ -902,7 +918,9 @@ function Workbench({
   const visible = trees
     .filter(
       (t) =>
-        !suspended.includes(t) && (!mode(t.path) || mode(t.path) === "pinned"),
+        (t === home || t.path === root || inShed(p, t) || activeTree(t.path)) &&
+        !suspended.includes(t) &&
+        (!mode(t.path) || mode(t.path) === "pinned"),
     )
     .sort(
       (a, b) =>
@@ -916,12 +934,7 @@ function Workbench({
         visible.find((tree) => tree.path === path && path !== root),
       )
       .find(Boolean) ?? visible.find((tree) => tree.path !== root);
-  const remoteTrees = ws.client
-    ? [...sharedTrees(ws)].filter(
-        ([name]) => !trees.some((t) => t.branch === name),
-      )
-    : [];
-  const multipleTrees = visible.length + remoteTrees.length > 1;
+  const multipleTrees = visible.length > 1;
   function findWorkspace() {
     setModal("");
     setNav(true);
@@ -1222,13 +1235,59 @@ function Workbench({
     await ws.stop(root);
     if (jobHere) await send(chat, root, true);
   }
+  async function generateName(context: string, agent: number) {
+    try {
+      const answer = await call("agent", root, "title", {
+        id: uuid(),
+        provider: agent ? "claude" : "codex",
+        prompt: context.slice(0, 2000),
+        readOnly: true,
+      });
+      return workspaceName(answer.text, Object.values(p.titles));
+    } catch (error) {
+      notify(
+        "Could not generate a workspace name. Retry from the workspace menu. " +
+          String(error),
+      );
+      return undefined;
+    }
+  }
+  const naming = useRef(new Set<string>());
+  async function nameBranch(name: string) {
+    if (naming.current.has(name)) return;
+    naming.current.add(name);
+    try {
+      const title = await generateName(
+        "Describe the work on Git branch " + name,
+        chat.agent,
+      );
+      if (!title) return;
+      Object.defineProperty(p.titles, name, {
+        value: title,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+      save();
+    } finally {
+      naming.current.delete(name);
+    }
+  }
+  const skipNaming = useRef("");
+  useEffect(() => {
+    const skip = skipNaming.current === branch;
+    skipNaming.current = "";
+    if (!skip && home && root !== home.path && !Object.hasOwn(p.titles, branch))
+      void nameBranch(branch);
+  }, [root, branch, home?.path]);
+
   async function create(empty = false) {
     if (creating || needsBase) return;
     const prompt = work.draft.trim();
     if (!empty && !prompt && !work.attachments.length) return;
     setCreating(true);
     try {
-      let title =
+      const fallback =
         work.attachments.find((a) => a.task)?.task?.title ||
         work.attachments[0]?.prompt?.title ||
         prompt
@@ -1239,19 +1298,21 @@ function Workbench({
           .slice(0, 60) ||
         work.attachments[0]?.name ||
         "New workspace";
-      if (named && !empty && prompt) {
-        try {
-          const answer = await call("agent", root, "title", {
-            id: uuid(),
-            provider: work.agent ? "claude" : "codex",
-            prompt: prompt.slice(0, 2000),
-            readOnly: true,
-          });
-          title = answer.text.trim().split("\n")[0].slice(0, 64) || title;
-        } catch (e) {
-          notify("Using a prompt title. " + String(e));
-        }
-      }
+      const context = [
+        prompt,
+        ...work.attachments.map(
+          (a) => a.task?.title || a.prompt?.title || a.name,
+        ),
+      ]
+        .filter(Boolean)
+        .join("\n");
+      const generated = await generateName(
+        context || "New workspace based on " + base,
+        work.agent,
+      );
+      const title =
+        generated || workspaceName(fallback, Object.values(p.titles));
+      if (current.current !== root) return;
       const name = slug(
         title,
         repo.branches.map((b) => b.name),
@@ -1345,7 +1406,8 @@ function Workbench({
       delete p.pending;
       work.branch = created.branch;
       work.title = title;
-      p.titles[work.branch] = title;
+      if (generated) p.titles[work.branch] = title;
+      else skipNaming.current = work.branch;
       p.chats.unshift(work);
       setWork(newChat(branch));
       setTask(undefined);
@@ -3183,6 +3245,9 @@ function Workbench({
                           {unread ? unread + " new" : ws.peers.length}
                         </small>
                       </button>
+                      {reopening && (
+                        <small role="status">Opening {reopening}...</small>
+                      )}
                       <WorkspaceList
                         ws={ws}
                         previous={
@@ -3203,7 +3268,13 @@ function Workbench({
                           )
                         }
                         trees={visible}
-                        remote={remoteTrees}
+                        add={
+                          <BranchPicker
+                            choices={branchChoices(repo, visible)}
+                            busy={reopening}
+                            pick={(item) => void reopen(item.name, item)}
+                          />
+                        }
                         home={home}
                         active={
                           !isNew && !pages.includes(page) ? opening || root : ""
@@ -3226,6 +3297,14 @@ function Workbench({
                             name: "Open workspace",
                             run: () => openWorkspace(t.path),
                           },
+                          ...(t !== home
+                            ? [
+                                {
+                                  name: "Rename with " + providers[chat.agent],
+                                  run: () => nameBranch(treeKey(t)),
+                                },
+                              ]
+                            : []),
                           {
                             name: "Explore files",
                             run: () =>
@@ -3636,25 +3715,8 @@ function Workbench({
                                 </option>
                               ))}
                             </select>
-                            <small>
-                              {named
-                                ? "Named by " + providers[work.agent]
-                                : slug(
-                                    work.attachments[0]?.prompt?.title ||
-                                      work.draft ||
-                                      "workspace",
-                                    repo.branches.map((b) => b.name),
-                                  )}
-                            </small>
+                            <small>Named by {providers[work.agent]}</small>
                           </div>
-                          <label className="row">
-                            <input
-                              type="checkbox"
-                              checked={named}
-                              onChange={(e) => setNamed(e.target.checked)}
-                            />
-                            Name with {providers[work.agent]} using prompt text
-                          </label>
                         </details>
                         <div className="row wrap">
                           <button

@@ -423,3 +423,81 @@
     min-height: 60px;
   }
 }
+.workspaceHeader button.addBranch {
+  color: var(--text);
+  gap: 1px;
+}
+.addBranch svg:last-child {
+  width: 11px;
+}
+.shedPop:has(.branchPicker) {
+  width: min(374px, calc(100vw - 24px));
+  padding: 0;
+}
+.branchPicker {
+  display: flex;
+  flex-direction: column;
+  max-height: min(448px, 42vh);
+  color: var(--text);
+}
+.branchPicker > strong {
+  padding: 13px 14px 5px;
+  font-size: 13px;
+}
+.branchPicker > .modelSearch {
+  margin: 0 8px;
+  flex-shrink: 0;
+}
+.branchChoices {
+  overflow-y: auto;
+  padding: 4px 6px;
+  overscroll-behavior: contain;
+}
+.branchChoices p,
+.branchPicker > small {
+  margin: 0;
+  padding: 10px 14px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.branchPicker > small {
+  border-top: 1px solid var(--line);
+}
+.branchPicker .branchChoices button {
+  min-height: 48px;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 10px;
+  height: auto;
+  text-align: left;
+  padding: 8px 9px;
+}
+.branchChoices button:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+  background: var(--hover);
+}
+.branchChoices span {
+  min-width: 0;
+  flex: 1;
+}
+.branchChoices b,
+.branchChoices small {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-weight: 500;
+}
+.branchChoices small,
+.branchChoices code {
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 400;
+}
+.branchChoices svg {
+  color: var(--muted);
+}

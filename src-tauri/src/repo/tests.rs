@@ -94,6 +94,29 @@ fn primary_branch_order_is_independent_of_the_active_checkout() {
 }
 
 #[test]
+fn add_fetched_branch_without_moving_main() {
+    let (_temp, root) = repo();
+    save(&root, "shared", "Primary");
+    let head = query(&root, &["rev-parse", "HEAD"]).unwrap();
+    query(&root, &["remote", "add", "origin", "."]).unwrap();
+    query(
+        &root,
+        &["update-ref", "refs/remotes/origin/art/light", &head],
+    )
+    .unwrap();
+    let mut args = json!({"name":"art/light","base":"origin/art/light","trackingHead":"stale"});
+    assert!(run(&root, "worktree", args.clone()).is_err());
+    args["trackingHead"] = json!(head);
+    let tree = run(&root, "worktree", args).unwrap();
+    let side = Path::new(tree["path"].as_str().unwrap());
+    assert_eq!(
+        query(side, &["rev-parse", "--abbrev-ref", "@{u}"]).unwrap(),
+        "origin/art/light"
+    );
+    assert_eq!(query(&root, &["branch", "--show-current"]).unwrap(), "main");
+}
+
+#[test]
 fn nested_branches_and_workspaces_start_at_primary() {
     let (_temp, root) = repo();
     save(&root, "shared", "Primary");

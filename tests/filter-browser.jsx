@@ -31,7 +31,6 @@ createRoot(document.getElementById("root")).render(
         home={trees[0]}
         active="/main"
         trees={trees}
-        remote={[]}
         thread=""
         title={(tree) => tree.branch}
         actions={() => []}

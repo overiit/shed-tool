@@ -229,6 +229,9 @@ pub(crate) fn main_checkout(root: &Path) -> Result<PathBuf> {
 }
 
 fn creation_base(root: &Path, args: &Value) -> Result<Option<String>> {
+    if args["trackingHead"].is_string() {
+        return revision(root, &format!("refs/remotes/{}", field(args, "base")?)).map(Some);
+    }
     if let Some(from) = args["base"].as_str().filter(|s| !s.is_empty()) {
         if revision(root, "HEAD").is_err()
             && (from == "HEAD" || from == query(root, &["symbolic-ref", "--short", "HEAD"])?)
@@ -304,6 +307,12 @@ fn workspace(root: &Path, args: &Value) -> Result<Value> {
             .split_once('/')
             .is_some_and(|(_, branch)| branch == name)
             && revision(root, &remote_ref).as_ref() == Ok(&base);
+        if args["trackingHead"]
+            .as_str()
+            .is_some_and(|id| !tracking || id != base)
+        {
+            return Err("The remote branch changed. Refresh and try again.".into());
+        }
         cmd.args(["-b", name]);
         if tracking {
             cmd.arg("--track");

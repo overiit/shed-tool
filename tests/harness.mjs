@@ -228,3 +228,10 @@ export async function desktop(name, run, liveReview = false, checkout) {
       rmSync(tmp, { recursive: true, force: true, maxRetries: 18 });
   }
 }
+export async function addFromBranch(page, branch) {
+  await page.getByTitle("Add workspace from branch", { exact: true }).click();
+  const query = page.getByLabel("Find a branch", { exact: true });
+  await query.fill(branch);
+  await page.locator(".branchChoices").getByText(branch, { exact: true }).click();
+  await page.locator(".branchrow.here").filter({ hasText: branch }).waitFor();
+}
