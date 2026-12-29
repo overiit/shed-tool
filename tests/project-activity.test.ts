@@ -48,6 +48,9 @@ test("activity separates projects sharing a folder and hides private chat detail
     complete: Promise.resolve(),
   });
   b.queue = [{ ...b, id: "prompt", root: "/demo", draft: "Private draft" }];
+  expect(projectActivity([local], [])[0].rows[0].chat).toBe("Private chat");
+  expect(projectActivity([team], profiles)[0].rows[0].status).toBe("Waiting");
+  b.queuePaused = true;
   const activity = () => projectActivity([local, team], profiles);
   const [first, second] = activity();
   expect(first.rows[0].chat).toBe("Private chat");

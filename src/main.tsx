@@ -293,6 +293,13 @@ function App() {
     opening.current = true;
     try {
       await openProject(...args);
+    } catch (error) {
+      const target = args[5]?.restore;
+      if (target && activityTrail.current.at(-1)?.place === target) {
+        activityTrail.current.pop();
+        invalidate((n) => n + 1);
+      }
+      throw error;
     } finally {
       opening.current = false;
     }
@@ -385,7 +392,8 @@ function App() {
       )
     )
       repo = await git<Repo>(ws.p.place.root, "open");
-    if (focus) {
+    if (focus?.restore && !focus.thread) ws.p.place = focus.restore;
+    else if (focus) {
       const target = ws.p.chats.find((c) => c.id === focus.thread);
       if (!target || target.branch !== branchOf(repo))
         throw Error("This chat's workspace has changed.");

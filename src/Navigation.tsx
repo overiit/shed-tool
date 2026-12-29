@@ -77,11 +77,13 @@ export function AgentMenu({
   const rows = groups.flatMap((g) => g.rows);
   if (!host || !rows.length) return null;
   const running = rows.filter((r) => r.status === "Running").length;
+  const waiting = rows.filter((r) => r.status === "Waiting").length;
   const finished = rows.filter((r) => r.status === "Finished").length;
-  const attention = rows.length - running - finished;
+  const attention = rows.length - running - finished - waiting;
   const summary = [
     attention && attention + " to review",
     running && running + " running",
+    waiting && waiting + " waiting",
     finished && finished + " finished",
   ]
     .filter(Boolean)
@@ -152,8 +154,7 @@ export function AgentMenu({
                     {item.status}
                     {item.queued > 0 && (
                       <small>
-                        {item.queued}{" "}
-                        {item.status === "Running" ? "queued" : "paused"}
+                        {item.queued} {item.paused ? "paused" : "queued"}
                       </small>
                     )}
                   </div>
