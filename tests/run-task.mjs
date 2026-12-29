@@ -134,6 +134,10 @@ await browserFixture("run-task", async (p) => {
       assert.equal(after.length, 1);
       assert.equal(after[0].awaitingEcho, false);
       assert.equal(after[0].localOnly, false);
+      await p
+        .getByRole("status")
+        .filter({ hasText: "Shared with your team." })
+        .waitFor();
     }
     await btn("Cancel");
   }
