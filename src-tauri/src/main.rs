@@ -35,19 +35,24 @@ async fn request(
         }
         "artifact" => app.state::<artifacts::Transfers>().request(&app, &op, args),
         "updates" => update::run(&app, &op, args).map_err(|e| e.to_string()),
-        "git" if op == "download" => {
-            let id = args["id"].as_str().ok_or("Missing download ID")?;
-            repo::download::start(
-                &root,
-                args["url"].as_str().ok_or("Missing Git address")?,
-                id,
-                |stage, percent| {
-                    let _ = app.emit(
-                        "clone-progress",
-                        serde_json::json!({"id":id,"stage":stage,"percent":percent}),
-                    );
-                },
-            )
+        "git" if matches!(op.as_str(), "download" | "sharedPreview") => {
+            let id = args["id"].as_str().ok_or("Missing download ID")?.to_owned();
+            let emit = |stage: &str, percent: Option<u8>| {
+                let _ = app.emit(
+                    "clone-progress",
+                    serde_json::json!({"id":id,"stage":stage,"percent":percent}),
+                );
+            };
+            if op == "download" {
+                repo::download::start(
+                    &root,
+                    args["url"].as_str().ok_or("Missing Git address")?,
+                    &id,
+                    emit,
+                )
+            } else {
+                repo::run_with_progress(&root, &op, args, &emit)
+            }
         }
         "git" => repo::run(&root, &op, args),
         "assets" => assets::run(&app, &root, &op, args),

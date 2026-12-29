@@ -2,7 +2,9 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
 import { git, leaf } from "./native";
 
-type Progress = { id: string; stage: string; percent: number | null };
+export type Progress = { id: string; stage: string; percent: number | null };
+export const onTransfer = (receive: (progress: Progress) => void) =>
+  listen<Progress>("clone-progress", ({ payload }) => receive(payload));
 export function downloadFolder(parent: string, remote: string) {
   const name = leaf(remote.trim()).replace(/\.git$/i, "");
   return (
@@ -68,7 +70,7 @@ export function useDownload(path: string, shown: boolean) {
     report({ id, stage: "Starting download", percent: null });
     let unlisten: (() => void) | undefined;
     try {
-      unlisten = await listen<Progress>("clone-progress", ({ payload }) => {
+      unlisten = await onTransfer((payload) => {
         if (payload.id !== id) return;
         if (cancelled) {
           if (payload.stage === "Connecting to Git") cancel();

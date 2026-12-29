@@ -4,7 +4,9 @@ use std::fs;
 use std::sync::mpsc::{sync_channel, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-const CANCELLED: &str = "Download cancelled. You can try again.";
+const STALLED: &str =
+    "The download stopped reporting progress. Check the connection and try again.";
+pub(super) const CANCELLED: &str = "Download cancelled. You can try again.";
 const EXISTS: &str =
     "Choose a new folder name. If the project is already here, open its folder instead.";
 const FAILED: &str =
@@ -92,6 +94,12 @@ fn issue(line: &str) -> Option<&'static str> {
     let text = line.to_ascii_lowercase();
     if text.starts_with("cloning into ") || text.starts_with("remote: ") {
         None
+    } else if text.contains("couldn't find remote ref") {
+        Some("This branch is not on the Git server. Ask your teammate to push it first.")
+    } else if text.contains("cannot lock ref") && text.contains("permission denied") {
+        Some("Git cannot update this copy. Check permissions on the Git folder.")
+    } else if text.contains("cannot lock ref") && !text.contains("no space left") {
+        Some("Git could not update a reference. Check for other Git jobs or a stale lock before trying again.")
     } else if text.contains("host key verification failed") {
         Some("Verify this server with your SSH client before trying again.")
     } else if text.contains("certificate") {
@@ -124,6 +132,7 @@ fn issue(line: &str) -> Option<&'static str> {
 
 fn progress(
     mut input: impl Read,
+    mut activity: impl FnMut(),
     mut report: impl FnMut(&'static str, Option<u8>),
 ) -> &'static str {
     let mut message = FAILED;
@@ -134,6 +143,7 @@ fn progress(
         if n == 0 {
             break;
         }
+        activity();
         for &c in &buf[..n] {
             if c == b'\n' || c == b'\r' {
                 let line = String::from_utf8_lossy(&row);
@@ -164,22 +174,43 @@ fn transfer(
     emit: &impl Fn(&str, Option<u8>),
 ) -> Result<()> {
     let mut command = git(parent);
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
     #[cfg(windows)]
     command.args(["-c", "core.longpaths=true"]);
-    let mut child = command
+    command
         .args(["clone", "--progress", "--no-local", "--", url])
-        .arg(checkout)
+        .arg(checkout);
+    receive(command, Some(job), emit, None)
+}
+
+pub(super) fn receive(
+    mut command: Command,
+    job: Option<&Job>,
+    emit: &dyn Fn(&str, Option<u8>),
+    idle: Option<Duration>,
+) -> Result<()> {
+    if job.is_some_and(Job::stopped) {
+        return Err(CANCELLED.into());
+    }
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command
         .stdout(Stdio::null())
         .spawn()
         .map_err(|_| "Could not start Git. Check that Git is installed and restart Shed.")?;
-    let input = child.stderr.take().unwrap();
+    let input = child.stderr.take().ok_or("Missing Git progress stream")?;
     let (tx, rx) = sync_channel(64);
+    let active = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let receiving = active.clone();
+    let started = Instant::now();
+    let mut last = started;
     std::thread::spawn(move || {
-        let problem = progress(input, |name, pct| {
-            let _ = tx.try_send(Ok((name, pct)));
-        });
+        let problem = progress(
+            input,
+            || receiving.store(true, std::sync::atomic::Ordering::Relaxed),
+            |name, pct| {
+                let _ = tx.try_send(Ok((name, pct)));
+            },
+        );
         let _ = tx.send(Err(problem));
     });
     let mut problem = FAILED;
@@ -187,14 +218,29 @@ fn transfer(
     let mut exited = None;
     loop {
         if exited.is_none() {
+            if active.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                last = Instant::now();
+            }
+            let stopped = job.is_some_and(Job::stopped);
+            let stalled = idle.is_some_and(|limit| last.elapsed() >= limit);
+            let expired = idle.is_some() && started.elapsed() >= Duration::from_secs(4 * 3600);
             match child.try_wait() {
                 Ok(Some(status)) => exited = Some((status.success(), Instant::now())),
-                Ok(None) if !job.stopped() => {}
+                Ok(None) if !stopped && !stalled && !expired => {}
                 _ => {
                     stop_tree(child.id());
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err(if job.stopped() { CANCELLED } else { FAILED }.into());
+                    return Err(if stopped {
+                        CANCELLED
+                    } else if expired {
+                        "The test download reached its four hour limit. Fetch this branch in Git before trying again."
+                    } else if stalled {
+                        STALLED
+                    } else {
+                        FAILED
+                    }
+                    .into());
                 }
             }
         }
@@ -283,6 +329,31 @@ pub(super) fn cancel(id: &str) -> Value {
 mod tests {
     use super::*;
     #[test]
+    fn interrupt_unresponsive_transfer() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut silent = git(temp.path());
+        silent.args(["-c", "alias.wait=!sleep 30", "wait"]);
+        assert_eq!(
+            receive(silent, None, &|_, _| {}, Some(Duration::from_millis(300))).unwrap_err(),
+            STALLED
+        );
+        let mut active = git(temp.path());
+        active.args([
+            "-c",
+            "alias.updates=!for i in 1 2 3 4; do echo Receiving objects: $i% >&2; sleep 0.6; done",
+            "updates",
+        ]);
+        let progress = std::cell::RefCell::new(Vec::new());
+        receive(
+            active,
+            None,
+            &|_, pct| progress.borrow_mut().push(pct),
+            Some(Duration::from_millis(1800)),
+        )
+        .unwrap();
+        assert_eq!(*progress.borrow(), [Some(1), Some(2), Some(3), Some(4)]);
+    }
+    #[test]
     fn sanitize_clone_diagnostics() {
         for url in [
             "https://user:secret@example.com/repo",
@@ -318,7 +389,11 @@ mod tests {
             "Resolving deltas: 100%\nremote: private\n",
             "fatal: authentication failed: private\n",
         );
-        let message = progress(lines.as_bytes(), |stage, pct| events.push((stage, pct)));
+        let message = progress(
+            lines.as_bytes(),
+            || {},
+            |stage, pct| events.push((stage, pct)),
+        );
         assert_eq!(
             events,
             vec![
