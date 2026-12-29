@@ -120,6 +120,21 @@ await desktop(
       .getByText(/Command changed/)
       .waitFor();
     await close();
+    await p.evaluate(() => {
+      const original = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key.startsWith("shed.checks.v1.")) {
+          Storage.prototype.setItem = original;
+          throw new DOMException("Test quota", "QuotaExceededError");
+        }
+        return original.call(this, key, value);
+      };
+    });
+    await run("Rerun tests");
+    await status("1 of 2 passed");
+    await open();
+    await row("Tests").getByText("No result", { exact: true }).waitFor();
+    await close();
     await btn("New workspace");
     await label("Workspace prompt").fill("Follow up");
     await btn("Create empty workspace");

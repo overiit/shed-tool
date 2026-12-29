@@ -97,7 +97,11 @@ export function ProjectChecks({
       (last && logs.includes(last.id) ? last.id : undefined);
     const reason =
       last && snapshot && checkReason(last, snapshot[kind], snapshot.revision);
-    const outcome = last ? (last.code === 0 ? "Passed" : "Failed") : "Not run";
+    const outcome = last
+      ? last.code === 0
+        ? "Passed"
+        : "Failed"
+      : "No result";
     const pending = !!last && !snapshot;
     const label = running
       ? "Running"

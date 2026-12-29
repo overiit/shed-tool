@@ -55,7 +55,13 @@ export function recordCheck(
   kind: CheckKind,
   result: Result,
 ) {
-  localStorage.setItem(key(project, root, kind), JSON.stringify(result));
+  const name = key(project, root, kind);
+  try {
+    localStorage.setItem(name, JSON.stringify(result));
+  } catch (error) {
+    localStorage.removeItem(name);
+    throw error;
+  }
 }
 export async function signature(item?: Pick<Entry, "id" | "title" | "body">) {
   if (!item) return "";
