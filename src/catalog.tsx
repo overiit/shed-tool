@@ -546,6 +546,7 @@ export function Inspector({
       licenses: string[];
       scanned: number;
       limited: boolean;
+      incomplete?: boolean;
     }>(),
     [edit, E] = useState<Entry>();
   const path = item.source;
@@ -573,6 +574,12 @@ export function Inspector({
       <button onClick={compare}>Compare versions</button>
       {data ? (
         <>
+          {data.incomplete && (
+            <p role="status">
+              Dependencies incomplete. Some linked paths could not be read or
+              matched to project files.
+            </p>
+          )}
           {[
             ["Used by", data.usedBy],
             ["Uses", data.uses],
