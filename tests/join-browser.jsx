@@ -18,6 +18,7 @@ mockWindows("main");
 mockConvertFileSrc();
 mockIPC(
   (cmd, data) => {
+    if (cmd === "plugin:dialog|open" && window.picker) return window.picker();
     if (cmd.startsWith("plugin:")) return;
     const { service, op } = data;
     switch (service + "/" + op) {

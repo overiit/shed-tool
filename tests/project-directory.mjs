@@ -162,7 +162,64 @@ await browserFixture("join-browser", async (p, open, origin) =>
     await menu();
     await available.getByText("Link folder").click();
     await p.getByText(/Matching project found/).waitFor();
-    assert.equal(await label("Local checkout").inputValue(), "/studio/kitchen");
+    assert.equal(
+      await label("Local checkout").textContent(),
+      "/studio/kitchen",
+    );
+    assert.equal(await p.locator(".projectLocations").count(), 0);
+    await p.locator(".joinActions button.primary").waitFor();
+    assert(
+      await p.locator(".joinActions").evaluate((e) => {
+        const rect = e.getBoundingClientRect();
+        return (
+          rect.bottom <= innerHeight &&
+          e.contains(document.elementFromPoint(rect.x + 15, rect.y + 22))
+        );
+      }),
+    );
+    await snap("join-project-narrow");
+    await click("Download a copy");
+    await p.getByText(/Shed will create this folder/).waitFor();
+    const focusCheck = () =>
+      p.waitForFunction(
+        () =>
+          document.activeElement?.getAttribute("aria-label") ===
+          "Local checkout",
+      );
+    await focusCheck();
+    const pick = () => p.getByTitle("Choose local folder").click();
+    await p.evaluate(() => {
+      window.picker = () => {
+        throw Error("picker failure");
+      };
+    });
+    await pick();
+    await p.getByText(/Could not open the folder picker/).waitFor();
+    await p.evaluate(() => {
+      window.picker = () =>
+        new Promise((resolve) => (window.finishPick = resolve));
+    });
+    await pick();
+    await p.waitForFunction(() => !!window.finishPick);
+    await click("I have the folder");
+    await focusCheck();
+    await p.evaluate(() => window.finishPick("/late"));
+    assert.equal(
+      await label("Local checkout").textContent(),
+      "/studio/kitchen",
+    );
+    await click("Change folder");
+    assert(await label("Local checkout").isEditable());
+    await p.waitForFunction(
+      () =>
+        document.activeElement?.getAttribute("aria-label") === "Local checkout",
+    );
+    await label("Local checkout").pressSequentially("/studio/kitchen-2");
+    assert.equal(
+      await label("Local checkout").inputValue(),
+      "/studio/kitchen-2",
+    );
+    await label("Local checkout").fill("/studio/kitchen");
     await click("Link and open");
     await p.locator("dialog[open]").waitFor({ state: "hidden" });
     await p
@@ -193,7 +250,10 @@ await browserFixture("join-browser", async (p, open, origin) =>
       "Team",
     );
     await spaces.getByText("Only me").waitFor();
-    await p.locator(".chatVisibility strong").getByText("Visible to team").waitFor();
+    await p
+      .locator(".chatVisibility strong")
+      .getByText("Visible to team")
+      .waitFor();
     await snap("project-spaces");
     await p.keyboard.press("Escape");
     await search.waitFor({ state: "hidden" });

@@ -154,7 +154,7 @@ await browserFixture("join-browser", async (a, open, origin) =>
           await p.getByText(/Your local project keeps its chats/).waitFor();
           await p.getByText(/Matching project found/).waitFor();
           assert.equal(
-            await label("Local checkout").inputValue(),
+            await label("Local checkout").textContent(),
             "/studio/kitchen",
           );
           await p.getByText("What else is shared?").click();
@@ -719,6 +719,6 @@ async function redeemPublicLink(page, url, link, btn) {
   await page.getByText(/Matching project found/).waitFor();
   assert(joined);
   await page
-    .getByRole("heading", { name: "Kitchen Studio", exact: true })
+    .getByRole("heading", { name: "Join Kitchen Studio", exact: true })
     .waitFor();
 }

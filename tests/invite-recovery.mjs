@@ -123,7 +123,7 @@ await browserFixture("join-browser", async (second, open, origin) =>
     });
     await btn(page, "Retry connection");
     await page
-      .getByRole("heading", { name: target.name, exact: true })
+      .getByRole("heading", { name: "Join " + target.name, exact: true })
       .waitFor();
     await field(page, "Download using").waitFor();
     assert.equal(attempts, 2);
@@ -207,7 +207,7 @@ await browserFixture("join-browser", async (second, open, origin) =>
     await second.getByText(/Matching project found/).waitFor();
     assert.equal(reposts, 0);
     await second
-      .getByRole("heading", { name: target.name, exact: true })
+      .getByRole("heading", { name: "Join " + target.name, exact: true })
       .waitFor();
     await btn(second, "Link and open");
     await second.locator("dialog[open]").waitFor({ state: "hidden" });
