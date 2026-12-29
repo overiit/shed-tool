@@ -1,4 +1,4 @@
-import { proposed, inPool } from "./investigation";
+import { visible as publicItem, proposed, inPool } from "./investigation";
 import { lanes, type Entry, type Project, type Message } from "./state";
 import type { Attachment } from "./media";
 import { MAX_EVENT, MAX_FILE } from "../sync/protocol";
@@ -26,8 +26,6 @@ export function likelyMatch(left: string, right: string) {
   const overlap = [...a].filter((word) => b.has(word)).length;
   return overlap >= 2 && (2 * overlap) / (a.size + b.size) >= 0.64;
 }
-const publicItem = (item: object) =>
-  !("privateChat" in item && item.privateChat);
 export function usable(project: Project, row: Entry) {
   return (
     !row.deleted &&

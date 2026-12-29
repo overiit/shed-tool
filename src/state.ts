@@ -9,6 +9,7 @@ export type QueuedPrompt = Pick<
   "draft" | "agent" | "choices" | "attachments" | "delegate" | "readonly"
 > & {
   concepts?: boolean;
+  conceptLimit?: number;
   id: string;
   root: string;
   branch: string;
@@ -18,7 +19,7 @@ export type QueuedPrompt = Pick<
   member?: string;
 };
 export type Chat = {
-  investigation?: { concepts: boolean };
+  investigation?: { concepts: boolean; limit?: number };
   handoff?: string;
   note?: string;
   queue?: QueuedPrompt[];

@@ -4,6 +4,9 @@ import { entry } from "../src/state";
 import {
   readProposals,
   researchRequest,
+  choices,
+  investigationHistory,
+  requestedLimit,
   inPool,
   transcript,
 } from "../src/investigation";
@@ -329,4 +332,122 @@ test("concepts require an opt-in and existing tasks are data", () => {
   );
   expect(researchRequest("Why?", true, rows)).toContain("image generation");
   expect(researchRequest("Why?", true, rows)).toContain("Existing work");
+});
+
+test("references stay in the current project and omit private attachments and comments", () => {
+  const p = blank();
+  const chat = addChat(p, "main");
+  const old = addChat(p, "old");
+  const other = addChat(p, "other");
+  const secret = addChat(p, "secret");
+  for (const c of [chat, old, secret]) c.investigation = { concepts: false };
+  Object.assign(secret, { privateChat: true });
+  const file = (name: string) => ({
+    name,
+    url: "",
+    file: new File(["fixture"], name),
+  });
+  const message = {
+    thread: chat.id,
+    id: "here",
+    role: "user" as const,
+    events: [],
+    attachments: [file("screen.png")],
+    branch: "main",
+    author: "a",
+    text: "body",
+    at: 1,
+  };
+  const concept = {
+    ...message,
+    id: "prior",
+    thread: old.id,
+    branch: old.branch,
+    role: "assistant" as const,
+    attachments: [file("concept-1.png")],
+  };
+  p.messages.push(
+    message,
+    concept,
+    {
+      ...concept,
+      id: "foreign",
+      sharedProject: "outside",
+      attachments: [file("concept-2.png")],
+    },
+    {
+      ...concept,
+      id: "hidden",
+      thread: secret.id,
+      branch: secret.branch,
+      attachments: [file("concept-3.png")],
+    },
+    {
+      ...concept,
+      id: "regular",
+      thread: other.id,
+      branch: other.branch,
+      attachments: [file("concept-4.png")],
+    },
+    {
+      ...message,
+      id: "review",
+      role: "comment",
+      attachments: [file("note.png")],
+    },
+    {
+      ...message,
+      id: "hidden-file",
+      attachments: [Object.assign(file("private.png"), { privateChat: true })],
+    },
+    Object.assign({ ...message, id: "hidden-body" }, { privateChat: true }),
+  );
+  expect(choices(p, chat.id).map((r) => r.item.name)).toEqual([
+    "concept-1.png",
+    "screen.png",
+  ]);
+  expect(investigationHistory(p, chat.id)).toEqual([message]);
+  expect(investigationHistory(p, secret.id)).toEqual([]);
+  expect(choices(p, secret.id)).toEqual([]);
+  const ws = new Workspace(
+    "demo",
+    p,
+    () => {},
+    () => {},
+  );
+  ws["finishInvestigation"](
+    {
+      ...concept,
+      thread: secret.id,
+      text: idea("Keep private"),
+      state: "done",
+      investigationRequest: { id: "hidden", concepts: true },
+    },
+    [],
+  );
+  expect(p.entries).toHaveLength(0);
+});
+
+test("requested concept count persists on the queued turn only", () => {
+  const p = blank();
+  const chat = addChat(p, "main");
+  chat.investigation = { concepts: true, limit: 3 };
+  chat.draft = "Review";
+  const ws = new Workspace(
+    "kitchen",
+    p,
+    () => {},
+    () => {},
+  );
+  ws.save = () => {};
+  ws.jobs.set("root", { message: { thread: chat.id } } as never);
+  const job = ws.enqueue("root", chat);
+  expect(job.conceptLimit).toBe(3);
+  expect(job.concepts).toBe(true);
+  expect(chat.investigation.concepts).toBe(false);
+  expect(researchRequest("Why?", true, [], job.conceptLimit)).toContain(
+    "3 original concept images",
+  );
+  for (const invalid of [-1, 0, 7, 2.4, undefined])
+    expect(requestedLimit(invalid)).toBe(1);
 });

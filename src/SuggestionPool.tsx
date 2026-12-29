@@ -114,6 +114,7 @@ export function PoolTools({
 }
 
 export function SuggestionPool({
+  useReference,
   ws,
   rows,
   past,
@@ -126,6 +127,7 @@ export function SuggestionPool({
   preview,
   investigate,
 }: Pool & {
+  useReference: (row: Entry, item: Attachment) => void;
   searched: boolean;
   review: (row: Entry) => void;
   clear: () => void;
@@ -259,6 +261,15 @@ export function SuggestionPool({
             items={row.attachments.filter((item) => item !== cover)}
             show={preview}
           />
+          {cover?.file && (
+            <button
+              className="reviewIdea"
+              title="Attach to an investigation draft"
+              onClick={() => useReference(row, cover)}
+            >
+              <Paperclip /> Use as reference
+            </button>
+          )}
           {!past && (
             <button className="reviewIdea" onClick={() => review(row)}>
               {similar ? (
