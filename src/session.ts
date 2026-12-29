@@ -5,6 +5,8 @@ import { recoverRunner, runRemote, type Target } from "./runner-client";
 import { runnerCall, type Device } from "../sync/runner-api";
 import {
   SyncClient,
+  linkIdentity,
+  sameLink,
   type Config,
   type Session,
   type SyncEvent,
@@ -67,6 +69,7 @@ type SharedMessage = Message &
 const collaborative = (row: Entry) =>
   row.type === "task" || row.type === "doc" || row.type === "license";
 export class Workspace {
+  usageRevision = 0;
   targets = new Map<string, Device>();
   client?: SyncClient;
   session?: Session;
@@ -110,9 +113,9 @@ export class Workspace {
     if (
       old &&
       next &&
-      old.key === next.key &&
-      old.url === next.url &&
-      old.projectId === next.projectId &&
+      (old.key === next.key ||
+        (!!old.queueId && old.queueId === next.queueId)) &&
+      sameLink(old, next) &&
       old.deviceId === next.deviceId
     )
       return;
@@ -212,10 +215,7 @@ export class Workspace {
       }
       this.p.cursorProject = session.project.id;
       this.p.config = { ...client.config };
-      this.p.previousLink = {
-        url: client.config.url,
-        projectId: client.config.projectId,
-      };
+      this.p.previousLink = linkIdentity(client.config);
       this.session = session;
       for (const row of [...this.p.messages, ...this.p.entries])
         this.restoreMedia(client, row);
@@ -244,7 +244,7 @@ export class Workspace {
     this.targets.clear();
     this.stopSync();
     const c = this.p.config;
-    if (c) this.p.previousLink = { url: c.url, projectId: c.projectId };
+    if (c) this.p.previousLink = linkIdentity(c);
     this.p.config = undefined;
     this.peers = [];
     this.session = undefined;
@@ -387,6 +387,8 @@ export class Workspace {
         if (v.append) {
           prior.text += v.text;
           prior.events = prior.events.concat(v.events);
+          if (v.events.some((event: EventLine) => event.type === "usage"))
+            this.usageRevision++;
           prior.state = v.state;
           return;
         }
@@ -398,6 +400,7 @@ export class Workspace {
           title: v.title,
         });
       const row: SharedMessage = {
+        usageSource: "shared",
         live,
         id: v.id,
         thread: e.thread,
@@ -421,6 +424,7 @@ export class Workspace {
         : this.p.messages.findIndex(
             (m) => m.thread === e.thread && m.at > row.at,
           );
+      this.usageRevision++;
       if (next < 0) upsert(this.p.messages, row);
       else this.p.messages.splice(next, 0, row);
       target = prior || row;
@@ -721,6 +725,7 @@ export class Workspace {
         ...delta?.payload,
         attachments: undefined,
         runnerOrigin: undefined,
+        usageSource: undefined,
         checkpoint: undefined,
         sharedProject: undefined,
         localOnly: undefined,
@@ -1144,6 +1149,7 @@ export class Workspace {
       role: "assistant",
       at: at + 1,
       author: action ? device!.name : providers[agent],
+      usageSource: device ? "runner" : "local",
       attachments: [],
       text: "",
       state: "working",
@@ -1280,9 +1286,10 @@ export class Workspace {
       const event = (e: EventLine) => {
         if (e.id !== m.id) return;
         if (e.type === "usage" && e.usage && typeof e.usage === "object") {
+          this.usageRevision++;
           const delegated = /^(Codex|Claude Code) usage$/i.test(e.text);
           const model = delegated ? options.specialist?.model : options.model;
-          if (model) e.usage = { ...e.usage, model };
+          if (model && !("model" in e.usage)) e.usage = { ...e.usage, model };
         }
         if (e.type === "text") m.text += e.text;
         else {
