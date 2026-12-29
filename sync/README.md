@@ -155,6 +155,20 @@ unavailable until it reports a compatible protocol. A legacy server can
 return 401 for the public version check even with a valid saved API key.
 Updating the server resolves that case without rotating keys.
 
+### Returning online
+
+Open **Sync status** to check how many updates and files are waiting.
+Keep working while Shed reconnects, or choose **Retry now** after the
+network or server returns. Retry uses the existing queue. Multiple edits
+can reference one pending file upload. If edits overlap, open **Review
+copies** and compare the versions before combining them.
+
+The desktop adds a file index to the local upload queue when it first
+opens it. This keeps existing pending and rejected uploads. Older desktops
+that require version 1 of the queue cannot open the updated database.
+If you reinstall an older release, return to a current desktop to finish
+syncing. Clearing application data deletes the local queue.
+
 ## Playtest links
 
 Export a runnable build for the tester's operating system. ZIP the executable and all required data files together, leaving out credentials, debug secrets and unrelated source files. In **Share project > Share a playtest**, choose that ZIP, check the label and set the lifetime. The label starts with the current branch and revision. It is editable and does not verify how the build was produced.
@@ -256,7 +270,7 @@ Example team reply:
 
 ## Verification
 
-Run `bun test sync/server.test.ts`. After installing dependencies, set `CHROMIUM` to a Chromium executable or use Playwright's installed Chromium, then run `node sync/browser.mjs`. Set `SHED_SCREENSHOTS` to a local output directory to capture the connection and owner panels. Tests create temporary loopback services and use disposable credentials. No live bucket or game repository is required.
+Run `bun test sync/server.test.ts`. After installing dependencies, set `CHROMIUM` to a Chromium executable or use Playwright's installed Chromium, then run `node sync/browser.mjs`. Set `SHED_SCREENSHOTS` to a local output directory to capture the connection and owner panels. After building the UI, run `node tests/sync-restart.mjs` to exercise interrupted uploads, dropped receipts and offline edits across server restarts. Tests create temporary loopback services and use disposable credentials. No live bucket or game repository is required.
 
 Use `node sync/browser.mjs --compiled` to run the same checks against a temporary standalone server executable.
 
