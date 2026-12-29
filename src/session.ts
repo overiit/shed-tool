@@ -83,6 +83,8 @@ export class Workspace {
     public p: Project,
     public render: () => void,
     public notify: (s: string) => void,
+    public readonly id = key,
+    private occupied: (root: string) => boolean = () => false,
   ) {}
   save = () => {
     this.render();
@@ -92,7 +94,7 @@ export class Workspace {
   flush = (strict = false) => {
     clearTimeout(this.writeTimer);
     this.writeTimer = 0;
-    const pending = store(this.key, this.p);
+    const pending = store(this.id, this.p);
     if (strict) return pending;
     return pending.catch((e) => this.notify("Unable to save workspace: " + e));
   };
@@ -797,6 +799,28 @@ export class Workspace {
         (!e.sharedProject ||
           (e.localOnly && e.sharedProject === this.p.config?.projectId)),
     );
+  copyToTeam(source: Workspace) {
+    if (
+      source === this ||
+      !this.client ||
+      source.key !== this.key ||
+      source.p.config
+    )
+      throw Error("Open the local project to share its work.");
+    for (const entry of source.localEntries()) {
+      if (entry.deleted || !["task", "doc", "action"].includes(entry.type))
+        continue;
+      if (this.p.entries.some((e) => e.id === entry.id)) continue;
+      this.edit({
+        ...entry,
+        thread: undefined,
+        sharedProject: undefined,
+        baseRevision: undefined,
+        revision: undefined,
+        attachments: entry.attachments.map((a) => ({ ...a })),
+      });
+    }
+  }
   shareLocal = (ids: string[]) => {
     if (!this.client) throw Error("Connect to a project first.");
     const selected = new Set(ids);
@@ -1046,6 +1070,10 @@ export class Workspace {
     if (this.waitingForMedia(c.id))
       throw Error(
         "Open Team sync to retry the download or continue without the file.",
+      );
+    if (this.occupied(root))
+      throw Error(
+        "An agent is already working in this folder in another project. Switch to its chat or choose a separate workspace.",
       );
     if (this.jobs.has(root))
       throw Error("An agent is already using this workspace");

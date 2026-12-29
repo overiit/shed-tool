@@ -1,3 +1,4 @@
+import type { ProjectRef } from "./projects";
 import { useEffect, useState } from "react";
 import { get, update } from "idb-keyval";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -51,7 +52,7 @@ export function Servers({
   manage,
 }: {
   ws?: Workspace;
-  recent: string[];
+  recent: ProjectRef[];
   link: LinkProject;
   manage?: () => void;
 }) {
@@ -87,13 +88,13 @@ export function Servers({
     ).length || 0;
   const origin = remotes[current] || "";
   const matching = (repo: string) =>
-    repo
+    identity(repo)
       ? Object.keys(remotes).find(
           (k) => identity(remotes[k] || "") === identity(repo),
         )
       : undefined;
   const match = rows.find(
-    (p) => origin && identity(p.repo) === identity(origin),
+    (p) => identity(origin) && identity(p.repo) === identity(origin),
   );
   async function run(fn: () => Promise<void>) {
     wait(true);
@@ -143,13 +144,23 @@ export function Servers({
       select(first);
       await load(first);
     });
-    const paths = Array.from(new Set([current, ...recent])).filter(Boolean);
-    void Promise.all(
-      paths.map(async (p) => [
-        p,
-        await git<string>(p, "remoteUrl").catch(() => ""),
-      ]),
-    ).then((a) => found(Object.fromEntries(a)));
+    const paths = Array.from(
+      new Set([current, ...recent.map((p) => p.path)]),
+    ).filter(Boolean);
+    async function scan() {
+      for (let i = 0; i < paths.length; i += 4) {
+        const results = await Promise.all(
+          paths
+            .slice(i, i + 4)
+            .map(async (p) => [
+              p,
+              await git<string>(p, "remoteUrl").catch(() => ""),
+            ]),
+        );
+        found((previous) => ({ ...previous, ...Object.fromEntries(results) }));
+      }
+    }
+    void scan();
   }, []);
   async function connect(
     row: DirectoryProject,
@@ -166,7 +177,7 @@ export function Servers({
         !created &&
         (remote === null ||
           !row.repo ||
-          !remote ||
+          !identity(remote) ||
           identity(remote) !== identity(row.repo)) &&
         !(await confirmAction(
           "The Git remote cannot be matched. Link this folder to " +

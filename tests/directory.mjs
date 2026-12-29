@@ -82,6 +82,40 @@ try {
             .waitFor();
           await p.getByTitle("Send", { exact: true }).waitFor();
           await p.waitForTimeout(1500);
+          await title("Switch project");
+          const menu = p.locator(".projectMenu");
+          await snap("team-and-local");
+          await menu
+            .locator("button")
+            .filter({ hasText: "This computer" })
+            .first()
+            .click();
+          await p
+            .locator(".currentProject small")
+            .filter({ hasText: "This computer" })
+            .waitFor();
+          await p.locator("aside").getByText("Tasks").first().click();
+          await p
+            .locator(".taskCard")
+            .filter({ hasText: "Offline idea" })
+            .waitFor();
+          assert.equal(await p.locator(".taskCard").count(), 1);
+          await title("Switch project");
+          await menu
+            .locator("button")
+            .filter({ hasText: new URL(url).host })
+            .first()
+            .click();
+          await p
+            .locator(".currentProject small")
+            .filter({ hasText: new URL(url).host })
+            .waitFor();
+          await p.locator("aside").getByText("Tasks").first().click();
+          await p
+            .locator(".taskCard")
+            .filter({ hasText: "Test the counter" })
+            .waitFor();
+          assert.equal(await p.locator(".taskCard").count(), 2);
         } else {
           await btn("Link project");
           assert.equal(
