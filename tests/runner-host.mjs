@@ -53,7 +53,6 @@ await desktop("runner-host", async ({ p, label, btn, title, tmp, snap }) => {
     await label("Command").fill("git status --short");
     await btn("Pair this computer");
     await btn("Continue");
-    await btn("Continue");
     await p
       .locator(".xterm-rows")
       .getByText(/Approve /)
