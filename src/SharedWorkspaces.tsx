@@ -62,7 +62,13 @@ export function useWorkspaceList(ws: Workspace, visible: Tree[]) {
 export function sharedTrees(ws: Workspace) {
   const groups = new Map<
     string,
-    { title: string; names: Set<string>; at?: number; reports?: Report[] }
+    {
+      title: string;
+      names: Set<string>;
+      at?: number;
+      reports?: Report[];
+      handoff?: Entry;
+    }
   >();
   const add = (
     branch: string,
@@ -97,17 +103,17 @@ export function sharedTrees(ws: Workspace) {
       row.branch &&
       !row.deleted &&
       !row.localOnly &&
+      !row.awaitingEcho &&
+      /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(row.body) &&
       row.sharedProject &&
       row.sharedProject === ws.p.config?.projectId
     ) {
-      const current = groups.get(row.branch);
-      if (current) current.at = Math.max(current.at || 0, row.updated);
-      else
-        groups.set(row.branch, {
-          title: row.branch,
-          names: new Set(["Shared revision"]),
-          at: row.updated,
-        });
+      if (!groups.has(row.branch))
+        add(row.branch, row.branch, "Shared revision");
+      const current = groups.get(row.branch)!;
+      current.at = Math.max(current.at || 0, row.updated);
+      if (!current.handoff || current.handoff.updated < row.updated)
+        current.handoff = row;
     }
   }
   return groups;
@@ -276,6 +282,8 @@ export function SharedWorkspaces({
       ...open.flatMap((r) => [r.request.author, question(r.request)]),
       key,
       group.title,
+      group.handoff?.body,
+      group.handoff?.title,
       ...group.names,
       ...(threads.get(key) || []).map((c) => c.title),
     ]
@@ -289,6 +297,7 @@ export function SharedWorkspaces({
     groups.keys().next().value ||
     "";
   const info = groups.get(name);
+  const handoff = info?.handoff;
   const topics = threads.get(name) || [];
   const current = topics.find((c) => c.id === topic) ?? topics[0];
   const conversation = current && conversations.get(current.id);
@@ -432,7 +441,11 @@ export function SharedWorkspaces({
                     {info.title}
                   </h3>
                   <button className="outline" onClick={() => jump()}>
-                    {here ? "Check version" : "Get workspace"}
+                    {handoff
+                      ? "Check latest push"
+                      : here
+                        ? "Check version"
+                        : "Get workspace"}
                     <ArrowRight />
                   </button>
                   {test && (
@@ -472,6 +485,22 @@ export function SharedWorkspaces({
                       : ""}
                   </small>
                 ))}
+                {handoff && (
+                  <div className="handoffResume row wrap">
+                    <div className="grow">
+                      <small>
+                        Shared revision /{" "}
+                        <code title={handoff.body}>
+                          {handoff.body.slice(0, 8)}
+                        </code>
+                      </small>
+                      <span>{handoff.handoffNote || handoff.title}</span>
+                    </div>
+                    <button className="outline" onClick={() => follow(handoff)}>
+                      Continue from revision <ArrowRight />
+                    </button>
+                  </div>
+                )}
                 {topics.length > 1 && (
                   <select
                     aria-label="Shared conversation"

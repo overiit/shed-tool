@@ -1429,7 +1429,7 @@ function Workbench({
   function follow(row: Entry, reports?: SharedRequest["reports"]) {
     if (!row.branch) return;
     reviewShared({
-      row,
+      row: { ...row },
       reports,
       project: p.config?.projectId,
       local: trees.find((t) => t.branch === row.branch),
