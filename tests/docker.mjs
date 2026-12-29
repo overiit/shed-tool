@@ -126,6 +126,8 @@ try {
   assert.equal(config.services.sync.read_only, true);
   assert(!JSON.stringify(config).includes(key));
   if (!configOnly) {
+    const vault = name + "-backups";
+    let created = false;
     try {
       compose("build", "sync");
       hosted = true;
@@ -146,24 +148,30 @@ try {
       compose("down");
       const restarted = await check(previous);
       compose("stop", "sync");
-      const tar = [
+      execFileSync("docker", ["volume", "create", vault]);
+      created = true;
+      const maintenance = (mode) => [
         "run",
         "--rm",
         "--no-deps",
         "-T",
         "--entrypoint",
-        "tar",
+        "bun",
+        "-v",
+        vault + ":/backup" + (mode === "backup" ? "" : ":ro"),
         "sync",
-        "-C",
-        "/data",
+        "server.js",
+        mode,
+        "/backup/snapshot",
       ];
-      const backup = docker([...tar, "-czf", "-", "."]);
-      assert.equal(backup.readUInt16BE(), 0x1f8b);
+      assert.match(compose(...maintenance("backup")), /Local files: 1/);
+      assert.match(compose(...maintenance("verify-backup")), /Local files: 1/);
       compose("down", "--volumes");
-      docker([...tar, "-xzf", "-"], backup);
+      assert.match(compose(...maintenance("restore")), /Local files: 1/);
       await check(restarted);
     } finally {
       compose("down", "--volumes", "--rmi", "local");
+      if (created) execFileSync("docker", ["volume", "rm", vault]);
     }
   }
   console.log(

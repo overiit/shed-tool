@@ -3,6 +3,7 @@ import { Composer } from "./chat";
 import { newChat, lanes } from "./state";
 import { Blocks } from "./blocks";
 import { localFile } from "./files";
+import { projectLabel, type ProjectRef } from "./projects";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { EditorOpen } from "./code";
 import { X, FolderOpen, BookOpenText } from "lucide-react";
@@ -250,7 +251,7 @@ export function Projects({
   choose,
 }: {
   remove: (path: string) => Promise<void>;
-  recent: string[];
+  recent: ProjectRef[];
   choose: (
     path: string,
     op: string,
@@ -330,26 +331,28 @@ export function Projects({
       </button>
       {error && <p role="alert">{error}</p>}
       {recent.length > 0 && <h3>Recent projects</h3>}
-      {recent.map((root) => (
-        <div className="row recentRow" key={root}>
+      {recent.map((ref) => (
+        <div className="row recentRow" key={ref.id}>
           <button
             disabled={busy}
             className="choice"
-            onClick={() => submit(root, "open", true)}
+            onClick={() => submit(ref.id, "profile", true)}
           >
             <FolderOpen />
             <span>
-              {leaf(root)}
-              <small>{root}</small>
+              {leaf(ref.path)}{" "}
+              <small>
+                {projectLabel(ref)} / {ref.path}
+              </small>
             </span>
           </button>
           <button
-            title={"Remove " + leaf(root) + " from Shed"}
+            title={"Remove " + leaf(ref.path) + " from Shed"}
             disabled={busy}
             onClick={async () => {
               B(true);
               try {
-                await remove(root);
+                await remove(ref.id);
               } catch (e) {
                 E(String(e));
               } finally {
