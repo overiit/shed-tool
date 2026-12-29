@@ -1,6 +1,7 @@
-import { unzipSync } from "fflate";
+import { unzipSync, zipSync } from "fflate";
+import { downloadBuild, readPart } from "./artifact";
 import { archiveOutput, freshOutput } from "./runner-build";
-import { request, uploadBuild } from "./client";
+import { BUILD_CHUNK, hash, request, uploadBuild } from "./client";
 import { runGitProcess, runRunner } from "./runner";
 import { Database } from "bun:sqlite";
 import { runnerAccounts } from "./runner-accounts";
@@ -686,6 +687,22 @@ test.skipIf(!existsSync(worker))(
       ).json();
       const reviewer = { url: owner.url, key: other.key };
       expect(await runnerCall(reviewer, "builds")).toEqual([]);
+      await expect(runnerCall(reviewer, "manifest", { id })).rejects.toThrow(
+        "unavailable",
+      );
+      const downloadEvents: number[] = [];
+      const parts: Uint8Array[] = [];
+      await downloadBuild(
+        owner,
+        builds[0],
+        new AbortController().signal,
+        async (chunk) => {
+          parts.push(chunk);
+        },
+        (n) => downloadEvents.push(n),
+      );
+      expect(downloadEvents).toEqual([100]);
+      expect(unzipSync(Buffer.concat(parts))["game.txt"]).toBeDefined();
       const privateDownload = (key: string) =>
         request(
           owner.url + "/v1/runners/download",
@@ -1089,6 +1106,11 @@ test("runner build packages only new regular files in a bounded relative path", 
     "build:secret",
     "build\\..\\x",
     "foo///bar",
+    "output/.config",
+    "output/env/credentials.json",
+    "export/private-key.PEM",
+    "export/key.pfx",
+    "export/ID_rsa",
   ])
     expect(() => outputPath(path)).toThrow();
   const destination = join(dir, "out.zip"),
@@ -1115,6 +1137,9 @@ test("runner build packages only new regular files in a bounded relative path", 
   await expect(run()).rejects.toThrow("without links");
   rmSync(destination);
   mkdirSync(join(dir, "ready"));
+  writeFileSync(join(dir, "ready", ".DS_Store"), "skip");
+  writeFileSync(join(dir, "ready", "secret_level.pck"), "data");
+  writeFileSync(join(dir, "ready", "credentials.js"), "module");
   writeFileSync(join(dir, "ready", "example.exe"), Buffer.alloc(500000, 2));
   const alias = join(dir, "root-alias");
   symlinkSync(dir, alias, win ? "junction" : "dir");
@@ -1127,4 +1152,122 @@ test("runner build packages only new regular files in a bounded relative path", 
   expect(unzipSync(readFileSync(destination))["example.exe"].byteLength).toBe(
     500000,
   );
+  expect(unzipSync(readFileSync(destination))[".DS_Store"]).toBeUndefined();
 });
+test("ZIP build entries are inspected without extracting web exports", async () => {
+  setup();
+  const zip = join(dir, "export.zip");
+  const run = () =>
+    archiveOutput(
+      dir,
+      "export.zip",
+      join(dir, "copy.zip"),
+      new AbortController().signal,
+    );
+  const data = new Uint8Array([0, 1, 2]);
+  writeFileSync(
+    zip,
+    zipSync({
+      "index.html": data,
+      "web/game.wasm": data,
+      "web/game.pck": [new Uint8Array(600000), { level: 0 }],
+    }),
+  );
+  const copy = await run();
+  expect(copy).toBe(join(dir, "copy.zip"));
+  writeFileSync(zip, "new contents");
+  expect(unzipSync(readFileSync(copy))["web/game.pck"].length).toBe(600000);
+  rmSync(copy);
+  writeFileSync(zip, zipSync({ a: data, "a/file": data }));
+  await expect(run()).rejects.toThrow("Duplicate");
+  writeFileSync(zip, zipSync({ "App/a": data, "app/b": data }));
+  await expect(run()).rejects.toThrow("Duplicate");
+  for (const name of [
+    "web/.env",
+    "web/.ssh/config",
+    "deploy.pem",
+    "../test",
+    "/absolute",
+  ]) {
+    writeFileSync(zip, zipSync({ [name]: data }));
+    await expect(run()).rejects.toThrow();
+  }
+  writeFileSync(zip, zipSync({ test: [data, { os: 3, attrs: 0xa1ff << 16 }] }));
+  await expect(run()).rejects.toThrow("links");
+  writeFileSync(zip, zipSync({ test: data, Test: data }));
+  await expect(run()).rejects.toThrow("Duplicate");
+  const renamed = zipSync({ game: data });
+  renamed.set(Buffer.from(".env"), 30);
+  writeFileSync(zip, renamed);
+  await expect(run()).rejects.toThrow("Ambiguous");
+});
+test("downloads reject incorrect data and cancellation before saving", async () => {
+  setup();
+  const body = new Uint8Array([80, 75, 3, 4, 0]);
+  const controller = new AbortController();
+  const run = (bytes: Uint8Array) =>
+    readPart(
+      new Blob([new Uint8Array(bytes)]).stream(),
+      5,
+      "a".repeat(64),
+      true,
+      controller.signal,
+    );
+  await expect(run(body)).rejects.toThrow("verification");
+  await expect(run(body.slice(0, 4))).rejects.toThrow("Incomplete");
+  await expect(run(new Uint8Array(8))).rejects.toThrow("Unexpected");
+  controller.abort();
+  await expect(run(body)).rejects.toThrow();
+});
+test("private downloads resume at the failed part and authenticate each request", async () => {
+  const owner = setup();
+  const writes: number[] = [];
+  const big = new Uint8Array(BUILD_CHUNK + 42);
+  big.set([80, 75, 3, 4]);
+  const manifest = {
+    bytes: big.length,
+    name: "Secret-Garden.zip",
+    parts: [
+      await hash(big.slice(0, BUILD_CHUNK).buffer),
+      await hash(big.slice(BUILD_CHUNK).buffer),
+    ],
+  };
+  const seen: number[] = [];
+  const prev = globalThis.fetch;
+  try {
+    globalThis.fetch = (async (url: string, options: RequestInit) => {
+      if (
+        new Headers(options.headers).get("authorization") !==
+        "Bearer " + owner.key
+      )
+        throw Error("Missing auth");
+      if (url.endsWith("/manifest"))
+        return Response.json(manifest, { headers: serverHeaders });
+      const { part } = JSON.parse(String(options.body));
+      seen.push(part);
+      if (seen.length === 2) return new Response(null, { status: 503 });
+      return new Response(
+        big.slice(part * BUILD_CHUNK, (part + 1) * BUILD_CHUNK),
+        { headers: serverHeaders },
+      );
+    }) as typeof fetch;
+    await downloadBuild(
+      owner,
+      {
+        ...manifest,
+        id: "build",
+        revision: "main",
+        expires: Date.now() + 10000,
+      },
+      new AbortController().signal,
+      async (chunk) => {
+        writes.push(chunk.length);
+      },
+      () => {},
+    );
+    expect(seen).toEqual([0, 1, 1]);
+    expect(writes).toEqual([BUILD_CHUNK, 42]);
+  } finally {
+    globalThis.fetch = prev;
+  }
+}, 10000);

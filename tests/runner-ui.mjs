@@ -1,4 +1,6 @@
 import { chromium } from "playwright";
+import { createHash } from "node:crypto";
+import { zipSync } from "fflate";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
@@ -44,6 +46,34 @@ try {
       path: "dist/" + new URL(r.request().url()).pathname.split("/").pop(),
     }),
   );
+  const zip = Buffer.from(
+    zipSync(
+      {
+        "Kitchen.exe": new Uint8Array(1024),
+        "Kitchen.pck": new Uint8Array(1024 * 1024),
+      },
+      { level: 0 },
+    ),
+  );
+  const manifest = {
+    bytes: zip.length,
+    name: "Kitchen-Windows.zip",
+    parts: [createHash("sha256").update(zip).digest("hex")],
+  };
+  await p.route("**/v1/runners/manifest", (r) =>
+    r.fulfill({ headers, json: manifest }),
+  );
+  let release;
+  const hold = new Promise((resolve) => {
+    release = resolve;
+  });
+  let damaged = true;
+  await p.route("**/v1/runners/download", async (r) => {
+    await hold;
+    const body = Buffer.from(zip);
+    if (damaged) body[5] ^= 1;
+    await r.fulfill({ headers, body });
+  });
   await p.route("**/v1/runners/builds", (r) =>
     r.fulfill({
       headers,
@@ -52,7 +82,7 @@ try {
           id: "1",
           name: "Kitchen-Windows.zip",
           revision: "Kitchen PC / Windows / a92b406e",
-          bytes: 245900000,
+          bytes: zip.length,
           expires: Date.now() + 86000000,
         },
       ],
@@ -100,6 +130,24 @@ try {
     }),
   );
   await p.goto("http://127.0.0.1/");
+  await p.evaluate(() => {
+    window.showSaveFilePicker = async ({ suggestedName }) => ({
+      name: suggestedName,
+      async createWritable() {
+        return {
+          async write(data) {
+            document.body.dataset.bytes = String(data.length);
+          },
+          async abort() {
+            document.body.dataset.cancel = "1";
+          },
+          async close() {
+            document.body.dataset.saved = suggestedName;
+          },
+        };
+      },
+    });
+  });
   await p.addStyleTag({ path: "dist/style.css" });
   await p.addScriptTag({
     content: execFileSync(
@@ -131,6 +179,35 @@ try {
   await p.getByText("Recent builds", { exact: true }).click();
   await p.getByText("Create link", { exact: true }).waitFor();
   await shot("builds");
+  const save = p.getByRole("button", { name: "Save ZIP as..." });
+  await save.click();
+  await p.getByText("Cancel download").waitFor();
+  await shot("saving");
+  release();
+  await p.getByText(/Build verification failed/).waitFor();
+  await p.locator('body[data-cancel="1"]').waitFor();
+  assert.equal(await p.locator("body").getAttribute("data-saved"), null);
+  damaged = false;
+  await save.click();
+  await p.getByText(/Saved and verified/).waitFor();
+  assert.equal(
+    await p.locator("body").getAttribute("data-saved"),
+    manifest.name,
+  );
+  assert.equal(
+    await p.locator("body").getAttribute("data-bytes"),
+    String(zip.length),
+  );
+  await shot("saved");
+  await p.evaluate(() => {
+    window.showSaveFilePicker = undefined;
+  });
+  const incoming = p.waitForEvent("download");
+  await save.click();
+  const download = await incoming;
+  assert.equal(download.suggestedFilename(), manifest.name);
+  assert.equal(await download.failure(), null);
+  await download.delete();
   await p.getByText("Create link", { exact: true }).click();
   await p.getByText("Continue", { exact: true }).click();
   await p.getByLabel("Playtest link").waitFor();

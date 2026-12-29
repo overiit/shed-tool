@@ -6,6 +6,18 @@ import { join, resolve } from "node:path";
 import { readdirSync, readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 await desktop("runner-host", async ({ p, label, btn, title, tmp, snap }) => {
+  const refusal = await p.evaluate(async () => {
+    try {
+      await window.__TAURI_INTERNALS__.invoke(
+        "write_build",
+        new Uint8Array(8 * 1024 * 1024),
+        { headers: { "x-shed-transfer": "fixture" } },
+      );
+    } catch (error) {
+      return String(error);
+    }
+  });
+  assert.match(refusal, /Download no longer active/);
   const key = randomUUID();
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([k]) => !k.startsWith("SHED_")),

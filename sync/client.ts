@@ -1,4 +1,5 @@
 import {
+  BUILD_CHUNK,
   MAX_EVENT,
   MAX_FILE,
   isId,
@@ -101,7 +102,8 @@ export async function projects(
   return create ? [result] : result;
 }
 
-async function hash(data: ArrayBuffer) {
+export { BUILD_CHUNK };
+export async function hash(data: ArrayBuffer) {
   const value = await crypto.subtle.digest("SHA-256", data);
   return Array.from(new Uint8Array(value), (v) =>
     v.toString(16).padStart(2, "0"),
@@ -203,7 +205,7 @@ export async function checkServer(
     throw error;
   }
 }
-function pause(signal: AbortSignal, ms: number) {
+export function pause(signal: AbortSignal, ms: number) {
   return new Promise<void>((resolve) => {
     if (signal.aborted) {
       resolve();
@@ -231,7 +233,7 @@ export async function uploadBuild(
   progress: (percent: number) => void,
   retry?: (attempt: number) => void,
 ) {
-  const chunk = 8 * 1024 * 1024;
+  const chunk = BUILD_CHUNK;
   if (
     !file.size ||
     file.size > chunk * 1024 ||

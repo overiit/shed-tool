@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Clipboard, Download, PackageOpen, Plus, Trash2 } from "lucide-react";
-import { endpoint, request, type Config } from "../sync/client";
+import { endpoint, type Config } from "../sync/client";
 import { runnerCall, outputPath, type RunnerBuild } from "../sync/runner-api";
 import type { Entry } from "./state";
+import { saveBuild } from "./save-build";
 import { confirmAction } from "./confirm";
 
 export type JobSpec = { name: string; command: string; output: string };
@@ -102,8 +103,9 @@ export function HostActions({
               />
             </label>
             <small>
-              Choose a new, Git-ignored path. All files inside it will be
-              uploaded. Leave blank for logs and changes only.
+              Choose a new, Git-ignored path containing only files to share.
+              Remove credentials and hidden files. Leave blank for logs and
+              changes only.
             </small>
           </fieldset>
         );
@@ -182,49 +184,32 @@ export function RecentBuilds({
       clearTimeout(timer);
     };
   }, [config, refresh]);
+  const active = useRef<AbortController | null>(null);
+  const [saving, setSaving] = useState<{ name: string; percent: number }>();
+  useEffect(() => () => active.current?.abort(), [config]);
   async function download(build: RunnerBuild) {
+    const controller = new AbortController();
+    active.current = controller;
     wait(true);
     warn("");
+    setSaving({ name: build.name, percent: 0 });
     try {
-      const picker = (
-        window as Window & {
-          showSaveFilePicker?: (options: {
-            suggestedName: string;
-          }) => Promise<FileSystemFileHandle>;
-        }
-      ).showSaveFilePicker;
-      if (!picker && build.bytes > 512 * 1024 * 1024)
-        throw Error(
-          "This browser cannot save a large download. Create a playtest link to download in another browser.",
-        );
-      const handle = picker
-        ? await picker.call(window, { suggestedName: build.name })
-        : undefined;
-      const response = await request(
-        endpoint(config.url) + "/v1/runners/download",
-        { method: "POST", body: JSON.stringify({ id: build.id }) },
-        config.key,
-        undefined,
-        1800000,
-      );
-      if (handle && response.body)
-        await response.body.pipeTo(await handle.createWritable());
-      else {
-        const zip = await response.blob();
-        if (zip.size !== build.bytes)
-          throw Error("Incomplete download. Please retry.");
-        const link = document.createElement("a");
-        link.download = build.name;
-        link.href = URL.createObjectURL(zip);
-        document.body.append(link);
-        link.click();
-        link.remove();
-        window.setTimeout(() => URL.revokeObjectURL(link.href), 30000);
-      }
+      if (
+        await saveBuild(config, build, controller.signal, (percent) =>
+          setSaving({ name: build.name, percent }),
+        )
+      )
+        warn("Saved and verified " + build.name + ".");
     } catch (e) {
-      if (!(e instanceof DOMException && e.name === "AbortError"))
-        warn(String(e));
+      if (
+        controller.signal.aborted ||
+        (e instanceof DOMException && e.name === "AbortError")
+      )
+        warn("Download cancelled.");
+      else warn(String(e));
     } finally {
+      active.current = null;
+      setSaving(undefined);
       wait(false);
     }
   }
@@ -268,6 +253,27 @@ export function RecentBuilds({
           across devices.
         </small>
       )}
+      {saving && (
+        <section className="runnerSettings" role="status">
+          <div className="row wrap">
+            <strong className="grow">
+              Saving {saving.name} ({saving.percent}%)
+            </strong>
+            <button onClick={() => active.current?.abort()}>
+              Cancel download
+            </button>
+          </div>
+          <progress
+            style={{ width: "100%", accentColor: "var(--accent)" }}
+            max={100}
+            value={saving.percent}
+          />
+          <small>
+            Checking each part. Stay on this page until the file is saved.
+          </small>
+        </section>
+      )}
+      {error && <p role="status">{error}</p>}
       {loadError && <p role="alert">{loadError}</p>}
       {!loadError && !builds && <small>Loading builds...</small>}
       {builds?.length === 0 && (
@@ -289,7 +295,7 @@ export function RecentBuilds({
               onClick={() => download(build)}
             >
               <Download />
-              Download ZIP
+              Save ZIP as...
             </button>
             <button
               className="outline"
@@ -352,7 +358,6 @@ export function RecentBuilds({
           )}
         </section>
       ))}
-      {error && <p role="status">{error}</p>}
     </div>
   );
 }
