@@ -236,6 +236,7 @@ try {
             body: JSON.stringify({ label: "Bo" }),
           }).then((r) => r.json());
           assert(next.key);
+          member.key = next.key;
           await title("Server projects");
           await title("Edit connection");
           await label("API key").fill(next.key);
@@ -360,8 +361,170 @@ try {
     false,
     null,
   );
+  const records = new URL("v1/projects/" + shared.id + "/events", url);
+  const changes = async () =>
+    (await (await fetch(records, { headers })).json()).events;
+  let liveTitle = "Kitchen";
+  async function rename(previousName, name) {
+    const res = await fetch(
+      new URL("v1/projects/" + shared.id + "/settings", url),
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ name, previousName, previousArchived: false }),
+      },
+    );
+    assert.equal(res.status, 200);
+  }
+  const toggle = async (archived) => {
+    const response = await fetch(
+      new URL("v1/projects/" + shared.id + "/settings", url),
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          previousName: liveTitle,
+          previousArchived: !archived,
+          archived,
+        }),
+      },
+    );
+    assert.equal(response.status, 200);
+  };
+  for (const owner of [true, false]) {
+    const name = owner ? "Owner" : "Member";
+    await desktop(
+      "lifecycle-" + name,
+      async ({ p, label, title, btn, git, snap, restart }) => {
+        git("remote", "add", "origin", shared.repo);
+        await title("Server projects");
+        await label("Server address").fill(url);
+        await btn("API key");
+        await label("API key").fill(owner ? key : member.key);
+        await label("Nickname").fill(name);
+        await btn("Connect server");
+        const row = p
+          .locator(".serverDirectory .serverProject")
+          .filter({ hasText: "Link project" });
+        await row.waitFor();
+        if (owner) {
+          await title("Manage " + shared.name);
+          await rename(shared.name, "Pantry");
+          await label("Server project name").fill("Stale name");
+          await btn("Save name");
+          await title("Manage Pantry");
+          await label("Server project name").fill("Kitchen");
+          await btn("Save name");
+          await title("Manage Kitchen");
+          await snap("server-manage");
+          const inviteResponse = await fetch(
+            new URL(shared.path + "/v1/invites", url),
+            {
+              method: "POST",
+              headers,
+              body: JSON.stringify({ label: "Review" }),
+            },
+          );
+          assert.ok(inviteResponse.ok);
+          await btn("Archive project");
+          await btn("Continue");
+          await p
+            .locator(".archivedProject")
+            .filter({ hasText: "Kitchen" })
+            .waitFor();
+          await title("Refresh projects");
+          await p.getByText(/This repository is already here/).waitFor();
+          assert.equal(
+            await p.getByRole("button", { name: "Share with server" }).count(),
+            0,
+          );
+          await btn("Review links");
+          await p.getByText("Invite / Review").waitFor();
+          await snap("server-archived");
+          await btn("Revoke");
+          await btn("Continue");
+          await p.getByText(/No pending invitations/).waitFor();
+          await btn("Restore");
+          await btn("Continue");
+          await row.waitFor();
+          assert.equal((await changes()).length > 0, true);
+          return;
+        }
+        assert.equal(await p.getByTitle("Manage Kitchen").count(), 0);
+        await row.click();
+        await btn("Link and open");
+        await p.locator("dialog[open]").waitFor({ state: "hidden" });
+        await p.locator(".navscroll").getByText("Tasks").first().click();
+        await p
+          .locator(".taskCard")
+          .filter({ hasText: "Offline idea" })
+          .waitFor();
+        const waitArchived = async (page) => {
+          await page.locator("aside").getByText("Team work").first().click();
+          await page
+            .locator("dialog[open]")
+            .getByText(/Project archived/)
+            .first()
+            .waitFor();
+          await page.keyboard.press("Escape");
+        };
+        await rename(liveTitle, "Orchard");
+        liveTitle = "Orchard";
+        const recentName = async (page) =>
+          page.waitForFunction(() =>
+            JSON.parse(localStorage.getItem("projects")).some(
+              (ref) => ref.title === "Orchard",
+            ),
+          );
+        await recentName(p);
+        await toggle(true);
+        await waitArchived(p);
+        await btn("New task");
+        await label("Title").fill("Resume this after restore");
+        await p.locator(".editContent input[type=file]").setInputFiles({
+          name: "notes.txt",
+          mimeType: "text/plain",
+          buffer: Buffer.from("proof"),
+        });
+        await p
+          .locator(".editContent")
+          .getByText("notes.txt", { exact: false })
+          .first()
+          .waitFor();
+        await btn("Save");
+        await p
+          .locator(".taskCard")
+          .filter({ hasText: "Resume this after restore" })
+          .waitFor();
+        await p.waitForTimeout(1000);
+        assert.equal((await fetch(records, { headers })).status, 503);
+        const again = await restart();
+        await waitArchived(again);
+        await recentName(again);
+        await toggle(false);
+        for (let i = 0; i < 60; i++) {
+          const matching = (await changes()).filter(
+            (event) => event.payload.title === "Resume this after restore",
+          );
+          if (matching.length) {
+            assert.equal(matching.length, 1);
+            const hash = matching[0].payload.files[0]?.hash;
+            assert.ok(hash);
+            const response = await fetch(
+              new URL("v1/projects/" + shared.id + "/files/" + hash, url),
+              { headers },
+            );
+            assert.equal(await response.text(), "proof");
+            return;
+          }
+          await again.waitForTimeout(250);
+        }
+        assert.fail("Archived task did not resume after restart");
+      },
+    );
+  }
   console.log(
-    "Server directory, repository detection, task attribution and offline workspace discovery passed",
+    "Server directory, project recovery, offline edits and workspace discovery passed",
   );
 } finally {
   if (server.exitCode === null) {

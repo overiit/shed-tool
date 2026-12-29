@@ -18,18 +18,21 @@ const dirs: string[] = [];
 const servers: ReturnType<typeof startSync>[] = [];
 let current: ReturnType<typeof startSync>;
 let root: string, scope: string;
-function init(extra: Record<string, string> = {}) {
+function init(extra: Record<string, string> = {}, timeout?: number) {
   root = mkdtempSync(join(tmpdir(), "shed-test-"));
   dirs.push(root);
-  return serve(extra);
+  return serve(extra, timeout);
 }
-function serve(extra: Record<string, string> = {}) {
-  current = startSync({
-    SHED_DATA: root,
-    SHED_OWNER_KEY: owner,
-    SHED_PORT: "0",
-    ...extra,
-  });
+function serve(extra: Record<string, string> = {}, timeout?: number) {
+  current = startSync(
+    {
+      SHED_DATA: root,
+      SHED_OWNER_KEY: owner,
+      SHED_PORT: "0",
+      ...extra,
+    },
+    timeout,
+  );
   servers.push(current);
   scope = "projects/" + current.project.id + "/";
   return current;
@@ -920,4 +923,303 @@ test("pre-directory server keeps its identity, media, keys, events and invitatio
   expect(
     (await call("projects", "POST", { name: "Studio" }, joined.key)).status,
   ).toBe(403);
+});
+
+test("archive pauses the linked project, preserves its queue protocol and survives restart", async () => {
+  init();
+  const url = String(current.server.url);
+  const { key } = await request("keys", "POST", { label: "Neighbor" });
+  const created = await request("projects", "POST", {
+    name: "Pantry",
+    repo: "https://github.com/Test/Pantry.git",
+  });
+  const path = "projects/" + created.id + "/";
+  const settings = path + "settings";
+  const change = { previousName: "Pantry", previousArchived: false };
+  const rename = { ...change, name: "Kitchen" };
+  for (const payload of [rename, { ...change, archived: true }])
+    expect((await call(settings, "POST", payload, key)).status).toBe(403);
+  for (const name of ["", "\n", null, "x".repeat(97)])
+    expect((await call(settings, "POST", { ...change, name })).status).toBe(
+      400,
+    );
+  expect(
+    (await call(settings, "POST", { ...change, name: "default" })).status,
+  ).toBe(409);
+  expect((await request(settings, "POST", rename)).name).toBe("Kitchen");
+  expect(
+    (await call(settings, "POST", { ...change, archived: true })).status,
+  ).toBe(409);
+  expect((await request(path + "events")).projectName).toBe("Kitchen");
+  const headers = { authorization: "Bearer " + owner };
+  const session = await fetch(new URL(created.path + "/v1/session", url), {
+    headers,
+  }).then((r) => r.json());
+  expect(session.project.name).toBe("Kitchen");
+  const { code } = await fetch(new URL(created.path + "/v1/invites", url), {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ label: "Visitor" }),
+  }).then((r) => r.json());
+  expect(code).toBeTruthy();
+  const bytes = new TextEncoder().encode("saved file");
+  const file = path + "files/" + digest(bytes);
+  await request(file, "PUT", bytes, key);
+  await request(path + "events", "POST", event, key);
+  await request(path + "presence", "POST", profile, key);
+  const before = await request(path + "events");
+  const poll = call(
+    path + "events?after=1&revision=" + before.revision + "&wait=2",
+    "GET",
+    undefined,
+    key,
+  );
+  await Bun.sleep(25);
+  const update = {
+    previousName: "Kitchen",
+    previousArchived: false,
+    archived: true,
+  };
+  expect((await request(settings, "POST", update)).archived).toBe(true);
+  expect((await poll).status).toBe(503);
+  const restore = {
+    previousName: "Kitchen",
+    previousArchived: true,
+    archived: false,
+  };
+  expect((await call(settings, "POST", restore, key)).status).toBe(403);
+  expect((await directory(url, key)).archived).toBeUndefined();
+  expect((await directory(url, owner)).archived).toEqual([
+    { ...created, name: "Kitchen" },
+  ]);
+  expect((await request("projects")).map((p: { id: string }) => p.id)).toEqual([
+    current.project.id,
+  ]);
+  expect(
+    (
+      await call("projects", "POST", {
+        name: "Other",
+        repo: "git@github.com:test/pantry",
+      })
+    ).status,
+  ).toBe(409);
+  expect((await call("join", "POST", { code })).status).toBe(503);
+  for (const path of ["session", "runners"]) {
+    const paused = await fetch(new URL(created.path + "/v1/" + path, url), {
+      headers,
+    });
+    expect(paused.status).toBe(503);
+    expect((await paused.json()).error).toContain("archived");
+  }
+  for (const token of [key, owner]) {
+    expect(
+      (await call(path + "events", "POST", { ...event, id: "second" }, token))
+        .status,
+    ).toBe(503);
+    expect((await call(path + "presence", "POST", profile, token)).status).toBe(
+      503,
+    );
+    expect((await call(file, "PUT", bytes, token)).status).toBe(503);
+    expect((await call(file, "GET", undefined, token)).status).toBe(503);
+  }
+  await request(scope + "events", "POST", event, key);
+  await servers.pop()!.close();
+  serve();
+  expect((await call(path + "events")).status).toBe(503);
+  expect((await request(settings, "POST", restore)).id).toBe(created.id);
+  expect((await request("join", "POST", { code })).project.id).toBe(created.id);
+  expect((await request(path + "events")).events).toEqual(before.events);
+  expect((await request(path + "events")).peers).toHaveLength(0);
+  expect(await (await call(file)).text()).toBe("saved file");
+  expect(
+    (await request(path + "events", "POST", { ...event, id: "second" }, key))
+      .seq,
+  ).toBe(2);
+});
+
+test("archiving the primary project keeps server administration usable", async () => {
+  init();
+  const { id, name } = current.project;
+  const settings = scope + "settings";
+  await request(settings, "POST", {
+    previousName: name,
+    previousArchived: false,
+    archived: true,
+  });
+  expect((await call("session")).status).toBe(503);
+  const result = await request("projects?view=directory");
+  expect(result.projects).toEqual([]);
+  expect(result.archived[0].id).toBe(id);
+  await request("projects", "POST", { name: "New" });
+  await request(settings, "POST", {
+    previousName: name,
+    previousArchived: true,
+    archived: false,
+  });
+  expect((await request("session")).project.id).toBe(id);
+});
+
+test("older duplicate repositories retain all project IDs during migration", async () => {
+  init();
+  const old = await request("projects", "POST", {
+    name: "Studio",
+    repo: "https://github.com/Team/Example",
+  });
+  await servers.pop()!.close();
+  const db = new Database(join(root, "shed.sqlite"));
+  db.exec(
+    "DROP INDEX unique_repository; ALTER TABLE project DROP COLUMN repo_identity; ALTER TABLE project DROP COLUMN archived",
+  );
+  db.query("INSERT INTO project VALUES(?,?,?)").run(
+    crypto.randomUUID(),
+    "Legacy",
+    "git@github.com:team/example.git",
+  );
+  db.close();
+  serve();
+  const rows = await request("projects");
+  expect(rows).toHaveLength(3);
+  expect(rows[1]).toEqual(old);
+  expect(
+    (
+      await call("projects", "POST", {
+        name: "Duplicate",
+        repo: "git@github.com:team/example",
+      })
+    ).status,
+  ).toBe(409);
+});
+
+test("archive refuses old queued and running jobs until explicitly settled", async () => {
+  init();
+  const data = {
+    previousName: "Default",
+    previousArchived: false,
+    archived: true,
+  };
+  const db = new Database(join(root, "shed.sqlite"));
+  try {
+    await request("session");
+    db.query(
+      "INSERT INTO runner_jobs(id,device,sender,state,payload,updated) VALUES('job','runner','owner','queued','{}',?)",
+    ).run(Date.now() - 120000);
+    expect((await call(scope + "settings", "POST", data)).status).toBe(409);
+    db.exec("UPDATE runner_jobs SET state='running'");
+    expect((await call(scope + "settings", "POST", data)).status).toBe(409);
+    db.exec("UPDATE runner_jobs SET state='cancelled'");
+    expect((await call(scope + "settings", "POST", data)).status).toBe(200);
+  } finally {
+    db.close();
+  }
+});
+test("archive blocks public and member downloads and permits owner-only link revocation", async () => {
+  init();
+  const { key } = await request("keys", "POST", { label: "Neighbor" });
+  const project = await request("projects", "POST", { name: "Studio" });
+  const base = new URL(project.path + "/v1/", current.server.url);
+  const admin = (
+    path: string,
+    method = "GET",
+    input?: unknown,
+    token = owner,
+  ) =>
+    fetch(new URL(path, base), {
+      method,
+      headers: { authorization: "Bearer " + token },
+      body: JSON.stringify(input),
+    });
+  const invite = await (
+    await admin("invites", "POST", { label: "Friend" })
+  ).json();
+  const bytes = new TextEncoder().encode("PK\x03\x04demo");
+  const part = digest(bytes);
+  const prefix = "projects/" + project.id + "/";
+  await request(prefix + "parts/" + part, "PUT", bytes);
+  const build = { parts: [part], name: "Game.zip", revision: "test", days: 1 };
+  const keep = await (await admin("playtests", "POST", build)).json();
+  const revoke = await (await admin("playtests", "POST", build)).json();
+  const access = (token: string) =>
+    fetch(new URL("playtests/" + token + "/download", base));
+  expect(await (await access(keep.token)).text()).toBe("PK\x03\x04demo");
+  const toggle = (archived: boolean) =>
+    request(prefix + "settings", "POST", {
+      previousName: "Studio",
+      previousArchived: !archived,
+      archived,
+    });
+  await toggle(true);
+  expect((await access(keep.token)).status).toBe(503);
+  expect((await call("playtests/" + keep.token + "/download")).status).toBe(
+    404,
+  );
+  const invites = await (await admin("invites")).json();
+  expect(invites[0].label).toBe("Friend");
+  expect(JSON.stringify(invites)).not.toContain(invite.code);
+  expect(await (await admin("playtests")).json()).toHaveLength(2);
+  for (const path of ["invites/" + invites[0].id, "playtests/" + revoke.id]) {
+    expect((await admin(path, "DELETE", undefined, key)).ok).toBe(false);
+    expect((await call(path, "DELETE")).status).toBe(404);
+    expect((await admin(path, "DELETE")).ok).toBe(true);
+  }
+  await toggle(false);
+  expect((await access(revoke.token)).status).toBe(404);
+  expect((await access(keep.token)).status).toBe(200);
+  expect((await call("join", "POST", { code: invite.code })).status).toBe(403);
+});
+test("invalid directory replies fail safely including older servers", async () => {
+  let reply: unknown;
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      return Response.json(req.url.endsWith("/version") ? VERSION : reply, {
+        headers: serverHeaders,
+      });
+    },
+  });
+  try {
+    for (reply of [
+      [null],
+      { owner: true, projects: [], archived: {} },
+      {
+        owner: true,
+        projects: [],
+        archived: [{ id: "1", name: "", repo: "", path: "" }],
+      },
+      {
+        owner: true,
+        projects: [{ id: "1", name: "Room", repo: null, path: "" }],
+      },
+    ]) {
+      await expect(directory(server.url.origin, owner)).rejects.toThrow(
+        "Invalid project directory",
+      );
+    }
+  } finally {
+    await server.stop(true);
+  }
+});
+test("an interrupted upload blocks archive only until timeout", async () => {
+  init({}, 250);
+  const data = {
+    previousName: "Default",
+    previousArchived: false,
+    archived: true,
+  };
+  const path = scope + "files/" + digest(new Uint8Array([0]));
+  const stalled = current.server.fetch(
+    new Request(new URL("v1/" + path, current.server.url), {
+      method: "PUT",
+      headers: { authorization: "Bearer " + owner },
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array([0]));
+        },
+      }),
+    }),
+  );
+  await Bun.sleep(20);
+  expect((await call(scope + "settings", "POST", data)).status).toBe(409);
+  expect((await stalled).status).toBe(408);
+  expect((await call(scope + "settings", "POST", data)).status).toBe(200);
 });

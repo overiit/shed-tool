@@ -27,6 +27,16 @@ bun run sync
 - `SHED_ORIGINS` optionally replaces the comma-separated browser allowlist. Defaults include `http://tauri.localhost`, `https://tauri.localhost`, `tauri://localhost`, and the localhost and 127.0.0.1 HTTP origins on ports 1420, 4317 and 5173. Native clients without an Origin header still need a valid token.
 - Back up the entire data directory while stopped. Restore the matching media files with SQLite. The event log is append-only. Removing a card or revoking a key does not erase prior events or downloaded copies. There is no automatic garbage collection or storage quota.
 
+## Manage server projects
+
+Before upgrading to a server with archiving, stop the server and back up the complete data directory plus remote media. The first launch migrates the project table. Downgrading that database is unsupported. Older binaries ignore archives and may expose paused projects or fail to create new projects. To roll back, restore the pre-upgrade backup and matching media while stopped. Changes made after the backup will be absent.
+
+In **Server projects**, owners can open the menu next to a shared project to rename or archive it. Names and Git remotes remain reserved while archived. If the current folder matches an archive, choose **Restore** to reuse the existing project instead of sharing it again. Renaming a project changes its display name only. Project IDs, connection addresses, local folders, Git remotes and history stay the same.
+
+Archive pauses sync, invitations, public playtest downloads and runner access. Finish uploads and finish or cancel runner jobs first. An archive does not delete data, revoke member keys or interrupt downloads already in progress. In **Archived**, the owner can choose **Review links** to revoke pending invitations or shared downloads without reopening the project. Restoring it reactivates remaining links until their original expiry.
+
+Linked clients keep queued edits on the device and retry automatically after restore, even across a restart. Keep the same server address, key and local profile. Older clients may report an offline or temporary connection error. To restore, use an updated desktop with the owner key. Old servers without archive support do not show these controls.
+
 ## Connect a team
 
 1. Open a local project and enter the server address, nickname and API key. Accept the sharing notice and choose **Choose project**. Select the corresponding project. Only the server owner can create one. A Git remote is optional. Reuse the server and key when opening other repositories. For runners, copy the exact project URL shown in Shed, including any `/p/<id>` suffix.
@@ -112,11 +122,14 @@ without headers are treated as protocol 1. Runners must send both headers.
 | --- | --- |
 | GET version | Public. Returns `{release,protocol,minimum}`. |
 | GET projects | Any member lists `{id,name,repo,path}` records. Append the selected path to the server URL before adding `/v1/` for project requests. |
-| GET projects?view=directory | Members get their owner flag, the projects list and the unused root ID if present. Legacy servers return the original array. |
+| GET projects?view=directory | Members get their owner flag, active projects, archivedCount and the unused root ID if present. Owners also get an `archived` array with the same project fields. Legacy servers return the original array. |
 | POST projects | Owner only. Send a name and optional credential-free Git remote. Duplicate names and equivalent HTTPS/SSH remotes return 409. |
+| POST projects/:id/settings | Owner only. Send `previousName`, `previousArchived` and either `name` or `archived` (boolean). Returns project fields and `archived`. On 409 refresh before retrying. Archived project endpoints return 503 to preserve queued uploads. |
 | POST diagnostics | Test a temporary storage write and read. Returns backend, object count and bytes. |
 | POST playtests | Send `{name,revision,days,parts}` with ordered uploaded part hashes. Returns a single-use disclosure of the download token. |
 | GET playtests | List active links and download counts without tokens. |
+| GET invites | Owner lists unexpired invitations as `{id,label,expires}` without codes. |
+| DELETE invites/:id | Owner revokes an unredeemed invitation in this project. Owners can list and revoke invitations and playtests even during archive. |
 | DELETE playtests/:id | Revoke a playtest. |
 | GET playtests/:token | Public download page. Append `/download` for the ZIP stream. |
 | GET session | Returns `{project:{id,name,repo},owner,storage,version}`. Pin the project ID. |
@@ -138,7 +151,7 @@ Use `PUT parts/<sha256>` for a playtest chunk. Send the raw bytes in the request
 | Method and path | Request and result |
 | --- | --- |
 | POST events | Append one JSON event, at most 1 MiB. Returns `{seq}`. Retry with the identical serialized body and ID. Conflicting reuse returns 409. |
-| GET events?after=0 | Returns `{events,more,revision,peers?}` in increasing server sequence, up to 100 events. Each row has `seq` and server `created`. |
+| GET events?after=0 | Returns `{events,more,revision,peers?,projectName?}` in increasing server sequence, up to 100 events. Each row has `seq` and server `created`. |
 | POST presence | Send `{deviceId,nickname,branch,thread?,typing?,x?,y?,files?}`. Coordinates are fractions from 0 to 1. Send heartbeats every 10 seconds. Profiles expire after about 30 seconds. |
 | DELETE presence/:deviceId | Clear this device's presence. |
 | PUT files/:sha256 | Send raw bytes using their lowercase SHA-256 hex digest in the path. Returns `{id,size}`. Existing objects deduplicate. Maximum 64 MiB. |

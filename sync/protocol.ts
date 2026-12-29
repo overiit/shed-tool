@@ -28,6 +28,7 @@ export type WriteEvent = Profile &
   };
 export type SyncEvent = Sender & WriteEvent & { seq: number; created: number };
 export type Feed = {
+  projectName?: string;
   events: SyncEvent[];
   peers?: Presence[];
   revision: string;
