@@ -83,14 +83,47 @@ try {
     }),
   );
   assert.deepEqual(await p.evaluate(() => window.recover()), ["failed", 1, 1]);
+  let paired = true;
+  await p.route("**/v1/runners", (r) =>
+    r.fulfill({
+      headers,
+      json: paired
+        ? [
+            {
+              id: "test",
+              approved: true,
+              online: true,
+              actions: ["Build"],
+              scope: "actions",
+            },
+          ]
+        : [],
+    }),
+  );
   await p.route("**/v1/runners/submit", (r) =>
     r.fulfill({ headers, json: {} }),
   );
   assert.deepEqual(await p.evaluate(() => window.recover(true)), [
     "failed",
+    1,
+    0,
+  ]);
+  await p.route("**/v1/runners/status", (r) =>
+    r.fulfill({
+      headers,
+      json: { state: "done", events: [], result: { patch: "YWJj" } },
+    }),
+  );
+  assert.deepEqual(await p.evaluate(() => window.recover(true)), [
+    "done",
     0,
     0,
   ]);
+  paired = false;
+  await assert.rejects(
+    p.evaluate(() => window.recover(true)),
+    /Runner unavailable/,
+  );
   assert.deepEqual(issues, []);
   console.log(
     "Visuals, HTML isolation, actions, workspace options and suggestion acceptance passed",

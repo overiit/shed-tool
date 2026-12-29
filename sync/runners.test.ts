@@ -129,6 +129,68 @@ test("legacy pairing survives the server upgrade but requires a compatible runne
   expect((await runnerCall(runner, "next", {})).task).toEqual(job);
 });
 
+test("owner can expire a code and narrow device permissions but cannot exceed the runner limit", async () => {
+  const owner = setup();
+  const blank = { ...owner, key: "" };
+  const pair = async () => (await runnerCall(owner, "pair", {})).code;
+  const redeem = (code: string, limit: string) =>
+    runnerCall(blank, "redeem", {
+      code,
+      name: "Workshop",
+      platform: "linux",
+      actions: ["Check"],
+      limit,
+    });
+  const code = await pair();
+  expect((await runnerCall(owner, "cancel-pair", { code })).removed).toBe(true);
+  await expect(redeem(code, "both")).rejects.toThrow("expired");
+  await expect(redeem(await pair(), "other")).rejects.toThrow("registration");
+  const { id, key } = await redeem(await pair(), "actions");
+  const device = { url: owner.url, key };
+  await expect(
+    runnerCall(owner, "approve", { id, scope: "both" }),
+  ).rejects.toThrow("capability");
+  await runnerCall(owner, "approve", { id });
+  const listed = await runnerCall(owner, "");
+  expect(listed[0]).toMatchObject({ limit: "actions", scope: "actions" });
+  expect(JSON.stringify(listed).includes(key)).toBe(false);
+  const action = {
+    device: id,
+    id: crypto.randomUUID(),
+    head: "0".repeat(40),
+    tree: "0".repeat(40),
+    patch: "",
+    kind: "action",
+    action: "Check",
+  };
+  const agent = {
+    ...action,
+    kind: "agent",
+    request: { provider: "codex", prompt: "check" },
+  };
+  await expect(runnerCall(owner, "submit", agent)).rejects.toThrow("job type");
+  await runnerCall(owner, "submit", action);
+  expect((await runnerCall(device, "next", {})).task).toEqual(action);
+  await runnerCall(owner, "revoke", { id });
+  await expect(runnerCall(device, "next", {})).rejects.toThrow("Pair");
+  const second = await redeem(await pair(), "both");
+  const grant = (scope: string) =>
+    runnerCall(owner, "approve", { id: second.id, scope });
+  await grant("agents");
+  await expect(
+    runnerCall(owner, "submit", {
+      ...action,
+      id: crypto.randomUUID(),
+      device: second.id,
+    }),
+  ).rejects.toThrow("job type");
+  const jobId = crypto.randomUUID();
+  await runnerCall(owner, "submit", { ...agent, device: second.id, id: jobId });
+  await grant("actions");
+  expect((await runnerCall(owner, "status", { id: jobId })).state).toBe(
+    "cancelled",
+  );
+});
 test("one-use pairing, per-runner access and cancellation", async () => {
   const owner = setup();
   const anonymous = { ...owner, key: "" };
@@ -535,7 +597,7 @@ test.skipIf(!existsSync(worker))(
           proxy.url.origin,
           "--repo",
           remote,
-          ...(env ? [] : ["--pair", code, "--name", "Test computer"]),
+          ...(env ? [] : ["--pair-stdin", "--name", "Test computer"]),
           "--state-dir",
           join(dir, "keys"),
           "--worker",
@@ -548,6 +610,7 @@ test.skipIf(!existsSync(worker))(
         {
           stdout: "pipe",
           stderr: "pipe",
+          stdin: env ? "ignore" : new Blob([code + "\n"]),
           env: { ...(env ?? process.env), TEMP: dir, TMP: dir, TMPDIR: dir },
         },
       );
@@ -577,6 +640,10 @@ test.skipIf(!existsSync(worker))(
       expect((await runnerCall(owner, ""))[0].busy).toBe(true);
       const status = await proc.exited;
       const log = await new Response(proc.stderr).text();
+      expect(log.includes(code)).toBe(false);
+      expect((await new Response(proc.stdout).text()).includes(code)).toBe(
+        false,
+      );
       expect(status, log).toBe(0);
       expect(progress, log).toBeGreaterThan(3);
       expect(finish, log).toBe(3);

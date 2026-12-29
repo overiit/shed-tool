@@ -2,6 +2,7 @@ import { type Database } from "bun:sqlite";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import { isFileId, isText, isId, type Project } from "./protocol";
 import { VERSION, compatible } from "./version";
+import { validScope, allowed, type RunnerScope } from "./runner-scope";
 
 type Member = { id: string; owner: number };
 type Route = {
@@ -68,6 +69,7 @@ export class RunnerRoutes {
  CREATE TABLE IF NOT EXISTS runner_builds(job TEXT PRIMARY KEY,revision TEXT NOT NULL,name TEXT,bytes INTEGER,parts TEXT,expires INTEGER);
  CREATE TABLE IF NOT EXISTS runner_parts(job TEXT,hash TEXT,size INTEGER,touched INTEGER,PRIMARY KEY(job,hash));
  CREATE TABLE IF NOT EXISTS runner_codes(digest TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS runner_scope(device TEXT PRIMARY KEY, ceiling TEXT NOT NULL, scope TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS runner_versions(device TEXT PRIMARY KEY, release TEXT NOT NULL, protocol INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS runners(id TEXT PRIMARY KEY, digest TEXT UNIQUE NOT NULL, name TEXT NOT NULL, platform TEXT NOT NULL, actions TEXT NOT NULL, seen INTEGER NOT NULL, approved INTEGER NOT NULL DEFAULT 0, access TEXT NOT NULL DEFAULT '');
  CREATE TABLE IF NOT EXISTS runner_jobs(id TEXT PRIMARY KEY, device TEXT NOT NULL, sender TEXT NOT NULL, state TEXT NOT NULL, payload TEXT NOT NULL, result TEXT NOT NULL DEFAULT '{}', updated INTEGER NOT NULL);
@@ -115,6 +117,12 @@ export class RunnerRoutes {
     const device = (id: string) =>
       db.query<Device, [string]>("SELECT * FROM runners WHERE id=?").get(id);
     const now = Date.now();
+    const policy = (id: string) =>
+      db
+        .query<{ ceiling: RunnerScope; scope: RunnerScope }, [string]>(
+          "SELECT ceiling,scope FROM runner_scope WHERE device=?",
+        )
+        .get(id) ?? { ceiling: "both", scope: "both" };
     if (post && action === "redeem") {
       const {
         code,
@@ -122,11 +130,13 @@ export class RunnerRoutes {
         platform,
         actions,
         builds = [],
+        limit = "both",
       } = await body(req, 32768);
       if (
         !isText(code, 128) ||
         !isText(name, 64) ||
         !isText(platform, 80) ||
+        !validScope(limit) ||
         !validActions(actions, builds)
       )
         return error("Invalid runner registration.");
@@ -148,6 +158,11 @@ export class RunnerRoutes {
             JSON.stringify(builds),
           );
           stamp(id);
+          db.query("INSERT INTO runner_scope VALUES(?,?,?)").run(
+            id,
+            limit,
+            limit,
+          );
           return true;
         })
         .immediate();
@@ -197,10 +212,18 @@ export class RunnerRoutes {
       );
     }
     if (post && ["next", "ack", "progress", "finish"].includes(action)) {
-      if (!runner()) return error("Runner key revoked.", 401);
+      if (!runner())
+        return error(
+          "Runner key revoked. Pair this computer again in Settings > Runners.",
+          401,
+        );
       const data = await body(req, action === "finish" ? maxBody : 262144);
       const d = runner();
-      if (!d) return error("Runner key revoked.", 401);
+      if (!d)
+        return error(
+          "Runner key revoked. Pair this computer again in Settings > Runners.",
+          401,
+        );
       if (action === "next") stamp(d.id);
       db.query(
         "UPDATE runner_jobs SET state='cancelled',payload='',updated=? WHERE device=? AND state IN ('queued','running') AND sender NOT IN (SELECT id FROM keys WHERE owner=1 OR id=?)",
@@ -383,13 +406,19 @@ export class RunnerRoutes {
       expire();
       return out(
         db
-          .query<Device & RunnerVersion, []>(
-            "SELECT id,name,platform,actions,approved,seen,access,release,protocol FROM runners LEFT JOIN runner_versions ON device=id ORDER BY name",
+          .query<
+            Device &
+              RunnerVersion & { ceiling?: RunnerScope; scope?: RunnerScope },
+            []
+          >(
+            "SELECT id,name,platform,actions,approved,seen,access,release,protocol,ceiling,scope FROM runners LEFT JOIN runner_versions v ON v.device=id LEFT JOIN runner_scope s ON s.device=id ORDER BY name",
           )
           .all()
           .filter((d) => canUse(d, member))
-          .map((d) => ({
+          .map(({ ceiling, ...d }) => ({
             ...d,
+            limit: ceiling ?? "both",
+            scope: d.scope ?? "both",
             actions: JSON.parse(d.actions),
             builds: outputs(d.id),
             busy: !!db
@@ -409,7 +438,10 @@ export class RunnerRoutes {
       const sender = authorized();
       const d = isId(data.device) && device(data.device);
       if (!d || !d.approved || !canUse(d, sender))
-        return error("Runner not approved for this key.", 403);
+        return error(
+          "Runner not approved for this key. Choose another device or ask the owner to restore access.",
+          403,
+        );
       const version = db
         .query<RunnerVersion, [string]>(
           "SELECT release,protocol FROM runner_versions WHERE device=?",
@@ -417,7 +449,11 @@ export class RunnerRoutes {
         .get(d.id);
       if (!version || !compatible(VERSION, version.protocol))
         return error("Update this runner before submitting work.", 426);
-      if (Date.now() - d.seen > 15000) return error("Runner offline.", 409);
+      if (Date.now() - d.seen > 15000)
+        return error(
+          "Runner offline. Restart it on that computer or select This computer in Runners.",
+          409,
+        );
       if (
         !isId(data.id) ||
         !sha(data.head) ||
@@ -434,6 +470,11 @@ export class RunnerRoutes {
         typeof data.request?.prompt !== "string"
       )
         return error("Invalid runner job.");
+      if (!allowed(policy(d.id).scope, data.kind))
+        return error(
+          "This runner does not allow this job type. Choose another runner or review its access in Settings.",
+          403,
+        );
       delete data.sender;
       if (data.kind === "agent") delete data.request.accounts;
       expire();
@@ -530,6 +571,13 @@ export class RunnerRoutes {
     }
     if (!sender.owner)
       return error("Only the server owner can pair devices.", 403);
+    if (action === "cancel-pair") {
+      if (!isText(data.code, 128)) return error("Invalid pairing code.");
+      const removed = db
+        .query("DELETE FROM runner_codes WHERE digest=?")
+        .run(digest(data.code)).changes;
+      return out({ removed: !!removed });
+    }
     if (action === "pair") {
       expire();
       const code = "pair_" + issue(),
@@ -540,21 +588,47 @@ export class RunnerRoutes {
       );
       return out({ code, expires, project: project.id });
     }
-    if (!isId(data.id) || !device(data.id))
-      return error("Unknown runner.", 404);
+    const current = isId(data.id) && device(data.id);
+    if (!current) return error("Unknown runner.", 404);
     if (action === "approve") {
       if (
         data.access &&
         !db.query("SELECT id FROM keys WHERE id=?").get(data.access)
       )
         return error("Unknown access key.");
-      db.query("UPDATE runners SET approved=1,access=? WHERE id=?").run(
-        data.access || "",
-        data.id,
-      );
-      return out({ approved: true });
+      const previous = policy(current.id),
+        scope = data.scope ?? previous.scope;
+      if (
+        !validScope(scope) ||
+        (previous.ceiling !== "both" && previous.ceiling !== scope)
+      )
+        return error("Choose a capability offered by this device.");
+      const access = data.access || "";
+      db.transaction(() => {
+        if (scope !== previous.scope || access !== current.access) {
+          db.query(
+            "UPDATE runner_jobs SET state='cancelled',payload='',result='{}',updated=? WHERE device=? AND state IN ('queued','running') AND (?=1 OR sender NOT IN (SELECT id FROM keys WHERE owner=1 OR id=?))",
+          ).run(
+            Date.now(),
+            current.id,
+            Number(scope !== previous.scope),
+            access,
+          );
+        }
+        db.query("INSERT OR REPLACE INTO runner_scope VALUES(?,?,?)").run(
+          current.id,
+          previous.ceiling,
+          scope,
+        );
+        db.query("UPDATE runners SET approved=1,access=? WHERE id=?").run(
+          access,
+          current.id,
+        );
+      }).immediate();
+      return out({ approved: true, scope });
     }
     if (action === "revoke") {
+      db.query("DELETE FROM runner_scope WHERE device=?").run(data.id);
       db.query("DELETE FROM runner_outputs WHERE device=?").run(data.id);
       db.query("DELETE FROM runner_versions WHERE device=?").run(data.id);
       db.query("DELETE FROM runners WHERE id=?").run(data.id);

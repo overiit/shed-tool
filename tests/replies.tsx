@@ -205,12 +205,11 @@ Object.assign(window, {
         (row) => message.events.push(row),
       );
       message.state = res.error ? "failed" : "done";
-      if (
-        !message.events.some(
-          (e) => e.text === "Changes are ready to playtest here",
-        )
-      )
-        throw Error("Patch did not apply");
+      const applied = message.events.some(
+        (e) => e.text === "Changes are ready to playtest here",
+      );
+      if (applied === !!res.error)
+        throw Error("Only successful builds can apply a patch");
     }
     const recover = () =>
       Workspace.prototype.recoverJob.call(ws as unknown as Workspace, message);
