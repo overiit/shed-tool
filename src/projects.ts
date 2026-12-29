@@ -107,6 +107,22 @@ export function describeProject(ws: Workspace): ProjectRef {
   };
 }
 
+export function rememberName(config: Config, name: string) {
+  const server = projectUrl(config.url, "");
+  const items = recent();
+  let changed = false;
+  for (const item of items) {
+    if (
+      item.server === server &&
+      item.projectId === config.projectId &&
+      item.title !== name
+    ) {
+      item.title = name;
+      changed = true;
+    }
+  }
+  if (changed) localStorage.setItem("projects", JSON.stringify(items));
+}
 export function selectProject(ws: Workspace) {
   const ref = describeProject(ws);
   const items = [ref, ...recent().filter((p) => p.id !== ref.id)];

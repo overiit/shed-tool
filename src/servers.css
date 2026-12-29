@@ -340,6 +340,20 @@
   background: var(--hover);
   box-shadow: inset 2px 0 var(--accent);
 }
+.directoryItem .serverProject {
+  flex: 1;
+  min-width: 0;
+}
+.directoryEdit {
+  background: var(--hover);
+  padding: 14px;
+  margin-top: 8px;
+  border-radius: 8px;
+}
+.archivedProject {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
 .downloadPanel {
   display: grid;
   gap: 6px;

@@ -13,9 +13,15 @@ import {
   GitBranch,
   CloudUpload,
   ArrowRight,
+  Archive,
+  MoreHorizontal,
 } from "lucide-react";
 import {
   directory,
+  updateProject,
+  HttpError,
+  sharedLinks,
+  type SharedLink,
   projects,
   projectUrl,
   type Config,
@@ -63,6 +69,11 @@ export function Servers({
     [owner, isOwner] = useState(false),
     [emptyRoot, hideRoot] = useState<string>(),
     [loaded, ready] = useState(false),
+    [archived, archiveList] = useState<DirectoryProject[]>(),
+    [hasArchives, showArchives] = useState(false),
+    [links, showLinks] = useState<{ id: string; links: SharedLink[] }>(),
+    [edit, manageRow] = useState<string>(),
+    [title, setTitle] = useState(""),
     [pending, createdRow] = useState<DirectoryProject>(),
     [rows, list] = useState<DirectoryProject[]>([]),
     [url, address] = useState(""),
@@ -91,9 +102,68 @@ export function Servers({
   const options = repositoryOptions(selected?.repo || "");
   const source = options.find((item) => item.url === transport) || options[0];
   const candidates = matching(selected?.repo || "");
-  const match = rows.find(
-    (p) => identity(origin) && identity(p.repo) === identity(origin),
-  );
+  const sameRepo = (p: DirectoryProject) =>
+    !!identity(origin) && identity(p.repo) === identity(origin);
+  const match = rows.find(sameRepo);
+  const savedMatch = !match && archived?.find(sameRepo);
+  async function change(
+    row: DirectoryProject,
+    update: { name: string } | { archived: boolean },
+  ) {
+    if (!host || busy) return;
+    if (
+      "archived" in update &&
+      !(await confirmAction(
+        update.archived
+          ? "Archive " +
+              row.name +
+              " for everyone? This pauses sync, invitations and shared downloads. Git files and history stay intact. Queued changes will sync when you restore the project."
+          : "Restore " +
+              row.name +
+              " for everyone? Queued changes from linked devices will sync, and unexpired invitations and downloads will work again.",
+      ))
+    )
+      return;
+    await run(async () => {
+      try {
+        await updateProject(
+          host.url,
+          host.key,
+          row,
+          archived?.some((p) => p.id === row.id) ?? false,
+          update,
+        );
+      } catch (error) {
+        if (error instanceof HttpError && error.code === 409) await load(host);
+        throw error;
+      }
+      await load(host);
+    });
+  }
+  function reviewLinks(row: DirectoryProject, remove?: SharedLink) {
+    if (!host || busy) return;
+    if (!remove && links?.id === row.id) return showLinks(undefined);
+    void run(async () => {
+      if (
+        remove &&
+        !(await confirmAction(
+          "Revoke the " +
+            (remove.type === "invites" ? "invitation for " : "download for ") +
+            remove.name +
+            "? The link will stop working permanently.",
+        ))
+      )
+        return;
+      showLinks({
+        id: row.id,
+        links: await sharedLinks(
+          projectUrl(host.url, row.path),
+          host.key,
+          remove,
+        ),
+      });
+    });
+  }
   async function run(fn: () => Promise<unknown>) {
     wait(true);
     fail("");
@@ -108,7 +178,19 @@ export function Servers({
   }
   async function load(h: Host, save = false) {
     ready(false);
-    const { projects: data, owner, emptyRoot } = await directory(h.url, h.key);
+    manageRow(undefined);
+    archiveList(undefined);
+    showLinks(undefined);
+    showArchives(false);
+    const {
+      projects: data,
+      owner,
+      emptyRoot,
+      archived,
+      archivedCount,
+    } = await directory(h.url, h.key);
+    showArchives(!!archivedCount);
+    archiveList(owner ? archived : undefined);
     isOwner(owner);
     hideRoot(emptyRoot);
     if (save) {
@@ -229,6 +311,9 @@ export function Servers({
       Include existing tasks, docs and actions with their files
     </label>
   );
+  const matchesFilter = (p: DirectoryProject) =>
+    (p.name + " " + p.repo).toLowerCase().includes(filter.toLowerCase());
+  const hiddenRows = archived?.filter(matchesFilter) || [];
   const reconnect =
     loaded &&
     host &&
@@ -238,8 +323,7 @@ export function Servers({
     rows.find((row) => row.id === config.projectId);
   const visible = rows.filter(
     (p) =>
-      (p.id !== emptyRoot || config?.projectId === p.id) &&
-      (p.name + " " + p.repo).toLowerCase().includes(filter.toLowerCase()),
+      (p.id !== emptyRoot || config?.projectId === p.id) && matchesFilter(p),
   );
   return (
     <section className="projectBrowser">
@@ -370,7 +454,11 @@ export function Servers({
                 onClick={() =>
                   run(async () => {
                     if (pending) return connect(pending, current, "", true);
-                    const fresh = await projects(host!.url, host!.key);
+                    const { projects: fresh, archived: old } = await directory(
+                      host!.url,
+                      host!.key,
+                    );
+                    archiveList(old);
                     list(fresh);
                     const existing = fresh.find(
                       (p) =>
@@ -384,6 +472,14 @@ export function Servers({
                       copy(false);
                       fail(
                         "This repository is already shared. Link the existing project.",
+                      );
+                      return;
+                    }
+                    if (old?.some(sameRepo)) {
+                      create(false);
+                      search("");
+                      fail(
+                        "This repository is archived. Restore the existing project below.",
                       );
                       return;
                     }
@@ -587,7 +683,7 @@ export function Servers({
                   </button>
                 </div>
               )}
-              {ws && !config && loaded && owner && !match && (
+              {ws && !config && loaded && owner && !match && !savedMatch && (
                 <div className="serverShare row">
                   <CloudUpload />
                   <div className="grow">
@@ -616,7 +712,7 @@ export function Servers({
                   onChange={(e) => search(e.target.value)}
                 />
               </div>
-              {!visible.length && !busy && loaded && (
+              {!visible.length && !hiddenRows.length && !busy && loaded && (
                 <p>
                   {filter
                     ? "No matching projects."
@@ -638,44 +734,185 @@ export function Servers({
                 const linked =
                   config?.projectId === row.id && base(config.url) === host.url;
                 return (
-                  <button
-                    key={row.id}
-
-                    disabled={busy}
-                    className="serverProject"
-                    onClick={() => {
-                      if (linked && manage) return manage();
-                      if (saved) return void run(() => openProject(saved.id));
-                      share(false);
-                      selectTransport("");
-                      pick(row);
-                      folder(local || "");
-                      copy(!local && !!row.repo);
-                      fail("");
-                    }}
-                  >
-                    <GitBranch />
-                    <span className="grow">
-                      <strong>{row.name}</strong>
-                      <small>{row.repo || "Local copies only"}</small>
-                    </span>
-                    <small>
-                      {linked
-                        ? "Linked"
-                        : saved
-                          ? "Open"
-                          : local
-                            ? "Link project"
-                            : row.repo
-                              ? "Download"
-                              : "Add folder"}
-                    </small>
-                    <ArrowRight />
-                  </button>
+                  <div key={row.id}>
+                    <div className="row directoryItem">
+                      <button
+                        disabled={busy}
+                        className="serverProject"
+                        onClick={() => {
+                          if (linked && manage) return manage();
+                          if (saved)
+                            return void run(() => openProject(saved.id));
+                          share(false);
+                          selectTransport("");
+                          pick(row);
+                          folder(local || "");
+                          copy(!local && !!row.repo);
+                          fail("");
+                        }}
+                      >
+                        <GitBranch />
+                        <span className="grow">
+                          <strong>{row.name}</strong>
+                          <small>{row.repo || "Local copies only"}</small>
+                        </span>
+                        <small>
+                          {linked
+                            ? "Linked"
+                            : saved
+                              ? "Open"
+                              : local
+                                ? "Link project"
+                                : row.repo
+                                  ? "Download"
+                                  : "Add folder"}
+                        </small>
+                        <ArrowRight />
+                      </button>
+                      {loaded && archived && (
+                        <button
+                          title={"Manage " + row.name}
+                          aria-expanded={edit === row.id}
+                          disabled={busy}
+                          onClick={() => {
+                            manageRow(edit === row.id ? undefined : row.id);
+                            setTitle(row.name);
+                          }}
+                        >
+                          <MoreHorizontal />
+                        </button>
+                      )}
+                    </div>
+                    {edit === row.id && loaded && (
+                      <form
+                        className="directoryEdit"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          if (title.trim() && title.trim() !== row.name)
+                            void change(row, { name: title.trim() });
+                        }}
+                      >
+                        <label>
+                          Server project name
+                          <input
+                            autoFocus
+                            disabled={busy}
+                            maxLength={96}
+                            value={title}
+                            onChange={(e) => setTitle(e.target.value)}
+                          />
+                        </label>
+                        <div className="row wrap">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => change(row, { archived: true })}
+                          >
+                            <Archive />
+                            Archive project
+                          </button>
+                          <span className="grow" />
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => manageRow(undefined)}
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            className="primary"
+                            disabled={
+                              busy || !title.trim() || title.trim() === row.name
+                            }
+                          >
+                            Save name
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
                 );
               })}
+              {loaded && !owner && hasArchives && (
+                <small>
+                  Archived projects are hidden. Ask the owner to restore a
+                  missing project.
+                </small>
+              )}
+              {loaded && hiddenRows.length > 0 && (
+                <details
+                  className="sharedSpace"
+                  open={
+                    !!savedMatch ||
+                    !!filter ||
+                    !visible.length ||
+                    hiddenRows.some((row) => row.id === config?.projectId)
+                  }
+                >
+                  <summary>Archived ({hiddenRows.length})</summary>
+                  {hiddenRows.map((row) => (
+                    <div key={row.id}>
+                      <div className="row wrap archivedProject">
+                        <Archive />
+                        <div className="grow">
+                          <strong>{row.name}</strong>
+                          <small>{row.repo || "Local copies only"}</small>
+                          {row === savedMatch && (
+                            <small>
+                              This repository is already here. Restore it to
+                              resume sharing.
+                            </small>
+                          )}
+                        </div>
+                        <button
+                          disabled={busy}
+                          aria-expanded={links?.id === row.id}
+                          onClick={() => reviewLinks(row)}
+                        >
+                          Review links
+                        </button>
+                        <button
+                          title={"Restore " + row.name}
+                          disabled={busy}
+                          onClick={() => change(row, { archived: false })}
+                        >
+                          Restore
+                        </button>
+                      </div>
+                      {links?.id === row.id && (
+                        <div className="directoryEdit">
+                          {!links.links.length && (
+                            <small>
+                              No pending invitations or shared downloads.
+                            </small>
+                          )}
+                          {links.links.map((link) => (
+                            <div key={link.id} className="row">
+                              <span className="grow">
+                                {link.type === "invites" ? "Invite" : "Build"} /{" "}
+                                {link.name}
+                                <small>
+                                  Expires{" "}
+                                  {new Date(link.expires).toLocaleString()}
+                                </small>
+                              </span>
+                              <button
+                                disabled={busy}
+                                onClick={() => reviewLinks(row, link)}
+                              >
+                                Revoke
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </details>
+              )}
               {!reconnect &&
                 ws?.session?.owner &&
+                !archived?.some((row) => row.id === config?.projectId) &&
                 config &&
                 base(config.url) === host.url &&
                 invite && (
