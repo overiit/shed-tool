@@ -23,7 +23,9 @@ import {
   ShareGuide,
   isPreference,
 } from "./Preferences";
-import { Servers, type LinkProject, remember } from "./Servers";
+import { Servers, type LinkProject } from "./Servers";
+import { remember, base as serverBase } from "./hosts";
+import { storedConfig } from "./state";
 import { Accounts } from "./Accounts";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { nextSuggestion } from "./suggestions";
@@ -109,7 +111,7 @@ import { preferences, FilePrefs, FileSettings, visibleFile } from "./search";
 import { Pop } from "./controls";
 import { Composer, Feed, Discussion } from "./chat";
 import { Archive, Catalog, Universal, Inspector } from "./catalog";
-import { Team } from "./Team";
+import { Team, OwnerTools } from "./Team";
 import { Compare } from "./Compare";
 import {
   TerminalDock,
@@ -132,9 +134,15 @@ import {
 } from "./play-shortcuts";
 import { useExplorerSize } from "./explorer-size";
 
+import {
+  recent,
+  profileFor,
+  selectProject,
+  forgetProject,
+  lastProject,
+  projectLabel,
+} from "./projects";
 const branchOf = (r: Repo) => r.branch || "detached-" + r.head.slice(0, 8);
-const recent = () =>
-  JSON.parse(localStorage.getItem("projects") || "[]") as string[];
 const sections = ["Chat", "Changes", "Files", "Checkpoints"];
 const gitPages = ["Changes", "Branches", "Checkpoints"];
 async function snapshot(a: Attachment) {
@@ -237,11 +245,14 @@ function App() {
   const tabsRef = useRef(terminals.tabs);
   tabsRef.current = terminals.tabs;
   async function removeProject(path: string) {
+    const info = recent().find((ref) => ref.id === path);
     const project = cache.current.get(path);
     if (
       !(await confirmAction(
         "Remove " +
-          leaf(path) +
+          (info
+            ? leaf(info.path) + " (" + projectLabel(info) + ")"
+            : leaf(path)) +
           " from Shed? Your files, chat history and shared project will stay intact. You can reopen this folder later.",
       ))
     )
@@ -268,12 +279,7 @@ function App() {
       cache.current.delete(path);
       if (project)
         terminals.update((prev) => prev.filter((t) => t.project !== project));
-      localStorage.setItem(
-        "projects",
-        JSON.stringify(recent().filter((p) => p !== path)),
-      );
-      if (localStorage.getItem("last") === path)
-        localStorage.removeItem("last");
+      forgetProject(path);
       if (ready?.ws === project) setReady(undefined);
       invalidate((n) => n + 1);
     } finally {
@@ -302,17 +308,41 @@ function App() {
       throw Error(
         "Launch the desktop build with bun start to access projects.",
       );
-    let repo = await git<Repo>(path, op, { url });
+    const saved =
+      op === "profile" ? recent().find((p) => p.id === path) : undefined;
+    let repo = await git<Repo>(
+      saved?.path || path,
+      op === "profile" ? "open" : op,
+      { url },
+    );
     const key = repo.worktrees[0]?.path || repo.root;
     if (focus && focus.ws.key !== key)
       throw Error("This folder no longer belongs to the project.");
-    let ws = cache.current.get(key);
+    const cached = cache.current.get(key)?.p;
+    const legacy =
+      !saved && !focus
+        ? cached
+          ? cached.config || cached.previousLink
+          : await storedConfig(key)
+        : undefined;
+    const id =
+      focus?.ws.id ??
+      saved?.id ??
+      profileFor(key, joining?.config, recent(), legacy);
+    if (saved && saved.path !== key)
+      throw Error("This folder no longer belongs to the saved checkout.");
+    let ws = cache.current.get(id);
     if (!ws) {
       ws = new Workspace(
         key,
-        await load(key),
+        await load(id),
         () => invalidate((n) => n + 1),
         notify,
+        id,
+        (root) =>
+          Array.from(cache.current.values()).some(
+            (w) => w.id !== id && w.jobs.has(root),
+          ),
       );
       const project = ws.p;
       const references = repoReferences(project);
@@ -322,7 +352,7 @@ function App() {
           notify("Attachments: " + e),
         );
       }
-      if (!joining) cache.current.set(key, ws);
+      if (!joining) cache.current.set(id, ws);
       if (ws.p.config && !joining)
         ws.connect(ws.p.config).catch((e) => notify("Sync: " + e));
     }
@@ -336,17 +366,12 @@ function App() {
         throw Error(
           "This repository is linked to another project. Disconnect it under Team sync first.",
         );
-      await ws.connect(config);
-      cache.current.set(key, ws);
-      if (include)
-        ws.shareLocal(
-          ws
-            .localEntries()
-            .filter(
-              (e) => ["task", "doc", "action"].includes(e.type) && !e.deleted,
-            )
-            .map((e) => e.id),
-        );
+      const local = include ? ready?.ws : undefined;
+      if (include && (!local || local.key !== key || local.p.config))
+        throw Error("Reopen the local project before sharing its tasks.");
+      await ws.connect({ ...config, deviceId: prior?.deviceId || uuid() });
+      cache.current.set(id, ws);
+      if (local) ws.copyToTeam(local);
       await ws.flush(true);
       notify("Linked " + leaf(key) + " to " + ws.session?.project.name);
     }
@@ -372,11 +397,7 @@ function App() {
       ws.save();
       notify(transfer.name + " attached to " + leaf(key));
     }
-    localStorage.setItem(
-      "projects",
-      JSON.stringify([key, ...recent().filter((p) => p !== key)].slice(0, 15)),
-    );
-    localStorage.setItem("last", key);
+    selectProject(ws);
     const workspace = ws;
     setReady((prev) => ({
       ws: workspace,
@@ -387,7 +408,7 @@ function App() {
   useEffect(() => {
     const last = localStorage.getItem("last");
     if (licensed && last)
-      choose(last, "open", undefined, true)
+      choose(last, "profile", undefined, true)
         .catch((e) => notify(String(e)))
         .finally(() => restore(false));
     const flush = () => cache.current.forEach((w) => w.flush());
@@ -404,9 +425,7 @@ function App() {
       {!licensed ? (
         <License done={() => setLicensed(true)} />
       ) : restoring ? (
-        <Loading
-          label={"Opening " + leaf(localStorage.getItem("last") || "project")}
-        />
+        <Loading label={"Opening " + leaf(lastProject()?.path || "project")} />
       ) : !ready ? (
         <section className="welcome">
           <img src="/shed.svg" width="48" />
@@ -418,7 +437,14 @@ function App() {
           </button>{" "}
           {directory && (
             <Modal title="Server projects" close={() => showDirectory(false)}>
-              <Servers recent={recent()} link={link} />
+              <Servers
+                recent={recent()}
+                link={link}
+                openProject={async (id) => {
+                  await choose(id, "profile", undefined, true);
+                  showDirectory(false);
+                }}
+              />
             </Modal>
           )}
           <Projects remove={removeProject} recent={recent()} choose={choose} />
@@ -623,7 +649,7 @@ function Workbench({
   );
   const [locked, lock] = useState(false);
   const activeTree = (path: string) =>
-    ws.jobs.has(path) ||
+    projects.some((project) => project.jobs.has(path)) ||
     liveTerms.current.some((t) => t.root === path && t.exit == null);
   function closed(tree: Tree, suspended?: Tree) {
     closeWorkspace(undefined);
@@ -1624,10 +1650,10 @@ function Workbench({
   const gitProps = {
     repo,
     page,
-    running: !!busy,
+    running: projects.some((project) => project.jobs.has(root)),
     activeRoots: [
       ...suspended.map((tree) => tree.path),
-      ...ws.jobs.keys(),
+      ...projects.flatMap((project) => Array.from(project.jobs.keys())),
       ...terms
         .filter(
           (t) =>
@@ -1876,7 +1902,7 @@ function Workbench({
               path,
               op,
               url,
-              recent && path !== ws.key && !copy,
+              recent && path !== ws.id && !copy,
               copy,
             );
             transfer.current = undefined;
@@ -1961,18 +1987,27 @@ function Workbench({
         recent={recent()}
         ws={ws}
         link={link}
+        openProject={async (id) => {
+          await choose(id, "profile", undefined, id !== ws.id);
+          close();
+        }}
+        invite={() => panel("Share project")}
         manage={() => panel("Team sync")}
       />
     ) : modal === "Share project" ? (
       <>
+        {ws.client && ws.session?.owner ? (
+          <OwnerTools compact client={ws.client} notify={notify} />
+        ) : (
+          <ShareGuide connected={!!ws.client} owner={false} select={setModal} />
+        )}
+        <p>
+          Give teammates Git access or a copy of the folder. Push the branch
+          when you want others to run your changes.
+        </p>
         {ws.client && (
           <Playtests client={ws.client} revision={buildLabel} notify={notify} />
         )}
-        <ShareGuide
-          connected={!!ws.client}
-          owner={!!ws.session?.owner}
-          select={setModal}
-        />
       </>
     ) : modal === "Resuming workspace" || modal === "Suspending workspace" ? (
       <p role="status">
@@ -2234,10 +2269,24 @@ function Workbench({
         status={ws.status}
         peers={ws.peers}
         connect={async (config, explicitKey) => {
+          const scope = recent().find((p) => p.id === ws.id);
+          if (
+            (ws.id !== ws.key || scope?.server) &&
+            (!scope ||
+              scope.server !== serverBase(config.url) ||
+              scope.projectId !== config.projectId)
+          )
+            throw Error(
+              "Use Server projects to open a different project separately.",
+            );
           await ws.connect(config);
+          selectProject(ws);
           if (ws.p.config) await remember(ws.p.config, explicitKey);
         }}
-        disconnect={ws.disconnect}
+        disconnect={() => {
+          ws.disconnect();
+          selectProject(ws);
+        }}
         notify={notify}
       />
     ) : modal === "Team work" && !p.config ? (
@@ -2245,6 +2294,11 @@ function Workbench({
         recent={recent()}
         ws={ws}
         link={link}
+        openProject={async (id) => {
+          await choose(id, "profile", undefined, id !== ws.id);
+          close();
+        }}
+        invite={() => panel("Share project")}
         manage={() => panel("Team sync")}
       />
     ) : modal === "Team work" ? (
@@ -2746,7 +2800,7 @@ function Workbench({
                       </button>
                     </div>
                     <Switcher
-                      project={ws.key}
+                      project={ws.id}
                       projects={projects}
                       items={recent()}
                       servers={() => panel("Server projects")}
@@ -2755,9 +2809,9 @@ function Workbench({
                         try {
                           await choose(
                             path,
-                            "open",
+                            "profile",
                             undefined,
-                            path !== ws.key,
+                            path !== ws.id,
                           );
                         } catch (e) {
                           fail(e);

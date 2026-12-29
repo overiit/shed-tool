@@ -1,3 +1,4 @@
+import { type ProjectRef, projectLabel } from "./projects";
 import {
   createContext,
   useState,
@@ -10,6 +11,8 @@ import {
 } from "react";
 import {
   FolderOpen,
+  LaptopMinimal,
+  Server,
   Activity,
   CircleAlert,
   Check,
@@ -169,20 +172,24 @@ export function Switcher({
 }: {
   project: string;
   projects?: Workspace[];
-  items: string[];
+  items: ProjectRef[];
   pick: (path: string) => void;
   more: () => void;
   servers?: () => void;
 }) {
   const [query, Q] = useState("");
+  const current = items.find((ref) => ref.id === project);
   return (
     <Pop
       title="Switch project"
       cls="switcher"
       label={
         <>
-          <FolderOpen />
-          <strong>{leaf(project)}</strong>
+          {current?.server ? <Server /> : <LaptopMinimal />}
+          <span className="currentProject">
+            <strong>{leaf(current?.path || project)}</strong>
+            <small>{current ? projectLabel(current) : "This computer"}</small>
+          </span>
         </>
       }
     >
@@ -197,27 +204,39 @@ export function Switcher({
             />
           </label>
           {items
-            .filter((x) => searchText(x, query))
+            .filter((x) =>
+              searchText([x.path, x.server, x.title].join(" "), query),
+            )
             .slice(0, 7)
-            .map((path) => (
+            .map((ref) => (
               <button
-                key={path}
-                title={path}
+                key={ref.id}
+                title={ref.path}
                 onClick={() => {
                   close();
                   Q("");
-                  pick(path);
+                  pick(ref.id);
                 }}
               >
-                <FolderOpen />
+                {ref.server ? <Server /> : <LaptopMinimal />}
                 <span className="grow">
-                  {leaf(path)}
-                  <small>{path}</small>
+                  {(ref.server && ref.title) || leaf(ref.path)}
+                  <small>
+                    {projectLabel(ref)}
+                    {items.some(
+                      (other) =>
+                        other.path !== ref.path &&
+                        other.server === ref.server &&
+                        leaf(other.path) === leaf(ref.path),
+                    ) && " / " + ref.path}
+                  </small>
                 </span>
-                {projects.some((ws) => ws.key === path && ws.jobs.size > 0) && (
+                {projects.some(
+                  (ws) => ws.id === ref.id && ws.jobs.size > 0,
+                ) && (
                   <Activity className="liveRun" aria-label="Agent running" />
                 )}
-                {project === path && <Check />}
+                {project === ref.id && <Check />}
               </button>
             ))}
           {servers && (

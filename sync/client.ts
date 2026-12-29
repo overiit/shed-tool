@@ -86,6 +86,28 @@ export function projectUrl(base: string, path?: string) {
   return endpoint(base).replace(/\/p\/[a-f0-9-]{36}$/, "") + path;
 }
 export type DirectoryProject = import("./protocol").Project & { path: string };
+export type ServerDirectory = {
+  owner: boolean;
+  projects: DirectoryProject[];
+  emptyRoot?: string;
+};
+export async function directory(
+  url: string,
+  key: string,
+): Promise<ServerDirectory> {
+  const base = projectUrl(url, "");
+  await checkServer(base);
+  const data = await (
+    await request(base + "/v1/projects?view=directory", {}, key)
+  ).json();
+  if (Array.isArray(data)) {
+    const session = await (await request(base + "/v1/session", {}, key)).json();
+    return { owner: session.owner === true, projects: data };
+  }
+  if (!Array.isArray(data?.projects) || typeof data.owner !== "boolean")
+    throw Error("Invalid project directory.");
+  return data;
+}
 export async function projects(
   url: string,
   key: string,
