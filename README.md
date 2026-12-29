@@ -62,6 +62,8 @@ Team work lists shared workspaces and conversations. For an optional note on an 
 
 Choose **Check version** to compare your checkout with the latest push. **Update and open** moves a clean branch forward without a merge commit. If you have local edits or different commits, choose **Open separate copy** to keep both versions. Starting from a shared chat copies its synced messages into the new workspace. If Git is offline, Shed labels the last downloaded version and leaves your branch in place. Team sync shares branch names, titles and commit IDs. Push changes through Git before teammates need them.
 
+After the initial sync, **Team work** shows the latest change per shared task, document, conversation, revision or workspace from other devices. Open a row to review it. **Mark all as seen** clears the count on this device. The most recent 50 items are kept locally for this project. **Draft activity summary request** opens a fresh read-only chat with teammate names, shared titles and statuses from the last day. Review the draft before sending it.
+
 ## Install
 
 Pick a package on [GitHub Releases](https://github.com/overiit/shed-tool/releases/latest). Git is required for local projects. You can start with one computer and add a sync server later.
