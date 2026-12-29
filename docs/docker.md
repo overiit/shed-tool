@@ -6,7 +6,7 @@ Use one Compose service and one local data volume for the whole team. The server
 
 1. Create a Docker Compose application from `overiit/shed-tool` on `main`. Set the base directory to `/` and Compose location to `/compose.yaml`. Use only that file. Keep the existing resource and its data volume if redeploying.
 2. Run `openssl rand -hex 32` locally. Save the result in a password manager and set it as the private runtime variable `SHED_OWNER_KEY` in Coolify. Disable build-time injection. Use the same key on subsequent deploys. Do not paste it in Git, logs or support tickets. Container administrators can inspect runtime variables.
-3. Keep `/data` on its named volume. A single server hosts multiple projects. In Team sync, use any server key to choose or create a project. All keys can access all projects.
+3. Keep `/data` on its named volume. A single server hosts multiple projects. Use the owner key to share a new project. Member keys can access every project but cannot create new ones.
 4. Point your DNS record at the host. Under Domains, route the `sync` service to internal HTTP port `4320`, for example `https://sync.example.org:4320`. Coolify terminates TLS. Leave host port mappings empty. See [Coolify Compose domains](https://coolify.io/docs/applications/builds/docker-compose).
 5. Deploy and check `curl -i https://sync.example.org/v1/version`. Expect HTTP 200 and JSON with a release and protocol. Use `https://sync.example.org` in Shed under Team sync with the owner key. Issue separate keys or invitations for teammates.
 
@@ -71,16 +71,7 @@ Check `curl -fsS https://sync.example.org/v1/version`. In **Team sync**, enter `
 
 The Compose volume `data` at `/data` holds SQLite, attachments and storage keys. Keep the Compose project name stable across upgrades. Never run two writers on one volume or use `docker compose down -v` on a live installation.
 
-```sh
-umask 077
-backup="$HOME/shed-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
-docker compose stop sync
-docker compose run --rm --no-deps -T --entrypoint tar sync -C /data -czf - . > "$backup"
-tar -tzf "$backup" | grep '^./shed.sqlite$'
-docker compose start sync
-```
-
-Check that the archive succeeded, encrypt it and store a copy off the host. Back up the owner key separately. For [hosted S3 or R2](../sync/README.md#optional-private-r2-or-s3-storage), also back up the bucket. The archive only includes local files.
+See [Backups and recovery](backups.md) for the offline procedure, including the [first upgrade from an older image](backups.md#first-upgrade-from-an-older-image), named volumes, Coolify and hosted S3. Check that the snapshot verifies, encrypt an off-host copy and keep the owner key separately before changing versions.
 
 To upgrade after a backup, fetch and switch to the new release. Keep your existing owner file and Compose project directory.
 
@@ -93,4 +84,4 @@ docker compose up -d --build --wait
 curl -fsS http://127.0.0.1:4320/v1/version
 ```
 
-Compare the returned release with `$SHED_VERSION` and open a shared file. For recovery, use the matching code and owner key with a fresh, empty volume. Build with `docker compose build sync`, restore with `docker compose run --rm --no-deps -T --entrypoint tar sync -C /data -xzf - < "$backup"`, then start with `docker compose up -d --wait`. Verify project identity and attachments before reconnecting teammates.
+Compare the returned release with `$SHED_VERSION` and open a shared file. For recovery use the matching code and a fresh volume. Keep the original volume offline until you have verified project identity and attachments.

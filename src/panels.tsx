@@ -14,6 +14,7 @@ import { Folders, folderIndex, directory as dir, collator } from "./folders";
 import { SuggestTags, EditTags } from "./asset-labels";
 import { useMetadata, assetId as id } from "./asset-meta";
 import { usePreview } from "./media-version";
+import { isBlend } from "./Blender";
 import { matchesFile } from "./files";
 import { AttachIcon } from "./chat-actions";
 import {
@@ -246,7 +247,14 @@ export function Assets({
                     name: "Show in folder",
                     run: () => launchFile(a, "folder"),
                   },
-                  { name: "Open externally", run: () => launchFile(a, "view") },
+                  ...(!isBlend(a)
+                    ? [
+                        {
+                          name: "Open externally",
+                          run: () => launchFile(a, "view"),
+                        },
+                      ]
+                    : []),
                 ]
               : []),
           ])
@@ -504,18 +512,20 @@ export function Assets({
                     <Folder />
                     Show in folder
                   </button>
-                  <button onClick={() => launchFile(entry.asset, "view")}>
-                    {" "}
-                    <ExternalLink />
-                    Open in{" "}
-                    {["Video", "Audio"].includes(kind(entry.asset))
-                      ? "media player"
-                      : kind(entry.asset) === "Model"
-                        ? "3D viewer"
-                        : kind(entry.asset) === "Image"
-                          ? "image viewer"
-                          : "default app"}
-                  </button>
+                  {!isBlend(entry.asset) && (
+                    <button onClick={() => launchFile(entry.asset, "view")}>
+                      {" "}
+                      <ExternalLink />
+                      Open in{" "}
+                      {["Video", "Audio"].includes(kind(entry.asset))
+                        ? "media player"
+                        : kind(entry.asset) === "Model"
+                          ? "3D viewer"
+                          : kind(entry.asset) === "Image"
+                            ? "image viewer"
+                            : "default app"}
+                    </button>
+                  )}
                 </div>
 
                 <p>

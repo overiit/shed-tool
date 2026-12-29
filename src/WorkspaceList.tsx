@@ -21,6 +21,7 @@ import type { Chat } from "./state";
 import { searchText } from "./search";
 
 type Props = {
+  previous?: React.ReactNode;
   ws: Workspace;
   trees: Tree[];
   home?: Tree;
@@ -42,6 +43,7 @@ export function focusWorkspaceSearch() {
 }
 export function WorkspaceList({
   ws,
+  previous,
   trees,
   active,
   thread,
@@ -292,6 +294,7 @@ export function WorkspaceList({
               <MessageSquare />
             </button>
           )}
+          {previous}
           <button
             title="Workspace storage"
             onClick={() => panel("Workspace storage")}
