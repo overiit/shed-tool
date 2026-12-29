@@ -39,7 +39,8 @@ export function CatchUp({
           <button
             onClick={() => {
               markSeen(ws.p);
-              ws.save();
+              ws.render();
+              void ws.flush();
             }}
           >
             Mark all as seen

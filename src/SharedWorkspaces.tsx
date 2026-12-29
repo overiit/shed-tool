@@ -1,4 +1,9 @@
+import { ResponseText } from "./response";
 import { CatchUp } from "./TeamUpdates";
+import { NoteLinks, photoNotes } from "./PhotoNotes";
+import type { NoteView } from "./pins";
+import { Gallery, kind, type Attachment } from "./media";
+import { activityFor, unseen } from "./catchup";
 import type { Update } from "./catchup";
 import { useEffect, useState, useRef } from "react";
 import { GitBranch, MessageSquare, ArrowRight } from "lucide-react";
@@ -93,12 +98,41 @@ export function sharedTrees(ws: Workspace) {
   for (const peer of ws.peers) add(peer.branch, peer.branch, peer.nickname);
   return groups;
 }
+export function visibleToTeam(m: Message, ws: Workspace) {
+  return (
+    !m.privateChat &&
+    !ws.isPrivate(m.thread) &&
+    !!m.sharedProject &&
+    m.sharedProject === ws.p.config?.projectId &&
+    !m.attachments.some((a) => a.privateChat)
+  );
+}
+type Replies = {
+  ws: Workspace;
+  notes?: NoteView;
+  select: (m?: Message | NoteView) => void;
+  attach: (file: Attachment) => void;
+};
 export function SharedWorkspaces({
+  visit,
+  replies,
   ws,
   local,
   follow,
   navigate,
+  openFile,
+  selected,
+  revisions,
+  summary,
+  controls,
 }: {
+  visit: number;
+  replies: Replies;
+  openFile: (item: Attachment) => void;
+  selected?: string;
+  revisions: React.ReactNode;
+  summary: React.ReactNode;
+  controls: React.ReactNode;
   ws: Workspace;
   local: Tree[];
   navigate: (page: string, id: string) => void;
@@ -107,27 +141,38 @@ export function SharedWorkspaces({
   const [query, filter] = useState(""),
     [error, fail] = useState("");
   const list = useRef<HTMLDivElement>(null);
+  const [tab, view] = useState("Workspaces");
+  const [branch, choose] = useState(selected || "");
+  const [topic, selectTopic] = useState("");
+  const [reading, readPane] = useState(!!selected);
+  function pick(name: string, thread = "") {
+    choose(name);
+    selectTopic(thread);
+    readPane(true);
+    view("Workspaces");
+  }
+  useEffect(() => {
+    if (selected) {
+      filter("");
+      pick(selected);
+    }
+  }, [selected, visit]);
   function openUpdate(row: Update) {
     fail("");
     const read = () => {
       if (!row.read) {
         row.read = true;
-        ws.save();
+        ws.render();
+        void ws.flush();
       }
     };
     if (row.kind === "handoff") {
-      const history =
-        list.current?.parentElement?.querySelector<HTMLDetailsElement>(
-          ".oldRevisions",
-        );
       const note = Array.from(
-        history?.querySelectorAll<HTMLElement>("[data-revision]") || [],
+        list.current?.querySelectorAll<HTMLElement>("[data-revision]") || [],
       ).find((item) => item.dataset.revision === row.id);
-      if (!history || !note)
-        return fail("This revision is no longer available.");
-      history.open = true;
-      note.querySelector("button")?.focus({ preventScroll: true });
-      note.scrollIntoView({ block: "center" });
+      if (!note) return fail("This revision is no longer available.");
+      view("Revisions");
+      requestAnimationFrame(() => note.querySelector("button")?.focus());
       read();
       return;
     }
@@ -149,27 +194,19 @@ export function SharedWorkspaces({
       read();
       return;
     }
+    if (!groups.has(row.branch))
+      return fail("This workspace is no longer shared.");
+    if (
+      row.kind === "message" &&
+      !threads.get(row.branch)?.some((c) => c.id === row.id)
+    )
+      return fail("This conversation is no longer shared.");
     filter("");
-    requestAnimationFrame(() => {
-      const group = Array.from(
-        list.current?.querySelectorAll<HTMLElement>("[data-team-branch]") || [],
-      ).find((el) => el.dataset.teamBranch === row.branch);
-      if (!group) return fail("This workspace is no longer shared.");
-      let target: HTMLElement = group;
-      if (row.kind === "message") {
-        const topic = Array.from(group.querySelectorAll("details")).find(
-          (el) => el.dataset.teamChat === row.id,
-        );
-        if (!topic) return fail("This conversation is no longer shared.");
-        topic.open = true;
-        const preview = topic.querySelector(".teamPreview");
-        if (preview) preview.scrollTop = preview.scrollHeight;
-        target = topic.querySelector("summary")!;
-      }
-      target.focus({ preventScroll: true });
-      target.scrollIntoView({ block: "center" });
-      read();
-    });
+    pick(row.branch, row.kind === "message" ? row.id : "");
+    read();
+    requestAnimationFrame(() =>
+      list.current?.querySelector<HTMLElement>(".teamDetail h3")?.focus(),
+    );
   }
   const groups = sharedTrees(ws);
   for (const t of local)
@@ -178,128 +215,369 @@ export function SharedWorkspaces({
         title: ws.p.titles[t.branch] || t.branch,
         names: new Set(),
       });
-  const messages = ws.p.messages.filter(
-    (m) =>
-      !ws.isPrivate(m.thread) &&
-      !!m.sharedProject &&
-      m.sharedProject === ws.p.config?.projectId,
-  );
+  const messages = ws.p.messages.filter((m) => visibleToTeam(m, ws));
   for (const m of messages)
     if (!groups.has(m.branch))
       groups.set(m.branch, { title: m.branch, names: new Set([m.author]) });
-  const jump = (branch: string, thread?: string) => {
-    follow(
-      { ...entry("task", branch), branch, thread },
-      groups.get(branch)?.reports,
-    );
-  };
+  const conversations = new Map<string, Message[]>();
+  for (const m of messages) {
+    let list = conversations.get(m.thread);
+    if (!list) conversations.set(m.thread, (list = []));
+    list.push(m);
+  }
+  const threads = new Map<string, typeof ws.p.chats>();
+  for (const chat of ws.p.chats) {
+    if (!conversations.has(chat.id) || chat.privateChat) continue;
+    let list = threads.get(chat.branch);
+    if (!list) threads.set(chat.branch, (list = []));
+    list.push(chat);
+  }
+  const names = query.trim().toLowerCase().split(/\s+/);
+  const hits = [...groups].filter(([key, group]) => {
+    const text = [
+      key,
+      group.title,
+      ...group.names,
+      ...(threads.get(key) || []).map((c) => c.title),
+    ]
+      .join(" ")
+      .toLowerCase();
+    return names.every((n) => text.includes(n));
+  });
+  const name =
+    branch ||
+    [...groups.keys()].find((key) => threads.has(key)) ||
+    groups.keys().next().value ||
+    "";
+  const info = groups.get(name);
+  const topics = threads.get(name) || [];
+  const current = topics.find((c) => c.id === topic) ?? topics[0];
+  useEffect(() => {
+    if (!branch && name) choose(name);
+    if (current && !topic) selectTopic(current.id);
+  }, [branch, name, current?.id, topic]);
+  useEffect(() => {
+    replies.select();
+  }, [tab, current?.id, reading]);
+  const here = local.find((t) => t.branch === name);
+  const jump = (thread?: string) =>
+    follow({ ...entry("task", name), branch: name, thread }, info?.reports);
+  const count = unseen(ws.p).length;
   return (
-    <div className="sharedSpaces" ref={list}>
-      <CatchUp ws={ws} open={openUpdate} />
-      {error && <p role="alert">{error}</p>}
-      <div className="row">
-        <h3 className="grow">Workspaces</h3>
-        <input
-          type="search"
-          value={query}
-          onChange={(e) => filter(e.target.value)}
-          placeholder="Find workspace or person"
-        />
-      </div>
-      <small>
-        Read shared chats here. Check the pushed version before opening a
-        teammate's work.
-      </small>
-      {[...groups]
-        .filter(([branch, g]) =>
-          [branch, g.title, ...g.names]
-            .join(" ")
-            .toLowerCase()
-            .includes(query.toLowerCase()),
-        )
-        .map(([branch, g]) => {
-          const here = local.some((t) => t.branch === branch);
-          const chats = ws.p.chats.filter(
-            (c) =>
-              c.branch === branch && messages.some((m) => m.thread === c.id),
-          );
-          return (
-            <section
-              tabIndex={-1}
-              data-team-branch={branch}
-              key={branch}
-              className="sharedSpace"
+    <section
+      className="teamView grow flexcol"
+      ref={list}
+      aria-label="Team work"
+    >
+      <header>
+        <div className="row">
+          <h2 className="grow">Team work</h2>
+          {controls}
+        </div>
+        <div className="teamConnection row">
+          <span data-connected={ws.status === "Connected"}>{ws.status}</span>
+          <span>{ws.p.config && new URL(ws.p.config.url).host}</span>
+          {ws.peers.length > 0 && <span>{ws.peers.length} online</span>}
+        </div>
+        <nav className="row" aria-label="Team views">
+          {["Workspaces", "Activity", "Revisions"].map((label) => (
+            <button
+              key={label}
+              aria-pressed={tab === label}
+              onClick={() => {
+                fail("");
+                view(label);
+              }}
             >
-              <div className="row">
-                <GitBranch />
-                <div className="grow">
-                  <strong>{g.title}</strong>
-                  <small>
-                    {g.title !== branch ? branch + " / " : ""}
-                    {[...g.names].join(", ") || "This device"}
-                    {ws.peers.some((p) => p.branch === branch)
-                      ? " / Online"
-                      : g.at
-                        ? " / Last shared " + new Date(g.at).toLocaleString()
-                        : ""}
-                  </small>
-                  {g.reports?.map((report) => (
-                    <small key={report.device}>
-                      {report.nickname} / {report.head.slice(0, 8)}
-                      {here &&
-                      local.find((t) => t.branch === branch)?.head !==
-                        report.head
-                        ? " / Different from this computer"
-                        : ""}
-                    </small>
-                  ))}
-                </div>
-                <button className="outline" onClick={() => jump(branch)}>
-                  {here ? "Check version" : "Get workspace"}
-                  <ArrowRight />
+              {label}
+              {label === "Activity" && count > 0 && <small>{count}</small>}
+            </button>
+          ))}
+        </nav>
+      </header>
+      {error && <p role="alert">{error}</p>}
+      {tab === "Workspaces" && (
+        <div className={"teamSplit grow" + (reading && info ? " viewing" : "")}>
+          <div className="teamBranches flexcol">
+            <input
+              aria-label="Find workspace or person"
+              placeholder="Find workspace, person or chat"
+              value={query}
+              onChange={(e) => {
+                filter(e.target.value);
+              }}
+            />
+            <div className="teamResults">
+              {hits.map(([key, g]) => (
+                <button
+                  key={key}
+                  className="sharedSpace"
+                  data-team-branch={key}
+                  aria-pressed={name === key}
+                  onClick={() => pick(key)}
+                >
+                  <GitBranch />
+                  <span className="grow">
+                    <strong title={g.title}>{g.title}</strong>
+                    <small>{[...g.names].join(", ") || "This device"}</small>
+                  </span>
+                  {ws.peers.some((p) => p.branch === key) ? (
+                    <small className="online">Online</small>
+                  ) : g.at ? (
+                    <time title={new Date(g.at).toLocaleString()}>
+                      {new Date(g.at).toLocaleDateString(undefined, {
+                        month: "short",
+                        day: "numeric",
+                      })}
+                    </time>
+                  ) : null}
                 </button>
-              </div>
-              {chats.map((c) => (
-                <details key={c.id} data-team-chat={c.id}>
-                  <summary>
-                    <MessageSquare />
-                    {c.title}
-                  </summary>
-                  <Transcript
-                    messages={messages.filter((m) => m.thread === c.id)}
-                  />
-                  <button
-                    className="outline"
-                    onClick={() => jump(branch, c.id)}
-                  >
-                    Continue in workspace
-                  </button>
-                </details>
               ))}
+              {!hits.length && (
+                <p>
+                  {query
+                    ? "No matching workspaces"
+                    : "No workspaces shared yet."}
+                </p>
+              )}
+            </div>
+          </div>
+          {!info && name && (
+            <p className="teamEmpty">
+              This workspace is no longer shared.{" "}
+              <button
+                onClick={() => {
+                  choose("");
+                  selectTopic("");
+                  readPane(false);
+                }}
+              >
+                All workspaces
+              </button>
+            </p>
+          )}
+          {info && (
+            <section key={name} className="teamDetail flexcol">
+              <div className="teamTopic">
+                <button className="teamReturn" onClick={() => readPane(false)}>
+                  All workspaces
+                </button>
+                <div className="row">
+                  <h3 className="grow" tabIndex={-1}>
+                    {info.title}
+                  </h3>
+                  <button className="outline" onClick={() => jump()}>
+                    {here ? "Check version" : "Get workspace"}
+                    <ArrowRight />
+                  </button>
+                </div>
+                <small>
+                  {name}
+                  {here?.head
+                    ? " / " + here.head.slice(0, 8) + " on this device"
+                    : ""}
+                </small>
+                {info.reports?.map((report) => (
+                  <small key={report.device}>
+                    {report.nickname} / {report.head.slice(0, 8)}
+                    {here && here.head !== report.head
+                      ? " / Different from this computer"
+                      : ""}
+                  </small>
+                ))}
+                {topics.length > 1 && (
+                  <select
+                    aria-label="Shared conversation"
+                    value={current?.id}
+                    onChange={(e) => selectTopic(e.target.value)}
+                  >
+                    {topics.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.title}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {topics.length === 1 && (
+                  <div className="row teamChatName">
+                    <MessageSquare />
+                    {current.title}
+                  </div>
+                )}
+              </div>
+              {current ? (
+                <>
+                  <Transcript
+                    key={current.id}
+                    replies={replies}
+                    messages={conversations.get(current.id)!}
+                    openFile={openFile}
+                  />
+                  <footer className="row">
+                    <small className="grow">Replies go to teammates only</small>
+                    <button
+                      className="primary"
+                      onClick={() => jump(current.id)}
+                    >
+                      Continue in workspace
+                      <ArrowRight />
+                    </button>
+                  </footer>
+                </>
+              ) : (
+                <div className="teamEmpty">
+                  <MessageSquare />
+                  <h3>No shared conversations</h3>
+                  <p>
+                    Team chats on this branch will appear here. Private chats
+                    stay on their original device.
+                  </p>
+                </div>
+              )}
             </section>
-          );
-        })}
-    </div>
+          )}
+        </div>
+      )}
+      {tab === "Activity" && (
+        <section className="teamActivity">
+          {activityFor(ws.p)?.rows.length ? (
+            <CatchUp ws={ws} open={openUpdate} />
+          ) : (
+            <p>No updates from teammates yet.</p>
+          )}
+          {summary}
+        </section>
+      )}
+      <section className="teamRevisions" hidden={tab !== "Revisions"}>
+        {revisions}
+      </section>
+    </section>
   );
 }
 
-export function Transcript({ messages }: { messages: Message[] }) {
+export function Transcript({
+  replies,
+  messages,
+  openFile,
+}: {
+  replies?: Replies;
+  messages: Message[];
+  openFile?: (item: Attachment) => void;
+}) {
+  const feed = useRef<HTMLDivElement>(null);
+  const nearEnd = useRef(true);
+  const [count, expand] = useState(60);
+  const ids = new Set(messages.map((m) => m.id));
+  const topLevel = replies
+    ? messages.filter((m) => !m.parent || !ids.has(m.parent))
+    : messages;
+  const displayed = openFile ? topLevel.slice(-count) : topLevel;
+  useEffect(() => {
+    const el = feed.current;
+    if (openFile && el && nearEnd.current) el.scrollTop = el.scrollHeight;
+  }, [messages.length, !!openFile]);
   return (
-    <div className="teamPreview">
-      {messages.map((m) => (
+    <div
+      className="teamPreview"
+      ref={feed}
+      onScroll={(e) => {
+        const el = e.currentTarget;
+        nearEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+      }}
+    >
+      {openFile && topLevel.length > count && (
+        <button className="outline" onClick={() => expand(count + 60)}>
+          Show earlier messages
+        </button>
+      )}
+      {displayed.map((m) => (
         <div key={m.id}>
+          {replies && m.parent && <small>Original message unavailable</small>}
           <strong>{m.author}</strong>
+          {openFile && (
+            <time title={new Date(m.at).toLocaleString()}>
+              {new Date(m.at).toLocaleTimeString([], {
+                hour: "numeric",
+                minute: "2-digit",
+              })}
+            </time>
+          )}
           {m.state && (
             <small>{m.state === "working" ? "In progress" : m.state}</small>
           )}
-          <p>
-            {m.text || m.events.filter((e) => e.type === "update").at(-1)?.text}
-          </p>
-          {!!m.attachments.length && (
-            <small>Files: {m.attachments.map((a) => a.name).join(", ")}</small>
+          {m.role === "assistant" && m.text ? (
+            <ResponseText text={m.text} readOnly />
+          ) : (
+            <p>
+              {m.text ||
+                m.events.filter((e) => e.type === "update").at(-1)?.text}
+            </p>
           )}
+          {openFile && replies && (
+            <TeamReplies
+              message={m}
+              messages={messages}
+              replies={replies}
+              openFile={openFile}
+            />
+          )}
+          {openFile
+            ? m.attachments
+                .filter((f) => !replies || kind(f) !== "Image")
+                .map((file, i) => (
+                  <button
+                    className="teamFile"
+                    key={i}
+                    onClick={() => openFile(file)}
+                  >
+                    <span>{file.name}</span>
+                  </button>
+                ))
+            : !!m.attachments.length && (
+                <small>
+                  Files: {m.attachments.map((a) => a.name).join(", ")}
+                </small>
+              )}
         </div>
       ))}
     </div>
+  );
+}
+function TeamReplies({
+  message,
+  messages,
+  replies,
+  openFile,
+}: {
+  message: Message;
+  messages: Message[];
+  replies: Replies;
+  openFile: (item: Attachment) => void;
+}) {
+  const { select, ws, attach, notes } = replies;
+  const files = message.attachments.filter((f) => kind(f) === "Image");
+  const comments = messages.filter(
+    (m) => m.parent === message.id && !m.pin,
+  ).length;
+  return (
+    <>
+      {!!files.length && (
+        <Gallery
+          items={files}
+          notes={photoNotes(message, messages, notes, select)}
+          attach={attach}
+          open={openFile}
+        />
+      )}
+      <NoteLinks parent={message} rows={messages} ws={ws} select={select} />
+      <button className="teamReply" onClick={() => select(message)}>
+        <MessageSquare />
+        {comments
+          ? comments === 1
+            ? "1 reply"
+            : comments + " replies"
+          : "Reply"}
+      </button>
+    </>
   );
 }

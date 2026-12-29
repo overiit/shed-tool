@@ -5,6 +5,7 @@ import type { NoteView } from "./pins";
 import {
   useWorkspaceList,
   SharedWorkspaces,
+  visibleToTeam,
   Transcript,
   sharedTrees,
 } from "./SharedWorkspaces";
@@ -607,6 +608,7 @@ function Workbench({
   const [repo, setRepo] = useState(initial),
     [page, setPage] = useState(p.place?.page || "Chat"),
     [item, setItem] = useState(p.place?.item),
+    [teamVisit, revisitTeam] = useState(0),
     [modal, setModal] = useState(() =>
       !p.config &&
       !localStorage.getItem("setup." + ws.key) &&
@@ -702,6 +704,7 @@ function Workbench({
     if (!count) return notify("Already attached");
     save();
     setPreview(undefined);
+    if (page === "Team work" && !shelf) void go("Chat");
     notify(
       (items.length === 1
         ? items[0].name
@@ -996,7 +999,7 @@ function Workbench({
     const wanted = p.chats.find((x) => x.id === place.thread);
     if (wanted && wanted.branch !== target) {
       notify("Open the " + wanted.branch + " workspace to see this chat");
-      setModal("Team work");
+      panel("Team work");
       return;
     }
     const here = commitPlace();
@@ -1859,14 +1862,20 @@ function Workbench({
     notify,
     review,
   };
-  const panel = (name: string) => setModal(name);
+  function panel(name: string, branch?: string) {
+    if (name === "Team work" && p.config) {
+      if (branch) revisitTeam((i) => i + 1);
+      setModal("");
+      void go(name, branch);
+    } else setModal(name);
+  }
   const close = () => {
     if (modal === "Welcome to your project")
       localStorage.setItem("setup." + ws.key, "done");
     transfer.current = undefined;
     setModal("");
   };
-  const pages = ["Tasks", "Docs"];
+  const pages = ["Tasks", "Docs", "Team work"];
   const profiles = visibleProfiles(projects);
   const currentProfile = profiles.find((ref) => ref.id === ws.id);
   const projectTitle = currentProfile
@@ -1950,7 +1959,7 @@ function Workbench({
       handoffNote: text,
     });
     notify("Queued revision and chat for sync");
-    setModal("Team work");
+    panel("Team work");
   }
   const entries = p.entries.filter((x) => !x.deleted);
   const play = useCurrentVersion({
@@ -2011,14 +2020,25 @@ function Workbench({
     thread &&
     p.messages.find(
       (m) =>
-        m.thread === chat.id &&
+        (page === "Team work"
+          ? visibleToTeam(m, ws) && m.thread === thread.thread
+          : m.thread === chat.id) &&
         m.id === ("image" in thread ? thread.parent : thread.id),
     );
   const selectNotes = (view?: NoteView) => {
     setThread(view);
     if (view) setShelf(null);
   };
-  const notePanel = parent && (
+  const discussionChat =
+    page === "Team work"
+      ? p.chats.find(
+          (c) =>
+            c.id === parent?.thread &&
+            !c.privateChat &&
+            c.branch === parent?.branch,
+        )
+      : chat;
+  const notePanel = parent && discussionChat && (
     <section style={{ width: replies }} className="discussionPane flexcol">
       <Resize
         name="Discussion width"
@@ -2030,7 +2050,7 @@ function Workbench({
         <PhotoNotes
           key={parent.id + ":" + notes.image}
           ws={ws}
-          chat={chat}
+          chat={discussionChat}
           parent={parent}
           view={notes}
           select={selectNotes}
@@ -2040,7 +2060,7 @@ function Workbench({
         <Discussion
           key={parent.id}
           ws={ws}
-          chat={chat}
+          chat={discussionChat}
           parent={parent}
           close={() => setThread(undefined)}
           preview={show}
@@ -2684,122 +2704,6 @@ function Workbench({
         invite={() => panel("Share project")}
         manage={() => panel("Team sync")}
       />
-    ) : modal === "Team work" ? (
-      <>
-        <div className="teamLead row">
-          <Users />
-          <strong className="grow">{projectTitle}</strong>
-          <button className="primary" onClick={() => setModal("Share project")}>
-            Share project
-          </button>
-        </div>
-        <p>
-          {ws.status} / {ws.peers.length} others online
-        </p>
-        <SharedWorkspaces
-          ws={ws}
-          local={visible}
-          follow={follow}
-          navigate={(page, id) => {
-            setModal("");
-            void go(page, id);
-          }}
-        />
-        <details className="oldRevisions">
-          <summary>Revision history and notes</summary>{" "}
-          {ws.peers.map((peer) => (
-            <p className="teamMember" key={peer.keyId + "/" + peer.deviceId}>
-              {peer.nickname} / {peer.branch}
-            </p>
-          ))}
-          <button
-            className="outline"
-            disabled={
-              chat.privateChat ||
-              !repo.head ||
-              !repo.upstream ||
-              !!repo.ahead ||
-              !!repo.behind ||
-              !ws.client
-            }
-            onClick={() => shareHandoff()}
-          >
-            Share pushed revision
-          </button>
-          <button
-            className="outline"
-            onClick={() => panel("Workspace handoff")}
-          >
-            Revision notes
-          </button>
-          <small>
-            {chat.privateChat
-              ? "Private chats cannot be shared. Switch to a team chat to share a pushed revision."
-              : "Sharing includes earlier chat messages, replies and attachments. Push your branch first. Local edits stay here."}
-          </small>
-          {entries
-            .filter((x) => x.type === "handoff")
-            .reverse()
-            .map((e) => (
-              <section key={e.id} data-revision={e.id}>
-                <button className="choice" onClick={() => follow(e)}>
-                  {e.title} / {e.branch} / {e.body.slice(0, 8)}
-                  <ArrowUpRight />
-                </button>
-                {e.localOnly &&
-                  e.sharedProject === ws.client?.config.projectId && (
-                    <button
-                      disabled={!ws.client}
-                      onClick={() => ws.edit({ ...e })}
-                    >
-                      Retry sharing
-                    </button>
-                  )}
-                {e.awaitingEcho && <small>Waiting for sync</small>}
-                {e.handoffNote && (
-                  <>
-                    <p className="handoffText">{e.handoffNote}</p>
-                    <button
-                      onClick={() =>
-                        attach(
-                          promptAttachment({
-                            title: "Handoff - " + e.branch,
-                            body: e.handoffNote!,
-                          }),
-                        )
-                      }
-                    >
-                      Attach to chat
-                    </button>
-                  </>
-                )}
-              </section>
-            ))}
-        </details>{" "}
-        {summaryPrompt(p) ? (
-          <button
-            className="outline"
-            title="Start a new chat with shared titles and statuses from the last 24 hours"
-            onClick={() => {
-              const prompt = summaryPrompt(p);
-              if (prompt) {
-                setModal("");
-                startChat(undefined, true, prompt);
-              }
-            }}
-          >
-            Draft activity summary request
-          </button>
-        ) : (
-          <small>
-            No teammate updates from the last 24 hours to summarize.
-          </small>
-        )}
-        <button onClick={() => panel("Server projects")}>
-          Server projects
-        </button>
-        <button onClick={() => setModal("Team sync")}>Manage sync</button>
-      </>
     ) : Object.values(shortcutTitles).includes(modal) ? (
       <ChooseShortcut
         slot={choice}
@@ -3277,7 +3181,7 @@ function Workbench({
                         <Images />
                         Assets
                       </button>
-                      {pages.map((name, i) => (
+                      {pages.slice(0, 2).map((name, i) => (
                         <button
                           key={name}
                           className={
@@ -3302,7 +3206,9 @@ function Workbench({
                         </button>
                       ))}
                       <button
-                        className="sidebtn"
+                        className={
+                          "sidebtn" + (page === "Team work" ? " active" : "")
+                        }
                         onClick={() => panel("Team work")}
                       >
                         <Users />
@@ -3583,7 +3489,9 @@ function Workbench({
                         onClick={() => setModal("Share project")}
                       >
                         <Users />
-                        Share
+                        {page === "Team work" && ws.session?.owner
+                          ? "Invite a teammate"
+                          : "Share"}
                       </button>
                     </>
                   ) : (
@@ -3935,71 +3843,235 @@ function Workbench({
                           refresh={refresh}
                         />
                       )}
-                      {pages.includes(page) && shelf !== "page" && (
-                        <Catalog
-                          key={page}
-                          {...docsProps}
-                          task={page === "Tasks"}
-                          focus={item}
-                        />
-                      )}
+                      {page === "Team work" &&
+                        shelf !== "page" &&
+                        (p.config ? (
+                          <SharedWorkspaces
+                            visit={teamVisit}
+                            replies={{ ws, notes, select: setThread, attach }}
+                            ws={ws}
+                            local={visible}
+                            follow={follow}
+                            navigate={(page, id) => {
+                              void go(page, id);
+                            }}
+                            openFile={show}
+                            selected={item}
+                            revisions={
+                              <div className="oldRevisions">
+                                {ws.peers.map((peer) => (
+                                  <p
+                                    className="teamMember"
+                                    key={peer.keyId + "/" + peer.deviceId}
+                                  >
+                                    {peer.nickname} / {peer.branch}
+                                  </p>
+                                ))}
+                                <strong>
+                                  From this computer / {branch} /{" "}
+                                  {chat.privateChat
+                                    ? "Private chat"
+                                    : chat.title}
+                                </strong>
+                                <button
+                                  className="outline"
+                                  disabled={
+                                    chat.privateChat ||
+                                    !repo.head ||
+                                    !repo.upstream ||
+                                    !!repo.ahead ||
+                                    !!repo.behind ||
+                                    !ws.client
+                                  }
+                                  onClick={async () => {
+                                    if (
+                                      await confirmAction(
+                                        "Share " +
+                                          branch +
+                                          " at " +
+                                          repo.head?.slice(0, 8) +
+                                          " with " +
+                                          ws.session?.project.name +
+                                          '? This includes the full chat "' +
+                                          chat.title +
+                                          '", replies and attachments. Local file edits stay here.',
+                                      )
+                                    )
+                                      await shareHandoff();
+                                  }}
+                                >
+                                  Share pushed revision
+                                </button>
+                                <button
+                                  className="outline"
+                                  onClick={() => panel("Workspace handoff")}
+                                >
+                                  Revision notes
+                                </button>
+                                <small>
+                                  {chat.privateChat
+                                    ? "Private chats cannot be shared. Switch to a team chat to share a pushed revision."
+                                    : "Sharing includes earlier chat messages, replies and attachments. Push your branch first. Local edits stay here."}
+                                </small>
+                                {entries
+                                  .filter((x) => x.type === "handoff")
+                                  .reverse()
+                                  .map((e) => (
+                                    <section key={e.id} data-revision={e.id}>
+                                      <button
+                                        className="choice"
+                                        onClick={() => follow(e)}
+                                      >
+                                        {e.title} / {e.branch} /{" "}
+                                        {e.body.slice(0, 8)}
+                                        <ArrowUpRight />
+                                      </button>
+                                      {e.localOnly &&
+                                        e.sharedProject ===
+                                          ws.client?.config.projectId && (
+                                          <button
+                                            disabled={!ws.client}
+                                            onClick={() => ws.edit({ ...e })}
+                                          >
+                                            Retry sharing
+                                          </button>
+                                        )}
+                                      {e.awaitingEcho && (
+                                        <small>Waiting for sync</small>
+                                      )}
+                                      {e.handoffNote && (
+                                        <>
+                                          <p className="handoffText">
+                                            {e.handoffNote}
+                                          </p>
+                                          <button
+                                            onClick={() =>
+                                              attach(
+                                                promptAttachment({
+                                                  title:
+                                                    "Handoff - " + e.branch,
+                                                  body: e.handoffNote!,
+                                                }),
+                                              )
+                                            }
+                                          >
+                                            Attach to chat
+                                          </button>
+                                        </>
+                                      )}
+                                    </section>
+                                  ))}
+                              </div>
+                            }
+                            summary={
+                              summaryPrompt(p) ? (
+                                <button
+                                  className="outline"
+                                  title="Start a new chat with shared titles and statuses from the last 24 hours"
+                                  onClick={() => {
+                                    const prompt = summaryPrompt(p);
+                                    if (prompt) {
+                                      setModal("");
+                                      startChat(undefined, true, prompt);
+                                    }
+                                  }}
+                                >
+                                  Draft activity summary request
+                                </button>
+                              ) : (
+                                <small>
+                                  No teammate updates from the last 24 hours to
+                                  summarize.
+                                </small>
+                              )
+                            }
+                            controls={
+                              <>
+                                <button
+                                  onClick={() => panel("Server projects")}
+                                >
+                                  Server projects
+                                </button>
+                                <button onClick={() => panel("Team sync")}>
+                                  Manage sync
+                                </button>
+                              </>
+                            }
+                          />
+                        ) : (
+                          <button onClick={() => panel("Server projects")}>
+                            Connect to a server
+                          </button>
+                        ))}
+                      {pages.includes(page) &&
+                        page !== "Team work" &&
+                        shelf !== "page" && (
+                          <Catalog
+                            key={page}
+                            {...docsProps}
+                            task={page === "Tasks"}
+                            focus={item}
+                          />
+                        )}
                       {gitPages.includes(page) && shelf !== "page" && (
                         <GitPage key={item} {...gitProps} />
                       )}
                       {assetPanel}
                       {notePanel}
                     </div>
-                    <section className="chatDock channel">
-                      <div className="compose measure">
-                        {page !== "Tasks" && (
-                          <div className="linkedTasks">
-                            {entries
-                              .filter(
-                                (e) =>
-                                  e.type === "task" && e.thread === chat.id,
-                              )
-                              .map((e) => (
-                                <button
-                                  key={e.id}
-                                  className="taskJump"
-                                  onClick={() => go("Tasks", e.id)}
-                                >
-                                  <LayoutList /> {e.title}{" "}
-                                  <small>
-                                    {e.stage} / {e.creator}
-                                  </small>
-                                </button>
-                              ))}
-                          </div>
-                        )}
-                        {peers
-                          .filter((x) => x.typing)
-                          .map((x) => (
-                            <small key={x.deviceId}>
-                              {x.nickname} is typing: {x.typing}
+                    {(page !== "Team work" || shelf === "page") && (
+                      <section className="chatDock channel">
+                        <div className="compose measure">
+                          {page !== "Tasks" && (
+                            <div className="linkedTasks">
+                              {entries
+                                .filter(
+                                  (e) =>
+                                    e.type === "task" && e.thread === chat.id,
+                                )
+                                .map((e) => (
+                                  <button
+                                    key={e.id}
+                                    className="taskJump"
+                                    onClick={() => go("Tasks", e.id)}
+                                  >
+                                    <LayoutList /> {e.title}{" "}
+                                    <small>
+                                      {e.stage} / {e.creator}
+                                    </small>
+                                  </button>
+                                ))}
+                            </div>
+                          )}
+                          {peers
+                            .filter((x) => x.typing)
+                            .map((x) => (
+                              <small key={x.deviceId}>
+                                {x.nickname} is typing: {x.typing}
+                              </small>
+                            ))}
+                          {pending && (
+                            <button className="outline" onClick={handOver}>
+                              Stop and continue with {providers[chat.agent]}
+                            </button>
+                          )}
+                          {page !== "Chat" && (
+                            <small>
+                              {chat.title} / {branch}
                             </small>
-                          ))}
-                        {pending && (
-                          <button className="outline" onClick={handOver}>
-                            Stop and continue with {providers[chat.agent]}
-                          </button>
-                        )}
-                        {page !== "Chat" && (
-                          <small>
-                            {chat.title} / {branch}
-                          </small>
-                        )}
-                        {!chat.privateChat && (
-                          <RunnerTarget
-                            ws={ws}
-                            root={root}
-                            chat={chat}
-                            open={() => setModal("Runners")}
-                          />
-                        )}
-                        {composer(isNew ? work : chat, isNew)}
-                      </div>
-                    </section>
+                          )}
+                          {!chat.privateChat && (
+                            <RunnerTarget
+                              ws={ws}
+                              root={root}
+                              chat={chat}
+                              open={() => setModal("Runners")}
+                            />
+                          )}
+                          {composer(isNew ? work : chat, isNew)}
+                        </div>
+                      </section>
+                    )}
                   </>
                 )}
                 {terms.map((session) => (

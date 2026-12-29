@@ -206,7 +206,6 @@ try {
           await p
             .locator(".sharedSpace")
             .filter({ hasText: "dining-room" })
-            .locator("summary")
             .first()
             .click();
           await p
@@ -219,7 +218,37 @@ try {
             .getByText("done", { exact: true })
             .first()
             .waitFor();
-          await snap("shared-workspaces");
+          const dining = p.locator("aside").getByText("dining-room");
+          await dining.click();
+          await p.locator('[data-team-branch="main"]').click();
+          await p
+            .locator(".teamDetail h3")
+            .getByText("main")
+            .or(p.locator(".teamDetail h3").filter({ hasText: /main/i }))
+            .first()
+            .waitFor();
+          await dining.click();
+          await p
+            .locator(".teamDetail h3")
+            .filter({ hasText: "dining-room" })
+            .waitFor();
+          await p
+            .getByLabel("Find workspace or person")
+            .fill("no matches here");
+          await p.getByText("No matching workspaces").waitFor();
+          await p
+            .locator(".teamPreview")
+            .getByText(/Kitchen geometry/)
+            .first()
+            .waitFor();
+          await p.getByLabel("Find workspace or person").fill("");
+          await snap("team-view");
+          await p.getByLabel("Find workspace or person").fill("Ali");
+          await p
+            .locator(".sharedSpace")
+            .filter({ hasText: "dining-room" })
+            .waitFor();
+          assert.equal(await p.locator(".chatDock").count(), 0);
           await p.keyboard.press("Escape");
           await p.locator(".navscroll").getByText("Tasks").first().click();
           await p
@@ -477,7 +506,7 @@ try {
         const waitArchived = async (page) => {
           await page.locator("aside").getByText("Team work").first().click();
           await page
-            .locator("dialog[open]")
+            .locator(".teamConnection")
             .getByText(/Project archived/)
             .first()
             .waitFor();

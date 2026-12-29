@@ -85,8 +85,12 @@ try {
       await btn("Link and open");
       await p.locator("dialog[open]").waitFor({ state: "hidden" });
       await label("Message").fill("Unsent private draft");
-      const team = async (page) =>
-        page.locator("aside").getByText("Team work").first().click();
+      const activity = async (page) =>
+        page.locator(".teamView nav").getByText("Activity").click();
+      const team = async (page) => {
+        await page.locator("aside").getByText("Team work").first().click();
+        await activity(page);
+      };
       const saved = (page, fresh) =>
         page.waitForFunction(async (count) => {
           const key = "project:" + localStorage.getItem("last");
@@ -157,25 +161,32 @@ try {
       const rows = page.locator(".catchList button");
       await rows.first().waitFor();
       assert.equal(await rows.count(), 5);
-      await snap("team-updates");
+      await snap("team-activity");
+      await activity(page);
       await rows.filter({ hasText: "Playtest build" }).click();
       await page
         .locator(".oldRevisions")
         .getByText("Check the music")
         .waitFor();
+      await activity(page);
       await rows.filter({ hasText: "Restaurant menu" }).click();
-      await page.locator("[data-team-branch=menu]:focus").waitFor();
+      await page
+        .locator("[data-team-branch=menu][aria-pressed=true]")
+        .waitFor();
+      await activity(page);
       await rows.filter({ hasText: "Kitchen lighting" }).click();
       await page
         .locator(".teamPreview")
         .getByText("Private payload detail")
         .waitFor();
       await page.locator(".freshCount").filter({ hasText: "2 new" }).waitFor();
+      await activity(page);
       await rows.filter({ hasText: "Test the service bell" }).click();
       await label("Title").waitFor();
       assert.equal(await label("Title").inputValue(), "Test the service bell");
       await page.keyboard.press("Escape");
       await team(page);
+      await activity(page);
       await rows.filter({ hasText: "Lunch service rules" }).click();
       await page
         .locator(".docsGrid h1")
@@ -193,6 +204,7 @@ try {
       await team(page);
       await entry("extra", "Review ingredients");
       await page.locator(".freshCount").filter({ hasText: "1 new" }).waitFor();
+      await saved(page,1);
       await btn("Mark all as seen");
       await page.locator(".freshCount").waitFor({ state: "hidden" });
       await saved(page, 0);
