@@ -238,7 +238,7 @@ export class InvitationError extends Error {
   constructor(readonly retry: boolean) {
     super(
       retry
-        ? "No confirmation came back. Retry in this window. Servers with recovery support can restore your sign-in for 10 minutes after acceptance."
+        ? "No confirmation came back. Retry in this window within 10 minutes. If recovery fails, ask the owner to revoke any unused sign-in before inviting you again."
         : "This invitation may have expired, been used or been revoked. Ask the owner for a new link.",
     );
   }
@@ -276,7 +276,8 @@ async function redeemInvitation(
       typeof data?.key !== "string" ||
       !/^shed_[A-Za-z0-9_-]{43}$/.test(data.key) ||
       (data.path !== "" && data.path !== "/p/" + id) ||
-      (server !== projectUrl(server, "") && url !== server)
+      (server !== projectUrl(server, "") &&
+        server !== projectUrl(server, "/p/" + id))
     )
       throw new InvitationError(true);
     return { url, key: data.key, nickname, projectId: id };

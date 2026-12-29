@@ -99,12 +99,14 @@ export function ConnectServer({
         const directoryOnly = !fromLink && server === target;
         const existing = projects.find(
           (row) =>
-            (!!row.path || fromLink) && projectUrl(server, row.path) === target,
+            ((!!row.path || fromLink) &&
+              projectUrl(server, row.path) === target) ||
+            (!row.path && target === projectUrl(server, "/p/" + row.id)),
         );
         if (existing || directoryOnly) {
           const current = {
             ...prior,
-            url: target,
+            url: existing ? projectUrl(server, existing.path) : server,
             projectId: existing?.id,
             nickname: nick.trim(),
           };

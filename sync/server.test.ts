@@ -1237,6 +1237,19 @@ test("a failed local sign-in save preserves the claim until the caller can save 
   );
 });
 
+test("a scoped primary project link returns the canonical server address", async () => {
+  init();
+  const { code } = await request("invites", "POST", { label: "Studio" });
+  const url = current.server.url.origin;
+  const config = await SyncClient.join(
+    url + "/p/" + current.project.id,
+    code,
+    "Reviewer",
+  );
+  expect(config.projectId).toBe(current.project.id);
+  expect(config.url).toBe(url);
+});
+
 test("only owners create projects and members can join them", async () => {
   init();
   const { key } = await request("keys", "POST", { label: "Studio" });
