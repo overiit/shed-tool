@@ -1,0 +1,246 @@
+import { useState } from "react";
+import { Check, Copy } from "lucide-react";
+import { APP_VERSION } from "../sync/version";
+import { VersionCheck } from "./ConnectionCheck";
+import { localAddress } from "./hosts";
+
+const repository = "https://github.com/overiit/shed-tool.git";
+const tag = /^\d+\.\d+\.\d+$/.test(APP_VERSION) ? "v" + APP_VERSION : undefined;
+const compose = [
+  "(",
+  "set -eu",
+  "git clone " + (tag ? "--branch " + tag + " " : "") + repository,
+  "cd shed-tool",
+  ...(tag
+    ? ['export SHED_VERSION="' + APP_VERSION + '"']
+    : [
+        "git fetch --tags",
+        "release=$(git tag --sort=-v:refname | grep -Ex 'v[0-9]+[.][0-9]+[.][0-9]+' | head -n 1)",
+        'test -n "$release" && git switch --detach "$release" || exit 1',
+        'export SHED_VERSION="${release#v}"',
+      ]),
+  "umask 077",
+  "install -d -m 700 .shed-sync/docker",
+  "openssl rand -hex 32 > .shed-sync/docker/owner",
+  "chmod 444 .shed-sync/docker/owner",
+  "docker compose up -d --build --wait",
+  "curl -fsS http://127.0.0.1:4320/v1/version",
+  ")",
+].join("\n");
+
+function hostname(input: string) {
+  const host = input
+    .trim()
+    .replace(/^https:\/\//i, "")
+    .replace(/\/$/, "")
+    .toLowerCase();
+  if (
+    host.length > 253 ||
+    !host.includes(".") ||
+    !host
+      .split(".")
+      .every((piece) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(piece)) ||
+    !/[a-z]$/.test(host)
+  )
+    return "";
+  try {
+    const url = new URL("https://" + host);
+    if (url.hostname === host && !localAddress(url.href)) return host;
+  } catch {}
+  return "";
+}
+
+function Snippet({ name, text }: { name: string; text: string }) {
+  const [saved, mark] = useState("");
+  const [failed, fail] = useState("");
+  return (
+    <div className="setupSnippet">
+      <code dir="ltr" tabIndex={0}>
+        {text}
+      </code>
+      <button
+        type="button"
+        className="outline"
+        aria-label={"Copy " + name}
+        title={"Copy " + name}
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(text);
+            mark(text);
+            fail("");
+          } catch {
+            mark("");
+            fail(text);
+          }
+        }}
+      >
+        {saved === text ? <Check /> : <Copy />}
+      </button>
+      {failed === text && (
+        <small role="alert">
+          Clipboard unavailable. Select the text to copy it.
+        </small>
+      )}
+      {saved === text && <small role="status">Copied {name}</small>}
+    </div>
+  );
+}
+
+export function HostGuide({ connect }: { connect: (url: string) => void }) {
+  const [domain, set] = useState("");
+  const [step, go] = useState(0);
+  const [method, choose] = useState("Coolify");
+  const host = hostname(domain);
+  const server = host ? "https://" + host : "";
+  const coolify = method === "Coolify";
+  return (
+    <section className="hostGuide">
+      <div className="row wrap">
+        <strong className="grow">Host a team server</strong>
+        <div role="group" aria-label="Hosting method" className="seg row">
+          {["Coolify", "Docker Compose"].map((label) => (
+            <button
+              type="button"
+              key={label}
+              aria-pressed={method === label}
+              onClick={() => {
+                choose(label);
+                go(0);
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <p>
+        One server can host all your projects. Everyone you invite can see and
+        update them. You choose which projects to share.
+      </p>
+      <label>
+        Server domain
+        <input
+          placeholder="sync.example.org"
+          autoCapitalize="none"
+          spellCheck={false}
+          autoComplete="off"
+          value={domain}
+          onChange={(e) => {
+            set(e.target.value);
+            go(0);
+          }}
+        />
+      </label>
+      {domain && !host && (
+        <small role="alert">
+          Use a domain such as sync.example.org. Leave out paths, ports,
+          credentials and invitation codes.
+        </small>
+      )}
+      {server && (
+        <>
+          <div role="group" className="setupStages" aria-label="Setup steps">
+            {["Install", "Connect domain", "Verify"].map((item, i) => (
+              <button
+                type="button"
+                key={item}
+                aria-current={step === i ? "step" : undefined}
+                onClick={() => go(i)}
+              >
+                {i + 1}. {item}
+              </button>
+            ))}
+          </div>
+          {step === 0 &&
+            (coolify ? (
+              <div>
+                <strong>Create a Compose application</strong>
+                <p>
+                  In Coolify, select Docker Compose and use this Git repository
+                  {tag ? " at " + tag : ""}. Set the base directory to / and use
+                  only /compose.yaml.
+                </p>
+                <Snippet name="repository address" text={repository} />
+
+                <strong>Set the owner key</strong>
+                <p>
+                  Use your password manager to create 64 random hexadecimal
+                  characters. Save them as the private runtime variable{" "}
+                  <code>SHED_OWNER_KEY</code>. Never set a build argument. Keep
+                  the same key and volume on redeploy.
+                </p>
+              </div>
+            ) : (
+              <div>
+                <strong>Install on a new Linux server</strong>
+                <p>
+                  Use a private shell with Docker Compose, Git, curl and
+                  OpenSSL. Run once in a directory without a shed-tool folder.
+                  Existing servers need the upgrade guide.
+                </p>
+                <Snippet name="setup commands" text={compose} />
+                <p>
+                  Keep the generated key from shed-tool/.shed-sync/docker/owner
+                  private. Back up the data volume and this key separately.
+                </p>
+              </div>
+            ))}
+          {step === 1 &&
+            (coolify ? (
+              <div>
+                <strong>Set the domain for the sync service</strong>
+                <p>
+                  Point DNS to the server. Coolify uses 4320 internally. Leave
+                  host ports empty and keep the volume at /data. Deploy after
+                  setting this domain.
+                </p>
+                <Snippet name="Coolify domain" text={server + ":4320"} />
+              </div>
+            ) : (
+              <div>
+                <strong>Route HTTPS to the server</strong>
+                <p>
+                  Point DNS to this host, allow ports 80 and 443 to reach Caddy
+                  and keep 4320 private. Add this site to the Caddyfile on the
+                  same host, then reload Caddy.
+                </p>
+                <Snippet
+                  name="Caddy site"
+                  text={host + " {\n    reverse_proxy 127.0.0.1:4320\n}"}
+                />
+              </div>
+            ))}
+          {step < 2 ? (
+            <div className="row">
+              <button
+                className="primary"
+                type="button"
+                onClick={() => go(step + 1)}
+              >
+                {step === 0 ? "Set up domain" : "Check server"}
+              </button>
+            </div>
+          ) : (
+            <section className="hostCheck" key={server + method}>
+              <div className="row">
+                <strong>{server}</strong>
+              </div>
+              <small>
+                Use only a trusted proxy. Check that HTTPS also protects the
+                connection from Cloudflare to your host before sending a key.
+              </small>
+              <VersionCheck address={server} directory onCheck={() => {}} />
+              <button
+                type="button"
+                className="primary"
+                onClick={() => connect(server)}
+              >
+                Continue to sign-in
+              </button>
+            </section>
+          )}
+        </>
+      )}
+    </section>
+  );
+}

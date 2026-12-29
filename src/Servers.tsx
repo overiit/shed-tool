@@ -15,6 +15,7 @@ import {
   ServerIdentity,
 } from "./ProjectLocations";
 import { saveServerName, useServerNames } from "./server-labels";
+import { HostGuide } from "./HostGuide";
 import { LocalHost } from "./LocalHost";
 import type { Invitation } from "./ProjectStart";
 import { ConnectServer } from "./ConnectServer";
@@ -67,6 +68,7 @@ export type LinkProject = (
   profileId?: string,
 ) => Promise<void>;
 export function Servers({
+  startingUrl,
   destination,
   lockInvite,
   invitation,
@@ -80,6 +82,7 @@ export function Servers({
 }: {
   lockInvite?: (busy: boolean) => void;
   destination?: Destination;
+  startingUrl?: string;
   invitation?: Invitation;
   local: () => void;
   ws?: Workspace;
@@ -95,6 +98,7 @@ export function Servers({
     [incoming, offer] = useState(invitation),
     [issuing, setIssuing] = useState(false),
     [grant, inviteTo] = useState<{ target: DirectoryProject; host: string }>(),
+    [guide, setup] = useState(false),
     [localMode, localOnly] = useState(false),
     [form, show] = useState(false),
     [busy, wait] = useState(false),
@@ -316,6 +320,12 @@ export function Servers({
     search("");
     return data;
   }
+  function prepareConnection(server: string) {
+    setup(false);
+    address(server);
+    show(true);
+    fail("");
+  }
   useEffect(() => {
     void run(async () => {
       let saved = await savedHosts();
@@ -327,6 +337,10 @@ export function Servers({
       const location = config || ws?.p.previousLink;
       const requested = sessionStorage.getItem("openHost");
       sessionStorage.removeItem("openHost");
+      if (startingUrl) {
+        prepareConnection(startingUrl);
+        return;
+      }
       if (destination) {
         const server = saved.find((h) => h.url === destination.server);
         if (!server) {
@@ -478,6 +492,7 @@ export function Servers({
   }
   const add = () => {
     localOnly(false);
+    setup(false);
     show(true);
     pick(undefined);
     create(false);
@@ -533,6 +548,7 @@ export function Servers({
             inviteTo(undefined);
             offer(undefined);
             localOnly(!h);
+            setup(false);
             pick(undefined);
             create(false);
             show(false);
@@ -602,6 +618,17 @@ export function Servers({
               <FolderOpen /> Open or create a local project
             </button>
           </>
+        ) : guide ? (
+          <>
+            <button
+              type="button"
+              className="backToProjects"
+              onClick={() => setup(false)}
+            >
+              Back to sign-in
+            </button>
+            <HostGuide connect={prepareConnection} />
+          </>
         ) : form ? (
           <>
             <ConnectServer
@@ -664,19 +691,29 @@ export function Servers({
               }}
             />
             {!url && !incoming && (
-              <details className="localHostSetup">
-                <summary>Host on this computer</summary>
-                <LocalHost
-                  compact
+              <>
+                <button
+                  type="button"
+                  className="outline"
                   disabled={busy}
-                  connect={async (h) => {
-                    await load(
-                      { ...h, nickname: config?.nickname || "You" },
-                      true,
-                    );
-                  }}
-                />
-              </details>
+                  onClick={() => setup(true)}
+                >
+                  Set up a team server
+                </button>
+                <details className="localHostSetup">
+                  <summary>Host on this computer</summary>
+                  <LocalHost
+                    compact
+                    disabled={busy}
+                    connect={async (h) => {
+                      await load(
+                        { ...h, nickname: config?.nickname || "You" },
+                        true,
+                      );
+                    }}
+                  />
+                </details>
+              </>
             )}
           </>
         ) : creating ? (

@@ -1173,3 +1173,93 @@
     justify-self: start;
   }
 }
+
+.hostGuide {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.hostGuide .setupStages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.hostGuide .setupStages button {
+  font-size: 12px;
+  color: var(--muted);
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  padding: 6px;
+}
+.hostGuide .setupStages button[aria-current] {
+  color: var(--text);
+  border-color: var(--accent);
+}
+.hostGuide p,
+.hostGuide small {
+  color: var(--muted);
+  margin: 0;
+}
+.hostGuide p code {
+  color: var(--text);
+  font: 12px var(--mono);
+  display: inline;
+  padding: 0;
+}
+.hostGuide strong + p {
+  margin-top: 4px;
+}
+.hostGuide label {
+  display: grid;
+  gap: 5px;
+}
+.hostGuide label input {
+  min-width: 0;
+}
+.hostGuide .setupSnippet {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+  background: var(--side);
+  border: 1px solid var(--line);
+  border-radius: var(--curve);
+  padding: 6px 7px;
+  margin: 6px 0;
+}
+.hostGuide .setupSnippet code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  flex: 1;
+  min-width: 0;
+  max-height: 142px;
+  overflow: auto;
+  background: none;
+  padding: 5px;
+  font-size: 12px;
+}
+.hostGuide .setupSnippet small {
+  flex: 0 0 100%;
+}
+.hostCheck {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.hostCheck .row {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.hostGuide .hostCheck .versionCheck {
+  justify-self: stretch;
+}
+.hostGuide [role="alert"] {
+  color: var(--error);
+}

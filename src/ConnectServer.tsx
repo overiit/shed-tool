@@ -197,7 +197,11 @@ export function ConnectServer({
         </div>
       ) : (
         <>
-          <h3>{initial.url ? "Edit connection" : "Connect to a server"}</h3>
+          <h3>
+            {initial.url && hosts.some((h) => h.url === initial.url)
+              ? "Edit connection"
+              : "Connect to a server"}
+          </h3>
           <label>
             {initial.url
               ? "Server address"
