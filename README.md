@@ -60,6 +60,8 @@ Select a task and choose **Start in new workspace**. The attached task holds its
 
 Team work lists shared workspaces and conversations. For an optional note on an exact pushed commit, right-click a workspace and choose **Revision notes**. Review the conversation before sharing earlier messages and attachments.
 
+After the initial sync, **Team work** shows the latest change per shared task, document, conversation, revision or workspace from other devices. Open a row to review it. **Mark all as seen** clears the count on this device. The most recent 50 items are kept locally for this project. **Draft activity summary request** opens a fresh read-only chat with teammate names, shared titles and statuses from the last day. Review the draft before sending it.
+
 ## Install
 
 Pick a package on [GitHub Releases](https://github.com/overiit/shed-tool/releases/latest). Git is required for local projects. You can start with one computer and add a sync server later.

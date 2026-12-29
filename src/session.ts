@@ -1,3 +1,10 @@
+import {
+  activityFor,
+  beginActivity,
+  markSeen,
+  noteUpdate,
+  activityScope,
+} from "./catchup";
 import { inventory } from "./SharedWorkspaces";
 import { listen } from "@tauri-apps/api/event";
 import { recoverRunner, runRemote, type Target } from "./runner-client";
@@ -147,6 +154,11 @@ export class Workspace {
         }
       },
       onCaughtUp: () => {
+        if (this.client !== client) return;
+        if (!activityFor(this.p)?.ready) {
+          markSeen(this.p);
+          this.save();
+        }
         this.reconcile(client);
         this.reportInterruptions(client);
       },
@@ -174,7 +186,12 @@ export class Workspace {
     this.opening?.stop();
     this.opening = client;
     try {
-      const cursorProject = this.p.cursorProject || this.p.config?.projectId;
+      const priorLink = this.p.config || this.p.previousLink;
+      const previousScope = activityScope(priorLink);
+      const cursorProject =
+        previousScope && previousScope === activityScope(client.config)
+          ? this.p.cursorProject || this.p.config?.projectId
+          : undefined;
       const session = await client.start(
         cursorProject ? this.p.lastSeq : 0,
         cursorProject,
@@ -202,6 +219,7 @@ export class Workspace {
       }
       this.p.cursorProject = session.project.id;
       this.p.config = { ...client.config };
+      beginActivity(this.p);
       this.p.previousLink = {
         url: client.config.url,
         projectId: client.config.projectId,
@@ -245,7 +263,17 @@ export class Workspace {
     for (const e of events) {
       if (this.client !== client) return;
       if (e.seq <= this.p.lastSeq) continue;
-      if (e.kind === "workspaces" && inventory(e.payload)) {
+      if (e.kind === "workspaces" && validEvent(e) && inventory(e.payload)) {
+        const previous = this.p.teamTrees?.find(
+          (i) => i.device === e.deviceId,
+        )?.trees;
+        noteUpdate(
+          this.p.activity,
+          e,
+          client.profile.deviceId,
+          undefined,
+          previous,
+        );
         this.p.teamTrees = [
           ...(this.p.teamTrees || []).filter((i) => i.device !== e.deviceId),
           {
@@ -272,8 +300,10 @@ export class Workspace {
           delete m.live;
         }
       } else if (e.kind === "message" || e.kind === "entry") {
-        if (desktopEvent(e)) this.applyEvent(client, e);
-        else this.notify("Skipped invalid sync update " + e.seq);
+        if (desktopEvent(e)) {
+          const applied = this.applyEvent(client, e);
+          noteUpdate(this.p.activity, e, client.profile.deviceId, applied);
+        } else this.notify("Skipped invalid sync update " + e.seq);
       }
       if (this.client !== client) return;
       this.p.lastSeq = e.seq;
@@ -321,7 +351,7 @@ export class Workspace {
     const incoming = descriptors.length
       ? { projectId: client.config.projectId, files: descriptors }
       : undefined;
-    let target: RemoteRow;
+    let target: RemoteRow & { id: string };
     if (e.kind === "message" && e.thread) {
       const prior: SharedMessage | undefined = this.p.messages.find(
         (m) => m.id === v.id,
@@ -517,6 +547,7 @@ export class Workspace {
       target = prior || row;
     }
     this.restoreMedia(client, target);
+    return target.id;
   }
   private reconcile(client: SyncClient) {
     if (client !== this.client || !this.p.deferredEntries) return;

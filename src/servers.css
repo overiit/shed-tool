@@ -234,3 +234,48 @@
     flex-wrap: wrap;
   }
 }
+
+.catchUp {
+  border-block: 1px solid var(--line);
+  padding-block: 10px;
+}
+.catchUp summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.catchUp summary span,
+.freshCount {
+  color: var(--accent);
+  margin-left: 8px;
+}
+.catchUp > .row {
+  margin-block: 8px;
+}
+.catchList {
+  max-height: 28vh;
+  overflow: auto;
+}
+.catchList button {
+  width: 100%;
+  height: auto;
+  padding: 8px 6px;
+  text-align: left;
+}
+.catchList button > small {
+  width: 72px;
+}
+.catchList time {
+  font-size: 11px;
+  color: var(--muted);
+}
+.catchList span > * {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sharedSpace[data-team-branch]:focus,
+.sharedSpace summary:focus {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}

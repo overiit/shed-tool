@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { CatchUp } from "./TeamUpdates";
+import type { Update } from "./catchup";
+import { useEffect, useState, useRef } from "react";
 import { GitBranch, MessageSquare, ArrowRight } from "lucide-react";
 import type { Workspace } from "./session";
 import type { Tree } from "./native";
@@ -74,13 +76,66 @@ export function SharedWorkspaces({
   ws,
   local,
   follow,
+  navigate,
 }: {
   ws: Workspace;
   local: Tree[];
+  navigate: (page: string, id: string) => void;
   follow: (e: Entry) => Promise<unknown>;
 }) {
   const [query, filter] = useState(""),
     [error, fail] = useState("");
+  const list = useRef<HTMLDivElement>(null);
+  function openUpdate(row: Update) {
+    fail("");
+    if (row.kind === "handoff") {
+      const history =
+        list.current?.parentElement?.querySelector<HTMLDetailsElement>(
+          ".oldRevisions",
+        );
+      const note = Array.from(
+        history?.querySelectorAll<HTMLElement>("[data-revision]") || [],
+      ).find((item) => item.dataset.revision === row.id);
+      if (!history || !note)
+        return fail("This revision is no longer available.");
+      history.open = true;
+      note.querySelector("button")?.focus({ preventScroll: true });
+      note.scrollIntoView({ block: "center" });
+      return;
+    }
+    if (row.kind === "task" || row.kind === "doc") {
+      const entry = ws.p.entries.find(
+        (item) =>
+          item.id === row.id &&
+          item.sharedProject === ws.p.config?.projectId &&
+          item.type === row.kind &&
+          !item.deleted,
+      );
+      if (!entry) return fail("This update is no longer available.");
+      navigate(row.kind === "task" ? "Tasks" : "Docs", entry.id);
+      return;
+    }
+    filter("");
+    requestAnimationFrame(() => {
+      const group = Array.from(
+        list.current?.querySelectorAll<HTMLElement>("[data-team-branch]") || [],
+      ).find((el) => el.dataset.teamBranch === row.branch);
+      if (!group) return fail("This workspace is no longer shared.");
+      let target: HTMLElement = group;
+      if (row.kind === "message") {
+        const topic = Array.from(group.querySelectorAll("details")).find(
+          (el) => el.dataset.teamChat === row.id,
+        );
+        if (!topic) return fail("This conversation is no longer shared.");
+        topic.open = true;
+        const preview = topic.querySelector(".teamPreview");
+        if (preview) preview.scrollTop = preview.scrollHeight;
+        target = topic.querySelector("summary")!;
+      }
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: "center" });
+    });
+  }
   const groups = sharedTrees(ws);
   for (const t of local)
     if (t.branch && !groups.has(t.branch))
@@ -101,7 +156,8 @@ export function SharedWorkspaces({
     );
   };
   return (
-    <div className="sharedSpaces">
+    <div className="sharedSpaces" ref={list}>
+      <CatchUp ws={ws} open={openUpdate} />
       <div className="row">
         <h3 className="grow">Workspaces</h3>
         <input
@@ -130,7 +186,12 @@ export function SharedWorkspaces({
               c.branch === branch && messages.some((m) => m.thread === c.id),
           );
           return (
-            <section key={branch} className="sharedSpace">
+            <section
+              tabIndex={-1}
+              data-team-branch={branch}
+              key={branch}
+              className="sharedSpace"
+            >
               <div className="row">
                 <GitBranch />
                 <div className="grow">
@@ -151,7 +212,7 @@ export function SharedWorkspaces({
                 </button>
               </div>
               {chats.map((c) => (
-                <details key={c.id}>
+                <details key={c.id} data-team-chat={c.id}>
                   <summary>
                     <MessageSquare />
                     {c.title}
