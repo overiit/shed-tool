@@ -398,6 +398,24 @@ export function Servers({
     } else if (!checkout) {
       const result = checked ?? (await checkRemote(local, true));
       const problem = result.problem;
+      if (
+        !created &&
+        row.repo &&
+        result.choices &&
+        accepts(result, row.repo) &&
+        !(await confirmAction(
+          "This folder has several Git addresses. Link " +
+            local +
+            " to " +
+            row.name +
+            " on " +
+            host!.url +
+            " using " +
+            row.repo +
+            "?",
+        ))
+      )
+        return;
       if (created && !accepts(result, row.repo))
         throw Error(
           "Project shared. " +
@@ -719,6 +737,22 @@ export function Servers({
                       );
                       return;
                     }
+                    const related =
+                      check.choices &&
+                      [...fresh, ...(old || [])].find(
+                        (p) => p.repo && accepts(check, p.repo),
+                      );
+                    if (
+                      related &&
+                      !(await confirmAction(
+                        "Another Git address for this folder is already shared as " +
+                          related.name +
+                          ". To link that project, cancel and choose its address. Create a separate project for " +
+                          origin +
+                          "?",
+                      ))
+                    )
+                      return;
                     const [row] = await projects(host!.url, host!.key, {
                       name: name.trim(),
                       repo: origin,

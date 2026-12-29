@@ -43,7 +43,12 @@ await browserFixture("join-browser", async (a, open, origin) =>
             window.queryRemote = () =>
               new Promise((resolve) => {
                 window.finish = () => {
-                  delete window.queryRemote;
+                  window.queryRemote = () => ({
+                    choices: [
+                      "https://example.org/studio/fork.git",
+                      "ssh://git@example.org/studio/kitchen.git",
+                    ],
+                  });
                   resolve({
                     choices: [
                       "https://example.org/studio/fork.git",
@@ -137,6 +142,8 @@ await browserFixture("join-browser", async (a, open, origin) =>
           );
           await snap("folder-link");
           await btn("Link and open");
+          await p.getByText(/This folder has several Git addresses/).waitFor();
+          await btn("Continue");
         }
         await p.locator("dialog[open]").waitFor({ state: "hidden" });
         await p.locator(".navscroll").getByText("Tasks").first().click();

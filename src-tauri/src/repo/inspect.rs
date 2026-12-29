@@ -46,7 +46,9 @@ fn inspect(root: &Path, args: &[&str], until: Instant) -> Result<String> {
             Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
             _ => {
                 let _ = child.kill();
-                let _ = child.wait();
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
                 return Err(TIMEOUT.into());
             }
         }
@@ -80,6 +82,10 @@ fn scan(root: &Path) -> Result<Value> {
     let mut count = 0;
     for line in listing.lines() {
         let (_, entry) = line.split_once('\t').ok_or(FAILED)?;
+        if entry.is_empty() {
+            count += 1;
+            continue;
+        }
         let Some((address, suffix)) = entry.rsplit_once(" (fetch)") else {
             if entry.ends_with(" (push)") {
                 continue;
