@@ -885,11 +885,15 @@ function TestResult({ ws, request }: { ws: Workspace; request: Message }) {
             Test command started for <code>{launch.sha.slice(0, 8)}</code>. Only
             report what you checked.
           </small>
-          {!!launch.exit && (
-            <small role="status">
-              Command exited with code {launch.exit}. Reply without a result if
-              you could not test it.
-            </small>
+          {launch.stopped ? (
+            <small role="status">You stopped this test.</small>
+          ) : (
+            !!launch.exit && (
+              <small role="status">
+                Command exited with code {launch.exit}. Reply without a result
+                if you could not test it.
+              </small>
+            )
           )}
           {ws.readyToCopy ? (
             <div className="row wrap">

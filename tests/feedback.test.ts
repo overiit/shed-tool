@@ -208,6 +208,17 @@ test("conflicting reports stay visible in a consistent order across peers", () =
   expect(summary.text).toContain("more versions");
   expect(requestsFor(rows.reverse())[0].summary).toEqual(summary);
 });
+test("a stopped preview keeps its exit status without reporting a failure", () => {
+  const { ws, request } = setup();
+  const ticket = prepareReview(ws, run)!;
+  ticket.started();
+  ticket.exited(1, true);
+  expect(testFor(ws, request)).toMatchObject({
+    sha: run.sha,
+    exit: 1,
+    stopped: true,
+  });
+});
 test("failed replacement does not discard an earlier start or claim its new SHA", () => {
   const { ws, request } = setup();
   const ticket = prepareReview(ws, run)!;

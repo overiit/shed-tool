@@ -85,14 +85,20 @@ export function useTerminalPool() {
             ? (log) => checks.attach(t, log)
             : undefined
         }
-        ended={(exit, launchFailed, log, metadata) => {
-          t.review?.exited(exit);
-          checks.finished(t.id, exit, log || "", metadata);
+        ended={(exit, launchFailed, log, metadata, stopped) => {
+          t.review?.exited(exit, stopped);
+          if (!stopped) checks.finished(t.id, exit, log || "", metadata);
           t.project.changedRoots.add(t.root);
           update((prev) =>
             prev.map((row) =>
               row.id === t.id
-                ? { ...row, exit, launchFailed, finished: Date.now() }
+                ? {
+                    ...row,
+                    exit,
+                    launchFailed,
+                    stopped: stopped ?? row.stopped,
+                    finished: Date.now(),
+                  }
                 : row,
             ),
           );
@@ -149,6 +155,7 @@ export function Shell({
     launchFailed?: boolean,
     log?: string,
     metadata?: CheckInput,
+    stopped?: boolean,
   ) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -224,6 +231,7 @@ export function Shell({
         data: number[];
         origins?: string[];
         closed?: boolean;
+        stopped?: boolean;
         warning?: string;
         exit?: number;
       }>("pty", ({ payload: e }) => {
@@ -233,10 +241,18 @@ export function Shell({
             if (e.warning) term.writeln("\r\n" + e.warning);
             ready = false;
             finished = true;
-            draining = !!saveLog && e.exit !== 0;
-            ended(e.exit ?? -1, false, draining ? tail() : "", metadata);
+            draining = !!saveLog && !e.stopped && e.exit !== 0;
+            ended(
+              e.exit ?? -1,
+              false,
+              draining ? tail() : "",
+              metadata,
+              e.stopped,
+            );
             term.writeln(
-              "\r\nProcess exited with code " + (e.exit ?? "unknown"),
+              e.stopped
+                ? "\r\nStopped by you."
+                : "\r\nProcess exited with code " + (e.exit ?? "unknown"),
               () => {
                 if (draining) {
                   draining = false;

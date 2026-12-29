@@ -17,6 +17,9 @@ config/features=PackedStringArray("4.5", "GL Compatibility")
 run/main_scene="res://timer.tscn"
 run/max_fps=30
 
+[audio]
+driver/driver="Dummy"
+
 [display]
 window/size/viewport_width=400
 window/size/viewport_height=240
@@ -123,6 +126,15 @@ await linuxTest(async (home) => {
   await canPlay();
   assert.equal(git("rev-parse", "HEAD"), head);
   assert.equal(git("status", "--porcelain"), "");
+  await wait("stopped by user", () =>
+    execute(() =>
+      Array.from(document.querySelectorAll(".xterm-rows")).some(
+        (el) =>
+          el.textContent.includes("Stopped by you.") &&
+          !el.textContent.includes("Process exited with code"),
+      ),
+    ),
+  );
   await snap("godot-stopped");
   console.log(
     "Verified Godot version, playtest frames, process exit and tracked game files",
