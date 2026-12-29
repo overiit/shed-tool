@@ -264,6 +264,8 @@ async function recoverSettings(page, key) {
     await btn("Confirm disconnect");
     await page.getByText("Sync is paused", { exact: true }).waitFor();
   };
+  await btn("Settings");
+  await btn("Team sync");
   await page.getByText("Nickname and presence").click();
   const nickname = page.getByLabel("Nickname", { exact: true });
   await nickname.fill("Alix Team");
