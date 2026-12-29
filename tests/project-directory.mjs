@@ -44,7 +44,12 @@ await browserFixture("join-browser", async (p, open, origin) =>
         return new Promise((resolve) => {
           window.finishScan = () => {
             delete window.queryRemote;
-            resolve("https://example.org/studio/kitchen.git");
+            resolve({
+              choices: [
+                "https://example.org/studio/fork.git",
+                "https://example.org/studio/kitchen.git",
+              ],
+            });
           };
         });
       };
@@ -88,7 +93,7 @@ await browserFixture("join-browser", async (p, open, origin) =>
     await p.evaluate(() => {
       window.download = (path) => {
         window.savedPath = path;
-        throw Error("Folder exists");
+        throw Error("Choose a new folder name. Existing folder.");
       };
       window.suggest = (name) => "/home/robin/Projects/" + name + "-2";
     });
@@ -101,6 +106,18 @@ await browserFixture("join-browser", async (p, open, origin) =>
     assert.equal(
       await p.evaluate(() => window.savedPath),
       "/home/robin/Projects/film",
+    );
+    await p.evaluate(() => {
+      window.download = () => {
+        throw Error("Access denied by Git");
+      };
+      window.suggest = () => "/unwanted";
+    });
+    await click("Download and open");
+    await p.getByText(/Access denied by Git/).waitFor();
+    assert.equal(
+      await label("Local checkout").inputValue(),
+      "/home/robin/Projects/film-2",
     );
     await click("I have the folder");
     await p.evaluate(() => {
@@ -178,6 +195,22 @@ await browserFixture("join-browser", async (p, open, origin) =>
     await p.unroute(route);
     await click("Retry servers");
     await available.getByText("Cinematics").waitFor();
+    await p.evaluate(() => {
+      window.download = () => {
+        window.failOpen = true;
+      };
+    });
+    await available.getByText("Cinematics").click();
+    await p.getByText(/Shed will create this folder/).waitFor();
+    await click("Download and open");
+    await p.getByText(/Folder unavailable/).waitFor();
+    await p
+      .getByRole("button", { name: "Link and open", exact: true })
+      .waitFor();
+    assert.equal(
+      await label("Local checkout").inputValue(),
+      "/home/robin/Projects/film",
+    );
     console.log(
       "Discover, filter, download preview, archive race, link, narrow layout and no duplicate passed",
     );

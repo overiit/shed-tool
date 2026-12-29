@@ -1241,9 +1241,14 @@ fn missing_upstream_and_submodules() {
 fn distinguish_missing_and_ambiguous_remotes() {
     let (_dir, root) = repo();
     let address = || run(&root, "remoteUrl", json!({})).unwrap();
+    let nested = root.join("nested");
+    fs::create_dir(&nested).unwrap();
+    assert!(run(&nested, "remoteUrl", json!({}))
+        .unwrap_err()
+        .contains("root"));
     assert_eq!(address(), "");
     query(&root, &["remote", "add", "first", "file:///example"]).unwrap();
-    assert_eq!(address(), Value::Null);
+    assert_eq!(address(), json!({"choices":[]}));
     let url = "https://studio.example/game.git";
     query(
         &root,
@@ -1257,12 +1262,22 @@ fn distinguish_missing_and_ambiguous_remotes() {
     .unwrap();
     assert_eq!(address(), "https://studio.example/upstream.git");
     query(&root, &["remote", "add", "second", url]).unwrap();
-    assert_eq!(address(), Value::Null);
-    query(&root, &["config", "branch.main.pushRemote", "second"]).unwrap();
-    assert_eq!(address(), url);
+    let choices = json!({"choices":["https://studio.example/upstream.git",url]});
+    assert_eq!(address(), choices);
     save(&root, "note", "work");
     query(&root, &["checkout", "--detach"]).unwrap();
-    assert_eq!(address(), Value::Null);
+    assert_eq!(address(), choices);
+    query(
+        &root,
+        &[
+            "remote",
+            "set-url",
+            "second",
+            "https://user:pass@studio.example/game.git",
+        ],
+    )
+    .unwrap();
+    assert_eq!(address(), choices);
 }
 
 #[test]
