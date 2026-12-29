@@ -17,7 +17,19 @@ await browserFixture("workspace-start", async (p) => {
   const change = (v) => p.evaluate((next) => window.change(next), v);
   const base = p.getByLabel("Start from");
   const prompt = p.getByLabel("Workspace prompt");
-  await text(/2 uncommitted changes stay in evening-lighting/);
+  await text(/2 uncommitted changes/);
+  await text(/any commits only on evening-lighting/);
+  const start = (next) => p.evaluate((v) => window.start(v), next);
+  assert.deepEqual(await start({}), {
+    name: "lighting",
+    base: "ed9a175f" + "1".repeat(32),
+  });
+  assert.equal(
+    await start({
+      branches: [{ name: "main", primary: true, head: "11223344" }],
+    }),
+    undefined,
+  );
   assert.equal(await selected.innerText(), "main");
   assert.match(await source.innerText(), /ed9a175f/);
   assert(!(await base.isVisible()));
@@ -60,6 +72,7 @@ await browserFixture("workspace-start", async (p) => {
   await base.selectOption("evening-lighting");
   assert.match(await prompt.inputValue(), /dining room/);
   assert.equal(await selected.innerText(), "evening-lighting");
+  assert.equal((await start({})).base, "61a2b050" + "2".repeat(32));
   await button("Create empty workspace").click();
   assert.deepEqual(await p.evaluate(() => window.created), {
     base: "evening-lighting",
@@ -98,6 +111,7 @@ await browserFixture("workspace-start", async (p) => {
     remote: "",
   });
   await text(/No commits/);
+  assert.equal((await start({})).base, undefined);
   await change({ worktrees: [{ bare: true }] });
   await text(/no primary checkout/);
   assert(await button("Start in new workspace").isDisabled());

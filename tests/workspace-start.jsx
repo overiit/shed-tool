@@ -4,6 +4,7 @@ import {
   WorkspaceStart,
   workspaceSource,
   sourceChanged,
+  createWorkspace,
 } from "../src/WorkspaceStart";
 import { Composer } from "../src/chat";
 import { taskAttachment } from "../src/files";
@@ -14,6 +15,13 @@ const other = "61a2b050" + "2".repeat(32);
 const main = { name: "main", primary: true, head };
 const branch = "evening-lighting";
 const feature = { name: branch, head: other };
+window.__TAURI_INTERNALS__ = {
+  invoke: async (_, { service, op, args }) => {
+    if (service === "git" && op === "status") return window.fresh;
+    if (service === "git" && op === "worktree") return args;
+    throw Error("Unexpected operation " + op);
+  },
+};
 const workspace = new Workspace("/studio", blank(), () => {}, console.warn);
 const work = newChat(branch);
 const initial = {
@@ -42,6 +50,10 @@ function Fixture() {
     refresh();
   };
   const source = workspaceSource(repo, manual);
+  window.start = async (next) => {
+    window.fresh = { ...repo, ...next };
+    return await createWorkspace(repo, manual, "lighting", () => true);
+  };
   window.stale = (next) => sourceChanged(repo, { ...repo, ...next }, manual);
   const create = (empty = false) =>
     (window.created = { empty, base: source.base, manual, named });

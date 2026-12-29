@@ -1,6 +1,6 @@
 import { GitBranch } from "lucide-react";
 import type { ReactNode } from "react";
-import { primaryBranch, slug, type Repo } from "./native";
+import { git, primaryBranch, slug, type Repo, type Tree } from "./native";
 import { providers, type Chat } from "./state";
 
 export function workspaceSource(
@@ -66,6 +66,20 @@ export function sourceChanged(repo: Repo, fresh: Repo, manualBase: string) {
     fresh.changes.some((c) => !known.has(c.path))
   );
 }
+export async function createWorkspace(
+  repo: Repo,
+  manualBase: string,
+  name: string,
+  active: () => boolean,
+) {
+  const fresh = await git<Repo>(repo.root, "status");
+  if (!active() || sourceChanged(repo, fresh, manualBase)) return;
+  const { head } = workspaceSource(fresh, manualBase);
+  return git<Tree>(repo.root, "worktree", {
+    name,
+    base: head && !/^0+$/.test(head) ? head : undefined,
+  });
+}
 export function workspaceTitle(work: Chat) {
   return (
     work.attachments.find((a) => a.task)?.task?.title ||
@@ -105,6 +119,7 @@ export function WorkspaceSource({
     checking,
   } = source;
   const count = repo.changes.length;
+  const differentHead = base !== current && head !== repo.head && !!head;
   const origin = repo.branch || repo.head.slice(0, 8) || "this workspace";
   const empty = !head || /^0+$/.test(head);
   return (
@@ -134,14 +149,18 @@ export function WorkspaceSource({
               {base === defaultBase
                 ? "Primary"
                 : remote
-                  ? "Remote copy"
+                  ? "Last fetched version"
                   : "Custom"}
             </span>
             {!empty &&
               !behind &&
               !different &&
               (repo.remote || remote || repo.upstream) && (
-                <span>Local version, no automatic pull</span>
+                <span>
+                  {remote
+                    ? "No automatic fetch"
+                    : "Local version, no automatic pull"}
+                </span>
               )}
           </div>
           {empty ? (
@@ -160,13 +179,26 @@ export function WorkspaceSource({
               commit is used.
             </p>
           ) : null}
-          {base !== current && head !== repo.head && !empty && !count && (
-            <p>Commits unique to {origin} stay there.</p>
+          {differentHead && !empty && !count && (
+            <p>Any commits only on {origin} stay there.</p>
           )}
           {count > 0 && (
             <p className="sourceWarning">
-              {count} uncommitted{" "}
-              {count === 1 ? "change stays" : "changes stay"} in {origin}.{" "}
+              {count} uncommitted {count === 1 ? "change" : "changes"}
+              {differentHead && !empty
+                ? " and any commits only on " + origin + " stay there."
+                : (count === 1 ? " stays" : " stay") +
+                  " in " +
+                  origin +
+                  "."}{" "}
+              {repo.branch && (
+                <>
+                  {base !== current
+                    ? "Commit and choose that branch"
+                    : "Commit first"}{" "}
+                  to include {count === 1 ? "the edit" : "the edits"}.{" "}
+                </>
+              )}
               <button type="button" onClick={review}>
                 Review changes
               </button>
@@ -207,6 +239,7 @@ export function WorkspaceStart({
         <div className="row">
           <GitBranch />
           New workspace
+          <span role="status">{creating ? "Creating..." : ""}</span>
         </div>
         <h1>What would you like to work on?</h1>
         <div className="kickoff" inert={creating}>
@@ -269,7 +302,7 @@ export function WorkspaceStart({
               }
               onClick={() => create()}
             >
-              {creating ? "Creating..." : "Start in new workspace"}
+              Start in new workspace
             </button>
             <button
               className="outline"

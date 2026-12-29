@@ -132,7 +132,7 @@ import {
   WorkspaceStart,
   WorkspaceSource,
   workspaceSource,
-  sourceChanged,
+  createWorkspace,
   workspaceTitle,
 } from "./WorkspaceStart";
 import { PrimaryTest, previewTitle } from "./PrimaryTest";
@@ -1264,15 +1264,6 @@ function Workbench({
     if (!empty && !prompt && !work.attachments.length) return;
     setCreating(true);
     try {
-      const fresh = await git<Repo>(root, "status");
-      if (current.current !== root) return;
-      if (sourceChanged(repo, fresh, manualBase)) {
-        await refresh(false);
-        notify(
-          "The starting version or local edits changed. Review the updated details and start again.",
-        );
-        return;
-      }
       let title = workspaceTitle(work);
       if (named && !empty && prompt) {
         try {
@@ -1297,7 +1288,7 @@ function Workbench({
           ? await git<string[]>(root, "tracked")
           : [],
       );
-      const changes = fresh.changes;
+      const changes = sources ? (await git<Repo>(root, "status")).changes : [];
       const dirty = new Set(
         changes.flatMap((c) => (c.oldPath ? [c.path, c.oldPath] : [c.path])),
       );
@@ -1364,10 +1355,21 @@ function Workbench({
           refs.push({ ...(await snapshot(asset(root, path))), source: path });
       }
       if (current.current !== root) return;
-      const created = await git(root, "worktree", {
+      const created = await createWorkspace(
+        repo,
+        manualBase,
         name,
-        base: manualBase || undefined,
-      });
+        () => current.current === root,
+      );
+      if (!created) {
+        if (current.current === root) {
+          await refresh(false);
+          notify(
+            "The starting version or local edits changed. Review the updated details and start again.",
+          );
+        }
+        return;
+      }
       const paths = refs.flatMap((a) =>
         a.source && !a.file && !a.folder ? [a.source] : [],
       );
