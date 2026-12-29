@@ -74,6 +74,7 @@ export type Message = {
 export type Entry = {
   creator?: string;
   handoffNote?: string;
+  needsReview?: boolean;
   pendingEvent?: string;
   awaitingEcho?: boolean;
   revision?: string;
