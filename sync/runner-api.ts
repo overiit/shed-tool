@@ -1,3 +1,4 @@
+import type { BuildCheck } from "./runner-check";
 import {
   checkServer,
   endpoint,
@@ -11,6 +12,8 @@ export type Device = {
   name: string;
   platform: string;
   online: boolean;
+  check?: BuildCheck;
+  checkUntil?: number;
   approved: boolean;
   seen: number;
   actions: string[];
@@ -63,6 +66,7 @@ export async function runnerCall<T = any>(
     await checkServer(config.url, signal);
   const url =
     endpoint(config.url) + "/v1/runners" + (action ? "/" + action : "");
+  const started = Date.now();
   const response = await request(
     url,
     body ? { method: "POST", body: JSON.stringify(body) } : { method: "GET" },
@@ -72,7 +76,17 @@ export async function runnerCall<T = any>(
       ? 90000
       : 10000,
   );
-  return response.json();
+  const result = await response.json();
+  if (!action && Array.isArray(result))
+    for (const d of result) {
+      if (d?.check)
+        d.checkUntil =
+          started +
+          (Number.isInteger(d.checkTTL)
+            ? Math.min(20000, Math.max(0, d.checkTTL))
+            : 0);
+    }
+  return result;
 }
 
 export function portablePath(input: string) {

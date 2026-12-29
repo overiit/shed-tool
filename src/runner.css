@@ -252,3 +252,22 @@
 .runnerPanel .scopeField span {
   min-width: 135px;
 }
+
+.runnerCheck {
+  border-block: 1px solid var(--stroke);
+  padding: 10px 0;
+  font-size: 13px;
+}
+.runnerCheck summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+.runnerCheck[data-warning="true"] summary,
+.runnerWarning {
+  color: var(--accent);
+}
+.runnerCheck p,
+.runnerCheck small {
+  margin-top: 7px;
+  line-height: 1.45;
+}

@@ -1,3 +1,4 @@
+import { probeRunner } from "./runner-probe";
 import { archiveOutput, freshOutput, sendBuild } from "./runner-build";
 import { powerShellScript } from "./action-shell";
 import {
@@ -960,6 +961,7 @@ export async function runRunner(argv: string[]) {
   process.on("SIGTERM", cancel);
   process.on("SIGHUP", cancel);
   let announced = false;
+  let requested = false;
   let verified = !!v.pair;
   try {
     while (!controller.signal.aborted) {
@@ -970,12 +972,32 @@ export async function runRunner(argv: string[]) {
           );
           verified = true;
         }
-        const response = await runnerCall(
+        const response: {
+          approved: boolean;
+          requestCheck?: boolean;
+          task?: RunnerJob;
+          sender: string;
+          reuse?: boolean;
+        } = await runnerCall(
           config,
           "next",
-          announced ? {} : { actions: names, builds },
+          {
+            ...(announced ? {} : { actions: names, builds }),
+            ...(names.length && allowed(limit, "action")
+              ? {
+                  checkVersion: 1,
+                  checkFor: requested && announced ? names : undefined,
+                  check:
+                    requested && announced
+                      ? probeRunner(repo, worker, actions.values())
+                      : undefined,
+                }
+              : {}),
+          },
           controller.signal,
         );
+        requested =
+          response.approved === true && response.requestCheck === true;
         if (!response.approved) {
           await delay(1400);
           continue;
