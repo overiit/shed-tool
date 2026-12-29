@@ -1,4 +1,5 @@
 import type { Entry } from "./state";
+import { forgetChecks } from "./check-meta";
 
 export const shortcutTitles = {
   run: "Set up run",
@@ -16,6 +17,7 @@ const prefix = (project: string) =>
 const storageKey = (root: string, project: string) => prefix(project) + root;
 
 export function forgetShortcuts(project: string, root?: string) {
+  forgetChecks(project, root);
   if (root) return localStorage.removeItem(storageKey(root, project));
   for (const key of Object.keys(localStorage))
     if (key.startsWith(prefix(project))) localStorage.removeItem(key);

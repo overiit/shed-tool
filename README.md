@@ -98,6 +98,8 @@ When a running terminal prints a local web address such as `http://localhost:517
 
 Click **Tests failed** or **Build failed** in the status bar to reopen the output without stopping your app. After closing the terminal tab, a short excerpt stays in memory for that workspace. URLs and the workspace path are hidden, but other sensitive output can remain. A successful rerun, **Dismiss result** or quitting Shed clears it. These excerpts are never synced.
 
+Open **Project checks** in the status bar to set up or rerun the test and build shortcuts for this workspace. The last result of each stays on this device after restart. A changed command, branch, commit or saved file makes the result out of date. Unsaved editor text and ignored files are outside this comparison. Changes larger than 128 MiB, nested repositories or changed links can prevent verification. You can still run the command.
+
 ### Command line
 
 For headless use, install Git and the agent CLIs on the machine that runs them. Run `shed accounts` to check sign-in. From the project directory try these commands.

@@ -1421,7 +1421,14 @@ function Workbench({
     setModal("");
     if (cmd || !term || create) {
       const id = uuid();
-      terminals.start(ws, { id, root, cmd, name, shortcut });
+      terminals.start(ws, {
+        id,
+        root,
+        cmd,
+        name,
+        shortcut,
+        checkProject: play.project,
+      });
       activate(id);
       return id;
     }
@@ -3664,6 +3671,8 @@ function Workbench({
                   </button>
                   <DevServices
                     key={root}
+                    play={play}
+                    repo={repo}
                     tabs={localTerms}
                     checks={terminals.checks.get(ws)?.get(root)}
                     notify={notify}
