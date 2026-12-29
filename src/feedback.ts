@@ -11,7 +11,7 @@ export type Request = {
   summary?: { tested: string; text: string };
 };
 
-function commit(value: unknown): value is string {
+export function commit(value: unknown): value is string {
   return (
     typeof value === "string" &&
     /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value) &&
