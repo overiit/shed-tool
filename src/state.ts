@@ -52,6 +52,8 @@ export type EventLine = {
   status?: string;
 };
 export type Message = {
+  pin?: import("./pins").Pin;
+  resolved?: boolean;
   privateChat?: boolean;
   sharedProject?: string;
   live?: {
@@ -119,7 +121,14 @@ export type Project = {
   closedPaths?: Record<string, string>;
   workspaceModes?: Record<string, WorkspaceMode>;
   taskView?: "board" | "list";
-  replies: Record<string, { text: string; attachments: Attachment[] }>;
+  replies: Record<
+    string,
+    {
+      text: string;
+      attachments: Attachment[];
+      photo?: import("./pins").NoteView;
+    }
+  >;
   cursorProject?: string;
   deferredEntries?: Record<string, Entry & { baseline?: boolean }>;
   entryHeads?: Record<string, string>;
