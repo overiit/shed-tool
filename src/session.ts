@@ -1,3 +1,9 @@
+import {
+  noReview,
+  rememberText,
+  reviewFlags,
+  clearPending,
+} from "./edit-review";
 import { readFeedback } from "./feedback";
 import { rememberName } from "./projects";
 import {
@@ -100,31 +106,22 @@ const collaborative = (row: Entry) =>
   row.type === "task" || row.type === "doc" || row.type === "license";
 export class Workspace {
   usageRevision = 0;
-  private readonly recentEdits = new Map<
-    string,
-    import("./state").TextVersion
-  >();
   private rememberEdit(row: Entry) {
-    if (
-      !row.revision ||
-      !row.sharedProject ||
-      row.deleted ||
-      this.restricted(row) ||
-      row.body.length > 128000 ||
-      (row.type !== "task" && row.type !== "doc")
-    )
-      return;
-    if (this.recentEdits.size >= 16)
-      this.recentEdits.delete(this.recentEdits.keys().next().value!);
-    const { id, revision, title, body, sharedProject, updated } = row;
-    this.recentEdits.set(revision, {
-      id,
-      revision,
-      title,
-      body,
-      sharedProject,
-      updated,
-    });
+    if (!this.restricted(row)) rememberText(this.p, row);
+  }
+  private reviewing(
+    project: string | undefined,
+    id: string,
+    revision?: string,
+  ) {
+    return project && revision
+      ? this.p.entries.filter(
+          (copy) =>
+            copy.reviewSource === id &&
+            copy.reviewPending === revision &&
+            (copy.reviewProject ?? copy.sharedProject) === project,
+        )
+      : [];
   }
   targets = new Map<string, Device>();
   client?: SyncClient;
@@ -200,6 +197,7 @@ export class Workspace {
     )
       return;
     for (const row of this.p.entries) {
+      if (row.reviewPending) clearPending(row);
       const saved = this.p.deferredEntries?.["id:" + row.id];
       if (saved?.baseline && (row.localOnly || row.awaitingEcho))
         row.baseRevision = saved.revision;
@@ -210,6 +208,11 @@ export class Workspace {
     }
   }
   private rejectEntry(eventId: string) {
+    for (const copy of this.p.entries)
+      if (copy.reviewEvent === eventId) {
+        clearPending(copy);
+        this.save();
+      }
     const row = this.p.entries.find((e) => e.pendingEvent === eventId);
     if (!row) return;
     row.localOnly = true;
@@ -629,7 +632,13 @@ export class Workspace {
       if (tracked) {
         const heads = (this.p.entryHeads ??= {});
         const head = heads["id:" + id];
-        if (head === revision) return;
+        const reviews = mine
+          ? this.reviewing(client.config.projectId, id, revision)
+          : [];
+        if (head === revision) {
+          for (const copy of reviews) clearPending(copy, true);
+          return;
+        }
         if (
           late ||
           (!promotion && head && v.revision && v.baseRevision !== head)
@@ -653,6 +662,7 @@ export class Workspace {
           id = late ? conflictId(revision) : conflictId(String(e.seq));
           this.notify("Kept a conflict copy of " + v.title);
         }
+        for (const copy of reviews) clearPending(copy, !conflict);
         heads["id:" + id] = revision;
       }
       const prior = this.p.entries.find((x) => x.id === id);
@@ -670,16 +680,6 @@ export class Workspace {
       }
       if (tracked && prior) {
         if (prior.revision === revision) {
-          for (const copy of this.p.entries) {
-            if (
-              copy.reviewSource === id &&
-              copy.reviewPending === revision &&
-              copy.sharedProject === client.config.projectId
-            ) {
-              copy.needsReview = undefined;
-              copy.reviewPending = undefined;
-            }
-          }
           delete this.p.deferredEntries?.["id:" + id];
           delete prior.pendingEvent;
           prior.sharedProject = client.config.projectId;
@@ -694,10 +694,6 @@ export class Workspace {
         (prior.updated > v.updated || (prior.updated === v.updated && mine))
       )
         return;
-      const base =
-        conflict && v.baseRevision
-          ? this.recentEdits.get(v.baseRevision)
-          : undefined;
       const row: Entry & RemoteRow = {
         id,
         pendingEvent: undefined,
@@ -707,15 +703,6 @@ export class Workspace {
         localOnly: false,
         baseRevision: v.baseRevision,
         type: v.type,
-        needsReview: conflict || prior?.needsReview,
-        reviewSource: conflict ? v.id : prior?.reviewSource,
-        reviewFields:
-          base &&
-          base.id === v.id &&
-          base.sharedProject === client.config.projectId
-            ? (["title", "body"] as const).filter((k) => base[k] !== v[k])
-            : undefined,
-        reviewPending: undefined,
         title: v.title + (conflict ? " (conflict copy)" : ""),
         body: v.body,
         updated: v.updated,
@@ -742,6 +729,22 @@ export class Workspace {
         attachments: [],
         incoming,
       };
+      Object.assign(
+        row,
+        reviewFlags(
+          this.p,
+          row,
+          prior,
+          conflict
+            ? {
+                id: v.id,
+                project: client.config.projectId,
+                base: v.baseRevision,
+                revision: this.p.entryHeads?.["id:" + v.id],
+              }
+            : undefined,
+        ),
+      );
       if (promotion && prior && inPool(prior)) {
         if (
           prior.revision &&
@@ -752,14 +755,21 @@ export class Workspace {
           const copy = {
             ...this.entryDraft(prior),
             id: conflictId(prior.revision),
-            needsReview: true,
-            reviewSource: prior.id,
             title: prior.title + " (conflict copy)",
             pendingEvent: undefined,
             awaitingEcho: false,
             localOnly: prior.localOnly || prior.awaitingEcho,
           };
           if (!this.p.entries.some((e) => e.id === copy.id)) {
+            Object.assign(
+              copy,
+              reviewFlags(this.p, copy, undefined, {
+                id: prior.id,
+                project: client.config.projectId,
+                base: prior.baseRevision,
+                revision,
+              }),
+            );
             this.p.entries.push(copy);
             this.restoreMedia(client, copy);
             this.notify("Kept a conflict copy of " + prior.title);
@@ -802,16 +812,24 @@ export class Workspace {
       if (!local?.localOnly) continue;
       delete remote.baseline;
       if (!local.deleted) {
-        this.p.entries.push({
+        const copy = {
           ...local,
           id: uuid(),
-          needsReview: true,
-          reviewSource: local.id,
           title: local.title + " (local copy)",
           revision: uuid(),
           baseRevision: undefined,
           sharedProject: undefined,
-        });
+        };
+        Object.assign(
+          copy,
+          reviewFlags(this.p, copy, undefined, {
+            id: local.id,
+            project: remote.sharedProject,
+            base: local.baseRevision,
+            revision: remote.revision,
+          }),
+        );
+        this.p.entries.push(copy);
         this.notify("Kept a local copy of " + local.title);
       } else if (!remote.deleted) {
         this.notify("Kept the newer shared version of " + remote.title);
@@ -975,10 +993,7 @@ export class Workspace {
       const delta = "role" in item ? this.stream.capture(item) : undefined;
       const copy = structuredClone({
         ...item,
-        needsReview: undefined,
-        reviewSource: undefined,
-        reviewFields: undefined,
-        reviewPending: undefined,
+        ...noReview,
         ...delta?.payload,
         ...("role" in item &&
           this.p.chats.find((c) => c.id === item.thread)?.investigation && {
@@ -1050,6 +1065,11 @@ export class Workspace {
             thread: copy.thread || undefined,
           },
         );
+        if (client === this.client && revision)
+          for (const copy of this.reviewing(project, item.id, revision)) {
+            copy.reviewEvent = eventId;
+            this.save();
+          }
         const current = "type" in item && currentEntry();
         if (current && current.awaitingEcho && this.client === client) {
           current.pendingEvent = eventId;
@@ -1076,6 +1096,10 @@ export class Workspace {
       })
       .catch((e) => {
         if ("type" in row) {
+          for (const copy of this.reviewing(project, row.id, revision)) {
+            clearPending(copy);
+            this.save();
+          }
           const current = currentEntry();
           if (current) {
             current.localOnly = true;
@@ -1092,6 +1116,7 @@ export class Workspace {
       (e) =>
         e.type !== "handoff" &&
         !this.restricted(e) &&
+        (!e.reviewProject || e.reviewProject === this.p.config?.projectId) &&
         (!e.deleted || !!e.sharedProject) &&
         (!e.sharedProject ||
           (e.localOnly && e.sharedProject === this.p.config?.projectId)),
@@ -1100,10 +1125,15 @@ export class Workspace {
     if (!this.client) throw Error("Connect to a project first.");
     const selected = new Set(ids);
     const rows = this.localEntries().filter((e) => selected.has(e.id));
-    for (const row of rows) this.edit({ ...row, privateAction: undefined });
+    for (const row of rows)
+      this.edit({ ...row, privateAction: undefined }, undefined, true);
     return rows.length;
   };
-  edit = (row: Entry & RemoteRow, removed?: ReadonlySet<Attachment>) => {
+  edit = (
+    row: Entry & RemoteRow,
+    removed?: ReadonlySet<Attachment>,
+    shareCopy = false,
+  ) => {
     if (this.restricted(row)) {
       this.notify("Private chat content cannot be shared with the project.");
       return false;
@@ -1124,10 +1154,17 @@ export class Workspace {
         (row.revision !== prior.revision || row.updated !== prior.updated)
       ) {
         copy = true;
-        row.reviewSource = prior.id;
         row.id = uuid();
-        row.needsReview = true;
         row.title += " (conflict copy)";
+        Object.assign(
+          row,
+          reviewFlags(this.p, row, undefined, {
+            id: prior.id,
+            project: prior.sharedProject,
+            base: row.revision,
+            revision: prior.revision,
+          }),
+        );
         row.deleted = false;
         row.baseRevision = undefined;
         this.notify("A newer version exists. Saved your changes as a copy.");
@@ -1156,21 +1193,21 @@ export class Workspace {
             : prior.baseRevision
           : prior?.revision;
       }
-      if (!copy && prior) {
-        this.rememberEdit(prior);
-        row.needsReview = prior.needsReview;
-        row.reviewSource = prior.reviewSource;
-        row.reviewFields = undefined;
-        row.reviewPending = undefined;
+      if (!copy) {
+        if (prior) this.rememberEdit(prior);
+        Object.assign(row, reviewFlags(this.p, row, prior));
       }
       row.revision = uuid();
     }
-    row.sharedProject =
-      this.client?.config.projectId ??
-      this.p.config?.projectId ??
-      prior?.sharedProject ??
-      row.sharedProject;
-    row.awaitingEcho = !!this.publishingClient();
+    const privateCopy =
+      copy || (!shareCopy && !!prior?.reviewSource && !prior.sharedProject);
+    row.sharedProject = privateCopy
+      ? undefined
+      : (this.client?.config.projectId ??
+        this.p.config?.projectId ??
+        prior?.sharedProject ??
+        row.sharedProject);
+    row.awaitingEcho = !privateCopy && !!this.publishingClient();
     row.localOnly = !row.awaitingEcho;
     row.pendingEvent = undefined;
     if (row.type === "task") {
@@ -1185,7 +1222,7 @@ export class Workspace {
     upsert(this.p.entries, row);
     if (copy && this.client && row.incoming)
       this.restoreMedia(this.client, row);
-    this.publish(row);
+    if (!privateCopy) this.publish(row);
     this.save();
     return true;
   };

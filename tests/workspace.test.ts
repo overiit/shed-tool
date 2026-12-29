@@ -374,14 +374,15 @@ for (const rejected of [true, false]) {
         id: "task",
         type: "task" as const,
         title: "Test",
-        body: "draft",
+        body: "base text",
+        sharedProject: "team",
         updated: 0,
         attachments: [],
         revision: "base",
       };
       p.entries.push({ ...task });
       p.entryHeads = { "id:task": "base" };
-      ws.edit({ ...task });
+      ws.edit({ ...task, body: "draft" });
       await ws["pending"];
       const payload = { ...p.entries[0], files: [] };
       const receive = (mine: boolean) =>
@@ -401,6 +402,7 @@ for (const rejected of [true, false]) {
       ws["reconcile"](client);
       expect(p.entries.map((e) => e.body)).toEqual(["remote", "draft"]);
       expect(p.entries[1].localOnly).toBe(rejected);
+      expect(p.entries[1].reviewFields).toEqual(["body"]);
       expect(p.entries.some((e) => e.awaitingEcho)).toBe(false);
     },
   );
