@@ -112,7 +112,7 @@ await desktop("usage-history", async ({ p, btn, label, title, snap }) => {
     .click();
   await label("Usage provider").selectOption("Claude Code");
   assert.equal(await counts.nth(2).textContent(), "20");
-  await label("Usage project").selectOption("Harbour kitchen");
+  await label("Usage project").selectOption("Harbour kitchen / This computer");
   await root.getByText("10", { exact: true }).waitFor();
   await label("Usage period").selectOption("7");
   await label("Usage workspace").selectOption("main");
@@ -143,7 +143,7 @@ await desktop("usage-history", async ({ p, btn, label, title, snap }) => {
   await label("Usage source").selectOption("local");
   await root.getByRole("button", { name: "Refresh history" }).click();
   await root
-    .getByText("Incomplete totals. Could not read Harbour kitchen.")
+    .getByText("Incomplete totals. Could not read Harbour kitchen / This computer.")
     .waitFor();
   assert.equal(await counts.count(), 0);
   console.log(

@@ -2,6 +2,7 @@ import type { ProjectRef } from "./projects";
 import { useEffect, useState } from "react";
 import { savedHosts, forgetHost, remember, base, type Host } from "./hosts";
 import { ProjectLocations } from "./ProjectLocations";
+import { LocalHost } from "./LocalHost";
 import { ConnectServer } from "./ConnectServer";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
@@ -124,8 +125,12 @@ export function Servers({
         saved = await savedHosts();
       }
       setHosts(saved);
+      const requested = sessionStorage.getItem("openHost");
+      sessionStorage.removeItem("openHost");
       const first =
-        saved.find((h) => config && h.url === base(config.url)) || saved[0];
+        saved.find((h) => h.url === requested) ||
+        saved.find((h) => config && h.url === base(config.url)) ||
+        saved[0];
       if (!first) {
         show(true);
         return;
@@ -279,42 +284,59 @@ export function Servers({
             )}
           </>
         ) : form ? (
-          <ConnectServer
-            key={url}
-            initial={{
-              url,
-              nickname: host?.nickname || config?.nickname || "",
-            }}
-            hosts={hosts}
-            busy={busy}
-            cancel={host ? () => show(false) : undefined}
-            submit={(connect, invited) =>
-              run(async () => {
-                const config = await connect();
-                const h = {
-                  url: base(config.url),
-                  nickname: config.nickname,
-                  key: config.key,
-                };
-                if (invited) {
-                  await remember(h, true);
-                  setHosts(await savedHosts());
-                  select(h);
-                  list([]);
-                  show(false);
-                }
-                const rows = await load(h, !invited);
-                const target =
-                  invited && rows.find((row) => row.id === config.projectId);
-                if (target) {
-                  const local = matching(target.repo);
-                  pick(target);
-                  folder(local || "");
-                  copy(!local && !!target.repo);
-                }
-              })
-            }
-          />
+          <>
+            <ConnectServer
+              key={url}
+              initial={{
+                url,
+                nickname: host?.nickname || config?.nickname || "",
+              }}
+              hosts={hosts}
+              busy={busy}
+              cancel={host ? () => show(false) : undefined}
+              submit={(connect, invited) =>
+                run(async () => {
+                  const config = await connect();
+                  const h = {
+                    url: base(config.url),
+                    nickname: config.nickname,
+                    key: config.key,
+                  };
+                  if (invited) {
+                    await remember(h, true);
+                    setHosts(await savedHosts());
+                    select(h);
+                    list([]);
+                    show(false);
+                  }
+                  const rows = await load(h, !invited);
+                  const target =
+                    invited && rows.find((row) => row.id === config.projectId);
+                  if (target) {
+                    const local = matching(target.repo);
+                    pick(target);
+                    folder(local || "");
+                    copy(!local && !!target.repo);
+                  }
+                })
+              }
+            />
+            {!url && (
+              <details className="localHostSetup">
+                <summary>Host on this computer</summary>
+                <LocalHost
+                  compact
+                  disabled={busy}
+                  connect={async (h) => {
+                    await load(
+                      { ...h, nickname: config?.nickname || "You" },
+                      true,
+                    );
+                  }}
+                />
+              </details>
+            )}
+          </>
         ) : creating ? (
           <>
             <h3>Share with server</h3>
