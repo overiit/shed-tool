@@ -205,7 +205,7 @@ export function Switcher({
 }) {
   const [query, Q] = useState("");
   useServerNames();
-  const [shown, show] = useState(false);
+  const [shown, show] = useState(0);
   const current = items.find((ref) => ref.id === project);
   const label = current ? projectName(current) : leaf(project);
   const location = current ? projectLocation(current) : "This computer";
@@ -245,9 +245,9 @@ export function Switcher({
   return (
     <Pop
       title="Switch project"
-      onOpen={() => show(true)}
+      onOpen={() => show((n) => n + 1)}
       onDismiss={() => {
-        show(false);
+        show(0);
         Q("");
       }}
       cls={compact ? "switcher compactProject" : "switcher"}
@@ -278,6 +278,7 @@ export function Switcher({
           return (
             <button
               key={ref.id}
+              data-project
               title={name + " / " + place + "\n" + ref.path}
               aria-current={project === ref.id}
               onClick={() =>
@@ -311,7 +312,7 @@ export function Switcher({
                 e.preventDefault();
                 e.currentTarget
                   .querySelector<HTMLButtonElement>(
-                    ".profileRows button:not(:disabled)",
+                    ".profileRows button[data-project]",
                   )
                   ?.click();
               } else arrowNavigation(e);
@@ -334,7 +335,7 @@ export function Switcher({
               )}
               {same.map(item)}
               {offerLocal && (
-                <button onClick={() => run(local)}>
+                <button data-project onClick={() => run(local)}>
                   <LaptopMinimal />
                   <span>
                     Open on this computer
@@ -346,16 +347,16 @@ export function Switcher({
                 <div className="profileHeading">Other projects</div>
               )}
               {others.map(item)}
-              {servers && shown ? (
+              {servers && shown > 0 ? (
                 <AvailableProjects
+                  key={shown}
                   items={items}
                   query={query}
                   empty={!matches.length && !offerLocal}
                   open={(target) => run(() => servers(target))}
                 />
               ) : (
-                !matches.length &&
-                !offerLocal && <p>No recent projects match.</p>
+                !matches.length && !offerLocal && <p>No matching projects.</p>
               )}
             </div>
             {servers && (
