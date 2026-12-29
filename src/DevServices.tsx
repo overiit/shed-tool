@@ -1,7 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CircleAlert, ExternalLink } from "lucide-react";
-import { call } from "./native";
+import { call, git, type Repo } from "./native";
+import { shortcuts } from "./play-shortcuts";
+import {
+  type CheckInput,
+  type Revision,
+  signature,
+  recordCheck,
+} from "./check-meta";
+import { ProjectChecks, type CheckActions } from "./ProjectChecks";
 import { Modal } from "./ui";
 import { Pop } from "./controls";
 import type { Workspace } from "./session";
@@ -28,10 +36,38 @@ export function useChecks(tabs: TerminalTab[]) {
   );
   const current = useRef(tabs);
   current.current = tabs;
-  function finished(id: string, code: number, log: string) {
+  async function before(tab: TerminalTab): Promise<CheckInput> {
+    const revision = await git<Revision>(tab.root, "checkState").catch(
+      () => undefined,
+    );
+    const saved =
+      tab.shortcut &&
+      tab.checkProject &&
+      shortcuts(tab.root, tab.project.p.entries, tab.checkProject).saved[
+        tab.shortcut
+      ];
+    if (!saved || saved.title !== tab.name || saved.body !== tab.cmd)
+      throw Error("The shortcut changed. Review it before running this check.");
+    return { revision, signature: await signature(saved) };
+  }
+  function finished(id: string, code: number, log: string, input?: CheckInput) {
     const tab = current.current.find((t) => t.id === id);
     const kind = tab?.shortcut;
     if (!tab || tab.stopped || !kind || kind === "run") return;
+    if (input && tab.checkProject && (kind === "test" || kind === "build")) {
+      try {
+        recordCheck(tab.checkProject, tab.root, kind, {
+          ...input,
+          id,
+          time: Date.now(),
+          code,
+        });
+      } catch {
+        tab.project.notify(
+          "Could not save this result on this device. Check available storage.",
+        );
+      }
+    }
     const project = results.get(tab.project) || new Map<string, Results>();
     const checks = project.get(tab.root) || new Map<string, Failure>();
     if (code === 0) checks.delete(kind);
@@ -61,7 +97,7 @@ export function useChecks(tabs: TerminalTab[]) {
     item.log = excerpt(log, tab.root);
     tab.project.render();
   }
-  return { finished, results, attach };
+  return { before, finished, results, attach };
 }
 
 function ServiceLink({
@@ -96,11 +132,15 @@ function ServiceLink({
 }
 
 export function DevServices({
+  repo,
+  play,
   tabs,
   checks,
   activate,
   notify,
 }: {
+  repo: Repo;
+  play: CheckActions;
   tabs: TerminalTab[];
   checks?: Results;
   activate: (id: string) => void;
@@ -122,7 +162,10 @@ export function DevServices({
     ).values(),
   );
   const failures = Array.from(checks?.values() || []);
-  if (!live.length && !failures.length) return null;
+  const showLog = (id: string) => {
+    if (tabs.some((t) => t.id === id)) activate(id);
+    else select(failures.find((f) => f.id === id));
+  };
   return (
     <>
       {live.length > 1 ? (
@@ -143,6 +186,13 @@ export function DevServices({
       ) : (
         live[0] && <ServiceLink tab={live[0]} notify={notify} />
       )}
+      <ProjectChecks
+        repo={repo}
+        play={play}
+        tabs={tabs}
+        logs={failures.map((f) => f.id)}
+        showLog={showLog}
+      />
       {failures.map((f) => (
         <button
           key={f.id}
@@ -155,9 +205,7 @@ export function DevServices({
             new Date(f.time).toLocaleTimeString()
           }
           aria-label={"Show log: " + f.status}
-          onClick={() =>
-            tabs.some((t) => t.id === f.id) ? activate(f.id) : select(f)
-          }
+          onClick={() => showLog(f.id)}
         >
           <CircleAlert />
           {f.status}
