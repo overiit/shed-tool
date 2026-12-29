@@ -49,8 +49,11 @@ function DownloadStatus({
         value={progress?.percent ?? undefined}
       />
       <small>
-        {seconds}s elapsed /{" "}
-        {assets ? "30 min limit" : "Stops after 10 min without Git activity"}
+        {seconds}s elapsed
+        {progress?.stage !== "Checking project files" &&
+          (assets
+            ? " / 30 min limit"
+            : " / Stops after 10 min without Git activity or 4 hours total")}
       </small>
     </div>
   );
@@ -103,7 +106,7 @@ export function PrimaryTest({
     report(undefined);
     queueMicrotask(async () => {
       if (!active) return;
-      const id = (request.current = fromTeam ? crypto.randomUUID() : undefined);
+      const id = fromTeam ? crypto.randomUUID() : undefined;
       const unlisten = id
         ? await onTransfer((event) => {
             if (active && request.current === event.id) report(event);
@@ -113,6 +116,7 @@ export function PrimaryTest({
         unlisten?.();
         return;
       }
+      request.current = id;
       git<Info>(root, fromTeam ? "sharedPreview" : "primaryInfo", {
         branch,
         id,

@@ -41,7 +41,8 @@ await browserFixture("feedback-browser", async (a, open, origin) =>
     await click("Test pushed version");
     await b.waitForFunction(() => window.pendingPreview);
     await b.getByText("Downloading history 56%").waitFor();
-    await b.getByText(/Stops after 10 min/).waitFor();
+    await b.getByText(/Stops after 10 min.*4 hours total/).waitFor();
+    assert.equal(await b.getByText(/98%/).count(), 0);
     assert.equal(
       await b.getByLabel("Download progress").getAttribute("value"),
       "56",

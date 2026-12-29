@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 const STALLED: &str =
     "The download stopped reporting progress. Check the connection and try again.";
-const CANCELLED: &str = "Download cancelled. You can try again.";
+pub(super) const CANCELLED: &str = "Download cancelled. You can try again.";
 const EXISTS: &str =
     "Choose a new folder name. If the project is already here, open its folder instead.";
 const FAILED: &str =
@@ -96,7 +96,9 @@ fn issue(line: &str) -> Option<&'static str> {
         None
     } else if text.contains("couldn't find remote ref") {
         Some("This branch is not on the Git server. Ask your teammate to push it first.")
-    } else if text.contains("cannot lock ref") {
+    } else if text.contains("cannot lock ref") && text.contains("permission denied") {
+        Some("Git cannot update this copy. Check permissions on the Git folder.")
+    } else if text.contains("cannot lock ref") && !text.contains("no space left") {
         Some("Git could not update a reference. Check for other Git jobs or a stale lock before trying again.")
     } else if text.contains("host key verification failed") {
         Some("Verify this server with your SSH client before trying again.")
@@ -195,11 +197,12 @@ pub(super) fn receive(
         .stdout(Stdio::null())
         .spawn()
         .map_err(|_| "Could not start Git. Check that Git is installed and restart Shed.")?;
-    let input = child.stderr.take().unwrap();
+    let input = child.stderr.take().ok_or("Missing Git progress stream")?;
     let (tx, rx) = sync_channel(64);
     let active = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let receiving = active.clone();
-    let mut last = Instant::now();
+    let started = Instant::now();
+    let mut last = started;
     std::thread::spawn(move || {
         let problem = progress(
             input,
@@ -220,15 +223,18 @@ pub(super) fn receive(
             }
             let stopped = job.is_some_and(Job::stopped);
             let stalled = idle.is_some_and(|limit| last.elapsed() >= limit);
+            let expired = idle.is_some() && started.elapsed() >= Duration::from_secs(4 * 3600);
             match child.try_wait() {
                 Ok(Some(status)) => exited = Some((status.success(), Instant::now())),
-                Ok(None) if !stopped && !stalled => {}
+                Ok(None) if !stopped && !stalled && !expired => {}
                 _ => {
                     stop_tree(child.id());
                     let _ = child.kill();
                     let _ = child.wait();
                     return Err(if stopped {
                         CANCELLED
+                    } else if expired {
+                        "The test download reached its four hour limit. Fetch this branch in Git before trying again."
                     } else if stalled {
                         STALLED
                     } else {

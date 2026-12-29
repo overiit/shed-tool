@@ -248,6 +248,9 @@ fn shared_tip(
             ]);
         download::receive(cmd, job.as_ref(), emit, Some(Duration::from_secs(600))).map_err(
             |e| {
+                if e == download::CANCELLED {
+                    return e;
+                }
                 let url = remote_address(main, &remote);
                 format!(
                     "Could not verify the pushed version. {} Source: {} ({}).",
