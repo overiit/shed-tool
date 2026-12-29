@@ -120,6 +120,7 @@ import { Assets, Extensions } from "./panels";
 import { Installing, Updates, useUpdates } from "./Updates";
 import { Routes, Preview, type Attachment } from "./media";
 import { addFiles, localFile, RepoFiles } from "./files";
+import { indexActivity, changedPaths } from "./FileActivity";
 import { preferences, FilePrefs, FileSettings, visibleFile } from "./search";
 import { Pop } from "./controls";
 import { Composer, Feed, Discussion } from "./chat";
@@ -1537,6 +1538,12 @@ function Workbench({
   });
   const pointer = useRef<{ x?: number; y?: number }>({});
   useEffect(() => {
+    const sharedPaths =
+      ws.client?.config.shareFilenames &&
+      !chat.privateChat &&
+      !ws.p.privateRuns?.[root]
+        ? changedPaths(repo.changes).slice(0, 80)
+        : undefined;
     const publish = () => {
       if (chat.privateChat) {
         ws.client?.presence({ branch });
@@ -1546,16 +1553,14 @@ function Workbench({
         branch,
         thread: chat.id,
         ...pointer.current,
-        files: ws.p.privateRuns?.[root]
-          ? undefined
-          : repo.changes.slice(0, 80).map((x) => x.path),
+        files: ws.p.privateRuns?.[root] ? undefined : sharedPaths,
         typing: chat.draft.slice(0, 1024),
       });
     };
     publish();
     const id = setInterval(publish, 750);
     return () => clearInterval(id);
-  }, [root, chat, ws.client, repo]);
+  }, [root, chat, ws.client, ws.client?.config.shareFilenames, repo]);
   const accountVersion = useRef(0);
   function refreshAccounts() {
     const version = ++accountVersion.current;
@@ -1826,11 +1831,11 @@ function Workbench({
   );
   const readyToPlay = !!(playing || engine || detected?.path);
   const peers = ws.peers.filter((x) => x.thread === chat.id);
-  const collisions = ws.peers.flatMap((peer) =>
-    repo.changes
-      .filter((x) => peer.files?.includes(x.path))
-      .map((x) => peer.nickname + " also changed " + x.path),
+  const activity = useMemo(
+    () => indexActivity(ws.peers, repo.changes),
+    [ws.peers, repo.changes],
   );
+  const collisions = [...activity.entries()].filter(([, state]) => state.local);
   const gitProps = {
     repo,
     page,
@@ -3104,6 +3109,7 @@ function Workbench({
       <FilePrefs.Provider value={prefs}>
         <RepoFiles.Provider
           value={{
+            activity,
             branch,
             scope: key,
             draft,
@@ -3855,11 +3861,30 @@ function Workbench({
                         </Pop>
                       </div>
                     )}
-                    {collisions.length > 0 && (
-                      <div className="collision">
-                        {collisions.slice(0, 2).join(", ")}
-                      </div>
-                    )}
+                    {collisions.length > 0 &&
+                      page === "Chat" &&
+                      shelf !== "page" && (
+                        <div className="collision row">
+                          <Users />
+                          <span className="grow">
+                            You and {collisions[0][1].people[0].nickname}{" "}
+                            changed <strong>{collisions[0][0]}</strong>
+                            {collisions.length > 1
+                              ? " / " + collisions.length + " overlapping files"
+                              : ""}
+                          </span>
+                          <button
+                            className="outline"
+                            onClick={() =>
+                              collisions.length === 1
+                                ? review(collisions[0][0])
+                                : go("Changes")
+                            }
+                          >
+                            Review my changes
+                          </button>
+                        </div>
+                      )}
                     <div className="work row grow">
                       {page === "Chat" && shelf !== "page" && (
                         <section className="conversation channel flexcol grow">

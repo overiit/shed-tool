@@ -24,6 +24,7 @@ import {
 } from "./media";
 import { createPortal } from "react-dom";
 export const RepoFiles = createContext<{
+  activity?: ReturnType<typeof import("./FileActivity").indexActivity>;
   scope?: string;
   publishTags?: (title: string, body: string) => void;
   draft?: (s: string) => void;

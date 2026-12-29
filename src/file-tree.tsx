@@ -14,6 +14,7 @@ import {
   AudioLines,
 } from "lucide-react";
 import { RightClick } from "./Navigation";
+import { FileActivity } from "./FileActivity";
 import { AttachIcon } from "./chat-actions";
 import { draggableFile, kind, type Attachment } from "./media";
 import { folderReference } from "./files";
@@ -316,6 +317,7 @@ export function FileTree({
                 {node.file ? <i /> : open ? <ChevronDown /> : <ChevronRight />}
                 <Icon className={node.file ? "treeFile" : "treeFolder"} />
                 <span>{node.name}</span>
+                {node.file && <FileActivity compact path={node.path} />}
                 {state && (
                   <small title="Local changes">
                     {state === "?" ? "U" : state}

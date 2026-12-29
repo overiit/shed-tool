@@ -641,7 +641,9 @@ export function Preview({
   item,
   close,
   attach,
+  before,
 }: {
+  before?: React.ReactNode;
   attach?: (item: Attachment) => void;
   item: Attachment;
   close: () => void;
@@ -676,6 +678,7 @@ export function Preview({
           <X />
         </button>
       </div>
+      {before}
       <Gallery items={[item]} attach={attach} />
     </dialog>
   );

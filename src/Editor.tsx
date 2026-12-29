@@ -34,6 +34,7 @@ import {
 import { type Attachment, Gallery, kind, draggableFile } from "./media";
 import { call, type Repo, leaf } from "./native";
 import { FileTree, type TreeMemory } from "./file-tree";
+import { FileActivity } from "./FileActivity";
 import { matchesFile, RepoFiles } from "./files";
 import { FilePrefs, visibleFile } from "./search";
 import { assetId, useMetadata } from "./asset-meta";
@@ -1131,6 +1132,7 @@ export function Editor({
                 <FolderOpen />
               </button>
             </div>
+            <FileActivity key={path} path={path} />
             {file && kind(file) !== "File" ? (
               <Gallery key={path} items={[file]} attach={attach} />
             ) : (

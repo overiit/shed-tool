@@ -29,6 +29,7 @@ export type WriteEvent = Profile &
 export type SyncEvent = Sender & WriteEvent & { seq: number; created: number };
 export type Feed = {
   projectName?: string;
+  serverTime?: number;
   events: SyncEvent[];
   peers?: Presence[];
   revision: string;
@@ -51,6 +52,19 @@ export const isText = (value: unknown, limit: number): value is string =>
 export const isId = (value: unknown): value is string =>
   typeof value === "string" && /^[a-zA-Z0-9._:-]{1,128}$/.test(value);
 export const isFileId = (value: string) => /^[a-f0-9]{64}$/.test(value);
+export const presencePath = (value: unknown): value is string =>
+  isText(value, 1024) &&
+  !/[\\:\u202a-\u202e\u2066-\u2069]/.test(value) &&
+  !value
+    .split("/")
+    .some(
+      (part) =>
+        !part ||
+        /^[. ]+$/.test(part) ||
+        /^(?:\.git|\.ssh|\.env(?:\..*)?|\.aws|credentials(?:\..*)?|auth\.json|id_(?:rsa|ed25519)|.*\.(?:pem|key|pfx))$/i.test(
+          part,
+        ),
+    );
 const isProfile = (input: Profile & Location) =>
   input &&
   isId(input.deviceId) &&

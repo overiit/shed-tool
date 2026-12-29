@@ -1,3 +1,97 @@
+.filePeer {
+  display: inline-flex;
+  align-items: center;
+  color: #bcd3ec;
+  font-weight: 550;
+  gap: 4px;
+  font-size: 11px;
+  min-width: 0;
+}
+.filePeer[data-overlap="true"],
+.fileNotice[data-overlap="true"] summary {
+  color: var(--accent);
+}
+.filePeer em {
+  font-style: normal;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.treeLabel .filePeer em,
+.tileRows .filePeer em {
+  display: none;
+}
+.fileEditor .treeLabel .filePeer svg,
+.filePeer svg,
+.fileNotice svg {
+  width: 14px;
+  height: 14px;
+  color: inherit;
+  flex: none;
+}
+.shelfTile .filePeer {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  max-width: calc(100% - 8px);
+  border: 1px solid var(--line);
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: #191919f2;
+}
+.fileNotice {
+  flex: none;
+  max-height: 27vh;
+  overflow: auto;
+  font-size: 12px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, #9ebcdc 5%, var(--side));
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.fileNotice summary {
+  color: #c2d6ec;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.fileNotice summary:after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border-right: 1px solid;
+  border-bottom: 1px solid;
+  transform: rotate(45deg);
+  margin-left: auto;
+}
+.fileNotice[open] summary:after {
+  transform: rotate(225deg);
+}
+.fileNotice p {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 6px 0;
+}
+.fileNotice .row {
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 5px 8px;
+}
+.collision.row {
+  padding: 5px 14px;
+  font-size: 12px;
+  color: var(--accent);
+}
+.collision.row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.collision.row button {
+  font-size: 12px;
+}
 .fileEditor {
   display: flex;
   flex: 1;

@@ -1,4 +1,5 @@
 import { RightClick } from "./Navigation";
+import { FileActivity } from "./FileActivity";
 import {
   useMemo,
   useContext,
@@ -286,6 +287,7 @@ export function Assets({
               <PreviewImage item={a} />
             )}
             {pinned.has(id(a)) && <Star />}
+            {!a.file && <FileActivity compact path={a.source} />}
           </div>
           <span>{a.name}</span>
           {list && <small>{dir(a)}</small>}
@@ -500,6 +502,12 @@ export function Assets({
                     <Star />
                   </button>
                 </div>
+                {!entry.asset.file && (
+                  <FileActivity
+                    key={entry.asset.source}
+                    path={entry.asset.source}
+                  />
+                )}
                 <Gallery
                   key={entry.asset.url.slice(-40) + entry.asset.name}
                   items={[entry.asset]}
@@ -569,7 +577,12 @@ export function Assets({
         )}
       </div>
       {preview && (
-        <Preview item={preview} close={() => V(undefined)} attach={attach} />
+        <Preview
+          item={preview}
+          close={() => V(undefined)}
+          attach={attach}
+          before={!preview.file && <FileActivity path={preview.source} />}
+        />
       )}
     </>
   );
