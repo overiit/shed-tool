@@ -174,7 +174,7 @@ Use **Queue** to send a follow-up when the current request finishes. Each messag
 
 The composer shows the active provider, elapsed time and latest activity. Expand the progress log to see intermediate messages and tool results. The final reply is separate.
 
-Switch projects without stopping agents or terminals. Open **Agent activity** in the title bar to jump to a running chat or see results that arrived while you were away. The list lasts until you quit Shed.
+Switch projects without stopping agents or terminals. Open **Agent activity** in the title bar (Ctrl Shift A) to review running agents, paused queues and results by project. Use the arrow keys and Enter to open a chat. **Back** returns to the previous project and workspace after an activity jump. **Clear finished** leaves failed and interrupted work in view. Results last until you quit Shed. Pending queues are saved with their projects and wait for you to resume them after a restart.
 
 Use the plus button in Terminal for independent shells. Hide preserves colors and scrollback until you close the session or quit Shed. Open an activity row to see reported output, status and expandable data. Provider CLIs sometimes buffer output until a command finishes. Run a project action in the terminal for live output.
 

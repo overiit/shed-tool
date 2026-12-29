@@ -382,7 +382,7 @@
   color: var(--accent);
 }
 #agentSlot .shedPop {
-  width: min(380px, 92vw);
+  width: min(405px, 92vw);
 }
 .agentMenu > .row {
   padding: 6px 10px 8px;
@@ -395,7 +395,7 @@
   font-size: 12px;
   color: var(--muted);
 }
-#agentSlot .agentMenu > button {
+#agentSlot .agentGroup > button {
   height: auto;
   text-align: left;
   gap: 12px;
@@ -487,4 +487,37 @@
   .desktop .top .switcher.compactProject > svg:last-child {
     display: none;
   }
+}
+.agentGroupName {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 12px 10px 6px;
+}
+.agentGroupName > * {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agentGroup + .agentGroup {
+  border-top: 1px solid var(--line);
+  margin-top: 5px;
+}
+#agentSlot .agentGroup button[aria-current="true"] {
+  background: var(--hover);
+}
+#agentSlot .agentGroup button:focus {
+  outline: 1px solid var(--accent);
+  outline-offset: -2px;
+}
+.agentGroup .activityState {
+  text-align: right;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.agentGroup .attention {
+  color: var(--error);
 }

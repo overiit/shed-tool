@@ -49,7 +49,9 @@ export function Pop({
             top: above ? "auto" : r.bottom + 6 + "px",
             bottom: above ? innerHeight - r.top + 6 + "px" : "auto",
           });
-          el.querySelector("input")?.focus();
+          el.querySelector<HTMLElement>("input,[data-autofocus]")?.focus({
+            preventScroll: true,
+          });
         }}
       >
         {label}
