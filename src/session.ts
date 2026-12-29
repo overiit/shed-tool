@@ -490,7 +490,10 @@ export class Workspace {
         if (v.append) {
           prior.text += v.text;
           prior.events = prior.events.concat(v.events);
-          if (v.events.some((event: EventLine) => event.type === "usage"))
+          if (
+            v.state !== prior.state ||
+            v.events.some((event: EventLine) => event.type === "usage")
+          )
             this.usageRevision++;
           prior.state = v.state;
           return;
@@ -1340,6 +1343,7 @@ export class Workspace {
         ? "failed"
         : "done";
     this.finishInvestigation(m, saved.concepts);
+    this.usageRevision++;
     this.publish(m);
     this.save();
   }
@@ -1719,6 +1723,7 @@ export class Workspace {
         if (m.remoteAction.contact === "stopping")
           m.remoteAction.contact = m.runnerOrigin ? "unknown" : "unsent";
       }
+      this.usageRevision++;
       this.changedRoots.add(root);
       this.jobs.delete(root);
       if (this.viewing !== m.thread) {
