@@ -9,6 +9,7 @@ import {
   localDate,
   previousDay,
   reports,
+  savedReports,
   type Report,
 } from "./usage-history";
 
@@ -105,7 +106,10 @@ function summarize(rows: Report[], rates: Rates) {
     reportedCount = 0,
     missing = 0;
   for (const row of rows) {
-    const fee = cost(row.usage, rates[row.key]);
+    const fee = cost(
+      row.usage,
+      row.key.endsWith(" / Unknown model") ? undefined : rates[row.key],
+    );
     actual += fee.reported;
     if (reported(row.usage) !== undefined) reportedCount++;
     estimate += fee.estimated;
@@ -210,7 +214,7 @@ function Trend({
             key={start}
             tabIndex={s.count ? 0 : -1}
             aria-label={hint}
-            aria-pressed={active?.start === start}
+            data-active={active?.start === start}
             onMouseEnter={() => setHover(i)}
             onFocus={() => setHover(i)}
             onBlur={() => setHover(undefined)}
@@ -254,61 +258,78 @@ function Trend({
   );
 }
 
+type ProjectRef = string | { id: string; path: string; title?: string };
+
 function useProjects(
   project: string,
   messages: Message[],
   projects: string[],
   filter: string,
+  revision: number,
 ) {
+  const [refresh, reload] = useState(0);
   const [other, store] = useState<{
     loaded: string;
     rows: Report[];
-    failed: number;
+    failed: string[];
+    pending: boolean;
   }>();
   const wanted = JSON.stringify(
-    filter === project
-      ? []
-      : [...new Set(projects)].filter(
-          (p) => p !== project && (!filter || filter === p),
-        ),
+    projects.filter((p) => p !== project && (!filter || filter === p)),
   );
   useEffect(() => {
     let active = true;
-    if (wanted === "[]") return;
+    if (wanted === "[]") {
+      store(undefined);
+      return;
+    }
+    const paths = JSON.parse(wanted) as string[];
     const load = async () => {
-      const rows: Report[] = [];
-      let failed = 0;
-      for (const path of JSON.parse(wanted) as string[]) {
+      let rows: Report[] = [];
+      const failed: string[] = [];
+      for (const path of paths) {
         if (!active) return;
         try {
-          for await (const batch of messageBatches(path)) {
-            if (!active) return;
-            rows.push(...reports(path, batch));
-          }
+          rows = rows.concat(
+            await savedReports(path, messageBatches, () => active),
+          );
         } catch {
-          failed++;
+          failed.push(path);
         }
+        if (active)
+          store({
+            loaded: wanted,
+            rows,
+            failed: [...failed],
+            pending: path !== paths.at(-1),
+          });
       }
-      if (active) store({ loaded: wanted, rows, failed });
     };
     void load();
     return () => {
       active = false;
     };
-  }, [wanted]);
+  }, [wanted, refresh]);
   const local = useMemo(
     () => reports(project, messages),
-    [project, messages, messages.length, messages.at(-1)?.events.length],
+    [project, messages, messages.length, revision],
   );
-  const loaded = other?.loaded === wanted;
-  const combined = [
-    ...(!filter || filter === project ? local : []),
-    ...(loaded ? other.rows : []),
-  ];
+  const loaded = other?.loaded === wanted ? other : undefined;
+  const rows = useMemo(
+    () => [
+      ...(!filter || filter === project ? local : []),
+      ...(loaded?.rows ?? []),
+    ],
+    [local, filter, project, loaded],
+  );
   return {
-    rows: deduplicate(combined),
-    loading: wanted !== "[]" && !loaded,
-    failed: loaded ? other.failed : 0,
+    rows,
+    loading: wanted !== "[]" && (!loaded || loaded.pending),
+    failed: loaded?.failed ?? [],
+    refresh: () => {
+      store(undefined);
+      reload((n) => n + 1);
+    },
   };
 }
 
@@ -316,10 +337,12 @@ export function UsageSummary({
   project,
   projects,
   messages,
+  revision,
 }: {
   messages: Message[];
   project: string;
-  projects: string[];
+  projects: ProjectRef[];
+  revision: number;
 }) {
   const [period, range] = useState("30");
   const [branch, scope] = useState("");
@@ -330,8 +353,20 @@ export function UsageSummary({
   const [rates, save] = useState(loadRates);
   const [start, setStart] = useState(previousDay(29)),
     [end, setEnd] = useState(previousDay(0));
-  const history = useProjects(project, messages, projects, filter);
-  const options = [...new Set([project, ...projects])];
+  const names = new Map(
+    projects.map((p) =>
+      typeof p === "string"
+        ? ([p, leaf(p)] as const)
+        : ([p.id, p.title || leaf(p.path)] as const),
+    ),
+  );
+  if (!names.has(project)) names.set(project, leaf(project));
+  const options = [...names.keys()];
+  const history = useProjects(project, messages, options, filter, revision);
+  const scoped = useMemo(
+    () => deduplicate(history.rows, branch),
+    [history.rows, branch],
+  );
   const models = [
     ...new Set(
       history.rows
@@ -344,16 +379,15 @@ export function UsageSummary({
   const from = custom
     ? start
     : period === "0"
-      ? dateKey(new Date(history.rows[0]?.at ?? Date.now()))
+      ? dateKey(new Date(scoped[0]?.at ?? Date.now()))
       : previousDay(+period - 1);
   const to = custom ? end : previousDay(0);
   const lower = +localDate(from),
     upper = +localDate(previousDay(-1, localDate(to)));
-  const matching = history.rows.filter(
+  const matching = scoped.filter(
     (r) =>
       r.at >= lower &&
       r.at < upper &&
-      (!branch || r.branch === branch) &&
       (!provider || r.provider === provider) &&
       (!selected || r.key === selected),
   );
@@ -384,13 +418,15 @@ export function UsageSummary({
             select("");
           }}
         >
-          <option value="">All projects</option>
+          <option value="">Recent projects</option>
           {options.map((path, i) => (
             <option value={path} key={path}>
-              {leaf(path)}
+              {names.get(path)}
               {path === project
                 ? " (current)"
-                : options.some((p, j) => j !== i && leaf(p) === leaf(path))
+                : options.some(
+                      (p, j) => j !== i && names.get(p) === names.get(path),
+                    )
                   ? " (" + (i + 1) + ")"
                   : ""}
             </option>
@@ -481,11 +517,28 @@ export function UsageSummary({
           <button onClick={reset}>Reset filters</button>
         </div>
       )}
-      {history.loading ? (
-        <p role="status">Reading saved reports...</p>
-      ) : !from || !to || from > to ? (
+      {filter !== project && (
+        <div className="row wrap">
+          {history.loading ? (
+            <small role="status">
+              Partial totals. Reading saved reports...
+            </small>
+          ) : (
+            <>
+              {history.failed.length > 0 && (
+                <span role="alert">
+                  Incomplete totals. Could not read{" "}
+                  {history.failed.map((id) => names.get(id)).join(", ")}.
+                </span>
+              )}
+              <button onClick={history.refresh}>Refresh history</button>
+            </>
+          )}
+        </div>
+      )}
+      {!from || !to || from > to ? (
         <p role="alert">Choose a valid date range.</p>
-      ) : !rows.length ? (
+      ) : history.loading && !rows.length ? null : !rows.length ? (
         <div className="usageEmpty">
           <strong>No usage for these filters</strong>
           <p>
@@ -561,36 +614,47 @@ export function UsageSummary({
                   {noCost(s) ? "Cost unavailable" : amount(s) + " known cost"} /{" "}
                   {s.cached.toLocaleString()} cached tokens
                 </p>
-                <small>
-                  Local USD per million tokens. Estimates use current rates for
-                  all unpriced reports. Input includes cache writes.
-                </small>
-                <div className="usageFilters">
-                  {(["input", "cached", "output"] as const).map((k) => (
-                    <label key={k}>
-                      {k === "cached"
-                        ? "Cache read"
-                        : k === "input"
-                          ? "Input"
-                          : "Output"}
-                      <input
-                        type="number"
-                        step="any"
-                        min={0}
-                        placeholder="Unset"
-                        value={rate[k]}
-                        onChange={(e) => {
-                          const next = {
-                            ...rates,
-                            [key]: { ...rate, [k]: e.target.value },
-                          };
-                          localStorage.setItem(rateStore, JSON.stringify(next));
-                          save(next);
-                        }}
-                      />
-                    </label>
-                  ))}
-                </div>
+                {key.endsWith(" / Unknown model") ? (
+                  <small>
+                    Model unavailable. Only reported costs are included.
+                  </small>
+                ) : (
+                  <>
+                    <small>
+                      Local USD per million tokens. Estimates use current rates
+                      for all unpriced reports. Input includes cache writes.
+                    </small>
+                    <div className="usageFilters">
+                      {(["input", "cached", "output"] as const).map((k) => (
+                        <label key={k}>
+                          {k === "cached"
+                            ? "Cache read"
+                            : k === "input"
+                              ? "Input"
+                              : "Output"}
+                          <input
+                            type="number"
+                            step="any"
+                            min={0}
+                            placeholder="Unset"
+                            value={rate[k]}
+                            onChange={(e) => {
+                              const next = {
+                                ...rates,
+                                [key]: { ...rate, [k]: e.target.value },
+                              };
+                              localStorage.setItem(
+                                rateStore,
+                                JSON.stringify(next),
+                              );
+                              save(next);
+                            }}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </>
+                )}
                 <details>
                   <summary>Latest report</summary>
                   <JsonTree value={values.at(-1)} />
@@ -600,9 +664,7 @@ export function UsageSummary({
           })}
         </>
       )}
-      {history.failed > 0 && (
-        <p role="alert">Some project history could not be loaded.</p>
-      )}
+
       <small>
         Saved Shed conversations, by local date. Shared history includes older
         synced reports without a confirmed device. Costs reflect usage, not

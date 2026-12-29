@@ -127,6 +127,25 @@ await desktop("usage-history", async ({ p, btn, label, title, snap }) => {
   await snap("usage-filtered");
   await label("Usage source").selectOption("shared");
   await root.getByText("No usage for these filters").waitFor();
+  await p.evaluate(async () => {
+    const db = await new Promise((ok) => {
+      const req = indexedDB.open("keyval-store");
+      req.onsuccess = () => ok(req.result);
+    });
+    const tx = db.transaction("keyval", "readwrite");
+    tx.objectStore("keyval").put(
+      { messageIds: [...Array(100).fill("Harbour kitchen0"), "missing"] },
+      "project:Harbour kitchen",
+    );
+    await new Promise((ok) => (tx.oncomplete = ok));
+    db.close();
+  });
+  await label("Usage source").selectOption("local");
+  await root.getByRole("button", { name: "Refresh history" }).click();
+  await root
+    .getByText("Incomplete totals. Could not read Harbour kitchen.")
+    .waitFor();
+  assert.equal(await counts.count(), 0);
   console.log(
     "Usage history across projects, filters, graph, rates and privacy passed",
   );

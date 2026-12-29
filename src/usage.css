@@ -86,7 +86,7 @@
   max-width: 42px;
   opacity: 0.8;
 }
-.usageBars button[aria-pressed="true"] span {
+.usageBars button[data-active="true"] span {
   opacity: 1;
 }
 .usageBars button span:last-child {

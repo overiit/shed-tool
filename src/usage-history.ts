@@ -65,9 +65,11 @@ export function reports(project: string, messages: Message[]) {
           : "Other";
       const model =
         typeof data.model === "string" &&
-        /^[a-z0-9][a-z0-9._:-]{0,99}$/i.test(data.model)
+        /^[a-z0-9][a-z0-9._:@/\[\]-]{0,199}$/i.test(data.model)
           ? data.model
-          : "Default";
+          : data.model
+            ? "Unknown model"
+            : "Default";
       result.push({
         id,
         source,
@@ -83,15 +85,48 @@ export function reports(project: string, messages: Message[]) {
   return result;
 }
 
-export function deduplicate(rows: Report[]) {
+export async function savedReports(
+  path: string,
+  read: (key: string) => AsyncIterable<Message[]>,
+  active: () => boolean,
+) {
+  for (let attempt = 0; ; attempt++) {
+    const rows: Report[] = [];
+    try {
+      for await (const batch of read(path)) {
+        if (!active()) return [];
+        rows.push(...reports(path, batch));
+      }
+      return rows;
+    } catch (error) {
+      if (attempt || !active()) throw error;
+    }
+  }
+}
+
+export function deduplicate(rows: Report[], branch = "") {
   const seen = new Map<string, Report>();
   const priority = { local: 2, runner: 1, shared: 0 };
   for (const row of rows) {
+    if (branch && row.branch !== branch) continue;
     const was = seen.get(row.id);
-    if (!was || priority[row.source] > priority[was.source])
+    if (
+      !was ||
+      priority[row.source] > priority[was.source] ||
+      (priority[row.source] === priority[was.source] && prefer(row, was))
+    )
       seen.set(row.id, row);
   }
   return [...seen.values()].sort((a, b) => a.at - b.at);
+}
+
+function prefer(row: Report, previous: Report) {
+  const score = (r: Report) =>
+    Object.keys(r.usage).length +
+    (r.usage.total_cost_usd === undefined ? 0 : 8);
+  return score(row) !== score(previous)
+    ? score(row) > score(previous)
+    : JSON.stringify(row) < JSON.stringify(previous);
 }
 
 export function dateKey(date: Date) {

@@ -2041,6 +2041,7 @@ function Workbench({
     ) : modal === "Usage history" ? (
       <>
         <UsageSummary
+          revision={ws.usageRevision}
           messages={p.messages}
           project={ws.key}
           projects={recent()}

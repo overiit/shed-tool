@@ -1,6 +1,7 @@
 import { test, expect } from "bun:test";
 import {
   reports,
+  savedReports,
   deduplicate,
   buckets,
   localDate,
@@ -80,4 +81,45 @@ test("date windows include empty local days, bound long ranges and retain distin
   expect(long.length).toBeLessThanOrEqual(32);
   expect(long.flatMap((d) => d.records)).toHaveLength(4);
   expect(buckets(rows, "2025-03-10", "2025-03-08")).toHaveLength(0);
+});
+
+test("preserves model identifiers and deduplicates within the selected workspace", () => {
+  const keys = ["vendor/model", "sonnet[1m]", "model@date"];
+  const entries = reports("a", [
+    {
+      ...row,
+      events: keys.map((model) => ({
+        ...row.events[0],
+        usage: { model, input_tokens: 10 },
+      })),
+    },
+  ]);
+  expect(entries.map((r) => r.key)).toEqual(keys.map((m) => "Codex / " + m));
+  const partial = entries[0],
+    full = {
+      ...partial,
+      branch: "review",
+      usage: { ...partial.usage, total_cost_usd: 0.23 },
+    };
+  expect(deduplicate([partial, full])).toEqual([full]);
+  expect(deduplicate([full, partial])).toEqual([full]);
+  expect(deduplicate([full, partial], "main")).toEqual([partial]);
+});
+test("retry discards incomplete batches and rejects repeated failures", async () => {
+  let runs = 0;
+  const read = async function* () {
+    yield [row];
+    if (!runs++) throw Error("missing");
+  };
+  expect(await savedReports("a", read, () => true)).toEqual(
+    reports("a", [row]),
+  );
+  expect(runs).toBe(2);
+  const broken = async function* () {
+    yield [row];
+    throw Error("missing");
+  };
+  await expect(savedReports("a", broken, () => true)).rejects.toThrow(
+    "missing",
+  );
 });
