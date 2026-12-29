@@ -1,4 +1,6 @@
 import { type ProjectRef, projectLocation, projectName } from "./projects";
+import { useServerNames } from "./server-labels";
+import { LocationText } from "./ProjectLocations";
 import {
   createContext,
   useState,
@@ -72,6 +74,7 @@ export function AgentMenu({
   current: Workspace;
   open: (ws: Workspace, root: string, id: string) => Promise<void>;
 }) {
+  useServerNames();
   const host = document.getElementById("agentSlot");
   const groups = projectActivity(projects, profiles);
   const rows = groups.flatMap((g) => g.rows);
@@ -122,7 +125,9 @@ export function AgentMenu({
             <section key={ws.id} className="agentGroup">
               <div className="agentGroupName">
                 <strong>{name}</strong>
-                <small>{location}</small>
+                <small>
+                  <LocationText value={location} />
+                </small>
               </div>
               {rows.map((item) => (
                 <button
@@ -198,6 +203,7 @@ export function Switcher({
   compact?: boolean;
 }) {
   const [query, Q] = useState("");
+  useServerNames();
   const current = items.find((ref) => ref.id === project);
   const label = current ? projectName(current) : leaf(project);
   const location = current ? projectLocation(current) : "This computer";
@@ -244,7 +250,11 @@ export function Switcher({
           {current?.server ? <Server /> : <LaptopMinimal />}
           <span className="currentProject" title={label + " / " + location}>
             <strong>{label}</strong>
-            <small>{location}</small>
+            <small>
+              <LocationText
+                value={current ? projectLocation(current, true) : location}
+              />
+            </small>
           </span>
         </>
       }
@@ -274,7 +284,7 @@ export function Switcher({
               <span className="grow">
                 <strong>{name}</strong>
                 <small>
-                  {place}
+                  <LocationText value={place} />
                   {duplicate && " / " + ref.path}
                 </small>
               </span>
@@ -289,6 +299,7 @@ export function Switcher({
           <div
             className="projectMenu"
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
               if (e.key === "Escape") Q("");
               if (e.key === "Enter" && e.target instanceof HTMLInputElement) {
                 e.preventDefault();

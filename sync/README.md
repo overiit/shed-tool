@@ -38,6 +38,13 @@ Complete unmatched `owner.key.*.tmp` files can belong to a different database. K
 
 ## Manage server projects
 
+Use the pencil beside a server address to give it a name on this device.
+The name stays local and is separate from your nickname, project names
+and credentials. Search by name or address under **Server projects** or
+in **Switch project**. Check the actual server address before linking a
+folder or sharing access. Choose the pencil again to change or remove
+the name. Forgetting the server also removes the local name.
+
 Each checkout keeps its own sign-in. Editing a saved server key does not switch every project. When you open a project with a different key from **Server projects**, choose **Keep project sign-in** or **Use server sign-in**. A replacement key must connect to the original project before Shed changes the link. Confirm only a key issued to you. Pending edits and attachments resume under that key. If the server is unreachable, keep working under the existing sign-in and retry when online.
 
 Before upgrading to a server with archiving, stop the server and back up the complete data directory plus remote media. The first launch migrates the project table. Downgrading that database is unsupported. Older binaries ignore archives and may expose paused projects or fail to create new projects. To roll back, restore the pre-upgrade backup and matching media while stopped. Changes made after the backup will be absent.

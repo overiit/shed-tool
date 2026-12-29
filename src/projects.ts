@@ -1,6 +1,7 @@
 import { projectUrl, type Config } from "../sync/client";
 import type { Workspace } from "./session";
 import { leaf } from "./native";
+import { serverName } from "./server-labels";
 
 export type ProjectRef = {
   id: string;
@@ -21,7 +22,9 @@ export function recent(): ProjectRef[] {
 export function projectLabel(ref: ProjectRef) {
   if (!ref.server) return "This computer";
   const url = new URL(ref.server);
+  const alias = serverName(ref.server);
   return (
+    (alias ? alias + " / " : "") +
     url.host +
     (url.pathname === "/" ? "" : url.pathname) +
     (ref.offline ? " (offline)" : "")
@@ -30,12 +33,13 @@ export function projectLabel(ref: ProjectRef) {
 export function projectName(ref: ProjectRef) {
   return (ref.server && ref.title) || leaf(ref.path);
 }
-export function projectLocation(ref: ProjectRef) {
+export function projectLocation(ref: ProjectRef, compact = false) {
   if (!ref.server) return projectLabel(ref);
   return (
     (ref.offline ? "Offline" : "Team") +
     " / " +
-    projectLabel({ ...ref, offline: false })
+    ((compact && serverName(ref.server)) ||
+      projectLabel({ ...ref, offline: false }))
   );
 }
 export function visibleProfiles(projects: Workspace[], items = recent()) {
