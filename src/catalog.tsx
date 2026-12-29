@@ -1,6 +1,6 @@
 import { TaskBoard, confirmRemoveTask } from "./TaskBoard";
 import { proposed, dismissed, inPool } from "./investigation";
-import { SuggestionPool } from "./SuggestionPool";
+import { SuggestionPool, PoolTools } from "./SuggestionPool";
 import { RepoFiles, matchesFile, localFile, addFiles, fileDrop } from "./files";
 import { useMetadata, assetId, labels } from "./asset-meta";
 import { kind, PreviewImage } from "./media";
@@ -272,6 +272,9 @@ export function Catalog({
   const pool = task && ws.p.taskView === "suggestions";
   const [past, setPast] = useState(false);
   const [scope, setScope] = useState("");
+  const [inspect, setInspect] = useState(
+    () => localStorage.getItem("shed.poolView") === "inspect",
+  );
   const count = ws.p.entries.filter(
     (e) => !e.deleted && inPool(e) && e.stage === proposed,
   ).length;
@@ -288,10 +291,7 @@ export function Catalog({
       (e) =>
         !e.deleted &&
         e.type === (task ? "task" : "doc") &&
-        (pool
-          ? e.stage === (past ? dismissed : proposed) &&
-            (!scope || e.investigation === scope)
-          : !inPool(e)) &&
+        (pool ? e.stage === (past ? dismissed : proposed) : !inPool(e)) &&
         searchText(
           [
             e.title,
@@ -408,9 +408,16 @@ export function Catalog({
           )}
         </div>
         {pool && (
-          <button aria-pressed={past} onClick={() => setPast(!past)}>
-            {past ? "Back to suggestions" : "Dismissed"}
-          </button>
+          <PoolTools
+            ws={ws}
+            rows={rows}
+            past={past}
+            setPast={setPast}
+            scope={scope}
+            setScope={setScope}
+            inspect={inspect}
+            setInspect={setInspect}
+          />
         )}
         {task && !pool && (
           <button className="outline" onClick={() => investigate()}>
@@ -430,7 +437,8 @@ export function Catalog({
       {pool ? (
         <SuggestionPool
           ws={ws}
-          rows={rows}
+          inspect={inspect}
+          rows={scope ? rows.filter((e) => e.investigation === scope) : rows}
           investigate={investigate}
           past={past}
           scope={scope}
