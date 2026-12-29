@@ -55,7 +55,7 @@ export type EventLine = {
   status?: string;
 };
 export type Message = {
-  investigationRequest?: { id: string; concepts: boolean };
+  investigationRequest?: { id: string; concepts: boolean; limit?: number };
   usageSource?: "local" | "runner" | "shared";
   pin?: import("./pins").Pin;
   feedback?: import("./feedback").Feedback;

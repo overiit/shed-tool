@@ -1,3 +1,4 @@
+import { requestedLimit } from "./investigation";
 import { InvestigationContext } from "./InvestigationContext";
 import { requestsFor, question } from "./feedback";
 import { confirmAction as confirmRun } from "./confirm";
@@ -232,7 +233,10 @@ export function Composer({
           <Eye />
           <strong>Investigation</strong>
           <div className="grow" />
-          {chat.agent === 0 && !(root && ws?.targets.has(root)) && (
+          {(chat.investigation.concepts ||
+            (chat.agent === 0 &&
+              !chat.privateChat &&
+              !(root && ws?.targets.has(root)))) && (
             <label title="Allow Codex to generate concept images for this turn. May use image credits.">
               <input
                 type="checkbox"
@@ -274,12 +278,7 @@ export function Composer({
           {chat.queue.map((item, i) => (
             <div key={item.id} className="queuedMessage">
               <div className="row">
-                <small>
-                  {providers[item.agent]}
-                  {item.concepts
-                    ? " / Up to " + (item.conceptLimit || 1) + " concepts"
-                    : ""}
-                </small>
+                <small>{providers[item.agent]}</small>
                 <span className="grow" title={item.draft}>
                   {item.draft || "Review attachments"}
                 </span>
@@ -319,6 +318,13 @@ export function Composer({
                   <X />
                 </button>
               </div>
+              {item.concepts && (
+                <small>
+                  Requested {requestedLimit(item.conceptLimit)}{" "}
+                  {requestedLimit(item.conceptLimit) === 1 ? "image" : "images"}
+                  . May use credits. No spending cap.
+                </small>
+              )}
               <Chips items={item.attachments} show={preview} />
             </div>
           ))}
@@ -394,20 +400,21 @@ export function Composer({
         />
         <AgentControl c={chat} refresh={refresh} />
         <Voice c={chat} refresh={refresh} focus={() => ref.current?.focus()} />
-        <button
-          title="Allow subagents"
-          disabled={!!chat.investigation}
-          data-hint="Allow Codex and Claude to share selected context and work in this workspace. Up to three cross-provider requests per turn."
-          aria-description="Allow Codex and Claude to share selected context and work in this workspace. Up to three cross-provider requests per turn."
-          aria-pressed={chat.delegate}
-          onClick={() => {
-            chat.delegate = !chat.delegate;
-            refresh();
-          }}
-        >
-          <Network />
-          {chat.delegate && "Subagents"}
-        </button>
+        {!chat.investigation && (
+          <button
+            title="Allow subagents"
+            data-hint="Allow Codex and Claude to share selected context and work in this workspace. Up to three cross-provider requests per turn."
+            aria-description="Allow Codex and Claude to share selected context and work in this workspace. Up to three cross-provider requests per turn."
+            aria-pressed={chat.delegate}
+            onClick={() => {
+              chat.delegate = !chat.delegate;
+              refresh();
+            }}
+          >
+            <Network />
+            {chat.delegate && "Subagents"}
+          </button>
+        )}
         {!chat.investigation && (
           <button
             title="Read-only review"

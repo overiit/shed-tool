@@ -1016,11 +1016,22 @@
   font-size: 12px;
   line-height: 1.55;
 }
-.researchMode .investigationSummary label {
-  display: flex;
-  flex-wrap: wrap;
-  margin-top: 3px;
+.researchMode .conceptBudget {
+  display: grid;
+  gap: 3px;
+  margin-top: 6px;
+  color: var(--text);
+  border-left: 2px solid var(--accent);
+  padding-left: 10px;
 }
+.conceptBudget label {
+  flex-wrap: wrap;
+  font-weight: 550;
+}
+.conceptBudget span {
+  color: var(--muted);
+}
+
 .investigationSummary select {
   min-width: 50px;
   padding: 2px 6px;
