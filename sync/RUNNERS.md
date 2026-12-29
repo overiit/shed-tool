@@ -78,6 +78,9 @@ The chat shows the last reported job phase, time since the runner's last
 heartbeat and a cancel control. Older servers may only report a running
 job. A connection error retries the status check without sending the job
 again. If contact is lost, check the device before starting another job.
+Closing the desktop or losing status updates leaves submitted jobs running.
+Once the runner finishes, Shed waits for local changes to apply before
+closing the job. A late stop cannot undo these changes.
 Cancellation stops active server work, but an offline runner may still be
 stopping. Failed builds leave returned edits as a patch for manual review.
 
@@ -221,8 +224,12 @@ then run `bun run sync:compile`,
 `bun build --compile sync/runner.ts --outfile out/shed-runner` and
 `node tests/runner-progress.mjs`. Set `SHED_EXE` and `SHED_WORKER` for
 custom binary paths. The test pairs a disposable clone, interrupts status
-requests, checks a real export and verifies that cancellation and missing
-output do not silently repeat work.
+requests, retries a failed ZIP lookup, and checks cancellation and missing
+output. It restarts the desktop mid-export and retrieves the original result.
+
+On any platform run `bun test tests/runner-client.test.ts` to simulate
+sleep, lost access, older servers, late cancellation, local conflicts and
+missing output during recovery without requiring a desktop or provider.
 
 Build the debug worker with `cargo build --manifest-path src-tauri/Cargo.toml --bin shed-agent`.
 Run `bun test sync/runners.test.ts` for enrollment, access, cancellation, log

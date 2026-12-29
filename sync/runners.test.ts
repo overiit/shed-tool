@@ -308,6 +308,15 @@ test("one-use pairing, per-runner access and cancellation", async () => {
     (await runnerCall(runner, "ack", { ...ack, claim: "duplicate" })).accepted,
   ).toBe(false);
   expect((await runnerCall(runner, "next", {})).task).toBeNull();
+  await runnerCall(runner, "progress", {
+    id: job.id,
+    batch: "legacy",
+    events: [],
+  });
+  const legacy = await runnerCall(owner, "status", { id: job.id });
+  expect(legacy.stage).toBeUndefined();
+  expect(legacy.state).toBe("running");
+  expect(legacy.heartbeatMs).toBeGreaterThanOrEqual(0);
   const progress = {
     id: job.id,
     batch: "one",

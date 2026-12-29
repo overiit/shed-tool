@@ -897,6 +897,7 @@ export class Workspace {
   stop = async (root: string) => {
     const job = this.jobs.get(root);
     if (!job) return;
+    if (job.remote?.terminal) return job.complete;
     job.stop = true;
     if (job.message.remoteAction) {
       job.message.remoteAction.contact = "stopping";
@@ -1002,7 +1003,7 @@ export class Workspace {
       );
       return;
     }
-    const saved = await recoverRunner(client.config, m.id);
+    const saved = await recoverRunner(client.config, m.id, m.remoteAction?.zip);
     if (!eligible()) return;
     const wasFailed = !m.remoteAction && m.state === "failed";
     if (m.remoteAction) {
@@ -1370,8 +1371,12 @@ export class Workspace {
     } catch (e) {
       if (job.stop) return;
       m.state = "failed";
-      m.text +=
-        m.remoteAction && e instanceof Error ? e.message : "\n" + String(e);
+      m.text = [
+        m.text,
+        m.remoteAction && e instanceof Error ? e.message : String(e),
+      ]
+        .filter(Boolean)
+        .join("\n");
       this.notify(String(e));
     } finally {
       clearTimeout(tail);
@@ -1381,7 +1386,7 @@ export class Workspace {
         if (m.remoteAction.stage === "local") delete m.runnerOrigin;
         m.remoteAction.ended = Date.now();
         if (m.remoteAction.contact === "stopping")
-          m.remoteAction.contact = m.runnerOrigin ? "unknown" : "cancelled";
+          m.remoteAction.contact = m.runnerOrigin ? "unknown" : "unsent";
       }
       this.changedRoots.add(root);
       this.jobs.delete(root);

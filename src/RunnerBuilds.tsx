@@ -156,6 +156,7 @@ export function RecentBuilds({
 }) {
   const [builds, set] = useState<RunnerBuild[]>(),
     [loadError, report] = useState(""),
+    [attempt, retry] = useState(0),
     [error, warn] = useState(""),
     [busy, wait] = useState(false),
     [link, show] = useState<{ url: string; id: string }>();
@@ -191,7 +192,7 @@ export function RecentBuilds({
       abort.abort();
       clearTimeout(timer);
     };
-  }, [config, refresh, job]);
+  }, [config, refresh, job, attempt]);
   const active = useRef<AbortController | null>(null);
   const [saving, setSaving] = useState<{ name: string; percent: number }>();
   useEffect(() => () => active.current?.abort(), [config]);
@@ -284,7 +285,21 @@ export function RecentBuilds({
         </section>
       )}
       {error && <p role="status">{error}</p>}
-      {loadError && <p role="alert">{loadError}</p>}
+      {loadError && (
+        <p role="alert">
+          {loadError}{" "}
+          {job && (
+            <button
+              onClick={() => {
+                report("");
+                retry(attempt + 1);
+              }}
+            >
+              Retry
+            </button>
+          )}
+        </p>
+      )}
       {!loadError && !builds && <small>Loading builds...</small>}
       {builds?.length === 0 && (
         <p>

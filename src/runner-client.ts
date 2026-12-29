@@ -12,7 +12,12 @@ import { localFile } from "./files";
 import { allowed } from "../sync/runner-scope";
 import { validStage } from "../sync/protocol";
 
-export type Target = { device: Device; config: Config; action?: string };
+export type Target = {
+  device: Device;
+  config: Config;
+  action?: string;
+  terminal?: "done" | "failed" | "cancelled";
+};
 export const deviceOS = (platform: string) => {
   const [os, arch] = platform.split(" / ");
   const labels: Record<string, string> = {
@@ -58,7 +63,42 @@ function patchFile(id: string, patch: string) {
   );
 }
 
-export async function recoverRunner(config: Config, id: string) {
+function classify(
+  state: string,
+  result: Record<string, unknown>,
+  expectsZip: boolean,
+) {
+  const cancelled = state === "cancelled";
+  const artifact = state === "done" && !!result.build;
+  let text = typeof result.text === "string" ? result.text : "";
+  let error =
+    typeof result.error === "string" && result.error
+      ? result.error
+      : state === "failed"
+        ? "Runner stopped. Review the runner logs."
+        : undefined;
+  if (
+    state === "done" &&
+    !error &&
+    !artifact &&
+    (expectsZip || result.buildError)
+  ) {
+    error =
+      typeof result.buildError === "string" && result.buildError
+        ? text.includes(result.buildError)
+          ? text
+          : "Build ZIP unavailable. " + result.buildError
+        : "The runner returned no ZIP. Check its output configuration.";
+    text = "";
+  }
+  return { cancelled, artifact, error, text, expired: result.expired === true };
+}
+
+export async function recoverRunner(
+  config: Config,
+  id: string,
+  expectsZip = false,
+) {
   const { state, result } = await runnerCall(config, "status", {
     id,
     after: Number.MAX_SAFE_INTEGER,
@@ -72,28 +112,22 @@ export async function recoverRunner(config: Config, id: string) {
   const files = resultFiles(result);
   if (typeof result.patch === "string" && result.patch)
     files.push(patchFile(id, result.patch));
-  const text =
-    state === "cancelled"
-      ? "Cancellation recorded by the server."
-      : typeof result.text === "string"
-        ? result.text
-        : "";
-  const failed = state === "failed" || !!result.buildError;
-  const artifact = state === "done" && !!result.build;
-  if (!text && !files.length && !failed && !artifact)
-    throw Error(result.error || "No saved result is available.");
+  const { cancelled, artifact, text, error, expired } = classify(
+    state,
+    result,
+    expectsZip,
+  );
+  if (!cancelled && !text && !files.length && !error && !artifact)
+    throw Error("No saved result is available.");
   return {
     files,
-    failed,
-    cancelled: state === "cancelled",
-    expired: result.expired === true,
+    failed: !!error,
+    cancelled,
+    expired,
     artifact,
-    text:
-      state === "failed"
-        ? [text, result.error || "Runner job failed."]
-            .filter(Boolean)
-            .join("\n")
-        : text,
+    text: cancelled
+      ? "Cancellation recorded by the server."
+      : [text, error].filter(Boolean).join("\n"),
   };
 }
 export async function runRemote(
@@ -188,9 +222,9 @@ export async function runRemote(
     );
   let after = 0,
     last = "",
-    lastReply = Date.now(),
     submitting = false,
     submitted = false,
+    firstFailure = 0,
     failures = 0;
   try {
     if (!origin)
@@ -211,7 +245,7 @@ export async function runRemote(
     await submitRunner(config, data, signal);
     submitting = false;
     submitted = true;
-    lastReply = Date.now();
+
     if (progress) {
       progress.stage = "queued";
       progress.checked = Date.now();
@@ -233,7 +267,7 @@ export async function runRemote(
           (page.more && page.after === after)
         )
           throw Error("Invalid runner status.");
-        lastReply = Date.now();
+
         if (progress) {
           progress.checked = Date.now();
           progress.beat =
@@ -262,11 +296,14 @@ export async function runRemote(
         if (failures) note("Runner reconnected");
         failures = 0;
       } catch (e) {
+        if (++failures === 1) firstFailure = performance.now();
         if (
           signal.aborted ||
-          (e instanceof HttpError && e.code < 500) ||
-          Date.now() - lastReply > 60000 ||
-          ++failures > 45
+          (e instanceof HttpError &&
+            e.code < 500 &&
+            ![408, 429].includes(e.code)) ||
+          failures > 45 ||
+          (failures >= 3 && performance.now() - firstFailure >= 60000)
         )
           throw e;
         if (failures === 1) {
@@ -309,39 +346,33 @@ export async function runRemote(
       after = page.after;
       if (page.more) continue;
       if (last === "cancelled") {
+        target.terminal = last;
         delete message.runnerOrigin;
         if (progress) progress.contact = "cancelled";
         return { cancelled: true };
       }
       if (last === "done" || last === "failed") {
+        target.terminal = last;
         submitted = false;
         const result = page.result;
+        const outcome = classify(last, result, !!progress?.zip);
+        let error = outcome.error;
         if (progress) {
-          if (result.expired === true) progress.contact = "expired";
-          if (last === "done" && result.build) progress.artifact = origin;
+          progress.beat = progress.checked = undefined;
+          if (outcome.expired) progress.contact = "expired";
+          if (outcome.artifact) progress.artifact = origin;
         }
         const previews = resultFiles(result);
-        let error =
-          typeof result.error === "string"
-            ? result.error
-            : last === "failed"
-              ? "Runner stopped. Review the runner logs."
-              : undefined;
-        const missingBuild = progress?.zip && !result.build && !error;
-        if (missingBuild)
-          error =
-            typeof result.buildError === "string"
-              ? typeof result.text === "string" &&
-                result.text.includes(result.buildError)
-                ? result.text
-                : "Build ZIP unavailable. " + result.buildError
-              : "The runner returned no ZIP. Check its output configuration.";
         if (typeof result.patch === "string" && result.patch) {
           if (input.readOnly)
             throw Error("Runner returned changes during read-only review.");
           signal.throwIfAborted();
           try {
             if (action && error) throw Error(error);
+            if (progress) {
+              progress.stage = "applying";
+              render();
+            }
             await git(root, "runnerApply", {
               head: snapshot.head,
               tree: snapshot.tree,
@@ -358,8 +389,7 @@ export async function runRemote(
         message.attachments.push(...previews);
         delete message.runnerOrigin;
         return {
-          text:
-            !missingBuild && typeof result.text === "string" ? result.text : "",
+          text: outcome.text,
           cancelled: !!result.cancelled,
           error,
         };
@@ -370,8 +400,15 @@ export async function runRemote(
     if (submitting && e instanceof HttpError && e.code < 500)
       delete message.runnerOrigin;
     if ((submitted || submitting) && message.runnerOrigin) {
-      if (signal.aborted || !progress) await cancelled();
-      else progress.contact = "unknown";
+      if (signal.aborted) await cancelled();
+      else {
+        if (progress) progress.contact = "unknown";
+        if (submitted)
+          throw Error(
+            "Lost contact with the server. The job may still be running. Reconnect and retrieve its result before starting again. " +
+              String(e),
+          );
+      }
     }
     throw e;
   }

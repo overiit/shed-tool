@@ -18,6 +18,7 @@ const labels = {
   packaging: "Packaging ZIP",
   uploading: "Uploading build",
   finishing: "Sending results",
+  applying: "Applying changes",
 };
 function duration(ms: number) {
   const seconds = Math.max(0, Math.floor(ms / 1000));
@@ -29,6 +30,7 @@ function duration(ms: number) {
 export function actionStatus(message: Message, now: number) {
   const job = message.remoteAction!;
   if (job.contact === "cancelled") return "Cancelled";
+  if (job.contact === "unsent") return "Stopped before sending";
   if (job.contact === "expired") return "Runner stopped reporting";
   if (job.contact === "stopping" && message.state === "working")
     return "Requesting cancellation";
@@ -76,7 +78,7 @@ export function RunnerProgress({
   const index =
     job.stage === "running" || job.stage === "collecting"
       ? 1
-      : job.stage === "finishing"
+      : job.stage === "finishing" || job.stage === "applying"
         ? steps.length - 1
         : job.stage === "packaging"
           ? 2
@@ -108,27 +110,29 @@ export function RunnerProgress({
         {job.ended || working ? (
           <small>{duration((job.ended || now) - message.at)}</small>
         ) : null}
-        {working && ws.jobs.get(root)?.message === message && (
-          <button
-            disabled={job.contact === "stopping"}
-            onClick={async () => {
-              if (
-                (await confirmAction(
-                  "Stop " +
-                    job.name +
-                    " on " +
-                    job.device +
-                    "? The runner may need a moment to stop. Check any edits already returned.",
-                )) &&
-                ws.jobs.get(root)?.message === message
-              )
-                await ws.stop(root).catch((e) => ws.notify(String(e)));
-            }}
-          >
-            <X />
-            Cancel job
-          </button>
-        )}
+        {working &&
+          job.stage !== "applying" &&
+          ws.jobs.get(root)?.message === message && (
+            <button
+              disabled={job.contact === "stopping"}
+              onClick={async () => {
+                if (
+                  (await confirmAction(
+                    "Stop " +
+                      job.name +
+                      " on " +
+                      job.device +
+                      "? The runner may need a moment to stop. Check any edits already returned.",
+                  )) &&
+                  ws.jobs.get(root)?.message === message
+                )
+                  await ws.stop(root).catch((e) => ws.notify(String(e)));
+              }}
+            >
+              <X />
+              Cancel job
+            </button>
+          )}
       </div>
       {working && job.contact !== "stopping" && (
         <ol>
@@ -149,7 +153,9 @@ export function RunnerProgress({
           ))}
         </ol>
       )}
-      {job.contact === "cancelled" ? (
+      {job.contact === "unsent" ? (
+        <small>No work was sent to the runner.</small>
+      ) : job.contact === "cancelled" ? (
         <small>
           The job will not restart. A disconnected runner may take time to stop.
         </small>

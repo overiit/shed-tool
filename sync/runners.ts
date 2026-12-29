@@ -343,11 +343,7 @@ export class RunnerRoutes {
         if (task.state !== "queued") return out({ accepted: false });
         db.query(
           "UPDATE runner_jobs SET state='running',updated=?,payload='',result=? WHERE id=?",
-        ).run(
-          now,
-          JSON.stringify({ claim: data.claim, stage: "preparing" }),
-          task.id,
-        );
+        ).run(now, JSON.stringify({ claim: data.claim }), task.id);
         return out({ accepted: true });
       }
       if (

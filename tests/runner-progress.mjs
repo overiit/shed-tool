@@ -16,8 +16,10 @@ async function stop(proc) {
 }
 await desktop(
   "runner-progress",
-  async ({ p, label, title, btn, tmp, git, repo }) => {
+  async ({ p, label, title, btn, tmp, git, repo, restart }) => {
     const key = randomUUID();
+    const windows = process.platform === "win32";
+    const binary = (path) => resolve(windows ? path + ".exe" : path);
     const env = {
       ...Object.fromEntries(
         Object.entries(process.env).filter(
@@ -27,11 +29,25 @@ await desktop(
       HOME: tmp,
       TEMP: tmp,
       TMP: tmp,
-      GIT_CONFIG_GLOBAL: "NUL",
+      GIT_CONFIG_GLOBAL: windows ? "NUL" : "/dev/null",
       GIT_CONFIG_NOSYSTEM: "1",
     };
     writeFileSync(join(repo, ".gitignore"), "/release/\n");
-    git("add", ".gitignore");
+    writeFileSync(
+      join(repo, "build.mjs"),
+      `import {copyFileSync,mkdirSync} from "node:fs";
+import {setTimeout} from "node:timers/promises";
+const mode=process.argv[2];
+if(mode==="check")await setTimeout(15000);
+else if(mode==="empty")copyFileSync("card-asd.gd","proof.txt");
+else {
+  await setTimeout(5000);
+  mkdirSync("release");
+  copyFileSync("card-asd.gd","release/card-asd.gd");
+}
+`,
+    );
+    git("add", ".gitignore", "build.mjs");
     git("commit", "-m", "Ignore exports");
     const remote = join(tmp, "paired");
     execFileSync("git", ["clone", "--no-local", repo, remote], {
@@ -39,7 +55,7 @@ await desktop(
       windowsHide: true,
       env,
     });
-    const server = spawn(resolve("out/shed-sync.exe"), [], {
+    const server = spawn(binary("out/shed-sync"), [], {
       cwd: tmp,
       windowsHide: true,
       env: {
@@ -77,10 +93,9 @@ await desktop(
         return response.json();
       }
       const ticket = await call("/pair", {});
-      const command =
-        "ping -n 6 127.0.0.1 >nul && mkdir release && copy card-asd.gd release";
+      const command = "node build.mjs";
       runner = spawn(
-        resolve("out/shed-runner.exe"),
+        binary("out/shed-runner"),
         [
           "--server",
           new URL(row.path, url).href.replace(/\/$/, ""),
@@ -88,7 +103,8 @@ await desktop(
           remote,
           "--worker",
           resolve(
-            process.env.SHED_WORKER || "src-tauri/target/debug/shed-agent.exe",
+            process.env.SHED_WORKER ||
+              binary("src-tauri/target/debug/shed-agent"),
           ),
           "--name",
           "Kitchen PC",
@@ -101,9 +117,9 @@ await desktop(
           "--output",
           "Export game=release",
           "--action",
-          "Check gameplay=ping -n 15 127.0.0.1 >nul",
+          "Check gameplay=" + command + " check",
           "--action",
-          "Empty export=copy card-asd.gd proof.txt",
+          "Empty export=" + command + " empty",
           "--output",
           "Empty export=release",
           "--pair-stdin",
@@ -152,16 +168,30 @@ await desktop(
         await title("Execution device");
         await label("Runner capability").selectOption(filter);
         await label("Runner platform").selectOption({
-          label: "Windows / " + process.arch,
+          label:
+            (windows
+              ? "Windows"
+              : process.platform === "darwin"
+                ? "macOS"
+                : "Linux") +
+            " / " +
+            process.arch,
         });
         if (name === "Export game") {
           assert.equal(
-            await p.getByText("Check gameplay", { exact: true }).count(),
+            await p
+              .locator(".runnerPanel")
+              .getByText("Check gameplay", { exact: true })
+              .count(),
             0,
           );
           await shot("devices", p.locator(".runnerPanel"));
         }
-        await p.getByText(name, { exact: true }).first().click();
+        await p
+          .locator(".runnerPanel")
+          .getByText(name, { exact: true })
+          .first()
+          .click();
         await btn("Continue");
       }
       await choose("Export game", "zip");
@@ -173,7 +203,19 @@ await desktop(
       await shot("offline", latest);
       interrupted = false;
       await latest.getByText("Build ready").waitFor({ timeout: 30000 });
+      await p.route("**/v1/runners/builds?job=*", (r) =>
+        r.request().method() === "GET"
+          ? r.fulfill({
+              status: 503,
+              headers: { "access-control-allow-origin": "*" },
+              json: { error: "Offline" },
+            })
+          : r.continue(),
+      );
       await btn("View build");
+      await latest.getByRole("button", { name: "Retry" }).waitFor();
+      await p.unroute("**/v1/runners/builds?job=*");
+      await latest.getByRole("button", { name: "Retry" }).click();
       await latest.getByRole("button", { name: "Save ZIP as..." }).waitFor();
       await shot("ready", latest);
       assert.equal(submissions, 1);
@@ -215,12 +257,30 @@ await desktop(
         .waitFor();
       assert.equal(submissions, 3);
       assert.equal((await call("/builds")).length, 1);
+      await choose("Export game", "zip");
+      await latest.getByText("Running command").waitFor({ timeout: 30000 });
+      assert.equal(submissions, 4);
+      p = await restart();
+      p.on("request", (r) => {
+        if (r.method() === "POST" && r.url().endsWith("/runners/submit"))
+          submissions++;
+      });
+      const resumed = p.locator(".runnerProgress").last();
+      await resumed.getByText("Outcome unknown").waitFor({ timeout: 15000 });
+      await p.getByRole("button", { name: "Retrieve runner result" }).waitFor();
+      await shot("restart", resumed.locator(".."));
+      for (let i = 0; i < 100 && (await call("/builds")).length < 2; i++)
+        await delay(200);
+      assert.equal((await call("/builds")).length, 2);
+      await btn("Retrieve runner result");
+      await resumed.getByText("Build ready").waitFor({ timeout: 15000 });
+      assert.equal(submissions, 4);
       assert.equal(
         git("worktree", "list", "--porcelain").match(/^worktree /gm).length,
         1,
       );
       console.log(
-        "Runner build, status reconnect, private ZIP, cancellation and missing output passed.",
+        "Runner build, reconnect, private ZIP retry, cancellation, missing output and desktop restart passed.",
       );
     } finally {
       await stop(runner);

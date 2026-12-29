@@ -73,8 +73,13 @@ export type Message = {
     platform: string;
     zip: boolean;
     stage:
-      import("../sync/protocol").RunnerStage | "local" | "sending" | "queued";
-    contact?: "retrying" | "unknown" | "stopping" | "cancelled" | "expired";
+      | import("../sync/protocol").RunnerStage
+      | "local"
+      | "sending"
+      | "queued"
+      | "applying";
+    contact?:
+      "retrying" | "unknown" | "stopping" | "cancelled" | "expired" | "unsent";
     checked?: number;
     beat?: number;
     percent?: number;

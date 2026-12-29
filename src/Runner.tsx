@@ -249,8 +249,7 @@ export function Runner({
     if (capability === "all") return [device];
     if (!device.approved) return [];
     const scope = device.scope ?? "both";
-    if (capability === "agent")
-      return allowed(scope, "agent") ? [{ ...device, actions: [] }] : [];
+    if (capability === "agent") return allowed(scope, "agent") ? [device] : [];
     if (!allowed(scope, "action")) return [];
     const actions = device.actions.filter(
       (action) => !!device.builds?.includes(action) === (capability === "zip"),
@@ -430,7 +429,8 @@ export function Runner({
                     )}
                 </div>
                 <DeviceHelp device={device} />
-                {device.approved &&
+                {capability !== "agent" &&
+                  device.approved &&
                   allowed(device.scope ?? "both", "action") &&
                   device.actions.length > 0 && (
                     <div className="runnerActions">
