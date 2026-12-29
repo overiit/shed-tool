@@ -129,11 +129,37 @@ export function startSync(env: Env) {
     db.query("DELETE FROM invites WHERE digest=?").run(digest);
     return grant(invite.label);
   });
+  db.transaction(() => {
+    const columns = db.query("PRAGMA table_info(project)").all() as {
+      name: string;
+    }[];
+    if (!columns.some((c) => c.name === "archived"))
+      db.exec(
+        "ALTER TABLE project ADD COLUMN archived INTEGER NOT NULL DEFAULT 0",
+      );
+    if (!columns.some((c) => c.name === "repo_identity"))
+      db.exec("ALTER TABLE project ADD COLUMN repo_identity TEXT");
+    db.exec(
+      "CREATE UNIQUE INDEX IF NOT EXISTS unique_repository ON project(repo_identity) WHERE repo_identity IS NOT NULL",
+    );
+    const rows = db
+      .query<Project, []>(
+        "SELECT id,name,repo FROM project WHERE repo<>'' ORDER BY rowid",
+      )
+      .all();
+    db.exec(
+      "UPDATE project SET repo_identity=NULL WHERE repo_identity IS NOT NULL",
+    );
+    const index = db.query(
+      "UPDATE OR IGNORE project SET repo_identity=? WHERE id=?",
+    );
+    for (const row of rows) index.run(repositoryId(row.repo) || null, row.id);
+  }).immediate();
   const readProject = db.query<Project, []>(
     "SELECT id,name,repo FROM project ORDER BY rowid LIMIT 1",
   );
   if (!readProject.get())
-    db.query("INSERT INTO project VALUES(?,?,?)").run(
+    db.query("INSERT INTO project(id,name,repo) VALUES(?,?,?)").run(
       randomUUID(),
       "Default",
       "",
@@ -148,20 +174,43 @@ export function startSync(env: Env) {
   const directory = db.query<Project, []>(
     "SELECT id,name,repo FROM project ORDER BY rowid",
   );
+  const archived = db.query("SELECT 1 FROM project WHERE id=? AND archived=1");
+  const paused =
+    "Project archived. Ask the owner to restore it in Server projects. Queued changes will sync after restore.";
+  const checkedName = (value: unknown, except?: string) => {
+    if (!isText(value, 96) || !value.trim() || /[\x00-\x1f]/.test(value))
+      throw new Failure(400, "Choose a project name.");
+    const name = value.trim();
+    if (
+      directory
+        .all()
+        .some(
+          (p) => p.id !== except && p.name.toLowerCase() === name.toLowerCase(),
+        )
+    )
+      throw new Failure(409, "That project name is already in use.");
+    return name;
+  };
   const createProject = registry.transaction((name: string, repo: string) => {
-    const rows = directory.all();
     const identity = repositoryId(repo);
-    if (identity && rows.some((p) => repositoryId(p.repo) === identity))
+    const match =
+      identity &&
+      registry
+        .query<{ archived: number }, [string]>(
+          "SELECT archived FROM project WHERE repo_identity=?",
+        )
+        .get(identity);
+    if (match)
       throw new Failure(
         409,
-        "This repository is already shared. Refresh projects and link the existing one.",
+        match.archived
+          ? "This repository is archived. Restore it in Server projects."
+          : "This repository is already shared. Refresh projects and link the existing one.",
       );
-    if (rows.some((p) => p.name.toLowerCase() === name.toLowerCase()))
-      throw new Failure(409, "That project name is already in use.");
-    const created = { id: randomUUID(), name, repo };
+    const created = { id: randomUUID(), name: checkedName(name), repo };
     registry
-      .query("INSERT INTO project VALUES(?,?,?)")
-      .run(created.id, name, repo);
+      .query("INSERT INTO project(id,name,repo,repo_identity) VALUES(?,?,?,?)")
+      .run(created.id, created.name, repo, identity || null);
     return created;
   });
   const location = (p: Project) => (p.id === project.id ? "" : "/p/" + p.id);
@@ -204,6 +253,16 @@ export function startSync(env: Env) {
   }
   const collector = setInterval(collect, 60000);
   const scopes = new Map<string, ReturnType<typeof openProject>>();
+  function projectOperation(path: string, id: string) {
+    return (
+      path !== "projects/" + id + "/settings" &&
+      (path === "session" ||
+        path === "invites" ||
+        path.startsWith("projects/") ||
+        path.startsWith("runners") ||
+        path.startsWith("playtests"))
+    );
+  }
   function openProject(project: Project) {
     const db = location(project)
       ? new Database(join(root, project.id + ".sqlite"), {
@@ -270,6 +329,7 @@ export function startSync(env: Env) {
 
     return {
       active: 0,
+      writes: 0,
       lastUsed: Date.now(),
       prune,
       notify,
@@ -293,6 +353,10 @@ export function startSync(env: Env) {
         const error = (message: string, status = 400) =>
           out({ error: message }, status);
 
+        const settings = path === "projects/" + project.id + "/settings";
+        const blocked = () =>
+          projectOperation(path, project.id) && archived.get(project.id);
+        if (blocked()) return error(paused, 503);
         if (
           method === "GET" &&
           /^playtests\/[\w-]{43}(\/download)?$/.test(path)
@@ -329,6 +393,7 @@ export function startSync(env: Env) {
               ? byId.get(target.project_id)
               : readProject.get();
             if (!joined) return error("Unknown project.", 404);
+            if (archived.get(joined.id)) return error(paused, 503);
             return out({
               ...redeem.immediate(digest),
               project: joined,
@@ -342,6 +407,7 @@ export function startSync(env: Env) {
               ? keyLookup.get(digest)
               : null;
             if (!key) throw new Failure(401, "Invalid or revoked key.");
+            if (blocked()) throw new Failure(503, paused);
             return key;
           };
           if (path === "runners" || path.startsWith("runners/"))
@@ -352,9 +418,61 @@ export function startSync(env: Env) {
               body,
               out,
               error,
-              project,
+              project: byId.get(project.id)!,
             });
           const key = authorized();
+          if (settings && method === "POST") {
+            if (!key.owner) return error("Owner access required.", 403);
+            const update = await body(req, 4096);
+            if (!authorized().owner)
+              return error("Owner access required.", 403);
+            const previous = byId.get(project.id)!;
+            const hidden = !!archived.get(project.id);
+            if (
+              update.previousName !== previous.name ||
+              update.previousArchived !== hidden
+            )
+              return error(
+                "Project changed. Refresh projects and try again.",
+                409,
+              );
+            if (
+              typeof update.archived === "boolean" &&
+              update.name === undefined
+            ) {
+              if (update.archived) {
+                if (
+                  scopes.get(project.id)?.writes ||
+                  db
+                    .query(
+                      "SELECT 1 FROM runner_jobs WHERE state IN ('queued','running') AND updated>=? LIMIT 1",
+                    )
+                    .get(Date.now() - 60000)
+                )
+                  return error(
+                    "Wait for active transfers and runner jobs to finish before archiving.",
+                    409,
+                  );
+                peers.clear();
+              }
+              registry
+                .query("UPDATE project SET archived=? WHERE id=?")
+                .run(Number(update.archived), project.id);
+            } else if (
+              update.name !== undefined &&
+              update.archived === undefined
+            ) {
+              const name = checkedName(update.name, project.id);
+              registry
+                .query("UPDATE project SET name=? WHERE id=?")
+                .run(name, project.id);
+            } else return error("Choose a name or an archive action.");
+            notify(true);
+            return out({
+              ...entry(byId.get(project.id)!),
+              archived: !!archived.get(project.id),
+            });
+          }
           if (method === "POST" && path === "diagnostics") {
             if (files.busy)
               return error("Storage is busy. Retry after migration.", 409);
@@ -382,10 +500,19 @@ export function startSync(env: Env) {
               : error("Unknown link.", 404);
           if (path === "projects") {
             if (method === "GET") {
-              const projects = directory.all().map(entry);
+              const rows = directory.all().map(entry);
+              const hidden = new Set(
+                registry
+                  .query<{ id: string }, []>(
+                    "SELECT id FROM project WHERE archived=1",
+                  )
+                  .all()
+                  .map((row) => row.id),
+              );
+              const projects = rows.filter((row) => !hidden.has(row.id));
               if (url.searchParams.get("view") !== "directory")
                 return out(projects);
-              const rootProject = projects[0];
+              const rootProject = rows[0];
               const unused =
                 rootProject.name === "Default" &&
                 !rootProject.repo &&
@@ -393,6 +520,9 @@ export function startSync(env: Env) {
               return out({
                 owner: !!key.owner,
                 projects,
+                archived: key.owner
+                  ? rows.filter((row) => hidden.has(row.id))
+                  : undefined,
                 emptyRoot: unused ? rootProject.id : undefined,
               });
             }
@@ -405,18 +535,13 @@ export function startSync(env: Env) {
               const { name, repo = "" } = await body(req, 4096);
               if (!authorized().owner)
                 return error("Owner access required.", 403);
-              if (!isText(name, 96) || !name.trim() || /[\x00-\x1f]/.test(name))
-                return error("Choose a project name.");
               if (
                 typeof repo !== "string" ||
                 repo.length > 1024 ||
                 (repo && (!remotePattern.test(repo) || !repositoryId(repo)))
               )
                 return error("Use a Git remote without credentials.");
-              return out(
-                entry(createProject.immediate(name.trim(), repo)),
-                201,
-              );
+              return out(entry(createProject.immediate(name, repo)), 201);
             }
           }
           if (path === "storage" || path.startsWith("storage/")) {
@@ -461,7 +586,7 @@ export function startSync(env: Env) {
           if (method === "GET" && path === "session")
             return out({
               version: VERSION,
-              project,
+              project: byId.get(project.id)!,
               owner: !!key.owner,
               storage: files.name,
               ...sender,
@@ -591,6 +716,8 @@ export function startSync(env: Env) {
               events,
               more,
               revision,
+              projectName:
+                cursor === revision ? undefined : byId.get(project.id)!.name,
               peers:
                 cursor === revision
                   ? undefined
@@ -651,12 +778,9 @@ export function startSync(env: Env) {
                   return error("File checksum mismatch.", 422);
                 if (!registry.query("SELECT 1 FROM files WHERE id=?").get(id))
                   await files.write(id, bytes);
-                if (part) store.record(project.id, id, bytes.byteLength);
-                else {
-                  authorized();
-                  addFile(id, bytes.byteLength);
-                }
                 authorized();
+                if (part) store.record(project.id, id, bytes.byteLength);
+                else addFile(id, bytes.byteLength);
                 return out({ id, size: bytes.byteLength }, 201);
               } finally {
                 uploading--;
@@ -728,10 +852,13 @@ export function startSync(env: Env) {
           scoped = openProject(selected);
           scopes.set(id, scoped);
         }
+        const write = method !== "GET" && projectOperation(path, id);
+        if (write) scoped.writes++;
         scoped.active++;
         try {
           return await scoped.handle(req, path, url, headers);
         } finally {
+          if (write) scoped.writes--;
           scoped.active--;
           scoped.lastUsed = Date.now();
         }

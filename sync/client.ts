@@ -90,6 +90,7 @@ export type ServerDirectory = {
   owner: boolean;
   projects: DirectoryProject[];
   emptyRoot?: string;
+  archived?: DirectoryProject[];
 };
 export async function directory(
   url: string,
@@ -107,6 +108,29 @@ export async function directory(
   if (!Array.isArray(data?.projects) || typeof data.owner !== "boolean")
     throw Error("Invalid project directory.");
   return data;
+}
+export async function updateProject(
+  url: string,
+  key: string,
+  row: DirectoryProject,
+  previousArchived: boolean,
+  update: { name: string } | { archived: boolean },
+) {
+  if (!isId(row.id)) throw Error("Invalid project ID.");
+  const base = projectUrl(url, "");
+  await checkServer(base);
+  await request(
+    base + "/v1/projects/" + row.id + "/settings",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        ...update,
+        previousName: row.name,
+        previousArchived,
+      }),
+    },
+    key,
+  );
 }
 export async function projects(
   url: string,
@@ -478,6 +502,11 @@ export class SyncClient {
           cursor = data.events[data.events.length - 1].seq;
         }
         if (this.signal.aborted) return;
+        if (
+          typeof data.projectName === "string" &&
+          data.projectName.length <= 96
+        )
+          state.project.name = data.projectName;
         if (Array.isArray(data.peers))
           this.hooks.onPeers?.(
             data.peers.filter(

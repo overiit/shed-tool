@@ -217,8 +217,113 @@ try {
     false,
     null,
   );
+  const records = new URL("v1/projects/" + shared.id + "/events", url);
+  const changes = async () =>
+    (await (await fetch(records, { headers })).json()).events;
+  const toggle = async (archived) => {
+    const response = await fetch(
+      new URL("v1/projects/" + shared.id + "/settings", url),
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          previousName: "Kitchen",
+          previousArchived: !archived,
+          archived,
+        }),
+      },
+    );
+    assert.equal(response.status, 200);
+  };
+  for (const owner of [true, false]) {
+    const name = owner ? "Owner" : "Member";
+    await desktop(
+      "lifecycle-" + name,
+      async ({ p, label, title, btn, git, snap, restart }) => {
+        git("remote", "add", "origin", shared.repo);
+        await title("Server projects");
+        await label("Server address").fill(url);
+        await btn("API key");
+        await label("API key").fill(owner ? key : member.key);
+        await label("Nickname").fill(name);
+        await btn("Connect server");
+        const row = p
+          .locator(".serverDirectory .serverProject")
+          .filter({ hasText: "Link project" });
+        await row.waitFor();
+        if (owner) {
+          await title("Manage " + shared.name);
+          await label("Server project name").fill("Kitchen");
+          await btn("Save name");
+          await title("Manage Kitchen");
+          await snap("server-manage");
+          await btn("Archive project");
+          await btn("Continue");
+          await p
+            .locator(".archivedProject")
+            .filter({ hasText: "Kitchen" })
+            .waitFor();
+          await title("Refresh projects");
+          await p.getByText(/This repository is already here/).waitFor();
+          assert.equal(
+            await p.getByRole("button", { name: "Share with server" }).count(),
+            0,
+          );
+          await snap("server-archived");
+          await btn("Restore");
+          await btn("Continue");
+          await row.waitFor();
+          assert.equal((await changes()).length > 0, true);
+          return;
+        }
+        assert.equal(await p.getByTitle("Manage Kitchen").count(), 0);
+        await row.click();
+        await btn("Link and open");
+        await p.locator("dialog[open]").waitFor({ state: "hidden" });
+        await p.locator("aside").getByText("Tasks").first().click();
+        await p
+          .locator(".taskCard")
+          .filter({ hasText: "Offline idea" })
+          .waitFor();
+        const waitArchived = async (page) => {
+          await page.locator("aside").getByText("Team work").first().click();
+          await page
+            .locator("dialog[open]")
+            .getByText(/Project archived/)
+            .first()
+            .waitFor();
+          await page.keyboard.press("Escape");
+        };
+        await toggle(true);
+        await waitArchived(p);
+        await btn("New task");
+        await label("Title").fill("Resume this after restore");
+        await btn("Save");
+        await p
+          .locator(".taskCard")
+          .filter({ hasText: "Resume this after restore" })
+          .waitFor();
+        await p.waitForTimeout(1000);
+        assert.equal((await fetch(records, { headers })).status, 503);
+        const again = await restart();
+        await waitArchived(again);
+        await toggle(false);
+        for (let i = 0; i < 60; i++) {
+          const matching = (await changes()).filter(
+            (event) => event.payload.title === "Resume this after restore",
+          );
+          if (matching.length) {
+            assert.equal(matching.length, 1);
+            return;
+          }
+          await again.waitForTimeout(250);
+        }
+        assert.fail("Archived task did not resume after restart");
+      },
+    );
+  }
   console.log(
-    "Server directory, repository detection, task attribution and offline workspace discovery passed",
+    "Server directory, project recovery, offline edits and workspace discovery passed",
   );
 } finally {
   if (server.exitCode === null) {
