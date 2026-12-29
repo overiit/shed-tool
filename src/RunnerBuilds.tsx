@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Clipboard, Download, PackageOpen, Plus, Trash2 } from "lucide-react";
 import { endpoint, type Config } from "../sync/client";
 import { runnerCall, outputPath, type RunnerBuild } from "../sync/runner-api";
 import type { Entry } from "./state";
 import { saveBuild } from "./save-build";
 import { confirmAction } from "./confirm";
+import { setupTip } from "./build-help";
 
 export type JobSpec = { name: string; command: string; output: string };
 export function actionArgs(specs: JobSpec[]) {
@@ -42,6 +43,7 @@ export function HostActions({
   update: (actions?: JobSpec[]) => void;
 }) {
   const actions = entries.filter((a) => a.type === "action" && !a.deleted);
+  const fieldId = useId();
   const list = specs ?? [];
   const add = (item?: Entry) =>
     update([
@@ -61,6 +63,17 @@ export function HostActions({
       {list.map((spec, i) => {
         const set = (key: keyof JobSpec, value: string) =>
           update(list.map((s, n) => (n === i ? { ...s, [key]: value } : s)));
+        let warning = "";
+        if (spec.output.trim()) {
+          try {
+            outputPath(spec.output.trim());
+          } catch (e) {
+            warning =
+              e instanceof Error
+                ? e.message
+                : "Choose a folder or ZIP inside the project.";
+          }
+        }
         return (
           <fieldset key={i}>
             <div className="row">
@@ -94,18 +107,22 @@ export function HostActions({
                 placeholder="Run your build script"
               />
             </label>
+            <small>{setupTip(spec.command)}</small>
             <label>
               Output folder or ZIP (optional)
               <input
                 value={spec.output}
+                aria-invalid={!!warning}
+                aria-describedby={fieldId + i}
                 onChange={(e) => set("output", e.target.value)}
                 placeholder="build/windows"
               />
             </label>
-            <small>
-              Choose a new, Git-ignored path containing only files to share.
-              Remove credentials and hidden files. Leave blank for logs and
-              changes only.
+            <small id={fieldId + i} data-invalid={!!warning} aria-live="polite">
+              {warning ||
+                (spec.output.trim()
+                  ? "The command must create this folder or ZIP. Add the output path to .gitignore and exclude credentials, links and hidden files."
+                  : "No download. Only logs and changes return. For a downloadable build, enter the new folder or ZIP this command creates.")}
             </small>
           </fieldset>
         );
