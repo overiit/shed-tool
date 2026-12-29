@@ -184,12 +184,16 @@ export function PreviewImage({ item }: { item: Attachment }) {
     return <ModelTile key={preview.url} item={preview} />;
   return <FileIcon item={item} />;
 }
-function Waveform({
+export function Waveform({
   item,
   audio,
+  jump,
+  label = "Seek waveform",
 }: {
   item: Attachment;
   audio: HTMLAudioElement | null;
+  jump?: (time: number) => void;
+  label?: string;
 }) {
   const [peaks, set] = useState<number[]>([]),
     [time, seek] = useState(0);
@@ -236,7 +240,7 @@ function Waveform({
       },
       { rootMargin: "200px" },
     );
-    observer.observe(audio);
+    observer.observe(audio.parentElement ?? audio);
     return () => {
       closed = true;
       abort.abort();
@@ -262,7 +266,7 @@ function Waveform({
         />
       ))}
       <input
-        aria-label="Seek waveform"
+        aria-label={label}
         type="range"
         min="0"
         max="100"
@@ -271,7 +275,9 @@ function Waveform({
         onChange={(e) => {
           if (audio && Number.isFinite(audio.duration)) {
             seek(+e.target.value);
-            audio.currentTime = (+e.target.value / 100) * audio.duration;
+            const target = (+e.target.value / 100) * audio.duration;
+            if (jump) jump(target);
+            else audio.currentTime = target;
           }
         }}
       />

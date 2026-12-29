@@ -213,6 +213,7 @@ Build the standalone desktop executable with `bun run desktop:build`. It is writ
 ### Optional tools
 
 - Install Git LFS for large assets. GitHub pull requests use the authenticated GitHub CLI (`gh`). Git operations use the existing Git executable and credentials.
+- In **Changes**, select a file and choose **Compare**. Drag across an image to reveal the other version or use **Difference** to see color and transparency changes. Difference previews scale down above 1800 pixels. Audio and video share a timeline. Switch which version you hear while both play, or choose **Separate controls** for independent playback and timestamp notes. Previews use local Git LFS objects and support up to 64 MiB per revision.
 - Use **Project actions > More > Select Godot** to choose a specific executable. Shed can also detect a project engine or use Godot from PATH. Put `code` on PATH for editor launches. The app searches for project.godot including nested game directories. For other engines use **Project actions** to save commands or ask the selected agent for suggestions. Inspect commands before running them.
 - Agent capabilities vary by CLI version, account and model. Image generation and delegation use provider features. Read-only mode, CLI sandbox settings and session status are surfaced in the app. A provider may deny commands or lack the requested tool.
 - Dictation, capture, media codecs and 3D rendering depend on the webview, hardware and OS permissions. Imported models can need separate textures. Use the original application for formats without an embedded viewer.
@@ -268,6 +269,7 @@ node tests/uploads.mjs
 node tests/imports.mjs
 node tests/folder.mjs
 node tests/assets.mjs
+node tests/asset-comparison.mjs
 node tests/profile-lock.mjs
 node tests/server-smoke.mjs
 node tests/release.mjs
@@ -275,6 +277,8 @@ node tests/team.mjs
 node sync/browser.mjs --compiled
 bun run verify
 ```
+
+`node tests/asset-comparison.mjs` requires the frontend build, Playwright Chromium and FFmpeg with libvpx. It generates short samples in memory.
 
 For media fixtures, install FFmpeg and run `node tests/media.mjs` and `node tests/time-notes.mjs`. Set `SHED_BLENDER` to the Blender executable and run `node tests/blender.mjs` to create and compare temporary scenes from factory settings. With Godot 4 on PATH, `node tests/playtest.mjs` opens a temporary scene, stops it and checks for incompatible engines. Run `node tests/actions.mjs` and `node tests/prompts.mjs` to exercise the action and prompt workflows. To opt in to a real read-only provider test, run `node tests/review.mjs --live`. This uses authenticated Claude and Codex accounts and can consume provider usage.
 

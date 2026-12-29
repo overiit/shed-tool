@@ -3,6 +3,8 @@ import { GitBranch, History, Paperclip, RefreshCw } from "lucide-react";
 import { git, leaf, type Commit, type Repo } from "./native";
 import { Gallery, kind, type Attachment } from "./media";
 import { localFile } from "./files";
+import { MediaCompare } from "./MediaCompare";
+import { ImageCompare } from "./ImageCompare";
 
 type Props = {
   repo: Repo;
@@ -36,6 +38,12 @@ const mime: Record<string, string> = {
   webm: "video/webm",
   mov: "video/quicktime",
   ogv: "video/ogg",
+  m4v: "video/mp4",
+  mkv: "video/x-matroska",
+  avi: "video/x-msvideo",
+  oga: "audio/ogg",
+  weba: "audio/webm",
+  aac: "audio/aac",
   ogg: "audio/ogg",
   opus: "audio/ogg",
   mp3: "audio/mpeg",
@@ -83,6 +91,11 @@ async function load(root: string, path: string, rev?: string): Promise<Side> {
         "application/octet-stream";
     const source = (rev ? short(rev) : "Working copy") + " / " + path;
     const file = new File([bytes], name, { type });
+    if (/^(audio|video)\//.test(type)) {
+      const item = localFile(file);
+      item.source = source;
+      return { bytes, file: item };
+    }
     return {
       bytes,
       file: { name, source, file, url: "data:" + type + ";base64," + data },
@@ -105,14 +118,14 @@ async function compare(repo: Repo, path: string, rev: string): Promise<Result> {
     );
     if (!diff.binary && diff.text) return { patch: diff.text };
   }
-  const [left, right] = await Promise.all([
-    rev
-      ? load(repo.root, rev === ":index" ? path : old || path, rev)
-      : Promise.resolve<Side>({ notice: "No earlier revision." }),
-    load(repo.root, path),
-  ]);
+  const left: Side = rev
+    ? await load(repo.root, rev === ":index" ? path : old || path, rev)
+    : { notice: "No earlier revision." };
+  const right = await load(repo.root, path);
   const a = left.bytes,
     b = right.bytes;
+  for (const side of [left, right])
+    if (side.file && kind(side.file) !== "File") delete side.bytes;
   if (!a || !b) return { left, right };
   let changed = Math.abs(a.length - b.length),
     offset = Math.min(a.length, b.length);
@@ -127,7 +140,7 @@ async function compare(repo: Repo, path: string, rev: string): Promise<Result> {
       " byte positions differ / first at 0x" +
       offset.toString(16)
     : "Identical contents";
-  return { left, right, offset: changed ? offset : 0, summary };
+  return { left, right, offset: changed ? offset : undefined, summary };
 }
 
 function Patch({
@@ -186,29 +199,31 @@ function Patch({
   );
 }
 
-function Wipe({ left, right }: { left: Attachment; right: Attachment }) {
-  const [percent, set] = useState(50);
-  return (
-    <div className="imageWipe">
-      <div>
-        <img src={right.url} alt="Working copy" />
-        <img
-          src={left.url}
-          alt="Earlier version"
-          style={{ clipPath: "inset(0 " + (100 - percent) + "% 0 0)" }}
-        />
-        <i style={{ left: percent + "%" }} />
-      </div>
-      <input
-        aria-label="Image split"
-        type="range"
-        min="0"
-        max="100"
-        value={percent}
-        onChange={(e) => set(+e.target.value)}
-      />
-    </div>
-  );
+function SinglePreview({
+  item,
+  attach,
+}: {
+  item: Attachment;
+  attach: Props["attach"];
+}) {
+  const [copy, set] = useState<Attachment>();
+  const media = item.file && /^(audio|video)\//.test(item.file.type);
+  useEffect(() => {
+    if (!media || !item.file) return;
+    const reader = new FileReader();
+    reader.onload = () =>
+      set({
+        source: item.source,
+        name: item.name,
+        file: item.file,
+        url: String(reader.result),
+      });
+    reader.onerror = () => set(item);
+    reader.readAsDataURL(item.file);
+    return () => reader.abort();
+  }, [item, media]);
+  const preview = media ? copy : item;
+  return preview ? <Gallery items={[preview]} attach={attach} /> : null;
 }
 
 function Version({
@@ -227,14 +242,14 @@ function Version({
     <section>
       <div className="row">
         <strong className="grow">{title}</strong>
-        <small>{side.bytes && number(side.bytes.length) + " B"}</small>
+        <small>{side.file?.file && number(side.file.file.size) + " B"}</small>
       </div>
       {side.notice ? (
         <p>{side.notice}</p>
       ) : (
         side.file && (
           <>
-            <Gallery items={[side.file]} attach={attach} />
+            <SinglePreview item={side.file} attach={attach} />
             {kind(side.file) === "File" && (
               <pre className="hexView">
                 {Array.from({ length: 8 }, (_, i) => start + i * 16)
@@ -262,7 +277,8 @@ export function Compare({ repo, path, rev, attach }: Props) {
     [version, V] = useState(rev ?? (repo.head ? "HEAD" : "")),
     [result, R] = useState<Result>(),
     [error, E] = useState(""),
-    [wipe, W] = useState(false),
+    [mode, show] = useState<"sides" | "wipe" | "difference">("sides"),
+    [paired, link] = useState(true),
     [reload, U] = useState(0),
     [historyError, F] = useState("");
   useEffect(() => {
@@ -308,6 +324,20 @@ export function Compare({ repo, path, rev, attach }: Props) {
   const a = result?.left?.file,
     b = result?.right?.file;
   const images = a && b && kind(a) === "Image" && kind(b) === "Image";
+  const playable =
+    a &&
+    b &&
+    kind(a) === kind(b) &&
+    (kind(a) === "Video" || kind(a) === "Audio");
+  const sizeDelta = (b?.file?.size || 0) - (a?.file?.size || 0);
+  const summary =
+    (images || playable) && result?.offset !== undefined
+      ? sizeDelta === 0
+        ? "Changed / same file size"
+        : number(Math.abs(sizeDelta)) +
+          " bytes " +
+          (sizeDelta > 0 ? "larger" : "smaller")
+      : result?.summary;
   return (
     <section className="fileCompare">
       <div className="row">
@@ -363,7 +393,9 @@ export function Compare({ repo, path, rev, attach }: Props) {
           Compare to
           <div className="row">
             <GitBranch />
-            Working copy / {repo.branch || short(repo.head)}
+            <span title={repo.branch || short(repo.head)}>
+              Working copy / {repo.branch || short(repo.head)}
+            </span>
           </div>
         </div>
       </div>
@@ -382,19 +414,45 @@ export function Compare({ repo, path, rev, attach }: Props) {
       ) : (
         <>
           <div className="row compareAction">
-            <small className="grow">{result.summary}</small>
-            {images && (
-              <button
-                className="outline"
-                aria-pressed={wipe}
-                onClick={() => W(!wipe)}
-              >
-                {wipe ? "Side by side" : "Swipe comparison"}
+            <small className="grow" title={result.summary}>
+              {summary}
+            </small>
+            {images &&
+              (["sides", "wipe", "difference"] as const).map((id) => (
+                <button
+                  key={id}
+                  className="outline"
+                  aria-pressed={mode === id}
+                  onClick={() => show(id)}
+                >
+                  {
+                    {
+                      sides: "Side by side",
+                      wipe: "Swipe comparison",
+                      difference: "Difference",
+                    }[id]
+                  }
+                </button>
+              ))}
+            {playable && (
+              <button className="outline" onClick={() => link(!paired)}>
+                {paired ? "Separate controls" : "Link playback"}
               </button>
             )}
           </div>
-          {images && wipe ? (
-            <Wipe left={a} right={b} />
+          {images && mode !== "sides" ? (
+            <ImageCompare
+              left={a}
+              right={b}
+              difference={mode === "difference"}
+            />
+          ) : playable && paired ? (
+            <MediaCompare
+              before={{ title: "Before / " + short(version), item: a }}
+              after={{ title: "Working copy", item: b }}
+              video={kind(a) === "Video"}
+              attach={attach}
+            />
           ) : (
             <div className="versionSides">
               {result.left && (
