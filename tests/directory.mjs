@@ -174,6 +174,68 @@ try {
             .filter({ hasText: "Offline idea" })
             .filter({ hasText: "Ali" })
             .waitFor();
+          const owner = { authorization: "Bearer " + key };
+          const killed = await fetch(new URL("v1/keys/" + member.id, url), {
+            method: "DELETE",
+            headers: owner,
+          });
+          assert(killed.ok);
+          await btn("New task");
+          await label("Title").fill("Queued after key rotation");
+          await btn("Save");
+          await p
+            .locator(".taskCard")
+            .filter({ hasText: "Queued after key rotation" })
+            .waitFor();
+          const next = await fetch(new URL("v1/keys", url), {
+            method: "POST",
+            headers: owner,
+            body: JSON.stringify({ label: "Bo" }),
+          }).then((r) => r.json());
+          assert(next.key);
+          await title("Server projects");
+          await title("Edit connection");
+          await label("API key").fill(next.key);
+          await btn("Connect server");
+          await btn("Reconnect project");
+          await btn("Cancel");
+          await p.getByText("New sign-in available").waitFor();
+          await snap("renew-project");
+          await btn("Reconnect project");
+          await btn("Continue");
+          await p.locator("dialog[open]").waitFor({ state: "hidden" });
+          await p
+            .locator('button[title="Server projects"]')
+            .filter({ hasText: "Connected" })
+            .waitFor();
+          const projects = await fetch(new URL("v1/projects", url), {
+            headers: owner,
+          }).then((r) => r.json());
+          const shared = projects.find((row) =>
+            row.repo.includes("example.org"),
+          );
+          const events = new URL(
+            shared.path + "/v1/projects/" + shared.id + "/events",
+            url,
+          );
+          const deadline = Date.now() + 15000;
+          for (;;) {
+            const res = await fetch(events, { headers: owner });
+            assert.equal(res.status, 200);
+            const feed = await res.json();
+            const received = feed.events.filter(
+              (e) => e.payload?.title === "Queued after key rotation",
+            );
+            if (received.length) {
+              assert.equal(received.length, 1);
+              break;
+            }
+            assert(
+              Date.now() < deadline,
+              "Queued task never reached the server",
+            );
+            await p.waitForTimeout(100);
+          }
         }
       },
     );
@@ -212,6 +274,11 @@ try {
         .locator(".taskCard")
         .filter({ hasText: "Test the counter" })
         .waitFor();
+      const recovered = again
+        .locator(".taskCard")
+        .filter({ hasText: "Queued after key rotation" });
+      await recovered.waitFor();
+      assert.equal(await recovered.count(), 1);
       await snap("invited-board");
     },
     false,
