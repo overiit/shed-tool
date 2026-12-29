@@ -1,3 +1,4 @@
+import { remotePattern, repositoryId } from "./repository";
 import { Database } from "bun:sqlite";
 import {
   VERSION,
@@ -148,6 +149,22 @@ export function startSync(env: Env) {
   const directory = db.query<Project, []>(
     "SELECT id,name,repo FROM project ORDER BY rowid",
   );
+  const createProject = registry.transaction((name: string, repo: string) => {
+    const rows = directory.all();
+    const identity = repositoryId(repo);
+    if (identity && rows.some((p) => repositoryId(p.repo) === identity))
+      throw new Failure(
+        409,
+        "This repository is already shared. Refresh projects and link the existing one.",
+      );
+    if (rows.some((p) => p.name.toLowerCase() === name.toLowerCase()))
+      throw new Failure(409, "That project name is already in use.");
+    const created = { id: randomUUID(), name, repo };
+    registry
+      .query("INSERT INTO project VALUES(?,?,?)")
+      .run(created.id, name, repo);
+    return created;
+  });
   const location = (p: Project) => (p.id === project.id ? "" : "/p/" + p.id);
   const entry = (p: Project) => ({ ...p, path: location(p) });
   if (
@@ -400,34 +417,42 @@ export function startSync(env: Env) {
               ? out({ removed: true })
               : error("Unknown link.", 404);
           if (path === "projects") {
-            if (method === "GET") return out(directory.all().map(entry));
+            if (method === "GET") {
+              const projects = directory.all().map(entry);
+              if (url.searchParams.get("view") !== "directory")
+                return out(projects);
+              const rootProject = projects[0];
+              const unused =
+                rootProject.name === "Default" &&
+                !rootProject.repo &&
+                !registry.query("SELECT 1 FROM events LIMIT 1").get();
+              return out({
+                owner: !!key.owner,
+                projects,
+                emptyRoot: unused ? rootProject.id : undefined,
+              });
+            }
             if (method === "POST") {
+              if (!key.owner)
+                return error(
+                  "Only the server owner can share a new project.",
+                  403,
+                );
               const { name, repo = "" } = await body(req, 4096);
-              authorized();
+              if (!authorized().owner)
+                return error("Owner access required.", 403);
               if (!isText(name, 96) || !name.trim() || /[\x00-\x1f]/.test(name))
                 return error("Choose a project name.");
               if (
                 typeof repo !== "string" ||
                 repo.length > 1024 ||
-                (repo &&
-                  !/^(https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?\/|git@[a-zA-Z0-9.-]+:)[a-zA-Z0-9_./-]+$/.test(
-                    repo,
-                  ))
+                (repo && (!remotePattern.test(repo) || !repositoryId(repo)))
               )
                 return error("Use a Git remote without credentials.");
-              if (
-                directory
-                  .all()
-                  .some(
-                    (p) => p.name.toLowerCase() === name.trim().toLowerCase(),
-                  )
-              )
-                return error("That project name is already in use.", 409);
-              const created = { id: randomUUID(), name: name.trim(), repo };
-              registry
-                .query("INSERT INTO project VALUES(?,?,?)")
-                .run(created.id, created.name, created.repo);
-              return out(entry(created), 201);
+              return out(
+                entry(createProject.immediate(name.trim(), repo)),
+                201,
+              );
             }
           }
           if (path === "storage" || path.startsWith("storage/")) {

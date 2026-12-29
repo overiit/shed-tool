@@ -98,7 +98,7 @@ When the profile has no Windows sandbox configured, Shed requests Microsoft's na
 
 ## Add a team later
 
-Start [one sync server](docker.md) for your team. Open **Server projects**, enter its HTTPS URL, your own key and a nickname, then choose **Connect server**. In an open repository choose **Share with server**. Teammates can add the server once, select the shared project, and clone it or link an existing folder. Every key can list, create and join projects. Keep the owner key private. Manage invites under **Settings > Team sync**. Use **Team work** to see workspaces and chats. Git carries pushed changes.
+Start [one sync server](docker.md) for your team. Open **Server projects**, enter its HTTPS URL, your own key and a nickname, then choose **Connect server**. In an open repository choose **Share with server**. Teammates can add the server once, select the shared project, and clone it or link an existing folder. Only the owner can create a server project. Every member can list and join projects. Keep the owner key private. Manage invites under **Settings > Team sync**. Use **Team work** to see workspaces and chats. Git carries pushed changes.
 
 ## Upgrade and troubleshoot
 

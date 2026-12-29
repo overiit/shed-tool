@@ -188,6 +188,8 @@ export async function desktop(name, run, liveReview = false, checkout) {
       await label("Commercial license").fill("test-key");
       await btn("Continue");
     } else await btn("Use personally");
+    if (checkout === null)
+      return await run({ p, btn, title, label, snap, git, repo, tmp, restart });
     await label("Project folder").fill(checkout ?? repo);
     await btn("Open project");
     await p.locator(".treeNav").waitFor();
