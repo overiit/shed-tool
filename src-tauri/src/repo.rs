@@ -677,6 +677,12 @@ pub fn run_with_progress(
         }
         "cancelPreview" => return primary::cancel(field(&args, "id")?),
         "cancelClone" => return Ok(download::cancel(field(&args, "id")?)),
+        "cloneFolder" => {
+            let name = field(&args, "name")?;
+            return Ok(json!(std::env::home_dir()
+                .and_then(|dir| download::suggest(&dir, name))
+                .and_then(|dir| dir.to_str().map(|p| p.replace('\\', "/")))));
+        }
         "cloneSpace" => return download::available(root),
         "bundleInstall" => return bundle::install(root, &args),
         _ => {}

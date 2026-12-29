@@ -1,6 +1,6 @@
 import { scanCheckouts, checkRemote } from "./checkout-scan";
 import type { Destination } from "./AvailableProjects";
-import { useDownload, downloadFolder } from "./Download";
+import { useDownload, downloadFolder, useSuggestedFolder } from "./Download";
 import type { ProjectRef } from "./projects";
 import { useEffect, useState } from "react";
 import { savedHosts, forgetHost, remember, base, type Host } from "./hosts";
@@ -106,7 +106,7 @@ export function Servers({
     [url, address] = useState(""),
     [selected, pick] = useState<DirectoryProject>(),
     [localRow, chooseLocal] = useState<string>(),
-    [path, folder] = useState(""),
+    [chosen, folder] = useState<string>(),
     [clone, copy] = useState<boolean>(),
     [transport, selectTransport] = useState(""),
     [checkProblem, explain] = useState(""),
@@ -115,6 +115,12 @@ export function Servers({
     [include, share] = useState(false),
     [creating, create] = useState(false),
     [name, rename] = useState(ws ? leaf(ws.key) : "");
+  const proposed = useSuggestedFolder(
+    clone && selected && chosen === undefined
+      ? selected.repo || slug(selected.name, [])
+      : "",
+  );
+  const path = chosen ?? proposed;
   const transfer = useDownload(path, !!selected && !!clone);
   const config = ws?.p.config;
   const current = ws?.key || "";
@@ -166,7 +172,7 @@ export function Servers({
       (selected.repo && checking && !firstMatch)
     )
       return;
-    folder(firstMatch || "");
+    folder(firstMatch);
     copy(!firstMatch && !!selected.repo);
   }, [selected, clone, checking, firstMatch]);
   const sameRepo = (p: DirectoryProject) =>
@@ -316,7 +322,7 @@ export function Servers({
             "This project is already linked. Open its saved folder below.",
           );
         pick(row);
-        folder(destination.folder || "");
+        folder(destination.folder);
         copy(destination.download);
         return;
       }
@@ -731,7 +737,7 @@ export function Servers({
               <button
                 onClick={() => {
                   copy(true);
-                  folder("");
+                  folder(undefined);
                 }}
               >
                 Download anyway
@@ -793,7 +799,7 @@ export function Servers({
                   disabled={busy}
                   onClick={() => {
                     copy(true);
-                    folder("");
+                    folder(undefined);
                   }}
                 >
                   Download a copy
@@ -875,6 +881,12 @@ export function Servers({
                 </button>
               </div>
             </label>
+            {clone && proposed && (
+              <small>
+                Shed will create this folder when you start the download. You
+                can change its name or location.
+              </small>
+            )}
             {!clone && candidates.includes(path) && (
               <div className="matchedFolder">
                 <CircleCheck size={16} />{" "}

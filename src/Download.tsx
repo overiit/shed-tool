@@ -5,13 +5,35 @@ import { git, leaf } from "./native";
 export type Progress = { id: string; stage: string; percent: number | null };
 export const onTransfer = (receive: (progress: Progress) => void) =>
   listen<Progress>("clone-progress", ({ payload }) => receive(payload));
-export function downloadFolder(parent: string, remote: string) {
+function projectName(remote: string) {
   const name = leaf(remote.trim()).replace(/\.git$/i, "");
-  return (
-    parent +
-    "/" +
-    (/^[\w.-][\w .-]*$/.test(name) && !name.endsWith(".") ? name : "checkout")
-  );
+  return /^[\p{L}\p{N}_][\p{L}\p{N}_ .-]*$/u.test(name) &&
+    !name.endsWith(".") &&
+    !/^(?:con|prn|nul|aux|com\d|lpt\d)(?:\.|$)/i.test(name)
+    ? name
+    : "checkout";
+}
+export function downloadFolder(parent: string, remote: string) {
+  return parent.replace(/[\\/]$/, "") + "/" + projectName(remote);
+}
+export function useSuggestedFolder(remote: string) {
+  const [suggestion, set] = useState<{ remote: string; path: string }>();
+  useEffect(() => {
+    if (!remote) {
+      set(undefined);
+      return;
+    }
+    let live = true;
+    git<string | null>("", "cloneFolder", { name: projectName(remote) })
+      .then((path) => {
+        if (live && path) set({ remote, path });
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [remote]);
+  return suggestion?.remote === remote ? suggestion.path : "";
 }
 
 export function useDownload(path: string, shown: boolean) {
@@ -120,9 +142,9 @@ export function useDownload(path: string, shown: boolean) {
             aria-label={progress.stage}
           />
         </>
-      ) : (
+      ) : !destination ? (
         <small>Choose a new folder name inside an existing folder.</small>
-      )}
+      ) : null}
       {space !== undefined && (
         <small>
           {(space / 1024 ** 3).toLocaleString(undefined, {

@@ -78,7 +78,26 @@ await browserFixture("join-browser", async (p, open, origin) =>
     await search.fill("film");
     await search.press("Enter");
     await p.getByText("Download a copy", { exact: true }).waitFor();
-    assert.equal(await label("Local checkout").inputValue(), "");
+    await p.getByText(/Shed will create this folder/).waitFor();
+    assert.equal(
+      await label("Local checkout").inputValue(),
+      "/home/robin/Projects/film",
+    );
+    await p.getByText("16 GiB free").waitFor();
+    await snap("download-folder");
+    await click("I have the folder");
+    await p.evaluate(() => {
+      window.suggest = (name) =>
+        new Promise((resolve) => {
+          window.finishLocation = () => resolve("/late/" + name);
+        });
+    });
+    await click("Download a copy");
+    await p.waitForFunction(() => window.finishLocation !== undefined);
+    await label("Local checkout").fill("/games/movie");
+    await p.evaluate(() => window.finishLocation());
+    await p.waitForTimeout(100);
+    assert.equal(await label("Local checkout").inputValue(), "/games/movie");
     await close();
     await p.setViewportSize({ width: 490, height: 680 });
     await p.locator("button.compactProject").waitFor();
