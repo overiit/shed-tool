@@ -270,7 +270,7 @@ function App() {
       ws: Workspace;
       repo: Repo;
       opened: number;
-      linked?: { include: boolean };
+      linked?: { include: boolean; announce: boolean };
     }>(),
     [note, setNote] = useState(""),
     [, invalidate] = useState(0);
@@ -473,7 +473,9 @@ function App() {
       ws: workspace,
       repo,
       opened: (prev?.opened ?? 0) + 1,
-      linked: joining && !saved ? { include: joining.include } : undefined,
+      linked: joining
+        ? { include: joining.include, announce: !saved }
+        : undefined,
     }));
   }
   useEffect(() => {
@@ -594,7 +596,7 @@ function Workbench({
   choose,
 }: {
   returnTo?: ReturnPoint;
-  linked?: { include: boolean };
+  linked?: { include: boolean; announce: boolean };
   removeProject: (path: string) => Promise<void>;
   link: LinkProject;
   terminals: ReturnType<typeof useTerminalPool>;
@@ -620,7 +622,7 @@ function Workbench({
     [item, setItem] = useState(p.place?.item),
     [teamVisit, revisitTeam] = useState(0),
     [runnerCommand, setRunnerCommand] = useState(""),
-    [showConnection, showLinked] = useState(!!linked),
+    [showConnection, showLinked] = useState(!!linked?.announce),
     [modal, setModal] = useState(() =>
       linked?.include
         ? "Copy local work"
@@ -3767,15 +3769,22 @@ function Workbench({
                         })}
                       </strong>
                       <small>
-                        New team chats and tasks sync here. Use Git to share
-                        file changes.
+                        {ws.client?.connected
+                          ? "New team chats and tasks sync here. Use Git to share file changes."
+                          : "Waiting to sync. Check your connection in Team sync."}
                       </small>
                     </div>
-                    {ws.session.owner ? (
+                    {!ws.client?.connected ? (
+                      <button
+                        className="outline"
+                        onClick={() => panel("Team sync")}
+                      >
+                        Team sync
+                      </button>
+                    ) : ws.session.owner ? (
                       <button
                         className="primary"
                         onClick={() => {
-                          showLinked(false);
                           panel("Share project");
                         }}
                       >

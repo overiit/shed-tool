@@ -80,6 +80,12 @@ await browserFixture("join-browser", async (a, open, origin) =>
             .click();
           await label("Member label").waitFor();
           await p.keyboard.press("Escape");
+          await p.setViewportSize({ width: 490, height: 720 });
+          assert(
+            await notice.evaluate((el) => el.scrollWidth <= el.clientWidth),
+          );
+          await notice.getByTitle("Dismiss connection notice").click();
+          await p.setViewportSize({ width: 1440, height: 940 });
         } else {
           await notice.getByRole("button", { name: "View team work" }).click();
         }

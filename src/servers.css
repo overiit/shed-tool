@@ -1126,9 +1126,7 @@
   min-width: 0;
 }
 .connectedProject strong {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 .connectedProject small {
   color: var(--muted);
