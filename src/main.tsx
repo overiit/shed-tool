@@ -3639,22 +3639,27 @@ function Workbench({
                     </div>
                     <section className="chatDock channel">
                       <div className="compose measure">
-                        {entries
-                          .filter(
-                            (e) => e.type === "task" && e.thread === chat.id,
-                          )
-                          .map((e) => (
-                            <button
-                              key={e.id}
-                              className="taskJump"
-                              onClick={() => go("Tasks", e.id)}
-                            >
-                              <LayoutList /> {e.title}{" "}
-                              <small>
-                                {e.stage} / {e.creator}
-                              </small>
-                            </button>
-                          ))}
+                        {page !== "Tasks" && (
+                          <div className="linkedTasks">
+                            {entries
+                              .filter(
+                                (e) =>
+                                  e.type === "task" && e.thread === chat.id,
+                              )
+                              .map((e) => (
+                                <button
+                                  key={e.id}
+                                  className="taskJump"
+                                  onClick={() => go("Tasks", e.id)}
+                                >
+                                  <LayoutList /> {e.title}{" "}
+                                  <small>
+                                    {e.stage} / {e.creator}
+                                  </small>
+                                </button>
+                              ))}
+                          </div>
+                        )}
                         {peers
                           .filter((x) => x.typing)
                           .map((x) => (
