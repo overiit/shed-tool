@@ -78,6 +78,7 @@ function RunStatus({ message }: { message: Message }) {
   );
 }
 export function Composer({
+  openPool,
   onSettled,
   ws,
   root,
@@ -92,6 +93,7 @@ export function Composer({
   branch,
   start = false,
 }: {
+  openPool?: () => void;
   onSettled?: () => void;
   ws?: Workspace;
   root?: string;
@@ -157,6 +159,7 @@ export function Composer({
       chat.choices = item.choices;
       chat.delegate = item.delegate;
       chat.readonly = item.readonly;
+      if (chat.investigation) chat.investigation.concepts = !!item.concepts;
       ref.current?.focus();
     }
     if (!chat.queue?.length) chat.queuePaused = false;
@@ -181,6 +184,30 @@ export function Composer({
   const files = (f: FileList) => add(...Array.from(f, localFile));
   return (
     <div className="composer" {...fileDrop((items) => add(...items))}>
+      {chat.investigation && (
+        <div className="researchMode row">
+          <Eye />
+          <strong>Investigation</strong>
+          <small>Read only</small>
+          <div className="grow" />
+          {chat.agent === 0 && !(root && ws?.targets.has(root)) && (
+            <label title="Allow Codex to generate concept images for this turn. May use image credits.">
+              <input
+                type="checkbox"
+                checked={chat.investigation.concepts}
+                onChange={(e) => {
+                  chat.investigation!.concepts = e.target.checked;
+                  refresh();
+                }}
+              />
+              Concept images
+            </label>
+          )}
+          <button type="button" onClick={openPool}>
+            Suggestion pool
+          </button>
+        </div>
+      )}
       {current ? (
         <RunStatus key={current.id} message={current} />
       ) : last && last.state === "failed" ? (
@@ -255,6 +282,8 @@ export function Composer({
         value={chat.draft}
         placeholder={
           suggestion ||
+          (chat.investigation &&
+            "Ask a question or describe what to explore...") ||
           placeholder ||
           "Message " + providers[chat.agent] + " or reference files with @"
         }
@@ -310,6 +339,7 @@ export function Composer({
         <Voice c={chat} refresh={refresh} focus={() => ref.current?.focus()} />
         <button
           title="Allow subagents"
+          disabled={!!chat.investigation}
           data-hint="Allow Codex and Claude to share selected context and work in this workspace. Up to three cross-provider requests per turn."
           aria-description="Allow Codex and Claude to share selected context and work in this workspace. Up to three cross-provider requests per turn."
           aria-pressed={chat.delegate}
@@ -321,20 +351,22 @@ export function Composer({
           <Network />
           {chat.delegate && "Subagents"}
         </button>
-        <button
-          title="Read-only review"
-          data-hint="Review files and suggest changes without editing the workspace."
-          aria-description="Review files and suggest changes without editing the workspace."
-          aria-pressed={chat.readonly}
-          onClick={() => {
-            chat.readonly = !chat.readonly;
-            refresh();
-          }}
-        >
-          <Eye />
-          {chat.readonly && "Read only"}
-        </button>
-        {chat.agent === 0 && (
+        {!chat.investigation && (
+          <button
+            title="Read-only review"
+            data-hint="Review files and suggest changes without editing the workspace."
+            aria-description="Review files and suggest changes without editing the workspace."
+            aria-pressed={chat.readonly}
+            onClick={() => {
+              chat.readonly = !chat.readonly;
+              refresh();
+            }}
+          >
+            <Eye />
+            {chat.readonly && "Read only"}
+          </button>
+        )}
+        {chat.agent === 0 && !chat.investigation && (
           <button
             disabled={chat.readonly}
             title="Generate image with Codex"
@@ -458,12 +490,18 @@ export function Feed({
         {!rows.length && (
           <div className="empty">
             <img src="/shed.svg" width="48" alt="" />
-            <h1>What would you like to work on?</h1>
+            <h1>
+              {chat.investigation
+                ? "What should we investigate?"
+                : "What would you like to work on?"}
+            </h1>
             <p>
               {chat.branch} / {providers[chat.agent]}
             </p>
             <small>
-              Use @ for files and folders. Comments stay with your team.
+              {chat.investigation
+                ? "Ask for ideas or attach references. Suggestions stay off the board until you choose them."
+                : "Use @ for files and folders. Comments stay with your team."}
             </small>
           </div>
         )}
@@ -585,54 +623,62 @@ export function Feed({
                   m.text
                 )}
               </div>
-              {m.role === "assistant" && m.state === "done" && (
-                <Suggestions
-                  runDevice={
-                    ws.client
-                      ? async (name, action) => {
-                          try {
-                            const client = ws.client;
-                            const matches = (await ws.devices()).filter(
-                              (d) =>
-                                d.name === name && d.actions.includes(action),
-                            );
-                            if (matches.length !== 1)
-                              throw Error(
-                                "Select an available device and action in Runners.",
+              {m.role === "assistant" &&
+                m.state === "done" &&
+                !chat.investigation && (
+                  <Suggestions
+                    runDevice={
+                      ws.client
+                        ? async (name, action) => {
+                            try {
+                              const client = ws.client;
+                              const matches = (await ws.devices()).filter(
+                                (d) =>
+                                  d.name === name && d.actions.includes(action),
                               );
-                            const device = matches[0];
-                            if (
-                              await confirmRun(
-                                "Run " +
-                                  action +
-                                  " on " +
-                                  name +
-                                  " (" +
-                                  device.platform +
-                                  ", " +
-                                  device.id +
-                                  ") with your current workspace files?",
-                              )
-                            ) {
-                              if (ws.client !== client)
+                              if (matches.length !== 1)
                                 throw Error(
-                                  "Server changed. Review the action again.",
+                                  "Select an available device and action in Runners.",
                                 );
-                              await ws.send(root, chat, false, action, device);
+                              const device = matches[0];
+                              if (
+                                await confirmRun(
+                                  "Run " +
+                                    action +
+                                    " on " +
+                                    name +
+                                    " (" +
+                                    device.platform +
+                                    ", " +
+                                    device.id +
+                                    ") with your current workspace files?",
+                                )
+                              ) {
+                                if (ws.client !== client)
+                                  throw Error(
+                                    "Server changed. Review the action again.",
+                                  );
+                                await ws.send(
+                                  root,
+                                  chat,
+                                  false,
+                                  action,
+                                  device,
+                                );
+                              }
+                            } catch (e) {
+                              ws.notify(String(e));
                             }
-                          } catch (e) {
-                            ws.notify(String(e));
                           }
-                        }
-                      : undefined
-                  }
-                  suggestWorkspace={suggestWorkspace}
-                  text={m.text}
-                  chat={chat}
-                  save={ws.save}
-                  review={actions}
-                />
-              )}
+                        : undefined
+                    }
+                    suggestWorkspace={suggestWorkspace}
+                    text={m.text}
+                    chat={chat}
+                    save={ws.save}
+                    review={actions}
+                  />
+                )}
               {m.state === "interrupted" && <small>{m.state}</small>}
               {m.attachments.length > 0 &&
                 (m.role === "assistant" ? (

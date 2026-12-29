@@ -1,4 +1,5 @@
 use super::context::{attachment_path, display};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -83,8 +84,18 @@ fn matching_media(left: &Path, right: &Path) -> std::io::Result<bool> {
     Ok(true)
 }
 
+#[derive(Default)]
+struct Generation {
+    id: String,
+    call: String,
+    filename: Option<String>,
+}
+
 pub(super) struct Stream<'a> {
     pub codex_home: Option<PathBuf>,
+    pub concepts: bool,
+    previews: Vec<Value>,
+    generations: Vec<Generation>,
     id: &'a str,
     root: &'a Path,
     read_only: bool,
@@ -115,6 +126,9 @@ impl<'a> Stream<'a> {
     pub fn new(id: &'a str, root: &'a Path, read_only: bool, emit: &'a dyn Fn(Value)) -> Self {
         Self {
             codex_home: None,
+            concepts: false,
+            previews: vec![],
+            generations: vec![],
             id,
             root,
             read_only,
@@ -287,6 +301,10 @@ impl<'a> Stream<'a> {
             ),
             "image_generation" | "image_generation_call" => {
                 self.activity("tool", "Generate image", status);
+                if self.concepts {
+                    self.record_generation(item, phase);
+                    return;
+                }
                 if done {
                     for k in ["saved_path", "path", "output_path"] {
                         self.link(field(item, k))
@@ -489,8 +507,43 @@ impl<'a> Stream<'a> {
         (self.emit)(json!({"id":self.id,"type":"media","text":display(rel),"path":name}));
         self.media.push(name)
     }
+    fn record_generation(&mut self, item: &Value, phase: &str) {
+        let id = field(item, "id");
+        let call = field(item, "call_id");
+        if id.is_empty() && call.is_empty() && phase != "item.completed" {
+            return;
+        }
+        let index = self
+            .generations
+            .iter()
+            .position(|g| (!id.is_empty() && g.id == id) || (!call.is_empty() && g.call == call))
+            .unwrap_or(self.generations.len());
+        if index >= 6 {
+            return;
+        }
+        if index == self.generations.len() {
+            self.generations.push(Generation {
+                id: id.to_owned(),
+                ..Default::default()
+            });
+        }
+        let generation = &mut self.generations[index];
+        if !call.is_empty() {
+            generation.call = call.to_owned()
+        }
+        for key in ["saved_path", "path", "output_path"] {
+            if let Some(name) = Path::new(field(item, key))
+                .file_name()
+                .and_then(|n| n.to_str())
+            {
+                generation.filename = Some(name.to_owned());
+                break;
+            }
+        }
+    }
     fn generated(&mut self, base: &Path) {
-        if self.read_only
+        if (self.read_only && !self.concepts)
+            || (self.concepts && base.is_symlink())
             || self.thread.len() != 36
             || !self
                 .thread
@@ -506,6 +559,10 @@ impl<'a> Stream<'a> {
         let Ok(files) = fs::read_dir(folder) else {
             return;
         };
+        if self.concepts {
+            self.previews = concept_images(files, &self.generations);
+            return;
+        }
         for src in files.flatten() {
             if !src.file_type().is_ok_and(|t| t.is_file()) || !is_media(&src.path()) {
                 continue;
@@ -565,10 +622,92 @@ impl<'a> Stream<'a> {
         } else {
             &text
         };
-        json!({"id":self.id,"text":answer,"usage":self.usage,"media":self.media,"cancelled":cancelled})
+        json!({"id":self.id,"text":answer,"usage":self.usage,"media":self.media,"cancelled":cancelled,"concepts":self.previews})
     }
 }
 
+fn raster(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("png")
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        Some("jpg")
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        Some("webp")
+    } else {
+        None
+    }
+}
+
+fn concept_images(files: fs::ReadDir, requests: &[Generation]) -> Vec<Value> {
+    use std::io::Read;
+    let mut budget = 16 * 1024 * 1024u64;
+    let mut images = Vec::new();
+    let mut slots: Vec<Option<PathBuf>> = vec![None; requests.len().max(1)];
+    let allow_single =
+        requests.is_empty() || (requests.len() == 1 && requests[0].filename.is_none());
+    let mut single = None;
+    let mut ambiguous = false;
+    for file in files.flatten() {
+        if !file.file_type().is_ok_and(|t| t.is_file()) {
+            continue;
+        }
+        let path = file.path();
+        let name = path.file_name().and_then(|n| n.to_str());
+        let Some(stem) = path.file_stem().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let index = requests.iter().position(|g| {
+            if g.filename.is_some() {
+                g.filename.as_deref() == name
+            } else {
+                g.id == stem || g.call == stem
+            }
+        });
+        if (index.is_none() && (!allow_single || ambiguous))
+            || !file.metadata().is_ok_and(|m| m.len() <= budget)
+        {
+            continue;
+        }
+        let mut header = [0; 12];
+        if fs::File::open(&path)
+            .and_then(|mut reader| reader.read_exact(&mut header))
+            .is_ok()
+            && raster(&header).is_some()
+        {
+            if let Some(index) = index {
+                slots[index] = Some(path);
+            } else {
+                ambiguous = single.is_some();
+                single = Some(path);
+            }
+        }
+    }
+    if allow_single && !ambiguous && slots[0].is_none() {
+        slots[0] = single
+    }
+    for (index, path) in slots.into_iter().enumerate() {
+        let Some(path) = path else { continue };
+        if !path
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.len() <= budget)
+        {
+            continue;
+        }
+        let Ok(input) = fs::File::open(path) else {
+            continue;
+        };
+        let mut bytes = Vec::new();
+        if input.take(budget + 1).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > budget {
+            continue;
+        }
+        let Some(ext) = raster(&bytes) else { continue };
+        budget -= bytes.len() as u64;
+        images.push(
+            json!({"name":format!("concept-{}.{}",index+1,ext),"data":STANDARD.encode(bytes)}),
+        );
+    }
+    images
+}
 fn is_media(path: &Path) -> bool {
     matches!(
         path.extension()
@@ -660,5 +799,54 @@ mod tests {
         read.thread = id.into();
         read.generated(&base);
         assert!(read.media.is_empty());
+        assert!(read.previews.is_empty());
+        let output = temp.path().join("readonly");
+        fs::create_dir(&output).unwrap();
+        let mut ideas = Stream::new("ideas", &output, true, &|_| {});
+        ideas.thread = id.into();
+        ideas.concepts = true;
+        fs::write(folder.join("preview.png"), b"\x89PNG\r\n\x1a\nfragment").unwrap();
+        ideas.generated(&base);
+        assert!(ideas.media.is_empty());
+        assert_eq!(ideas.previews.len(), 1);
+        assert_eq!(ideas.previews[0]["name"], "concept-1.png");
+        assert_eq!(fs::read_dir(output).unwrap().count(), 0);
+    }
+    #[test]
+    fn parallel_concepts_follow_request_order_without_guessing() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path();
+        let id = "00000000-0000-0000-0000-000000000001";
+        let folder = base.join(id);
+        fs::create_dir(&folder).unwrap();
+        for i in 0..140 {
+            fs::write(folder.join(format!("ignore-{i}.png")), "not an image").unwrap();
+        }
+        let mut stream = Stream::new("ideas", base, true, &|_| {});
+        stream.thread = id.into();
+        stream.concepts = true;
+        fs::write(folder.join("call-b.png"), b"\x89PNG\r\n\x1a\nsecond").unwrap();
+        fs::write(folder.join("call-b.json"), b"unrelated metadata").unwrap();
+        stream.generated(base);
+        assert_eq!(stream.previews.len(), 1);
+        fs::write(folder.join("last.png"), b"\x89PNG\r\n\x1a\nfirst").unwrap();
+        stream.generated(base);
+        assert!(stream.previews.is_empty());
+        for item in ["a", "b"] {
+            stream
+                .event(json!({"type":"item.started","item":{"type":"image_generation","id":item}}));
+        }
+        stream.event(json!({"type":"item.completed","item":{"type":"image_generation","id":"b","call_id":"call-b"}}));
+        stream.event(json!({"type":"item.completed","item":{"type":"image_generation","id":"a","saved_path":folder.join("last.png")}}));
+        stream.generated(base);
+        assert_eq!(stream.previews.len(), 2);
+        assert_eq!(
+            stream.previews[0]["data"],
+            STANDARD.encode(b"\x89PNG\r\n\x1a\nfirst")
+        );
+        assert_eq!(
+            stream.previews[1]["data"],
+            STANDARD.encode(b"\x89PNG\r\n\x1a\nsecond")
+        );
     }
 }

@@ -57,6 +57,11 @@ const isProfile = (input: Profile & Location) =>
   isText(input.nickname, 64) &&
   isText(input.branch, 512) &&
   (input.thread === undefined || isText(input.thread, 256));
+export function contentKind(kind: string) {
+  if (kind === "investigation") return "message";
+  if (kind === "proposal") return "entry";
+  return kind;
+}
 export function validEvent(input: WriteEvent) {
   if (
     !isProfile(input) ||
@@ -68,7 +73,21 @@ export function validEvent(input: WriteEvent) {
   const p = input.payload;
   if (input.kind === "message-interrupted")
     return !!input.thread && isId(p?.id) && Object.keys(p).length === 1;
-  if (!["entry", "message"].includes(input.kind)) return true;
+  const kind = contentKind(input.kind);
+  if (!["entry", "message"].includes(kind)) return true;
+  if (input.kind === "investigation" && p?.investigating !== true) return false;
+  if (input.kind === "message" && p?.investigating === true) return false;
+  if (
+    input.kind === "entry" &&
+    p?.type === "task" &&
+    ["Suggested", "Dismissed"].includes(p.stage)
+  )
+    return false;
+  if (
+    input.kind === "proposal" &&
+    (p?.type !== "task" || !["Suggested", "Dismissed"].includes(p.stage))
+  )
+    return false;
   if (
     !p ||
     !isId(p.id) ||
@@ -89,7 +108,7 @@ export function validEvent(input: WriteEvent) {
     } else if (typeof file.hash !== "string" || !isFileId(file.hash))
       return false;
   }
-  if (input.kind === "entry")
+  if (kind === "entry")
     return (
       typeof p.body === "string" &&
       Number.isFinite(p.updated) &&
@@ -127,7 +146,8 @@ const optionalStrings = (...items: unknown[]) =>
 export function desktopEvent(event: SyncEvent) {
   if (!validEvent(event) || !Number.isSafeInteger(event.created)) return false;
   const p = event.payload;
-  if (!["entry", "message"].includes(event.kind)) return false;
+  const kind = contentKind(event.kind);
+  if (!["entry", "message"].includes(kind)) return false;
   for (const file of p.files) {
     if (!optionalStrings(file.mime, file.source)) return false;
     if (
@@ -147,13 +167,15 @@ export function desktopEvent(event: SyncEvent) {
     )
       return false;
   }
-  if (event.kind === "entry") {
+  if (kind === "entry") {
     if (
       !["doc", "task", "handoff", "action", "license", "setting"].includes(
         p.type,
       ) ||
       !optionalStrings(
         p.stage,
+        p.investigation,
+        p.parentSuggestion,
         p.handoffNote,
         p.branch,
         p.path,
@@ -161,6 +183,16 @@ export function desktopEvent(event: SyncEvent) {
         p.actionGroup,
         p.actionTags,
       ) ||
+      (p.evidenceIds !== undefined &&
+        (p.type !== "task" ||
+          !Array.isArray(p.evidenceIds) ||
+          p.evidenceIds.length > 128 ||
+          !p.evidenceIds.every((id: unknown) => isText(id, 384)))) ||
+      (p.ideaIds !== undefined &&
+        (p.type !== "task" ||
+          !Array.isArray(p.ideaIds) ||
+          p.ideaIds.length > 128 ||
+          !p.ideaIds.every(isId))) ||
       (p.revision !== undefined && !isId(p.revision)) ||
       (p.baseRevision !== undefined && !isId(p.baseRevision)) ||
       (p.deleted !== undefined && typeof p.deleted !== "boolean")

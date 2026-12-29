@@ -18,7 +18,9 @@ function binary(data: string) {
   return Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
 }
 
-function resultFiles(result: { media?: { name: string; data: string }[] }) {
+export function resultFiles(result: {
+  media?: { name: string; data: string }[];
+}) {
   const files: Message["attachments"] = [];
   for (const file of Array.isArray(result.media) ? result.media : []) {
     if (typeof file?.name === "string" && typeof file.data === "string")
@@ -50,6 +52,8 @@ export async function recoverRunner(config: Config, id: string) {
     throw Error(result.error || "No saved result is available.");
   return {
     files,
+    concepts: result.concepts,
+    cancelled: !!result.cancelled,
     failed: state === "failed",
     text:
       state === "failed"
@@ -240,6 +244,7 @@ export async function runRemote(
         delete message.runnerOrigin;
         return {
           text: typeof result.text === "string" ? result.text : "",
+          concepts: result.concepts,
           cancelled: !!result.cancelled,
           error,
         };

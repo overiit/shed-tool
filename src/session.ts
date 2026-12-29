@@ -8,7 +8,13 @@ import {
 } from "./catchup";
 import { inventory } from "./SharedWorkspaces";
 import { listen } from "@tauri-apps/api/event";
-import { recoverRunner, runRemote, type Target } from "./runner-client";
+import {
+  recoverRunner,
+  runRemote,
+  resultFiles,
+  type Target,
+} from "./runner-client";
+import { researchRequest, readProposals, inPool } from "./investigation";
 import { runnerCall, type Device } from "../sync/runner-api";
 import {
   SyncClient,
@@ -20,7 +26,13 @@ import {
   type Presence,
 } from "../sync/client";
 import { MessageStream } from "../sync/stream";
-import { desktopEvent, MAX_FILE, isText, validEvent } from "../sync/protocol";
+import {
+  contentKind,
+  desktopEvent,
+  MAX_FILE,
+  isText,
+  validEvent,
+} from "../sync/protocol";
 import { asset, call, git, AgentFiles, readAttachment } from "./native";
 import {
   type Project,
@@ -227,7 +239,9 @@ export class Workspace {
           ? this.p.cursorProject || this.p.config?.projectId
           : undefined;
       const session = await client.start(
-        cursorProject ? this.p.lastSeq : 0,
+        cursorProject
+          ? Math.min(this.p.lastSeq, this.p.investigationCursor ?? 0)
+          : 0,
         cursorProject,
       );
       if (this.opening !== client) return;
@@ -247,6 +261,7 @@ export class Workspace {
       this.status = status;
       if (!this.p.lastSeq || session.project.id !== cursorProject) {
         this.p.lastSeq = 0;
+        this.p.investigationCursor = 0;
         this.p.teamTrees = [];
         this.p.entryHeads = {};
         this.p.deferredEntries = {};
@@ -297,7 +312,17 @@ export class Workspace {
   private async receive(client: SyncClient, events: SyncEvent[]) {
     for (const e of events) {
       if (this.client !== client) return;
-      if (e.seq <= this.p.lastSeq) continue;
+      if (e.seq <= this.p.lastSeq) {
+        if (e.seq <= (this.p.investigationCursor ?? 0)) continue;
+        if (
+          (e.kind === "proposal" || e.kind === "investigation") &&
+          desktopEvent(e)
+        )
+          this.applyEvent(client, { ...e, kind: contentKind(e.kind) });
+        this.p.investigationCursor = e.seq;
+        this.save();
+        continue;
+      }
       let applied: string | undefined;
       let previous: import("./SharedWorkspaces").SharedTree[] | undefined;
       if (e.kind === "workspaces" && validEvent(e) && inventory(e.payload)) {
@@ -328,13 +353,14 @@ export class Workspace {
           if (m.state === "working") m.state = "interrupted";
           delete m.live;
         }
-      } else if (e.kind === "message" || e.kind === "entry") {
-        if (desktopEvent(e)) {
-          applied = this.applyEvent(client, e);
-        } else this.notify("Skipped invalid sync update " + e.seq);
+      } else if (["message", "entry"].includes(contentKind(e.kind))) {
+        if (desktopEvent(e))
+          applied = this.applyEvent(client, { ...e, kind: contentKind(e.kind) });
+        else this.notify("Skipped invalid sync update " + e.seq);
       }
       if (this.client !== client) return;
       this.p.lastSeq = e.seq;
+      this.p.investigationCursor = e.seq;
       if (applied || previous) {
         try {
           const others = previous?.length
@@ -469,6 +495,10 @@ export class Workspace {
           ...newChat(e.branch),
           id: e.thread,
           title: v.title,
+          ...(v.investigating === true && {
+            investigation: { concepts: false },
+            readonly: true,
+          }),
         });
       const row: SharedMessage = {
         usageSource: "shared",
@@ -504,13 +534,40 @@ export class Workspace {
       let conflict = false;
       const tracked = collaborative(v);
       const revision = v.revision || e.id;
+      const current = this.p.entries.find((r) => r.id === id);
+      const pending = this.p.deferredEntries?.["id:" + id];
+      const accepted = (row?: Entry) => row?.type === "task" && !inPool(row);
+      const late = inPool(v) && (accepted(current) || accepted(pending));
+      const diverged = (row: Entry & RemoteRow) =>
+        row.title !== v.title ||
+        row.body !== v.body ||
+        !!row.attachments.length ||
+        !!row.incoming ||
+        !!incoming;
+      if (
+        late &&
+        (!current ||
+          current.baseRevision === revision ||
+          pending?.revision === revision ||
+          !diverged(current))
+      )
+        return;
+      const conflictId = (rev: string) =>
+        "conflict-" + client.config.projectId + "-" + rev;
+      if (late && this.p.entries.some((row) => row.id === conflictId(revision)))
+        return;
+      const promotion =
+        v.investigation && accepted(v) && !accepted(pending ?? current);
       if (tracked) {
         const heads = (this.p.entryHeads ??= {});
         const head = heads["id:" + id];
         if (head === revision) return;
-        if (head && v.revision && v.baseRevision !== head) {
+        if (
+          late ||
+          (!promotion && head && v.revision && v.baseRevision !== head)
+        ) {
           const deferred = this.p.deferredEntries?.["id:" + id];
-          if (deferred) {
+          if (deferred && !late) {
             const local = this.p.entries.find((r) => r.id === id);
             if (local && local.revision === revision) {
               delete deferred.baseline;
@@ -525,7 +582,7 @@ export class Workspace {
             return;
           }
           conflict = true;
-          id = "conflict-" + client.config.projectId + "-" + e.seq;
+          id = late ? conflictId(revision) : conflictId(String(e.seq));
           this.notify("Kept a conflict copy of " + v.title);
         }
         heads["id:" + id] = revision;
@@ -574,6 +631,10 @@ export class Workspace {
         updated: v.updated,
         deleted: !conflict && !!v.deleted,
         stage: v.stage,
+        investigation: v.investigation,
+        ideaIds: v.ideaIds ?? prior?.ideaIds,
+        evidenceIds: v.evidenceIds ?? prior?.evidenceIds,
+        parentSuggestion: v.parentSuggestion,
         creator:
           v.type === "task"
             ? prior?.creator && prior.creator !== "You"
@@ -591,7 +652,29 @@ export class Workspace {
         attachments: [],
         incoming,
       };
-      if (tracked && (prior?.localOnly || prior?.awaitingEcho)) {
+      if (promotion && prior && inPool(prior)) {
+        if (
+          prior.revision &&
+          prior.revision !== v.baseRevision &&
+          !prior.deleted &&
+          diverged(prior)
+        ) {
+          const copy = {
+            ...this.entryDraft(prior),
+            id: conflictId(prior.revision),
+            title: prior.title + " (conflict copy)",
+            pendingEvent: undefined,
+            awaitingEcho: false,
+            localOnly: prior.localOnly || prior.awaitingEcho,
+          };
+          if (!this.p.entries.some((e) => e.id === copy.id)) {
+            this.p.entries.push(copy);
+            this.restoreMedia(client, copy);
+            this.notify("Kept a conflict copy of " + prior.title);
+          }
+        }
+        delete this.p.deferredEntries?.["id:" + id];
+      } else if (tracked && (prior?.localOnly || prior?.awaitingEcho)) {
         const deferred = (this.p.deferredEntries ??= {});
         deferred["id:" + id] = {
           ...row,
@@ -798,8 +881,13 @@ export class Workspace {
         ...item,
         needsReview: undefined,
         ...delta?.payload,
+        ...("role" in item &&
+          this.p.chats.find((c) => c.id === item.thread)?.investigation && {
+            investigating: true,
+          }),
         attachments: undefined,
         runnerOrigin: undefined,
+        investigationRequest: undefined,
         usageSource: undefined,
         checkpoint: undefined,
         sharedProject: undefined,
@@ -822,6 +910,14 @@ export class Workspace {
       }
       for (const file of delta?.extra || [])
         attachments.push({ local: { name: file.name, file, url: "" } });
+      const kind =
+        "role" in item
+          ? copy.investigating
+            ? "investigation"
+            : "message"
+          : inPool(item)
+            ? "proposal"
+            : "entry";
       return async (historical = false) => {
         if (this.client !== client)
           throw Error("Server changed before sync finished.");
@@ -845,7 +941,7 @@ export class Workspace {
         if (files.some((f) => "unavailable" in f))
           this.notify("Sharing without unavailable or oversized attachments.");
         const eventId = await client.publish(
-          "role" in copy ? "message" : "entry",
+          kind,
           { ...copy, title, files },
           {
             branch: copy.branch || "project",
@@ -1035,12 +1131,14 @@ export class Workspace {
       choices: structuredClone(chat.choices),
       delegate: chat.delegate,
       readonly: chat.readonly,
+      concepts: chat.investigation?.concepts,
       target: this.targets.get(root)?.id,
       server: this.client?.config.url,
       project: this.client?.config.projectId,
       member: this.session?.keyId,
     };
     (chat.queue ??= []).push(item);
+    if (chat.investigation) chat.investigation.concepts = false;
     chat.draft = "";
     chat.attachments = [];
     this.save();
@@ -1085,6 +1183,35 @@ export class Workspace {
       !m.events.some((e) => e.type === "recovered")
     );
   }
+  private finishInvestigation(
+    m: Message,
+    result: Parameters<typeof resultFiles>[0]["media"],
+  ) {
+    const request = m.investigationRequest;
+    if (!request || m.state !== "done") return;
+    const user = this.p.messages.find((row) => row.id === request.id);
+    const images = request.concepts ? resultFiles({ media: result }) : [];
+    const { ideas, answer } = readProposals(
+      m.text,
+      m.thread,
+      this.p.entries,
+      user?.attachments ?? [],
+      images,
+      m.id,
+    );
+    m.attachments.push(...images);
+    m.text = answer;
+    for (const idea of ideas) {
+      if (!this.p.entries.some((row) => row.id === idea.id)) this.edit(idea);
+    }
+    delete m.investigationRequest;
+    if (ideas.length)
+      this.notify(
+        ideas.length === 1
+          ? "Added one suggestion"
+          : "Added " + ideas.length + " suggestions",
+      );
+  }
   async recoverJob(m: Message, cancel = false) {
     const client = this.client;
     const eligible = () =>
@@ -1125,7 +1252,12 @@ export class Workspace {
       type: "recovered",
       text: "Recovered result. No changes applied.",
     });
-    m.state = wasFailed || saved.failed ? "failed" : "done";
+    m.state = saved.cancelled
+      ? "interrupted"
+      : saved.failed || (wasFailed && !m.investigationRequest)
+        ? "failed"
+        : "done";
+    this.finishInvestigation(m, saved.concepts);
     this.publish(m);
     this.save();
   }
@@ -1151,7 +1283,14 @@ export class Workspace {
   ) {
     if (queued) this.checkTarget(root, c, queued);
     const input = queued ?? c;
+    if (action && c.investigation)
+      throw Error("Runner actions cannot run in an investigation.");
     const device = once ?? this.targets.get(root);
+    const concepts =
+      !!c.investigation &&
+      !device &&
+      !input.agent &&
+      !!(queued ? queued.concepts : c.investigation.concepts);
     if (action && !device?.actions.includes(action))
       throw Error("Select an approved runner action.");
     if (device && !this.client)
@@ -1192,11 +1331,13 @@ export class Workspace {
         : continuing
           ? "Continue the interrupted work from the latest state. Inspect current changes before editing."
           : input.draft.trim() ||
-            (input.attachments.some((a) => a.task)
-              ? "Work on the attached task."
-              : input.attachments.some((a) => a.prompt)
-                ? "Use the attached prompts."
-                : "Review the attachments."),
+            (c.investigation
+              ? "Investigate the attached references."
+              : input.attachments.some((a) => a.task)
+                ? "Work on the attached task."
+                : input.attachments.some((a) => a.prompt)
+                  ? "Use the attached prompts."
+                  : "Review the attachments."),
       at,
       author: this.client?.profile.nickname || "You",
       attachments: action || continuing ? [] : input.attachments,
@@ -1209,10 +1350,18 @@ export class Workspace {
       c.draft = "";
       c.attachments = [];
     }
-    if (!c.manualTitle && /^New chat(?: \d+)?$/.test(c.title))
+    if (!queued && c.investigation) c.investigation.concepts = false;
+    if (
+      !c.manualTitle &&
+      (/^New chat(?: \d+)?$/.test(c.title) ||
+        (c.investigation && !prior.length))
+    )
       nameChat(this.p, c, user.text.slice(0, 55));
     const m: Message = {
       ...user,
+      ...(c.investigation && {
+        investigationRequest: { id: user.id, concepts },
+      }),
       id: uuid(),
       role: "assistant",
       at: at + 1,
@@ -1249,8 +1398,10 @@ export class Workspace {
       provider: agent ? "claude" : "codex",
       ...choice,
       specialist: input.choices[1 - agent],
-      subagents: input.delegate,
-      readOnly: action ? false : input.readonly,
+      subagents: !c.investigation && input.delegate,
+      investigation: !!c.investigation,
+      concepts,
+      readOnly: !!c.investigation || (!action && input.readonly),
     });
     await job.complete;
     c.onResult?.(m);
@@ -1276,6 +1427,8 @@ export class Workspace {
     prior: Message[],
     options: {
       readOnly: boolean;
+      investigation: boolean;
+      concepts: boolean;
       provider: string;
       model?: string;
       effort?: string;
@@ -1376,11 +1529,16 @@ export class Workspace {
         );
       if (job.stop) return;
       job.started = true;
+      const question = withPrompts(user.text, user.attachments);
+      const { investigation, concepts, ...settings } = options;
       const request = {
-        ...options,
+        ...settings,
+        ...(concepts ? { concepts: true } : {}),
         id: m.id,
         history,
-        prompt: withPrompts(user.text, user.attachments),
+        prompt: investigation
+          ? researchRequest(question, concepts, this.p.entries)
+          : question,
         attachments,
       };
       const result = job.remote
@@ -1428,7 +1586,8 @@ export class Workspace {
         }
       }
       if (result.error) throw Error(String(result.error));
-      m.state = result.cancelled ? "interrupted" : "done";
+      m.state = job.stop || result.cancelled ? "interrupted" : "done";
+      if (!job.stop) this.finishInvestigation(m, result.concepts);
       const handoff = m.text.match(/^SHED_HANDOFF:[ \t]*([^\r\n]{1,4000})$/m);
       if (
         handoff &&

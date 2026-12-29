@@ -1,4 +1,13 @@
+import { IdeaReview } from "./IdeaReview";
+import { available, linked, duplicate, usable, competing } from "./idea-review";
 import { TaskBoard, confirmRemoveTask } from "./TaskBoard";
+import {
+  proposed,
+  dismissed,
+  inPool,
+  investigationChat,
+} from "./investigation";
+import { SuggestionPool, PoolTools } from "./SuggestionPool";
 import { RepoFiles, matchesFile, localFile, addFiles, fileDrop } from "./files";
 import { useMetadata, assetId, labels } from "./asset-meta";
 import { kind, PreviewImage } from "./media";
@@ -13,6 +22,7 @@ import { searchText } from "./search";
 import type { Attachment } from "./media";
 import type { Workspace } from "./session";
 type Props = {
+  investigate: (item?: Entry, resume?: string) => void;
   organize: () => void;
   ws: Workspace;
   repo: Repo;
@@ -29,6 +39,7 @@ async function dismissEditor(dirty: boolean, close: () => void) {
     close();
 }
 function Editor({
+  investigate,
   ws,
   row,
   save,
@@ -36,6 +47,7 @@ function Editor({
   start,
   close,
 }: {
+  investigate: Props["investigate"];
   close: () => void;
   start: (x: Entry) => void;
   ws: Workspace;
@@ -51,6 +63,17 @@ function Editor({
   const items = Array.from(
     new Set([...(stale ? [] : row.attachments), ...draft.attachments]),
   ).filter((a) => !removed.has(a));
+  const related = competing(ws.p, row);
+  const sources = [
+    row,
+    ...ws.p.entries.filter((e) => row.ideaIds?.includes(e.id) && inPool(e)),
+  ].filter((e) => e.investigation && usable(ws.p, e));
+  const exists =
+    inPool(draft) &&
+    (duplicate(ws.p, draft) ||
+      available(ws.p).find(
+        (task) => !inPool(task) && task.ideaIds?.includes(draft.id),
+      ));
   const pending = ws.missingCount(stale ? draft : row);
   const overLimit = items.length + pending > 128;
   const dirty =
@@ -71,14 +94,20 @@ function Editor({
         : current;
     });
   const drops = fileDrop(addAttachments);
-  const submit = (archive = false) => {
-    const updated = { ...draft, attachments: items, deleted: archive };
+  const submit = (archive = false, stage = draft.stage) => {
+    const updated = { ...draft, stage, attachments: items, deleted: archive };
     save(updated, removed);
     return updated;
   };
   return (
     <Modal
-      title={draft.type === "task" ? "Task" : "Project doc"}
+      title={
+        inPool(draft)
+          ? "Suggestion"
+          : draft.type === "task"
+            ? "Task"
+            : "Project doc"
+      }
       close={() => dismissEditor(dirty, close)}
       wide
     >
@@ -106,7 +135,7 @@ function Editor({
           }
           onChange={(e) => D({ ...draft, title: e.target.value })}
         />
-        {draft.type === "task" && (
+        {draft.type === "task" && !inPool(draft) && (
           <div className="taskStates row" role="group" aria-label="Status">
             {lanes.map((l, i) => (
               <button
@@ -144,6 +173,38 @@ function Editor({
             show={preview}
             remove={(i) => remove(new Set(removed).add(items[i]))}
           />
+          {!!related.length && (
+            <p role="status">
+              Also linked to this work: {related.map((e) => e.title).join(", ")}
+              . Check the other tasks before starting.
+            </p>
+          )}
+          {exists && (
+            <small>
+              Matching task: {exists.title}. Use Review &amp; combine in the
+              pool to link it.
+            </small>
+          )}
+          {!inPool(row) && !!sources.length && (
+            <div className="ideaSources">
+              <small>Source investigations</small>
+              {sources.map((e) => (
+                <button
+                  type="button"
+                  key={e.id}
+                  disabled={!investigationChat(ws.p, e.investigation)}
+                  onClick={() =>
+                    dismissEditor(dirty, () => {
+                      close();
+                      investigate(e, e.investigation);
+                    })
+                  }
+                >
+                  {e.title}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         <footer className="row">
           <small className="grow">
@@ -153,7 +214,7 @@ function Editor({
                 (draft.branch ? " / " + draft.branch : "")
               : "Type / to add a block"}
           </small>
-          {!stale && ws.p.entries.includes(row) && (
+          {!stale && ws.p.entries.includes(row) && !inPool(draft) && (
             <button
               type="button"
               onClick={async () => {
@@ -168,7 +229,7 @@ function Editor({
               {draft.type === "task" ? "Remove task" : "Archive"}
             </button>
           )}
-          {draft.type === "task" && (
+          {draft.type === "task" && !inPool(draft) && (
             <button
               type="button"
               className="outline"
@@ -178,6 +239,16 @@ function Editor({
               }}
             >
               {draft.thread ? "Continue work" : "Start in new workspace"}
+            </button>
+          )}
+          {inPool(draft) && !stale && (
+            <button
+              type="button"
+              className="outline"
+              disabled={!!exists || overLimit || !draft.title.trim()}
+              onClick={() => submit(false, lanes[0])}
+            >
+              Accept as task
             </button>
           )}
           <button
@@ -236,6 +307,8 @@ export function Archive({ ws }: Pick<Props, "ws">) {
   );
 }
 export function Catalog({
+  repo,
+  investigate,
   organize,
   ws,
   open,
@@ -250,8 +323,23 @@ export function Catalog({
     [selected, S] = useState(focus);
   const [boardFilter, filterBoard] = useState("");
   const list = ws.p.taskView === "list";
+  const pool = task && ws.p.taskView === "suggestions";
+  const [past, setPast] = useState(false);
+  const [scope, setScope] = useState("");
+  const [inspect, setInspect] = useState(
+    () => localStorage.getItem("shed.poolView") === "inspect",
+  );
+  const [review, setReview] = useState<Entry>();
+  const covered = linked(ws.p);
+  const count = ws.p.entries.filter(
+    (e) =>
+      !e.deleted && !covered.has(e.id) && inPool(e) && e.stage === proposed,
+  ).length;
   const search = useRef<HTMLInputElement>(null);
-  function changeView(view: "board" | "list") {
+  function changeView(view: "board" | "list" | "suggestions") {
+    if (pool !== (view === "suggestions")) Q("");
+    setScope("");
+    setPast(false);
     ws.p.taskView = view;
     ws.save();
   }
@@ -260,6 +348,9 @@ export function Catalog({
       (e) =>
         !e.deleted &&
         e.type === (task ? "task" : "doc") &&
+        (pool
+          ? !covered.has(e.id) && e.stage === (past ? dismissed : proposed)
+          : !inPool(e)) &&
         searchText(
           [
             e.title,
@@ -282,8 +373,27 @@ export function Catalog({
   const current = rows.find((x) => x.id === selected) || rows[0];
   useEffect(() => {
     S(focus);
-    if (task && focus?.startsWith("new:")) create();
-    else if (task && focus) E(rows.find((e) => e.id === focus));
+    if (task && focus?.startsWith("pool:")) {
+      changeView("suggestions");
+      setScope(focus.slice(5));
+    } else if (task && focus?.startsWith("new:")) {
+      if (pool) changeView("board");
+      create();
+    } else if (task && focus) {
+      const target =
+        (covered.has(focus) &&
+          available(ws.p).find(
+            (e) => !inPool(e) && e.ideaIds?.includes(focus),
+          )) ||
+        ws.p.entries.find(
+          (e) => e.id === focus && !e.deleted && e.type === "task",
+        );
+      if (target) {
+        if (inPool(target) !== pool) changeView(pool ? "board" : "suggestions");
+        setPast(target.stage === dismissed);
+        E(target);
+      }
+    }
   }, [focus, task]);
   function create(stage = lanes[0]) {
     E({ ...entry(task ? "task" : "doc", ""), stage });
@@ -292,7 +402,7 @@ export function Catalog({
     <section className={"catalog flexcol grow" + (task ? " taskPage" : "")}>
       <header className="row">
         <h2>{task ? "Tasks" : "Project docs"}</h2>
-        {task && !!rows.length && (
+        {task && !pool && !!rows.length && (
           <small className="taskProgress">
             <progress value={finished} max={rows.length} />
             {finished} of {rows.length} done
@@ -301,7 +411,10 @@ export function Catalog({
         <div className="grow" />
         {task && (
           <div className="row taskSwitch" role="group" aria-label="Task view">
-            <button aria-pressed={!list} onClick={() => changeView("board")}>
+            <button
+              aria-pressed={!list && !pool}
+              onClick={() => changeView("board")}
+            >
               <Columns3 />
               Board
             </button>
@@ -309,23 +422,45 @@ export function Catalog({
               <List />
               List
             </button>
+            <button
+              aria-label="Suggestion pool"
+              aria-pressed={pool}
+              onClick={() => changeView("suggestions")}
+            >
+              Suggestion pool {count > 0 && <small>{count}</small>}
+            </button>
           </div>
         )}
-        <button className="primary" onClick={() => create()}>
-          <Plus />
-          {task ? "New task" : "New doc"}
-        </button>
+        {pool ? (
+          <button className="primary" onClick={() => investigate()}>
+            <Search />
+            Investigate
+          </button>
+        ) : (
+          <button className="primary" onClick={() => create()}>
+            <Plus />
+            {task ? "New task" : "New doc"}
+          </button>
+        )}
       </header>
       <div className="row catalogFilters">
         <div className="searchWell row grow">
           <Search />
           <input
             ref={search}
-            aria-label={task ? "Find a task" : "Search documents"}
+            aria-label={
+              pool
+                ? "Find a suggestion"
+                : task
+                  ? "Find a task"
+                  : "Search documents"
+            }
             placeholder={
-              task
-                ? "Find a task, stage:review, branch:main"
-                : "Search documents, title:guide, file:png"
+              pool
+                ? "Find a suggestion"
+                : task
+                  ? "Find a task, stage:review, branch:main"
+                  : "Search documents, title:guide, file:png"
             }
             value={q}
             onChange={(e) => Q(e.target.value)}
@@ -336,7 +471,24 @@ export function Catalog({
             </button>
           )}
         </div>
-        {task && (
+        {pool && (
+          <PoolTools
+            ws={ws}
+            rows={rows}
+            past={past}
+            setPast={setPast}
+            scope={scope}
+            setScope={setScope}
+            inspect={inspect}
+            setInspect={setInspect}
+          />
+        )}
+        {task && !pool && (
+          <button className="outline" onClick={() => investigate()}>
+            Investigate
+          </button>
+        )}
+        {task && !pool && (
           <button
             className="outline"
             disabled={!rows.length || finished === rows.length}
@@ -346,7 +498,33 @@ export function Catalog({
           </button>
         )}
       </div>
-      {!rows.length && q.trim() ? (
+      {pool ? (
+        <SuggestionPool
+          review={setReview}
+          key={JSON.stringify([q, scope, past, inspect])}
+          ws={ws}
+          inspect={inspect}
+          rows={scope ? rows.filter((e) => e.investigation === scope) : rows}
+          investigate={investigate}
+          past={past}
+          scope={scope}
+          clear={() => {
+            setScope("");
+            Q("");
+          }}
+          searched={!!q.trim()}
+          edit={(row) =>
+            E(
+              inPool(row) && covered.has(row.id)
+                ? available(ws.p).find(
+                    (e) => !inPool(e) && e.ideaIds?.includes(row.id),
+                  )
+                : row,
+            )
+          }
+          preview={preview}
+        />
+      ) : !rows.length && q.trim() ? (
         <div className="catalogBlank">
           <strong>
             {task ? "No matching tasks" : "No matching documents"}
@@ -415,8 +593,18 @@ export function Catalog({
           </article>
         </div>
       )}
+      {review && (
+        <IdeaReview
+          ws={ws}
+          row={review}
+          repo={repo}
+          close={() => setReview(undefined)}
+          preview={preview}
+        />
+      )}
       {edit && (
         <Editor
+          investigate={investigate}
           key={edit.id}
           close={() => E(undefined)}
           start={(row) => (row.thread ? open(row) : choose(row))}

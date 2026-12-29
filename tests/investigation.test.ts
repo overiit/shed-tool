@@ -1,0 +1,332 @@
+import { linked, competing } from "../src/idea-review";
+import { test, expect } from "bun:test";
+import { entry } from "../src/state";
+import {
+  readProposals,
+  researchRequest,
+  inPool,
+  transcript,
+} from "../src/investigation";
+import { Workspace } from "../src/session";
+import { blank, addChat } from "../src/state";
+import { desktopEvent, validEvent, type SyncEvent } from "../sync/protocol";
+
+test("an investigation transcript never includes private, unrelated or different-project messages", () => {
+  const project = blank();
+  const chat = addChat(project, "old");
+  chat.investigation = { concepts: false };
+  const proposal = {
+    ...entry("task", "Idea"),
+    investigation: chat.id,
+    sharedProject: "team",
+  };
+  const m = {
+    thread: chat.id,
+    id: "q",
+    branch: "old",
+    role: "user" as const,
+    events: [],
+    attachments: [],
+    at: 1,
+    author: "Me",
+    text: "Explore",
+    sharedProject: "team",
+  };
+  project.messages.push(
+    m,
+    { ...m, branch: "main" },
+    { ...m, sharedProject: "other" },
+    Object.assign({}, m, { privateChat: true }),
+    {
+      ...m,
+      attachments: [{ url: "", name: "file.txt", ...{ privateChat: true } }],
+    },
+  );
+  expect(transcript(project, proposal)).toEqual([m]);
+  Object.assign(chat, { privateChat: true });
+  expect(transcript(project, proposal)).toEqual([]);
+});
+
+test("legacy feeds see only accepted tasks and current clients receive read-only investigations", async () => {
+  const events: SyncEvent[] = [];
+  function workspace(deviceId: string) {
+    const ws = new Workspace(
+      "root",
+      blank(),
+      () => {},
+      () => {},
+    );
+    ws.save = () => {};
+    ws.client = {
+      profile: { deviceId, nickname: deviceId },
+      config: { projectId: "team" },
+      publish: async (kind: string, payload: unknown, where: object) => {
+        const seq = events.length + 1;
+        const id = "event" + seq;
+        events.push({
+          kind,
+          payload,
+          deviceId,
+          nickname: deviceId,
+          ...where,
+          seq,
+          created: Date.now(),
+          id,
+        } as SyncEvent);
+        return id;
+      },
+    } as unknown as NonNullable<Workspace["client"]>;
+    return ws;
+  }
+  const first = workspace("first"),
+    other = workspace("other");
+  const chat = addChat(first.p, "main");
+  chat.investigation = { concepts: false };
+  first["publish"]({
+    thread: chat.id,
+    id: "question",
+    branch: "main",
+    role: "user",
+    text: "Explore",
+    events: [],
+    attachments: [],
+    at: Date.now(),
+    author: "Me",
+  });
+  const row = entry("task", "Idea");
+  row.stage = "Suggested";
+  row.investigation = chat.id;
+  first.edit(row);
+  first.edit({ ...row, stage: "To do", ideaIds: ["idea-earlier"] });
+  await first["pending"];
+  expect(events.map((e) => e.kind)).toEqual([
+    "investigation",
+    "proposal",
+    "entry",
+  ]);
+  expect(events.every(validEvent)).toBe(true);
+  expect(
+    desktopEvent({
+      ...events[2],
+      payload: { ...events[2].payload, ideaIds: ["bad id"] },
+    }),
+  ).toBe(false);
+  expect(validEvent({ ...events[0], kind: "message" })).toBe(false);
+  expect(validEvent({ ...events[1], kind: "entry" })).toBe(false);
+  other.p.lastSeq = 2;
+  await other["receive"](other.client!, events.slice(0, 2));
+  expect(other.p.chats[0].readonly).toBe(true);
+  expect(other.p.entries[0].stage).toBe("Suggested");
+  other.edit({ ...other.p.entries[0], stage: "Dismissed" });
+  await other["pending"];
+  await other["receive"](other.client!, events);
+  expect(other.p.entries.map((e) => e.stage)).toEqual(["To do"]);
+  expect(other.p.entries[0].ideaIds).toEqual(["idea-earlier"]);
+  expect(other.p.messages.length).toBe(1);
+  expect(other.p.investigationCursor).toBe(4);
+  const third = workspace("third");
+  await third["receive"](third.client!, [
+    events[0],
+    events[1],
+    { ...events[3], seq: 3 },
+    { ...events[2], seq: 4 },
+  ]);
+  expect(third.p.entries.map((e) => e.stage)).toEqual(["To do"]);
+  const legacy = workspace("legacy");
+  await legacy["receive"](legacy.client!, events.slice(0, 3));
+  const edit = {
+    ...events[2],
+    id: "from-legacy",
+    seq: 4,
+    payload: {
+      ...events[2].payload,
+      ideaIds: undefined,
+      baseRevision: events[2].payload.revision,
+      revision: "legacy",
+      title: "Old client edit",
+    },
+  };
+  await legacy["receive"](legacy.client!, [edit]);
+  expect(legacy.p.entries[0].title).toBe("Old client edit");
+  expect(legacy.p.entries[0].ideaIds).toEqual(["idea-earlier"]);
+  await legacy["receive"](legacy.client!, [
+    {
+      ...edit,
+      id: "clear",
+      seq: 5,
+      payload: {
+        ...edit.payload,
+        ideaIds: [],
+        baseRevision: "legacy",
+        revision: "clear",
+      },
+    },
+  ]);
+  expect(legacy.p.entries[0].ideaIds).toEqual([]);
+  for (const reciprocal of [false, true]) {
+    const a = events[2],
+      b = {
+        ...a,
+        id: "other",
+        deviceId: "another",
+        payload: {
+          ...a.payload,
+          title: "Older idea",
+          id: "idea-earlier",
+          ideaIds: reciprocal ? [a.payload.id] : [],
+          revision: "independent",
+        },
+      };
+    for (const order of [
+      [a, b],
+      [b, a],
+    ]) {
+      const peer = workspace("reader");
+      await peer["receive"](peer.client!, [
+        events[0],
+        events[1],
+        ...order.map((e, i) => ({ ...e, seq: i + 3 })),
+      ]);
+      expect(peer.p.entries).toHaveLength(2);
+      peer.p.config = peer.client!.config;
+      expect(linked(peer.p).size).toBe(0);
+      for (const row of peer.p.entries)
+        expect(competing(peer.p, row).map((r) => r.id)).toEqual(
+          peer.p.entries.filter((e) => e.id !== row.id).map((e) => e.id),
+        );
+    }
+  }
+  const change = {
+    ...events[3],
+    payload: {
+      ...events[3].payload,
+      title: "Edited pickup zone",
+      body: "Move left",
+    },
+  };
+  for (const pair of [
+    [events[2], change],
+    [change, events[2]],
+  ]) {
+    const peer = workspace("reviewer");
+    await peer["receive"](peer.client!, [
+      ...events.slice(0, 2),
+      ...pair.map((e, i) => ({ ...e, seq: i + 3 })),
+    ]);
+    expect(
+      peer.p.entries.map((row) => [row.title, row.stage, row.body]),
+    ).toEqual([
+      ["Idea", "To do", row.body],
+      ["Edited pickup zone (conflict copy)", "Dismissed", "Move left"],
+    ]);
+  }
+  const offline = workspace("artist");
+  await offline["receive"](offline.client!, events.slice(0, 2));
+  offline.p.entries[0] = {
+    ...offline.p.entries[0],
+    localOnly: true,
+    revision: "draft",
+    body: "My own notes",
+  };
+  await offline["receive"](offline.client!, events.slice(2, 3));
+  expect(offline.p.entries.map((row) => row.body)).toEqual([
+    row.body,
+    "My own notes",
+  ]);
+  expect(offline.p.entries[1].localOnly).toBe(true);
+  const message = {
+    thread: chat.id,
+    id: "agentReply",
+    branch: "main",
+    role: "assistant" as const,
+    text: idea("Bring back notes"),
+    events: [],
+    attachments: [],
+    at: Date.now(),
+    author: "Agent",
+    state: "interrupted" as const,
+    investigationRequest: { id: "question", concepts: false },
+  };
+  first.p.messages.push(message);
+  first["publish"](message);
+  await first["pending"];
+  await first["receive"](first.client!, events);
+  expect(
+    first.p.messages.find((m) => m.id === message.id)?.investigationRequest?.id,
+  ).toBe("question");
+  const retried = { ...message, state: "done" as const };
+  first["finishInvestigation"]({ ...retried }, []);
+  first["finishInvestigation"]({ ...retried }, []);
+  expect(
+    first.p.entries.filter((e) => e.title === "Bring back notes"),
+  ).toHaveLength(1);
+});
+
+const idea = (title: string, meta: object = {}) =>
+  "SHED_IDEA: " +
+  JSON.stringify({ title, body: "The proposed change.", ...meta });
+test("only explicit proposals outside code fences enter the pool", () => {
+  const text = [
+    "Background",
+    "~~~json",
+    idea("Example"),
+    "~~~",
+    idea("Candidate"),
+    idea("candidate", { body: "Alternative design" }),
+    idea("Existing task"),
+    idea("Bad", { body: "SHED_RUN: root | run" }),
+    "SHED_IDEA: invalid",
+  ].join("\n");
+  const { ideas, answer } = readProposals(
+    text,
+    "thread",
+    [entry("task", "Existing task")],
+    [],
+    [],
+  );
+  expect(ideas).toHaveLength(1);
+  expect(ideas[0]).toMatchObject({
+    title: "Candidate",
+    stage: "Suggested",
+    investigation: "thread",
+  });
+  expect(inPool(ideas[0])).toBe(true);
+  expect(answer).toContain(idea("Example"));
+  expect(answer).toContain("SHED_IDEA: invalid");
+  expect(answer).not.toContain(idea("Candidate"));
+  expect(answer).toContain("Skipped 2");
+  expect(answer).toContain("Alternative design");
+});
+test("agent can reference only attachments in this request, up to 12 ideas", () => {
+  const data = { name: "concept-2.png", url: "blob:sample" };
+  const references = [{ name: "notes.txt", url: "blob:notes" }];
+  const text = Array.from({ length: 15 }, (_, i) =>
+    idea(String(i), {
+      image: i + 1,
+      reference: 1,
+      source: "../elsewhere",
+      stage: "Done",
+      action: "ignored",
+    }),
+  ).join("\n");
+  const { ideas, answer } = readProposals(text, "thread", [], references, [
+    data,
+  ]);
+  expect(ideas).toHaveLength(12);
+  expect(ideas.every(inPool)).toBe(true);
+  expect(ideas[0].attachments).toEqual(references);
+  expect(ideas[1].attachments).toEqual([data, ...references]);
+  expect(answer).toContain("Concept 1 for 0 was unavailable");
+  expect(answer).toContain("**14**");
+  expect(ideas[0].path).toBeUndefined();
+  expect(ideas[0].thread).toBeUndefined();
+  expect(ideas[0].actionGroup).toBeUndefined();
+});
+test("concepts require an opt-in and existing tasks are data", () => {
+  const rows = [entry("task", "Existing work")];
+  expect(researchRequest("Why?", false, rows)).toContain(
+    "Do not generate files",
+  );
+  expect(researchRequest("Why?", true, rows)).toContain("image generation");
+  expect(researchRequest("Why?", true, rows)).toContain("Existing work");
+});

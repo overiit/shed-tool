@@ -173,6 +173,7 @@ fn invoke(
 ) -> Result<Value, String> {
     let mut stream = Stream::new(&req.id, workspace, req.read_only, emit);
     stream.codex_home = req.codex_home.clone();
+    stream.concepts = req.concepts && req.read_only && !req.naming;
     if job.stop.load(Ordering::Acquire) {
         return Ok(stream.finish(true));
     }

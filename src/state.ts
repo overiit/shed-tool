@@ -8,6 +8,7 @@ export type QueuedPrompt = Pick<
   Chat,
   "draft" | "agent" | "choices" | "attachments" | "delegate" | "readonly"
 > & {
+  concepts?: boolean;
   id: string;
   root: string;
   branch: string;
@@ -17,6 +18,7 @@ export type QueuedPrompt = Pick<
   member?: string;
 };
 export type Chat = {
+  investigation?: { concepts: boolean };
   handoff?: string;
   note?: string;
   queue?: QueuedPrompt[];
@@ -45,6 +47,7 @@ export type EventLine = {
   status?: string;
 };
 export type Message = {
+  investigationRequest?: { id: string; concepts: boolean };
   usageSource?: "local" | "runner" | "shared";
   sharedProject?: string;
   live?: {
@@ -72,6 +75,10 @@ export type Message = {
   state?: "working" | "done" | "interrupted" | "failed";
 };
 export type Entry = {
+  ideaIds?: string[];
+  evidenceIds?: string[];
+  investigation?: string;
+  parentSuggestion?: string;
   creator?: string;
   handoffNote?: string;
   needsReview?: boolean;
@@ -113,9 +120,10 @@ export type Project = {
   closedBranches?: string[];
   closedPaths?: Record<string, string>;
   workspaceModes?: Record<string, WorkspaceMode>;
-  taskView?: "board" | "list";
+  taskView?: "board" | "list" | "suggestions";
   replies: Record<string, { text: string; attachments: Attachment[] }>;
   cursorProject?: string;
+  investigationCursor?: number;
   deferredEntries?: Record<string, Entry & { baseline?: boolean }>;
   entryHeads?: Record<string, string>;
   pending?: { chat: Chat; task?: string; manualBase?: string };

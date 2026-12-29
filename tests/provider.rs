@@ -101,6 +101,28 @@ fn main() {
         other => panic!("Unexpected invocation: {other}"),
     }
     let text = io::read_to_string(io::stdin()).unwrap();
+    if text.contains("This is a read-only investigation.") {
+        assert!(args.windows(2).any(|s| s == ["--sandbox", "read-only"]));
+        if text.contains("Explore alternatives to this suggestion.") {
+            println!(
+                "{}",
+                r#"{"type":"item.completed","item":{"type":"agent_message","text":"One alternative.\nSHED_IDEA: {\"title\":\"Ring a service bell\",\"body\":\"Play a short cue when a ticket is ready. Test with the kitchen off screen.\"}"}}"#
+            );
+        } else {
+            assert!(args
+                .windows(2)
+                .any(|s| s == ["--enable", "image_generation"]));
+            generate(8, "concept.png");
+            println!(
+                "{}",
+                r#"{"type":"item.completed","item":{"type":"agent_message","text":"Kitchen feedback could be easier to notice.\nSHED_IDEA: {\"title\":\"Show the next order\",\"body\":\"Preview the next order by the serving counter. Check whether the player can read it while moving.\",\"image\":1}\nSHED_IDEA: {\"title\":\"Mark the pickup zone\",\"body\":\"Show a subtle floor marker as the chef approaches. Test with two players.\",\"reference\":1}\nSHED_IDEA: {\"title\":\"Pause between rounds\",\"body\":\"Give the team time to read the score before the next timer begins.\"}"}}"#
+            );
+        }
+        return println!(
+            "{}",
+            r#"{"type":"turn.completed","usage":{"input_tokens":38}}"#
+        );
+    }
     if let Some((_, request)) = text.rsplit_once("Current request:\n") {
         if matches!(request, "Blocked command fixture" | "Blocked tool fixture") {
             assert!(args.iter().any(|a| a == "features.prefer_mxc=true"));

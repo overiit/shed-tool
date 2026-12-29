@@ -132,6 +132,22 @@
   overflow: auto;
   white-space: pre-wrap;
   padding: 10px 0;
+  overflow-wrap: anywhere;
+}
+.teamPreview > div + div {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.teamPreview > div > p {
+  margin: 6px 0;
+}
+.teamPreview > div > small {
+  color: var(--hint);
+}
+.teamPreview > div > strong + small {
+  display: inline;
+  margin-left: 8px;
 }
 .workspaceAdvanced {
   width: 100%;
