@@ -199,6 +199,15 @@ try {
     String(zip.length),
   );
   await shot("saved");
+  await p.evaluate(() => {
+    window.showSaveFilePicker = undefined;
+  });
+  const incoming = p.waitForEvent("download");
+  await save.click();
+  const download = await incoming;
+  assert.equal(download.suggestedFilename(), manifest.name);
+  assert.equal(await download.failure(), null);
+  await download.delete();
   await p.getByText("Create link", { exact: true }).click();
   await p.getByText("Continue", { exact: true }).click();
   await p.getByLabel("Playtest link").waitFor();

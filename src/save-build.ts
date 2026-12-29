@@ -47,10 +47,33 @@ export async function saveBuild(
         }) => Promise<FileSystemFileHandle>;
       }
     ).showSaveFilePicker;
-    if (!picker)
-      throw Error(
-        "Use Shed desktop or a browser with Save As support to save privately.",
+    if (!picker) {
+      if (build.bytes > 128 * 1024 * 1024)
+        throw Error(
+          "Use Shed desktop to save builds larger than 128 MiB privately.",
+        );
+      const parts: Blob[] = [];
+      await downloadBuild(
+        config,
+        build,
+        signal,
+        async (bytes) => {
+          parts.push(new Blob([bytes]));
+        },
+        progress,
       );
+      signal.throwIfAborted();
+      const link = document.createElement("a");
+      link.download = name;
+      link.href = URL.createObjectURL(
+        new Blob(parts, { type: "application/zip" }),
+      );
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+      return true;
+    }
     const handle = await picker.call(window, { suggestedName: name });
     if (!/\.zip$/i.test(handle.name)) throw Error("Choose a ZIP filename.");
     const output = await handle.createWritable();

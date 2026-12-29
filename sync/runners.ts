@@ -1,6 +1,6 @@
 import { type Database } from "bun:sqlite";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
-import { isFileId, isText, isId, type Project } from "./protocol";
+import { BUILD_CHUNK, isFileId, isText, isId, type Project } from "./protocol";
 import { VERSION, compatible } from "./version";
 import { validScope, allowed, type RunnerScope } from "./runner-scope";
 
@@ -362,9 +362,14 @@ export class RunnerRoutes {
           );
           let size = 0,
             first = Date.now();
-          for (const hash of parts) {
+          for (const [index, hash] of parts.entries()) {
             const record = uploaded.get(hash);
             if (!record?.size) return error("Build upload incomplete.");
+            if (
+              record.size > BUILD_CHUNK ||
+              (index < parts.length - 1 && record.size !== BUILD_CHUNK)
+            )
+              return error("Invalid build part size.");
             size += record.size;
             first = Math.min(first, record.touched);
           }
@@ -539,6 +544,18 @@ export class RunnerRoutes {
       if (action === "remove-build") {
         db.query("DELETE FROM runner_builds WHERE job=?").run(data.id);
         return out({ removed: true });
+      }
+      if (action === "download" && data.part !== undefined) {
+        const parts = JSON.parse(build.parts);
+        const index = data.part;
+        if (!Number.isSafeInteger(index) || index < 0 || index >= parts.length)
+          return error("Unknown build part.");
+        const bytes = Math.min(BUILD_CHUNK, build.bytes - index * BUILD_CHUNK);
+        return download({
+          name: build.name,
+          parts: JSON.stringify([parts[index]]),
+          bytes,
+        });
       }
       if (action === "download") return download(build);
       const link = createLink({

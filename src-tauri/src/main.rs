@@ -65,6 +65,13 @@ fn main() {
         })
         .manage(terminal::Terminals::default())
         .manage(artifacts::Transfers::default())
+        .on_page_load(|view, payload| {
+            if view.label() == "main"
+                && matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
+            {
+                view.state::<artifacts::Transfers>().clear();
+            }
+        })
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![request, artifacts::write_build])
         .build(tauri::generate_context!())

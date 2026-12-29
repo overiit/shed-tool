@@ -4,9 +4,10 @@ import {
   endpoint,
   request,
   HttpError,
+  pause,
   type Config,
 } from "./client";
-import { runnerCall, outputPath, type RunnerBuild } from "./runner-api";
+import { runnerCall, portablePath, type RunnerBuild } from "./runner-api";
 
 export function checkBuild(build: RunnerBuild) {
   if (
@@ -18,62 +19,47 @@ export function checkBuild(build: RunnerBuild) {
     build.bytes > BUILD_CHUNK * 1024
   )
     throw Error("Invalid build name or size.");
-  outputPath(build.name);
+  if (build.name.startsWith(".")) throw Error("Hidden ZIP filename.");
+  portablePath(build.name);
 }
 type Manifest = { name: string; bytes: number; parts: string[] };
-export async function receiveBuild(
+export async function readPart(
   stream: ReadableStream<Uint8Array>,
-  manifest: Manifest,
+  bytes: number,
+  id: string,
+  first: boolean,
   signal: AbortSignal,
-  write: (data: Uint8Array<ArrayBuffer>) => Promise<void>,
-  progress: (percent: number) => void,
 ) {
+  if (bytes < 1 || bytes > BUILD_CHUNK) throw Error("Invalid build part size.");
+  const block = new Uint8Array(bytes);
   const reader = stream.getReader();
-  let sent = 0,
-    used = 0,
-    n = 0;
-  const allocate = () =>
-    new Uint8Array(Math.min(BUILD_CHUNK, manifest.bytes - sent));
-  let block = allocate();
+  let at = 0;
   try {
-    while (true) {
+    for (;;) {
       signal.throwIfAborted();
       const { done, value } = await reader.read();
       if (done) break;
-      if (value.length > manifest.bytes - sent - used)
+      if (value.length > bytes - at)
         throw Error("Unexpected data after build.");
-      let at = 0;
-      while (at < value.length) {
-        const len = Math.min(block.length - used, value.length - at);
-        block.set(value.subarray(at, at + len), used);
-        at += len;
-        used += len;
-        if (used !== block.length) continue;
-        if (
-          (n === 0 &&
-            (block[0] !== 80 ||
-              block[1] !== 75 ||
-              block[2] !== 3 ||
-              block[3] !== 4)) ||
-          (await hash(block.buffer)) !== manifest.parts[n++]
-        )
-          throw Error("Build verification failed. Retry the download.");
-        signal.throwIfAborted();
-        await write(block);
-        sent += used;
-        used = 0;
-        progress(Math.floor((sent * 100) / manifest.bytes));
-        block = allocate();
-      }
+      block.set(value, at);
+      at += value.length;
     }
-    signal.throwIfAborted();
-    if (sent !== manifest.bytes || n !== manifest.parts.length)
-      throw Error("Incomplete download. Please retry.");
   } finally {
     await reader.cancel().catch(() => {});
   }
+  signal.throwIfAborted();
+  if (at !== bytes) throw Error("Incomplete download. Please retry.");
+  if (
+    (first &&
+      (block[0] !== 80 ||
+        block[1] !== 75 ||
+        block[2] !== 3 ||
+        block[3] !== 4)) ||
+    (await hash(block.buffer)) !== id
+  )
+    throw Error("Build verification failed. Retry the download.");
+  return block;
 }
-
 export async function downloadBuild(
   config: Pick<Config, "key" | "url">,
   build: RunnerBuild,
@@ -110,14 +96,43 @@ export async function downloadBuild(
     throw Error(
       "Unexpected build information. Refresh Recent builds and retry.",
     );
-  const response = await request(
-    endpoint(config.url) + "/v1/runners/download",
-    { method: "POST", body: JSON.stringify(payload) },
-    config.key,
-    signal,
-    1800000,
-  );
-  if (!response.body)
-    throw Error("Could not read the build. Retry the download.");
-  await receiveBuild(response.body, manifest, signal, write, progress);
+  let saved = 0;
+  for (const [part, id] of manifest.parts.entries()) {
+    const bytes = Math.min(BUILD_CHUNK, manifest.bytes - saved);
+    for (let attempt = 0; ; attempt++) {
+      signal.throwIfAborted();
+      let verified: Uint8Array<ArrayBuffer> | undefined;
+      try {
+        const response = await request(
+          endpoint(config.url) + "/v1/runners/download",
+          { method: "POST", body: JSON.stringify({ ...payload, part }) },
+          config.key,
+          signal,
+          300000,
+        );
+        if (!response.body)
+          throw Error("Could not read the build. Retry the download.");
+        verified = await readPart(response.body, bytes, id, part === 0, signal);
+      } catch (error) {
+        const transient =
+          error instanceof HttpError
+            ? error.code === 429 || error.code >= 500
+            : error instanceof TypeError ||
+              (error instanceof DOMException &&
+                error.name === "TimeoutError") ||
+              (error instanceof Error &&
+                error.message.startsWith("Incomplete download"));
+        if (!transient || attempt >= 3 || signal.aborted) throw error;
+        await pause(signal, 500 * 2 ** attempt);
+        continue;
+      }
+
+      signal.throwIfAborted();
+      await write(verified);
+      saved += bytes;
+      progress(Math.floor((100 * saved) / manifest.bytes));
+      break;
+    }
+  }
+  signal.throwIfAborted();
 }

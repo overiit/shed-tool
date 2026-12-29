@@ -1,4 +1,5 @@
 import {
+  BUILD_CHUNK,
   MAX_EVENT,
   MAX_FILE,
   isId,
@@ -101,7 +102,7 @@ export async function projects(
   return create ? [result] : result;
 }
 
-export const BUILD_CHUNK = 8 * 1024 * 1024;
+export { BUILD_CHUNK };
 export async function hash(data: ArrayBuffer) {
   const value = await crypto.subtle.digest("SHA-256", data);
   return Array.from(new Uint8Array(value), (v) =>
@@ -204,7 +205,7 @@ export async function checkServer(
     throw error;
   }
 }
-function pause(signal: AbortSignal, ms: number) {
+export function pause(signal: AbortSignal, ms: number) {
   return new Promise<void>((resolve) => {
     if (signal.aborted) {
       resolve();

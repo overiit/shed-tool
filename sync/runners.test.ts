@@ -1,5 +1,5 @@
 import { unzipSync, zipSync } from "fflate";
-import { downloadBuild, receiveBuild } from "./artifact";
+import { downloadBuild, readPart } from "./artifact";
 import { archiveOutput, freshOutput } from "./runner-build";
 import { BUILD_CHUNK, hash, request, uploadBuild } from "./client";
 import { runGitProcess, runRunner } from "./runner";
@@ -1137,6 +1137,9 @@ test("runner build packages only new regular files in a bounded relative path", 
   await expect(run()).rejects.toThrow("without links");
   rmSync(destination);
   mkdirSync(join(dir, "ready"));
+  writeFileSync(join(dir, "ready", ".DS_Store"), "skip");
+  writeFileSync(join(dir, "ready", "secret_level.pck"), "data");
+  writeFileSync(join(dir, "ready", "credentials.js"), "module");
   writeFileSync(join(dir, "ready", "example.exe"), Buffer.alloc(500000, 2));
   const alias = join(dir, "root-alias");
   symlinkSync(dir, alias, win ? "junction" : "dir");
@@ -1149,6 +1152,7 @@ test("runner build packages only new regular files in a bounded relative path", 
   expect(unzipSync(readFileSync(destination))["example.exe"].byteLength).toBe(
     500000,
   );
+  expect(unzipSync(readFileSync(destination))[".DS_Store"]).toBeUndefined();
 });
 test("ZIP build entries are inspected without extracting web exports", async () => {
   setup();
@@ -1166,10 +1170,18 @@ test("ZIP build entries are inspected without extracting web exports", async () 
     zipSync({
       "index.html": data,
       "web/game.wasm": data,
-      "web/game.pck": data,
+      "web/game.pck": [new Uint8Array(600000), { level: 0 }],
     }),
   );
-  expect(await run()).toBe(join(realpathSync(dir), "export.zip"));
+  const copy = await run();
+  expect(copy).toBe(join(dir, "copy.zip"));
+  writeFileSync(zip, "new contents");
+  expect(unzipSync(readFileSync(copy))["web/game.pck"].length).toBe(600000);
+  rmSync(copy);
+  writeFileSync(zip, zipSync({ a: data, "a/file": data }));
+  await expect(run()).rejects.toThrow("Duplicate");
+  writeFileSync(zip, zipSync({ "App/a": data, "app/b": data }));
+  await expect(run()).rejects.toThrow("Duplicate");
   for (const name of [
     "web/.env",
     "web/.ssh/config",
@@ -1193,48 +1205,69 @@ test("downloads reject incorrect data and cancellation before saving", async () 
   setup();
   const body = new Uint8Array([80, 75, 3, 4, 0]);
   const controller = new AbortController();
-  const writes: Uint8Array[] = [];
   const run = (bytes: Uint8Array) =>
-    receiveBuild(
+    readPart(
       new Blob([new Uint8Array(bytes)]).stream(),
-      { name: "test.zip", bytes: 5, parts: ["a".repeat(64)] },
+      5,
+      "a".repeat(64),
+      true,
       controller.signal,
-      async (chunk) => {
-        writes.push(chunk);
-      },
-      () => {},
     );
   await expect(run(body)).rejects.toThrow("verification");
   await expect(run(body.slice(0, 4))).rejects.toThrow("Incomplete");
   await expect(run(new Uint8Array(8))).rejects.toThrow("Unexpected");
   controller.abort();
   await expect(run(body)).rejects.toThrow();
-  expect(writes.length).toBe(0);
+});
+test("private downloads resume at the failed part and authenticate each request", async () => {
+  const owner = setup();
+  const writes: number[] = [];
   const big = new Uint8Array(BUILD_CHUNK + 42);
-  big.set(body);
+  big.set([80, 75, 3, 4]);
   const manifest = {
     bytes: big.length,
-    name: "large.zip",
+    name: "Secret-Garden.zip",
     parts: [
       await hash(big.slice(0, BUILD_CHUNK).buffer),
       await hash(big.slice(BUILD_CHUNK).buffer),
     ],
   };
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(big.subarray(0, 512));
-      controller.enqueue(big.subarray(512));
-      controller.close();
-    },
-  });
-  await receiveBuild(
-    stream,
-    manifest,
-    new AbortController().signal,
-    async (chunk) => {
-      writes.push(chunk);
-    },
-    () => {},
-  );
-  expect(writes.map((item) => item.length)).toEqual([BUILD_CHUNK, 42]);
-});
+  const seen: number[] = [];
+  const prev = globalThis.fetch;
+  try {
+    globalThis.fetch = (async (url: string, options: RequestInit) => {
+      if (
+        new Headers(options.headers).get("authorization") !==
+        "Bearer " + owner.key
+      )
+        throw Error("Missing auth");
+      if (url.endsWith("/manifest"))
+        return Response.json(manifest, { headers: serverHeaders });
+      const { part } = JSON.parse(String(options.body));
+      seen.push(part);
+      if (seen.length === 2) return new Response(null, { status: 503 });
+      return new Response(
+        big.slice(part * BUILD_CHUNK, (part + 1) * BUILD_CHUNK),
+        { headers: serverHeaders },
+      );
+    }) as typeof fetch;
+    await downloadBuild(
+      owner,
+      {
+        ...manifest,
+        id: "build",
+        revision: "main",
+        expires: Date.now() + 10000,
+      },
+      new AbortController().signal,
+      async (chunk) => {
+        writes.push(chunk.length);
+      },
+      () => {},
+    );
+    expect(seen).toEqual([0, 1, 1]);
+    expect(writes).toEqual([BUILD_CHUNK, 42]);
+  } finally {
+    globalThis.fetch = prev;
+  }
+}, 10000);

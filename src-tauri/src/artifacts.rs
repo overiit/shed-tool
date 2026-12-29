@@ -1,5 +1,12 @@
 use serde_json::Value;
-use std::{io::Write, path::PathBuf, sync::Mutex};
+use std::{
+    io::Write,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Mutex,
+    },
+};
 use tauri::{
     ipc::{InvokeBody, Request},
     AppHandle, State,
@@ -8,7 +15,7 @@ use tauri_plugin_dialog::DialogExt;
 use tempfile::NamedTempFile;
 
 #[derive(Default)]
-pub struct Transfers(Mutex<Option<Transfer>>);
+pub struct Transfers(Mutex<Option<Transfer>>, AtomicU64);
 struct Transfer {
     id: String,
     dest: PathBuf,
@@ -33,6 +40,33 @@ impl Transfer {
         }
         let file = NamedTempFile::new_in(dest.parent().ok_or("Choose a folder.")?)
             .map_err(|e| e.to_string())?;
+        #[cfg(windows)]
+        {
+            let mut zone = file.path().as_os_str().to_owned();
+            zone.push(":Zone.Identifier");
+            std::fs::write(zone, b"[ZoneTransfer]\r\nZoneId=3\r\n").map_err(|_| {
+                "Choose a local NTFS folder that supports download safety information."
+            })?;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let time = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            if !std::process::Command::new("/usr/bin/xattr")
+                .args([
+                    "-w",
+                    "com.apple.quarantine",
+                    &format!("0081;{time:x};Shed;"),
+                ])
+                .arg(file.path())
+                .status()
+                .is_ok_and(|s| s.success())
+            {
+                return Err("Choose a folder that supports download safety information.".into());
+            }
+        }
         Ok(Self {
             id,
             dest,
@@ -67,6 +101,7 @@ impl Transfer {
 }
 impl Transfers {
     pub fn clear(&self) {
+        self.1.fetch_add(1, Ordering::SeqCst);
         if let Ok(mut slot) = self.0.lock() {
             slot.take();
         }
@@ -89,17 +124,29 @@ impl Transfers {
                 })
                 .ok_or("Choose a ZIP file.")?;
             let bytes = args["bytes"].as_u64().ok_or("Missing build size.")?;
-            let Some(chosen) = app
-                .dialog()
-                .file()
-                .set_file_name(name)
-                .add_filter("ZIP archive", &["zip"])
-                .blocking_save_file()
-            else {
-                return Ok(Value::Bool(false));
+            let page = self.1.load(Ordering::SeqCst);
+            let mut title = "Save build";
+            let dest = loop {
+                let Some(chosen) = app
+                    .dialog()
+                    .file()
+                    .set_title(title)
+                    .set_file_name(name)
+                    .add_filter("ZIP archive", &["zip"])
+                    .blocking_save_file()
+                else {
+                    return Ok(Value::Bool(false));
+                };
+                let dest = chosen.into_path().map_err(|e| e.to_string())?;
+                if !dest.try_exists().map_err(|e| e.to_string())? {
+                    break dest;
+                }
+                title = "File exists. Choose a new ZIP filename.";
             };
-            let dest = chosen.into_path().map_err(|e| e.to_string())?;
             let mut slot = self.0.lock().map_err(|_| "Download unavailable.")?;
+            if self.1.load(Ordering::SeqCst) != page {
+                return Ok(Value::Bool(false));
+            }
             if slot.is_some() {
                 return Err("A build download is already running.".into());
             }
@@ -154,7 +201,7 @@ mod tests {
         job.write(b"PK\x03\x04").unwrap();
         assert!(job.write(b"extra").is_err());
         assert!(job.finish().is_err());
-        let jobs = Transfers(Mutex::new(Some(make())));
+        let jobs = Transfers(Mutex::new(Some(make())), AtomicU64::default());
         jobs.clear();
         assert_eq!(dir.path().read_dir().unwrap().count(), 0);
         let mut first = make();
@@ -163,7 +210,13 @@ mod tests {
         late.write(b"PK\x03\x042").unwrap();
         first.finish().unwrap();
         assert!(late.finish().is_err());
-        assert_eq!(std::fs::read(path).unwrap(), b"PK\x03\x041");
+        assert_eq!(std::fs::read(&path).unwrap(), b"PK\x03\x041");
+        #[cfg(windows)]
+        assert!(
+            std::fs::read_to_string(format!("{}:Zone.Identifier", path.display()))
+                .unwrap()
+                .contains("ZoneId=3")
+        );
         assert_eq!(dir.path().read_dir().unwrap().count(), 1);
     }
 }

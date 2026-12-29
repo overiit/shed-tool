@@ -74,7 +74,7 @@ export async function runnerCall<T = any>(
   return response.json();
 }
 
-export function outputPath(input: string) {
+export function portablePath(input: string) {
   const parts = input.split(/[\\/]/);
   if (
     input.length > 1024 ||
@@ -89,20 +89,26 @@ export function outputPath(input: string) {
     )
   )
     throw Error("Use a relative build path, such as build/windows.");
+  return parts.join("/");
+}
+export function outputPath(input: string) {
+  const path = portablePath(input);
   if (
-    parts.some(
-      (part) =>
-        part.startsWith(".") ||
-        /^(?:credentials?|secrets?|id_(?:rsa|dsa|ecdsa|ed25519)|service[-_]?account|private[-_]?key)(?:$|[._-])/i.test(
-          part,
-        ) ||
-        /\.(?:pem|key|p12|pfx|jks|keystore|mobileprovision|ppk|kdbx)$/i.test(
-          part,
-        ),
-    )
+    path
+      .split("/")
+      .some(
+        (part) =>
+          part.startsWith(".") ||
+          /^(?:credentials?|secrets?)(?:$|\.(?:json|txt|env|ya?ml|ini|toml|xml|cfg|conf|properties|csv)$)|^(?:id_(?:rsa|dsa|ecdsa|ed25519)|service[-_]?account|private[-_]?key)(?:$|[._-])/i.test(
+            part,
+          ) ||
+          /\.(?:pem|key|p12|pfx|jks|keystore|mobileprovision|ppk|kdbx)$/i.test(
+            part,
+          ),
+      )
   )
     throw Error(
       "Remove hidden files, hidden folders and credentials from the build.",
     );
-  return parts.join("/");
+  return path;
 }

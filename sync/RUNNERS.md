@@ -73,6 +73,10 @@ The person who started the build and the server owner can find it under
 also removes that person's access to its builds. **Save ZIP as...** uses your
 account. Choose a new filename and keep Recent builds open during the transfer.
 The desktop app verifies each part against the server manifest before saving.
+An interrupted connection retries the affected 8 MiB part up to three times.
+Closing this tab cancels the save. Pick a local disk that supports download
+safety information (NTFS on Windows). Browsers without a file picker can
+download up to 128 MiB. Prebuilt ZIPs require room for a private copy.
 It never extracts or launches the ZIP. Only run builds from people you trust.
 **Create link** gives access to anyone with the link for one day.
 Revoke it early in **Share a playtest**. No public link exists until you
