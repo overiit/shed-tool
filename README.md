@@ -86,6 +86,14 @@ See the [installation guide](docs/install.md) for commands, checksums, unsigned 
 | --- | --- |
 | [![Reusable prompt library](docs/images/prompts.png)](docs/images/prompts.png) | [![Suggested commands with individual review buttons](docs/images/actions.png)](docs/images/actions.png) |
 
+### Try the current version
+
+Use **Play current version** under the latest agent reply to launch files saved in this workspace, including uncommitted changes. This runs the current checkout even if the reply is older. For other apps, choose **Set up run** and review a development command first.
+
+The arrow beside the button opens the folder, editor, terminal or Godot. Use **Build before playing** for games that need a native build or asset import. Godot starts only after the command succeeds. Choose **Build full game** or **Build app** to configure a separate release build.
+
+When reviewing an action, choose a workspace shortcut and **Save shortcut** to approve one-click launches here. **Run once** runs without saving. Commands can sync with teammates but approvals stay local to this checkout. Only trust projects and commands you have reviewed. The same command can run different code as project files change.
+
 ### Command line
 
 For headless use, install Git and the agent CLIs on the machine that runs them. Run `shed accounts` to check sign-in. From the project directory try these commands.

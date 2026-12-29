@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Download,
+  CodeXml,
+  Terminal,
+  Gamepad2,
   Archive,
   Boxes,
   Database,
   Folder,
   Keyboard,
+  ListChecks,
   LayoutGrid,
   Monitor,
   Palette,
@@ -214,9 +218,46 @@ export function ShareGuide({
     </section>
   );
 }
+export function WorkspaceTools({
+  godot,
+  launch,
+  close,
+}: {
+  godot?: string;
+  launch: (mode: string, path?: string) => unknown;
+  close: () => void;
+}) {
+  const open = (mode: string, path?: string) => () => {
+    close();
+    launch(mode, path);
+  };
+  return (
+    <>
+      {godot !== undefined && (
+        <button onClick={open("godot", godot)}>
+          <Gamepad2 />
+          Open in Godot
+        </button>
+      )}
+      <button onClick={open("folder")}>
+        <Folder />
+        Open workspace folder
+      </button>
+      <button onClick={open("editor")}>
+        <CodeXml />
+        Open in editor
+      </button>
+      <button onClick={open("terminal")}>
+        <Terminal />
+        Open in terminal
+      </button>
+    </>
+  );
+}
+
 export function LaunchMenu({
-  ready = true,
-  playing,
+  standalone,
+  trusted,
   running,
   items,
   godot,
@@ -224,8 +265,8 @@ export function LaunchMenu({
   review,
   more,
 }: {
-  ready?: boolean;
-  playing: boolean;
+  standalone?: boolean;
+  trusted?: (item: Entry) => boolean;
   running: (item: Entry) => boolean;
   items: Entry[];
   godot?: string;
@@ -249,7 +290,7 @@ export function LaunchMenu({
   return (
     <Pop
       title="Project actions"
-      label={godot === undefined ? "Actions" : null}
+      label={(standalone ?? godot === undefined) ? "Actions" : null}
       cls="primary launchMenu"
     >
       {(close) => (
@@ -263,58 +304,7 @@ export function LaunchMenu({
               onChange={(e) => Q(e.target.value)}
             />
           )}
-          {!q && (
-            <>
-              {godot !== undefined && (
-                <>
-                  <button
-                    onClick={() => {
-                      close();
-                      if (ready) launch("play", godot);
-                      else more();
-                    }}
-                  >
-                    {playing ? (
-                      <>
-                        <Square />
-                        Stop playtest
-                      </>
-                    ) : (
-                      <>
-                        <Play />
-                        {ready ? "Playtest" : "Set up playtest"}
-                      </>
-                    )}
-                  </button>
-                  <button
-                    onClick={() => {
-                      close();
-                      launch("godot", godot);
-                    }}
-                  >
-                    Open in Godot
-                  </button>
-                </>
-              )}
-              <button
-                onClick={() => {
-                  close();
-                  launch("folder");
-                }}
-              >
-                <Folder />
-                Open workspace folder
-              </button>
-              <button
-                onClick={() => {
-                  close();
-                  launch("editor");
-                }}
-              >
-                Open in editor
-              </button>
-            </>
-          )}
+          {!q && <WorkspaceTools godot={godot} launch={launch} close={close} />}
           {[...groups].map(([group, list]) => (
             <section key={group}>
               <small>{group}</small>
@@ -332,8 +322,10 @@ export function LaunchMenu({
                       <Square />
                       Stop{" "}
                     </>
-                  ) : (
+                  ) : trusted?.(item) ? (
                     <Play />
+                  ) : (
+                    <ListChecks />
                   )}
                   {item.title}
                   <small>{item.actionTags}</small>
