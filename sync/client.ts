@@ -41,6 +41,7 @@ export type Config = {
   projectId?: string;
   nickname: string;
   deviceId?: string;
+  queueId?: string;
   shareTyping?: boolean;
   shareCursor?: boolean;
 };
@@ -130,6 +131,22 @@ async function hash(data: ArrayBuffer) {
   ).join("");
 }
 
+export type LinkIdentity = Pick<
+  Config,
+  "url" | "projectId" | "deviceId" | "queueId"
+>;
+export function linkIdentity(config: Config): LinkIdentity {
+  const { url, projectId, deviceId, queueId } = config;
+  return { url, projectId, deviceId, queueId };
+}
+export async function queueIdentity(config: Config) {
+  return (
+    config.queueId || (await hash(new TextEncoder().encode(config.key).buffer))
+  );
+}
+export function sameLink(a: LinkIdentity, b: LinkIdentity) {
+  return !!a.projectId && a.projectId === b.projectId && a.url === b.url;
+}
 export class HttpError extends Error {
   code: number;
   constructor(code: number, message: string) {
@@ -400,9 +417,8 @@ export class SyncClient {
       this.connection = failure(error);
       this.report();
     }
-    const keyHash = await hash(
-      new TextEncoder().encode(this.config.key).buffer,
-    );
+    const keyHash = await queueIdentity(this.config);
+    this.config.queueId = keyHash;
     this.queue = new Outbox(
       JSON.stringify([
         this.base,

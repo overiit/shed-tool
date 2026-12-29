@@ -4,6 +4,7 @@ import { recoverRunner, runRemote, type Target } from "./runner-client";
 import { runnerCall, type Device } from "../sync/runner-api";
 import {
   SyncClient,
+  linkIdentity,
   type Config,
   type Session,
   type SyncEvent,
@@ -109,7 +110,8 @@ export class Workspace {
     if (
       old &&
       next &&
-      old.key === next.key &&
+      (old.key === next.key ||
+        (!!old.queueId && old.queueId === next.queueId)) &&
       old.url === next.url &&
       old.projectId === next.projectId &&
       old.deviceId === next.deviceId
@@ -202,10 +204,7 @@ export class Workspace {
       }
       this.p.cursorProject = session.project.id;
       this.p.config = { ...client.config };
-      this.p.previousLink = {
-        url: client.config.url,
-        projectId: client.config.projectId,
-      };
+      this.p.previousLink = linkIdentity(client.config);
       this.session = session;
       for (const row of [...this.p.messages, ...this.p.entries])
         this.restoreMedia(client, row);
@@ -234,7 +233,7 @@ export class Workspace {
     this.targets.clear();
     this.stopSync();
     const c = this.p.config;
-    if (c) this.p.previousLink = { url: c.url, projectId: c.projectId };
+    if (c) this.p.previousLink = linkIdentity(c);
     this.p.config = undefined;
     this.peers = [];
     this.session = undefined;

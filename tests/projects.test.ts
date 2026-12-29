@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { linkIdentity, sameLink, queueIdentity } from "../sync/client";
 import { profileFor, projectLabel } from "../src/projects";
 import { parseInvite, inviteLink } from "../src/hosts";
 
@@ -41,4 +42,21 @@ test("invitation links do not send codes as request parameters", () => {
   expect(() => parseInvite(link.replace("https:", "http:"))).toThrow();
   expect(() => parseInvite(link.replace("#", "?x=y#"))).toThrow();
   expect(() => parseInvite(link.replace(code, ""))).toThrow();
+});
+
+test("reconnect retains only device and queue identity on the same link", async () => {
+  const prior = { ...a, deviceId: "desktop", queueId: await queueIdentity(a) };
+  const last = linkIdentity(prior);
+  expect(Object.keys(last).sort()).toEqual([
+    "deviceId",
+    "projectId",
+    "queueId",
+    "url",
+  ]);
+  expect(sameLink(last, b)).toBe(false);
+  expect(sameLink(last, { ...a, projectId: "different" })).toBe(false);
+  expect(sameLink(last, a)).toBe(true);
+  const updated = { ...a, key: "replacement" };
+  expect(await queueIdentity(updated)).not.toBe(last.queueId);
+  expect(await queueIdentity({ ...updated, ...last })).toBe(last.queueId);
 });

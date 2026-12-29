@@ -25,6 +25,7 @@ import {
 } from "./Preferences";
 import { Servers, type LinkProject } from "./Servers";
 import { remember, base as serverBase } from "./hosts";
+import { queueIdentity, sameLink } from "../sync/client";
 import { storedConfig } from "./state";
 import { Accounts } from "./Accounts";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
@@ -358,7 +359,27 @@ function App() {
       const local = include ? ready?.ws : undefined;
       if (include && (!local || local.key !== key || local.p.config))
         throw Error("Reopen the local project before sharing its tasks.");
-      await ws.connect({ ...config, deviceId: prior?.deviceId || uuid() });
+      const last = prior || ws.p.previousLink;
+      if (last && !sameLink(last, config))
+        throw Error("Choose the original server and project to reconnect.");
+      if (
+        last &&
+        prior?.key !== config.key &&
+        !(await confirmAction(
+          "Reconnect this project as " +
+            config.nickname +
+            "? Pending changes and attachments will be sent to " +
+            new URL(config.url).host +
+            " with the new connection. Other projects keep their existing connection.",
+        ))
+      )
+        throw Error("Project connection unchanged.");
+      await ws.connect({
+        ...prior,
+        ...config,
+        deviceId: last?.deviceId || uuid(),
+        queueId: prior ? await queueIdentity(prior) : last?.queueId,
+      });
       cache.current.set(id, ws);
       if (local) ws.copyToTeam(local);
       await ws.flush(true);
