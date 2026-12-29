@@ -46,6 +46,39 @@ Linked clients keep queued edits on the device and retry automatically after res
 5. To share older tasks, docs and licenses, open Team sync, expand Share local changes, select the records and choose Share selected. This includes attachments. The desktop does not automatically upload older local records on connect.
 6. The client queues events and media in IndexedDB. A queued upload survives a restart and resumes when the same origin, project, device ID and API key reconnect. Keep local site data and credentials until it drains. Network, authentication, rate limit and server failures retry in order. Permanent request errors such as HTTP 413 move to Rejected uploads in Team sync. Retry files before dependent messages, or discard the rejected uploads. Oversized files or events are rejected before enqueue. Disconnecting stops network activity and leaves unsent data on the device.
 
+## Start without a Git host
+
+For a small project without a configured remote, its server owner can offer
+one starting checkout to anyone with a server key.
+
+1. Commit the work on main or master in the primary checkout. Share the
+   project in **Server projects**. Sharing alone does not publish code.
+2. In **Settings > Team sync**, choose **Review project copy**. Check the
+   branch and commit, and review the entire reachable history yourself,
+   including merged branches, deleted files, messages and author emails.
+   The app rejects common credential files and some token patterns but
+   cannot detect every secret. If safe, confirm and choose **Publish copy**.
+3. On the other computer, connect in **Server projects**, choose the
+   project, then **Download a copy**. Choose a new folder name, check the
+   commit with the owner and confirm. Trust both the server and the owner.
+   The client verifies the download and Git objects. This checks integrity,
+   not authorship. Alternatively, choose **I have the folder** with your
+   own trusted Git checkout.
+
+The server stores one copy in the project database, including when media
+uses R2. The owner can replace or remove the download. Previous downloads
+and backups remain. Existing checkouts do not update. The copy contains
+only committed history, excluding unrelated branches, checkout settings,
+hooks and local edits. No Git remote is added. Use a shared Git remote for
+ongoing transfers, large games, Git LFS, submodules or custom filters.
+
+Copies require a complete SHA-1 history on main or master, portable regular
+files and directories, at most 4096 Git objects, 16 MiB packed, 48 MiB
+expanded and a checkout up to 48 MiB. Update older servers if the download
+option is unavailable. Test the Windows owner and member flow with
+`bun run sync:compile` and `node tests/project-bundle.mjs` after building
+the desktop with its bundled UI.
+
 ## Optional private R2 or S3 storage
 
 By default the server starts a private S3 service on a random loopback port. It supports signed object GET, HEAD and PUT requests for this project's attachments. Credentials rotate at each launch. Local data stays in `files/` below the server data directory. Existing files work in place. No separate daemon or cloud account is required.

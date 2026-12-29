@@ -4,6 +4,8 @@ use std::io::{self, Read, Seek, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
+#[path = "repo/bundle.rs"]
+mod bundle;
 #[path = "repo/checkpoint.rs"]
 mod checkpoint;
 #[path = "repo/download.rs"]
@@ -623,6 +625,7 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
         }
         "cancelClone" => return Ok(download::cancel(field(&args, "id")?)),
         "cloneSpace" => return download::available(root),
+        "bundleInstall" => return bundle::install(root, &args),
         _ => {}
     }
     let top = PathBuf::from(query(root, &["rev-parse", "--show-toplevel"])?);
@@ -631,6 +634,7 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
     }
     let root = top.as_path();
     let value = match op {
+        "bundlePreview" | "bundleExport" => return bundle::prepare(root, op, &args),
         "init" | "clone" | "status" | "open" => return status::info(root),
         "remoteUrl" => {
             let branch = query(root, &["branch", "--show-current"])?;

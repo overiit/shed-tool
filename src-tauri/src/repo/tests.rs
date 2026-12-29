@@ -88,6 +88,119 @@ fn nested_branches_and_workspaces_start_at_primary() {
 }
 
 #[test]
+fn bundle_roundtrip() {
+    let (temp, root) = repo();
+    assert!(run(&root, "bundlePreview", json!({})).is_err());
+    save(&root, "game", "first");
+    save(&root, "game", "second");
+    fs::write(root.join("game"), "private changes").unwrap();
+    fs::write(root.join(".env"), "private settings").unwrap();
+    query(
+        &root,
+        &["config", "--local", "project.secret", "never upload"],
+    )
+    .unwrap();
+    let preview = run(&root, "bundlePreview", json!({})).unwrap();
+    assert_eq!(preview["commits"], 2);
+    assert_eq!(preview["files"], 1);
+    assert!(preview.get("data").is_none());
+    let export = run(&root, "bundleExport", preview.clone()).unwrap();
+    let archive = temp.path().join("copy.bundle");
+    fs::write(
+        &archive,
+        STANDARD.decode(export["data"].as_str().unwrap()).unwrap(),
+    )
+    .unwrap();
+    query(&root, &["bundle", "verify", archive.to_str().unwrap()]).unwrap();
+    assert!(run(&root.join(".git/import"), "bundleInstall", export.clone()).is_err());
+    let target = temp.path().join("download");
+    run(&target, "bundleInstall", export.clone()).unwrap();
+    assert_eq!(load(&target, "game"), "second");
+    assert!(!target.join(".env").exists());
+    assert_eq!(
+        query(&target, &["rev-parse", "HEAD"]).unwrap(),
+        preview["head"]
+    );
+    assert!(query(&target, &["config", "--local", "project.secret"]).is_err());
+    assert_eq!(query(&target, &["remote"]).unwrap(), "");
+    assert!(!target.join(".git/hooks").exists());
+    fs::write(target.join("game"), "edits").unwrap();
+    assert!(run(&target, "bundleInstall", export.clone()).is_err());
+    assert_eq!(load(&target, "game"), "edits");
+    let next = temp.path().join("fresh");
+    let mut damaged = export.clone();
+    damaged["sha"] = json!("0".repeat(64));
+    assert!(run(&next, "bundleInstall", damaged).is_err());
+    assert!(!next.exists());
+    let mut damaged = export.clone();
+    let mut data = fs::read(&archive).unwrap();
+    *data.last_mut().unwrap() ^= 1;
+    damaged["data"] = json!(STANDARD.encode(&data));
+    damaged["sha"] = json!(hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&data)));
+    assert!(run(&next, "bundleInstall", damaged).is_err());
+    assert!(!next.exists());
+    save(&root, "game", "third");
+    assert!(run(&root, "bundleExport", preview).is_err());
+}
+
+#[test]
+fn bundle_binary_media_and_placeholder_source() {
+    let (temp, root) = repo();
+    save(&root, ".env.example", "API_KEY=");
+    save(
+        &root,
+        "route.ts",
+        "const cfg = {password: req.body.password, path: '/users/:id/details'}",
+    );
+    let mut media = vec![0xff; 1024 * 1024];
+    media[0] = 0;
+    media[42..54].copy_from_slice(b"X:/Media/abc");
+    fs::write(root.join("audio.raw"), &media).unwrap();
+    query(&root, &["add", "audio.raw"]).unwrap();
+    query(&root, &["commit", "-m", "Add audio"]).unwrap();
+    let preview = run(&root, "bundlePreview", json!({})).unwrap();
+    let data = run(&root, "bundleExport", preview).unwrap();
+    let dest = temp.path().join("joined");
+    run(&dest, "bundleInstall", data).unwrap();
+    assert_eq!(fs::read(dest.join("audio.raw")).unwrap(), media);
+    let marker = format!("ghp_{}", "x".repeat(36));
+    media.extend(marker.as_bytes());
+    fs::write(root.join("audio.raw"), &media).unwrap();
+    query(&root, &["commit", "-am", "Update audio"]).unwrap();
+    let error = run(&root, "bundlePreview", json!({})).unwrap_err();
+    assert!(
+        error.contains("token")
+            && error.contains("audio.raw")
+            && error.contains("blob")
+            && !error.contains(&marker),
+        "{error}"
+    );
+}
+
+#[test]
+fn bundle_rejects_private_history_and_lfs() {
+    let (_temp, root) = repo();
+    save(&root, ".gitattributes", "* text=auto");
+    run(&root, "bundlePreview", json!({})).unwrap();
+    save(&root, ".gitattributes", "* filter=custom");
+    assert!(run(&root, "bundlePreview", json!({}))
+        .unwrap_err()
+        .contains("filters"));
+    let (_temp, root) = repo();
+    save(&root, "game", "version https://git-lfs.github.com/spec/v1");
+    assert!(run(&root, "bundlePreview", json!({}))
+        .unwrap_err()
+        .contains("LFS"));
+    let (_temp, root) = repo();
+    save(&root, ".env", "private");
+    query(&root, &["rm", ".env"]).unwrap();
+    query(&root, &["commit", "-m", "Removed"]).unwrap();
+    assert!(run(&root, "bundlePreview", json!({}))
+        .unwrap_err()
+        .contains("private"));
+}
+
+#[test]
 fn remote_runner_patch_roundtrip() {
     let (_temp, root) = repo();
     save(&root, "map", "base");

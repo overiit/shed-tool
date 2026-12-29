@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { PublishCopy } from "./ProjectCopy";
 import { confirmAction } from "./confirm";
 import { call } from "./native";
 import {
@@ -691,6 +692,14 @@ export function Team({
               {pending} pending uploads or messages
               {receiving > 0 ? " / " + receiving + " downloading" : ""}
             </p>
+            {session?.owner && !session.project.repo && workspace && (
+              <PublishCopy
+                key={session.project.id}
+                root={workspace.key}
+                config={config}
+                project={session.project}
+              />
+            )}
             <Diagnostics
               config={config}
               pending={pending}

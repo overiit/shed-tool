@@ -4,6 +4,14 @@ export const BUILD_CHUNK = 8 * 1024 * 1024;
 export const MAX_EVENT = 1024 * 1024;
 export const PRESENCE_TTL = 30_000;
 export type Project = { id: string; name: string; repo: string };
+export const MAX_BUNDLE = 16 * 1024 * 1024;
+export type ProjectCopy = {
+  branch: "main" | "master";
+  head: string;
+  sha: string;
+  size: number;
+  published: number;
+};
 export type Sender = { keyId?: string; label?: string };
 export type Session = Sender & {
   version?: VersionInfo;

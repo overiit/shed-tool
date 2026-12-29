@@ -33,7 +33,9 @@ import {
   repositoryOptions,
   repositoryId as identity,
 } from "../sync/repository";
-import { git, leaf } from "./native";
+import { git, leaf, slug } from "./native";
+import { description, installCopy, publishedCopy } from "./ProjectCopy";
+import type { ProjectCopy } from "../sync/protocol";
 import { connectionError } from "./Team";
 import type { Workspace } from "./session";
 import { confirmAction } from "./confirm";
@@ -90,6 +92,34 @@ export function Servers({
   const transfer = useDownload(path, !!selected && clone);
   const config = ws?.p.config;
   const current = ws?.key || "";
+  const [available, setAvailable] = useState<ProjectCopy | null>();
+  const [problem, setProblem] = useState("");
+  const [bundle, setTransfer] = useState<{
+    label: string;
+    controller?: AbortController;
+  }>();
+  const active = bundle?.controller;
+  useEffect(() => () => active?.abort(), [active]);
+  useEffect(() => {
+    setAvailable(undefined);
+    setProblem("");
+    if (!host || !selected || selected.repo) return;
+    const controller = new AbortController();
+    publishedCopy(host, selected.id, controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted) setAvailable(result);
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) {
+          setProblem(
+            e instanceof HttpError && e.code === 404
+              ? "Update the server to download copies, or ask the owner for a trusted checkout."
+              : "Could not check for a download. Reopen this project to retry or ask the owner for a trusted copy.",
+          );
+        }
+      });
+    return () => controller.abort();
+  }, [selected, host]);
   const skipped =
     ws?.p.entries.filter(
       (e) =>
@@ -258,6 +288,7 @@ export function Servers({
     local: string,
     checkout = "",
     created = false,
+    download?: ProjectCopy,
   ) {
     const target = projectUrl(host!.url, row.path);
     if (
@@ -265,7 +296,22 @@ export function Servers({
       !repositoryOptions(row.repo).some((option) => option.url === checkout)
     )
       throw Error("Unsupported Git remote. Open a local checkout instead.");
-    if (!checkout) {
+    if (download) {
+      try {
+        if (
+          !(await installCopy(
+            { ...host!, url: target },
+            row,
+            download,
+            local,
+            setTransfer,
+          ))
+        )
+          return;
+      } finally {
+        setTransfer(undefined);
+      }
+    } else if (!checkout) {
       const remote = await git<string | null>(local, "remoteUrl");
       if (
         !created &&
@@ -287,10 +333,13 @@ export function Servers({
         local,
         "",
         { ...host!, url: target, projectId: row.id },
-        !config && include && (created || (!checkout && current === local)),
+        !download &&
+          !config &&
+          include &&
+          (created || (!checkout && current === local)),
       );
     } catch (e) {
-      if (checkout) {
+      if (checkout || download) {
         copy(false);
         folder(local);
       }
@@ -355,7 +404,12 @@ export function Servers({
         {error && <p role="alert">{error}</p>}
         {busy && !transfer.active && (
           <small className="progressNotice" role="status">
-            Connecting...
+            {bundle?.label || "Connecting..."}
+            {active && (
+              <button type="button" onClick={() => active.abort()}>
+                Cancel download
+              </button>
+            )}
           </small>
         )}
         {localMode ? (
@@ -454,7 +508,7 @@ export function Servers({
             </label>
             <small>
               {origin ||
-                "No download available. Give each teammate a copy of the project folder."}
+                "No Git remote. Files stay here. After sharing, you can publish a committed copy in Settings > Team sync."}
             </small>
             {copyChoice}
             {skipped > 0 && (
@@ -533,16 +587,34 @@ export function Servers({
           <>
             <h3>{selected.name}</h3>
             <small>Team / {new URL(host!.url).host}</small>
-            <small>
-              {clone && options.length > 1
-                ? "Use the same Git account you use for this repository."
-                : selected.repo ||
-                  "Project files are not on this server. Ask the owner for a copy, then choose its folder."}
-            </small>
+            {selected.repo ? (
+              <small>
+                {clone && options.length > 1
+                  ? "Use the same Git account you use for this repository."
+                  : selected.repo}
+              </small>
+            ) : available ? (
+              <div className="copyPanel">
+                <strong>Copy from the owner</strong>
+                <code>{description(available)}</code>
+                <small>
+                  Published {new Date(available.published).toLocaleString()}.
+                  Includes the full branch history. Files do not update
+                  automatically.
+                </small>
+              </div>
+            ) : (
+              <small>
+                {problem ||
+                  (available === null
+                    ? "No download yet. Ask the owner to publish a copy in Team sync or send you the project with its Git history."
+                    : "Checking for a project copy...")}
+              </small>
+            )}
             <div className="seg row">
               <button
-                disabled={busy}
                 aria-pressed={!clone}
+                disabled={busy}
                 onClick={() => {
                   copy(false);
                   folder(candidates[0] || current);
@@ -550,10 +622,10 @@ export function Servers({
               >
                 I have the folder
               </button>
-              {selected.repo && (
+              {(selected.repo || available) && (
                 <button
-                  disabled={busy}
                   aria-pressed={clone}
+                  disabled={busy}
                   onClick={() => {
                     copy(true);
                     folder("");
@@ -563,7 +635,7 @@ export function Servers({
                 </button>
               )}
             </div>
-            {clone && !source && (
+            {clone && selected.repo && !source && (
               <p role="alert">
                 This address cannot be downloaded here. Get a local copy with
                 Git and choose I have the folder.
@@ -624,7 +696,14 @@ export function Servers({
                   onClick={async () => {
                     const dir = await open({ directory: true });
                     if (dir)
-                      folder(clone ? downloadFolder(dir, selected.repo) : dir);
+                      folder(
+                        clone
+                          ? downloadFolder(
+                              dir,
+                              selected.repo || slug(selected.name, []),
+                            )
+                          : dir,
+                      );
                   }}
                 >
                   <FolderOpen />
@@ -638,17 +717,31 @@ export function Servers({
                 recent.some((ref) => ref.path === path && !ref.server) &&
                 "Your local project keeps its chats and tasks. Both use the same files. "}
               Server members see new team chats, attachments, tasks, branch
-              names and commit IDs, including unpushed IDs. Push your code to
-              share changes to project files.
+              names and commit IDs, including unpushed IDs.{" "}
+              {selected.repo
+                ? "Push your code to share changes to project files."
+                : "Use a shared Git remote for ongoing code changes."}
             </p>
             {!transfer.active && (
               <div className="row">
                 <button
                   className="primary"
-                  disabled={busy || !path.trim() || (clone && !source)}
+                  disabled={
+                    busy ||
+                    !path.trim() ||
+                    (clone && (selected.repo ? !source : !available))
+                  }
                   onClick={() =>
                     run(() =>
-                      connect(selected, path.trim(), clone ? source?.url : ""),
+                      connect(
+                        selected,
+                        path.trim(),
+                        clone && selected.repo ? source?.url : "",
+                        false,
+                        clone && !selected.repo
+                          ? (available ?? undefined)
+                          : undefined,
+                      ),
                     )
                   }
                 >
@@ -778,7 +871,7 @@ export function Servers({
                         <GitBranch />
                         <span className="grow">
                           <strong>{row.name}</strong>
-                          <small>{row.repo || "Local copies only"}</small>
+                          <small>{row.repo || "No Git remote"}</small>
                         </span>
                         <small>
                           {linked

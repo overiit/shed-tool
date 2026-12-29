@@ -119,6 +119,48 @@ async function request(
   if (!res.ok) throw Error(data.error);
   return data;
 }
+test("owner copies stay scoped, pinned and removable", async () => {
+  init();
+  const second = await request("projects", "POST", { name: "Side project" });
+  const member = (await request("keys", "POST", { label: "Studio" })).key;
+  const route = scope + "bundle";
+  const project = "projects/" + second.id + "/bundle";
+  const head = "a".repeat(40);
+  const raw = Buffer.concat([
+    Buffer.from(
+      "# v2 git bundle\n" + head + " refs/heads/main\n\nPACK\x00\x00\x00\x02",
+    ),
+    Buffer.alloc(64),
+  ]);
+  const sha = digest(raw);
+  const data = project + "/" + sha;
+  expect((await request(project)).copy).toBeNull();
+  expect((await call(data, "PUT", raw, member)).status).toBe(403);
+  expect((await call(data, "PUT", raw.subarray(0, -1))).status).toBe(422);
+  const copy = (await request(data, "PUT", raw)).copy;
+  expect(copy).toMatchObject({
+    head,
+    branch: "main",
+    sha,
+    size: raw.byteLength,
+  });
+  expect((await request(project, "GET", undefined, member)).copy).toEqual(copy);
+  expect((await request(route)).copy).toBeNull();
+  expect((await call(route + "/" + sha)).status).toBe(409);
+  expect((await call(data, "GET", undefined, "unknown")).status).toBe(401);
+  expect(
+    digest(
+      new Uint8Array(
+        await (await call(data, "GET", undefined, member)).arrayBuffer(),
+      ),
+    ),
+  ).toBe(sha);
+  expect((await call(data, "PUT", raw)).status).toBe(409);
+  expect((await call(data + "?previous=" + sha, "PUT", raw)).status).toBe(201);
+  expect((await call(data, "DELETE", undefined, member)).status).toBe(403);
+  expect((await call(data, "DELETE")).status).toBe(200);
+  expect((await call(data)).status).toBe(409);
+});
 const profile = {
   branch: "feature/new",
   nickname: "Robin",
