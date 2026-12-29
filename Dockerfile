@@ -5,6 +5,7 @@ WORKDIR /build
 COPY package.json bun.lock ./
 RUN bun install --production --frozen-lockfile --ignore-scripts
 COPY src-tauri/tauri.conf.json src-tauri/
+COPY src/shed.svg src/
 COPY sync/ sync/
 ARG SHED_VERSION=local
 RUN bun -e 'const v = process.env.SHED_VERSION; if (v !== "local" && !/^[0-9]+[.][0-9]+[.][0-9]+$/.test(v)) throw Error("Invalid Shed version"); await Bun.write("sync/release.ts", "export const BUILD: string = " + JSON.stringify(v) + ";")'

@@ -4,6 +4,9 @@
 !src-tauri/tauri.conf.json
 !sync/server.ts
 !sync/backup.ts
+!sync/welcome.ts
+!sync/welcome.html
+!src/shed.svg
 !sync/local-s3.ts
 !sync/playtests.ts
 !sync/protocol.ts

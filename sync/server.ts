@@ -1,3 +1,4 @@
+import { welcome } from "./welcome";
 import { remotePattern, repositoryId } from "./repository";
 import { Database } from "bun:sqlite";
 import { backupCommand, lockData } from "./backup";
@@ -960,6 +961,11 @@ function serve(
       if (method === "OPTIONS")
         return new Response(null, { status: 204, headers });
       const url = new URL(req.url);
+      if (
+        (method === "GET" || method === "HEAD") &&
+        /^\/(?:p\/[a-f0-9-]{36}\/?)?$/.test(url.pathname)
+      )
+        return welcome(method, headers);
       const prefix = /^\/p\/([a-f0-9-]{36})(?=\/v1\/)/.exec(url.pathname);
       const route = url.pathname.slice(prefix?.[0].length ?? 0);
       if (!route.startsWith(base)) return error("Unknown endpoint.", 404);
