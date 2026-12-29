@@ -32,6 +32,7 @@ In this demo an expired order kept firing a signal on every frame. We asked Code
 | --- | --- |
 | Ctrl+Tab | Hold Ctrl and tap Tab to cycle through recent workspaces. Shift reverses direction, Escape cancels. |
 | Ctrl+1 through Ctrl+9 | Jump to a visible workspace by sidebar position. Command also works on macOS. |
+| Ctrl+Shift+K | Filter multiple workspaces by name, branch or open chat title. Try `branch:lighting` or `chat:shadows`. Use Up/Down to move, Home/End on a result, Enter to open, Escape to clear and Shift+F10 for a workspace menu. |
 | F1 | Find commands, settings and workspace actions |
 | Ctrl+P or Ctrl+K | Search the project, chats, tasks and commits |
 | Ctrl+F | Find in the current file or page |
