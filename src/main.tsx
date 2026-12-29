@@ -257,7 +257,7 @@ function App() {
       ws: Workspace;
       repo: Repo;
       opened: number;
-      reviewLocal?: boolean;
+      linked?: { include: boolean; announce: boolean };
     }>(),
     [note, setNote] = useState(""),
     [, invalidate] = useState(0);
@@ -415,8 +415,6 @@ function App() {
       );
       cache.current.set(id, ws);
       await ws.flush(true);
-      if (!saved)
-        notify("Linked " + leaf(key) + " to " + ws.session?.project.name);
     }
     if (
       resume &&
@@ -458,7 +456,9 @@ function App() {
       ws: workspace,
       repo,
       opened: (prev?.opened ?? 0) + 1,
-      reviewLocal: joining?.include,
+      linked: joining
+        ? { include: joining.include, announce: !saved }
+        : undefined,
     }));
   }
   useEffect(() => {
@@ -549,7 +549,7 @@ function App() {
                 throw Error("An agent started. Try again when it finishes.");
             }}
             initial={ready.repo}
-            reviewLocal={ready.reviewLocal}
+            linked={ready.linked}
             ws={ready.ws}
             choose={choose}
           />
@@ -567,7 +567,7 @@ function App() {
 }
 function Workbench({
   returnTo,
-  reviewLocal,
+  linked,
   removeProject,
   link,
   terminals,
@@ -579,7 +579,7 @@ function Workbench({
   choose,
 }: {
   returnTo?: ReturnPoint;
-  reviewLocal?: boolean;
+  linked?: { include: boolean; announce: boolean };
   removeProject: (path: string) => Promise<void>;
   link: LinkProject;
   terminals: ReturnType<typeof useTerminalPool>;
@@ -604,8 +604,9 @@ function Workbench({
     [page, setPage] = useState(p.place?.page || "Chat"),
     [item, setItem] = useState(p.place?.item),
     [teamVisit, revisitTeam] = useState(0),
+    [showConnection, showLinked] = useState(!!linked?.announce),
     [modal, setModal] = useState(() =>
-      reviewLocal
+      linked?.include
         ? "Copy local work"
         : !p.config &&
             !localStorage.getItem("setup." + ws.key) &&
@@ -3521,6 +3522,62 @@ function Workbench({
                     </>
                   )}
                 </header>
+                {showConnection && p.config && ws.session && (
+                  <section
+                    className="connectedProject row"
+                    aria-label="Project connected"
+                  >
+                    <Users />
+                    <div className="grow">
+                      <strong role="status">
+                        {ws.session.project.name} is shared on{" "}
+                        {projectLabel({
+                          id: ws.id,
+                          path: ws.key,
+                          server: serverBase(p.config.url),
+                        })}
+                      </strong>
+                      <small>
+                        {ws.client?.connected
+                          ? "New team chats and tasks sync here. Use Git to share file changes."
+                          : "Waiting to sync. Check your connection in Team sync."}
+                      </small>
+                    </div>
+                    {!ws.client?.connected ? (
+                      <button
+                        className="outline"
+                        onClick={() => panel("Team sync")}
+                      >
+                        Team sync
+                      </button>
+                    ) : ws.session.owner ? (
+                      <button
+                        className="primary"
+                        onClick={() => {
+                          panel("Share project");
+                        }}
+                      >
+                        Invite to server
+                      </button>
+                    ) : (
+                      <button
+                        className="outline"
+                        onClick={() => {
+                          showLinked(false);
+                          go("Team work");
+                        }}
+                      >
+                        View team work
+                      </button>
+                    )}
+                    <button
+                      title="Dismiss connection notice"
+                      onClick={() => showLinked(false)}
+                    >
+                      <X />
+                    </button>
+                  </section>
+                )}
                 {showWorkspaceTabs && (
                   <div className="treeNav row">
                     {sections.map((s, i) => {
