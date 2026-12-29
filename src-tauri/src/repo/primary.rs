@@ -185,6 +185,30 @@ fn shared_tip(main: &Path, args: &Value, name: &str, op: &str) -> Result<Value> 
                 let sha = pushed.ok_or("Download failed. Check the branch again.")?;
                 tip(main, &sha, true)?
             }
+            "refs" => {
+                return Err("The branch changed or Git could not update it. Check again.".into())
+            }
+            "auth" => {
+                return Err(
+                    "Git could not authenticate. Check your account and repository access.".into(),
+                )
+            }
+            "storage" => {
+                return Err(
+                    "Git could not save the version. Check disk space and file permissions.".into(),
+                )
+            }
+            "timeout" => {
+                return Err(
+                    "Git took too long to respond. Check your connection and try again.".into(),
+                )
+            }
+            "offline" => {
+                return Err(
+                    "Could not verify the pushed version. Check your connection to the Git server."
+                        .into(),
+                )
+            }
             "missing" => {
                 return Err(
                     "This branch is not on the Git server. Ask your teammate to push it first."

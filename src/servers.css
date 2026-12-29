@@ -932,3 +932,11 @@
   padding-left: 12px;
   overflow-wrap: anywhere;
 }
+
+.teamTestRow button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  height: auto;
+  min-height: 32px;
+}

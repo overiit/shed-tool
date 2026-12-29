@@ -38,6 +38,7 @@ export function PrimaryTest({
   close: () => void;
   refresh: () => void;
 }) {
+  const fromTeam = !!shared;
   const [attempt, retry] = useState(0);
   const [info, setInfo] = useState<Info>();
   const [busy, setBusy] = useState("Reading commits...");
@@ -55,8 +56,8 @@ export function PrimaryTest({
     setInfo(undefined);
     setError("");
     setStatus("");
-    setBusy(shared ? "Checking pushed version..." : "Reading commits...");
-    git<Info>(root, shared ? "sharedPreview" : "primaryInfo", { branch })
+    setBusy(fromTeam ? "Checking pushed version..." : "Reading commits...");
+    git<Info>(root, fromTeam ? "sharedPreview" : "primaryInfo", { branch })
       .then((data) => {
         if (active) setInfo(data);
       })
@@ -70,7 +71,7 @@ export function PrimaryTest({
       active = false;
       mounted.current = false;
     };
-  }, [root, branch, shared, attempt]);
+  }, [root, branch, fromTeam, attempt]);
   const tracking = info?.tracking;
   const source = tracking?.replace(/^refs\/remotes\//, "");
   const tip = remote ? info?.remote : info?.local;

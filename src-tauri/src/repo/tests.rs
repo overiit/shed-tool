@@ -297,6 +297,13 @@ fn primary_projects_and_unsafe_entries() {
 
 #[test]
 fn primary_lfs_download_requires_approval() {
+    verify_preview_lfs(false);
+}
+#[test]
+fn shared_lfs_download_requires_approval() {
+    verify_preview_lfs(true);
+}
+fn verify_preview_lfs(team: bool) {
     let (temp, root) = repo();
     if query(&root, &["lfs", "version"]).is_err() {
         return;
@@ -321,13 +328,19 @@ fn primary_lfs_download_requires_approval() {
     let info = run(&root, "primaryFetch", args.clone()).unwrap();
     assert_eq!(info["remote"]["missing"], 1);
     assert_eq!(info["remote"]["size"], 4);
-    args["remote"] = json!(true);
+    args["remote"] = json!(!team);
+    args["shared"] = json!(team);
     args["sha"] = info["remote"]["sha"].clone();
+    if team {
+        let checked = run(&root, "sharedPreview", args.clone()).unwrap();
+        assert_eq!(checked["local"]["missing"], 1);
+    }
     args["approved"] = json!(false);
     assert!(run(&root, "primaryAssets", args.clone()).is_err());
     args["approved"] = json!(true);
     let info = run(&root, "primaryAssets", args.clone()).unwrap();
-    assert_eq!(info["remote"]["missing"], 0);
+    let slot = if team { "local" } else { "remote" };
+    assert_eq!(info[slot]["missing"], 0);
     let temp = primary::prepare(&root, &args).unwrap();
     assert_eq!(
         fs::read(temp.path().join("files/model.bin")).unwrap(),

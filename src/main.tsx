@@ -7,7 +7,6 @@ import { usable } from "./idea-review";
 import {
   useWorkspaceList,
   SharedWorkspaces,
-  type Report as SharedReport,
   visibleToTeam,
   Transcript,
   sharedTrees,
@@ -1604,7 +1603,6 @@ function Workbench({
   }
   const [sharedTest, testShared] = useState<{
     branch: string;
-    reports: SharedReport[];
     root: string;
   }>();
   const sharedTestTitle = "Test pushed version";
@@ -2922,7 +2920,11 @@ function Workbench({
       <PrimaryTest
         key={JSON.stringify([root, primary.branch, testing?.branch])}
         root={root}
-        shared={testing?.reports}
+        shared={
+          testing
+            ? (sharedTrees(ws).get(testing.branch)?.reports ?? [])
+            : undefined
+        }
         branch={testing?.branch || primary.branch}
         engine={engine || detected?.path}
         run={play.saved.run?.body}
@@ -3960,10 +3962,10 @@ function Workbench({
                             running={activePreview?.preview?.branch}
                             test={
                               primary && !primary.bare && !primary.prunable
-                                ? (branch, reports) => {
+                                ? (branch) => {
                                     if (activePreview)
                                       return activate(activePreview.id);
-                                    testShared({ branch, reports, root });
+                                    testShared({ branch, root });
                                     setModal(sharedTestTitle);
                                   }
                                 : undefined

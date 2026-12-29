@@ -429,7 +429,9 @@ export function SharedWorkspaces({
                       onClick={() => test(name, info.reports || [])}
                     >
                       <Play />
-                      {running ? "Show active test" : "Test pushed version"}
+                      {running
+                        ? "Show test / " + running
+                        : "Test pushed version"}
                     </button>
                   )}
                 </div>
@@ -448,7 +450,7 @@ export function SharedWorkspaces({
                 {info.reports?.map((report) => (
                   <small key={report.device}>
                     {report.nickname} / {report.head.slice(0, 8)}
-                    {here && here.head !== report.head
+                    {here?.head && here.head !== report.head
                       ? " / Different from this computer"
                       : ""}
                   </small>
