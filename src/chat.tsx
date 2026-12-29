@@ -384,6 +384,7 @@ export function Composer({
   );
 }
 type FeedProps = {
+  currentVersion?: React.ReactNode;
   suggestWorkspace?: (prompt: string) => void;
   actions: (name: string, cmd: string) => void;
   ws: Workspace;
@@ -397,6 +398,7 @@ type FeedProps = {
   repeat: () => void;
 };
 export function Feed({
+  currentVersion,
   suggestWorkspace,
   actions,
   ws,
@@ -435,6 +437,7 @@ export function Feed({
   }, [
     chat.id,
     end?.id,
+    end?.state,
     end?.text,
     end?.events.length,
     end?.attachments.length,
@@ -639,6 +642,10 @@ export function Feed({
                 ) : (
                   <Chips items={m.attachments} show={preview} />
                 ))}
+              {m === end &&
+                m.role === "assistant" &&
+                m.state === "done" &&
+                currentVersion}
               {m.checkpoint && (
                 <div className="row">
                   <button onClick={review}>Review changes</button>
