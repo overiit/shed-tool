@@ -3,6 +3,9 @@ import { useState } from "react";
 import { Workspace } from "../src/session";
 import { blank, load } from "../src/state";
 import { SyncStatus } from "../src/SyncStatus";
+import { localFile } from "../src/files";
+import { SyncClient } from "../sync/client";
+import { Outbox } from "../sync/outbox";
 
 let project = blank();
 const workspace = () =>
@@ -14,12 +17,14 @@ function Fixture() {
   ws.render = () => draw((n) => n + 1);
   return (
     <div className="shell desktop">
-      <aside>
-        <SyncStatus
-          ws={ws}
-          panel={() => {}}
-          go={(page, id) => (window.target = [page, id])}
-        />
+      <aside className="flexcol">
+        <div className="navFoot">
+          <SyncStatus
+            ws={ws}
+            panel={() => {}}
+            go={(page, id) => (window.target = [page, id])}
+          />
+        </div>
       </aside>
     </div>
   );
@@ -73,6 +78,22 @@ window.restart = async () => {
   await window.connectTeam(project.config);
 };
 window.ready = () => ws.readyToCopy;
+window.pending = () => ws.client.pending();
+window.queueFor = (name) => new Outbox(name);
+window.pauseClient = () => ws.stopSync();
+window.probeQueue = async (config) => {
+  const other = new SyncClient(config);
+  try {
+    await other.start();
+    return await other.pending();
+  } finally {
+    other.stop();
+  }
+};
+window.addFile = async (id, name, byte) => {
+  const file = new File([new Uint8Array(1024 * 1024).fill(byte)], name);
+  await window.editLocal(id, { attachments: [localFile(file)] });
+};
 window.unlink = () => ws.disconnect();
 window.holdEcho = () => {
   const receive = ws.receive.bind(ws);

@@ -11,6 +11,7 @@ import { Pop } from "./controls";
 type Queue = {
   client: Workspace["client"];
   pending: number;
+  files: number;
   failed: FailedItem[];
   downloads: ReturnType<Workspace["pendingMedia"]>;
   error: boolean;
@@ -28,8 +29,8 @@ function useQueue(ws: Workspace) {
     async function read() {
       if (!client) return;
       try {
-        const [pending, failed] = await Promise.race([
-          Promise.all([client.pending(), client.failed()]),
+        const [summary, failed] = await Promise.race([
+          Promise.all([client.queueSummary(), client.failed()]),
           new Promise<never>((_, reject) => {
             timeout = window.setTimeout(
               () => reject(Error("Queue timeout")),
@@ -40,7 +41,7 @@ function useQueue(ws: Workspace) {
         if (active)
           show({
             client,
-            pending,
+            ...summary,
             failed,
             downloads: ws.pendingMedia(),
             error: false,
@@ -50,6 +51,7 @@ function useQueue(ws: Workspace) {
           show((old) => ({
             client,
             pending: old?.client === client ? old.pending : 0,
+            files: old?.client === client ? old.files : 0,
             failed: old?.client === client ? old.failed : [],
             downloads: ws.pendingMedia(),
             error: true,
@@ -91,7 +93,7 @@ export function SyncStatus({
   const [error, warn] = useState("");
   const linked = !!p.config;
   const connected = linked && !!client && status === "Connected";
-  const connecting = linked && ws.connecting;
+  const connecting = linked && (ws.connecting || status === "Reconnecting");
   const incompatible = session?.version && !compatible(session.version);
   const offline =
     !connected && !connecting && linked && status.startsWith("Offline");
@@ -101,6 +103,7 @@ export function SyncStatus({
     .filter((item) => item.failed)
     .sort((a, b) => Number(!!b.retry) - Number(!!a.retry));
   const pending = queue?.pending ?? 0;
+  const updates = pending - (queue?.files || 0);
   const local = linked ? ws.localEntries() : [];
   const copies = p.entries.filter((e) => e.needsReview && inReviewScope(e, p));
   const waiting =
@@ -226,6 +229,16 @@ export function SyncStatus({
                                 ? "Upload needs review"
                                 : "No queued uploads"}
                         </strong>
+                        {queue.files > 0 && (
+                          <small>
+                            {updates > 0 &&
+                              updates +
+                                (updates === 1
+                                  ? " update and "
+                                  : " updates and ")}
+                            {queue.files} {queue.files === 1 ? "file" : "files"}
+                          </small>
+                        )}
                         {!!downloads.length && (
                           <small>
                             {downloads.length} pending attachment updates
@@ -264,6 +277,9 @@ export function SyncStatus({
                         .
                       </small>
                     )}
+                  {offline && client && (
+                    <button onClick={client.retryNow}>Retry now</button>
+                  )}
                   {!client && !connecting && p.config && (
                     <button
                       disabled={busy}

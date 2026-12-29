@@ -35,10 +35,13 @@ export async function browserFixture(name, run) {
     await once(server, "listening");
     const origin = "http://127.0.0.1:" + server.address().port;
     const errors = [];
-    async function open(init) {
-      const page = await browser.newPage({
-        viewport: { width: 1440, height: 940 },
-      });
+    async function open(init, context) {
+      const profile =
+        context ||
+        (await browser.newContext({
+          viewport: { width: 1440, height: 940 },
+        }));
+      const page = await profile.newPage();
 
       page.on("pageerror", (error) => {
         console.error(error);

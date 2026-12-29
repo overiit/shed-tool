@@ -19,7 +19,7 @@ import {
   type SyncEvent,
   type WriteEvent,
 } from "./protocol";
-import { Outbox } from "./outbox";
+import { Outbox, QueueUpgradeBlocked } from "./outbox";
 import {
   clientHeaders,
   compatible,
@@ -384,6 +384,8 @@ export async function request(
     if (status === 426) throw new ProtocolError(info, status);
     if ([401, 403, 404, 405].includes(status))
       throw new ProtocolError(undefined, status, versionProblem(status));
+    if (!info && status >= 500)
+      throw new GatewayError(status, versionProblem(status));
     throw new HttpError(status, versionProblem(status));
   }
   if (response.ok && (!info || !compatible(info))) {
@@ -406,7 +408,11 @@ export async function request(
       void response.body?.cancel().catch(() => {});
       throw new ProtocolError(info);
     }
-    if (!info && /\/v1\/(?:projects|join|session)(?:\?|$)/.test(url)) {
+    if (
+      !info &&
+      (response.status >= 500 ||
+        /\/v1\/(?:projects|join|session)(?:\?|$)/.test(url))
+    ) {
       void response.body?.cancel().catch(() => {});
       throw new GatewayError(
         response.status,
@@ -512,8 +518,17 @@ export function pause(signal: AbortSignal, ms: number) {
     signal.addEventListener("abort", finish, { once: true });
   });
 }
+const offline = "Offline. Retrying sync.";
+const unreachable = (error: unknown) =>
+  !(error instanceof HttpError) ||
+  error.code === 502 ||
+  error.code === 504 ||
+  (error instanceof GatewayError && error.code >= 500);
 const failure = (err: unknown) =>
-  err instanceof HttpError ? err.message : "Offline. Retrying sync.";
+  err instanceof QueueUpgradeBlocked ||
+  (err instanceof HttpError && !unreachable(err))
+    ? err.message
+    : offline;
 const delay = (attempt: number) =>
   Math.min(30000, 500 * 2 ** Math.min(attempt, 6)) + Math.random() * 200;
 
@@ -625,6 +640,31 @@ export class SyncClient {
   private lastStatus = "";
   private pendingError = "";
   private connection = "Connecting";
+  private wake = new AbortController();
+  retryNow = () => {
+    this.wake.abort();
+    this.wake = new AbortController();
+  };
+  private async backoff(
+    source: "connection" | "pendingError",
+    attempt: number,
+    error: unknown,
+    wake: AbortSignal,
+  ) {
+    const network = unreachable(error);
+    await pause(
+      network ? AbortSignal.any([this.signal, wake]) : this.signal,
+      delay(attempt),
+    );
+    if (network && wake.aborted && !this.signal.aborted) {
+      if (this[source] === offline) {
+        this[source] = "Reconnecting";
+        this.report();
+      }
+      return 0;
+    }
+    return attempt + 1;
+  }
   private readonly transfers = new Map<string, Promise<Blob>>();
   private readonly receivedFiles = new Set<string>();
   hasFile(id: string) {
@@ -683,7 +723,8 @@ export class SyncClient {
     return "projects/" + this.config.projectId + "/";
   }
   private report() {
-    const status = this.pendingError || this.connection;
+    const status =
+      this.session && this.pendingError ? this.pendingError : this.connection;
     if (!this.signal.aborted && status !== this.lastStatus) {
       this.lastStatus = status;
       this.hooks.onStatus?.(status);
@@ -796,6 +837,8 @@ export class SyncClient {
     );
     await this.queue.count();
     this.signal.throwIfAborted();
+    if (typeof window !== "undefined")
+      window.addEventListener("online", this.retryNow, { signal: this.signal });
     void this.readLoop(
       cursorProject && state.project.id !== cursorProject ? 0 : after,
       state,
@@ -848,11 +891,15 @@ export class SyncClient {
   }
   private async readLoop(cursor: number, state: Session) {
     let revision = "",
+      recovering = false,
       attempt = 0;
     while (!this.signal.aborted) {
+      let wake = this.wake.signal;
       try {
         if (!this.session) {
           this.session = Object.assign(state, await this.authenticate());
+          if (this.pendingError === offline) this.retryNow();
+          wake = this.wake.signal;
           this.flush();
         }
         const data = await this.json<Feed>(
@@ -904,13 +951,15 @@ export class SyncClient {
           );
         revision = data.more ? "" : data.revision;
         if (!data.more) this.hooks.onCaughtUp?.();
-        if (attempt > 0) this.hooks.onRecovered?.();
+        if (recovering) this.hooks.onRecovered?.();
+        recovering = false;
         attempt = 0;
         this.connection = "Connected";
         this.report();
       } catch (error) {
         if (this.signal.aborted) return;
         revision = "";
+        recovering = true;
         this.session = undefined;
         if (error instanceof ProtocolError) {
           state.version = error.server;
@@ -919,7 +968,7 @@ export class SyncClient {
         this.showPeers([]);
         this.connection = failure(error);
         this.report();
-        await pause(this.signal, delay(attempt++));
+        attempt = await this.backoff("connection", attempt, error, wake);
       }
     }
   }
@@ -990,6 +1039,9 @@ export class SyncClient {
   }
   async pending() {
     return (await this.ready()).count();
+  }
+  async queueSummary() {
+    return (await this.ready()).summary();
   }
   async failed() {
     return (await this.ready()).failed();
@@ -1089,10 +1141,16 @@ export class SyncClient {
     try {
       while (!this.signal.aborted && this.session) {
         this.dirty = false;
+        const wake = this.wake.signal;
         let item: Awaited<ReturnType<Outbox["first"]>>;
         try {
           item = await this.queue!.first();
-          if (!item || !this.session) break;
+          if (!item) {
+            this.pendingError = "";
+            this.report();
+            break;
+          }
+          if (!this.session) break;
           if (item.type === "event") {
             const response = await request(
               this.base + this.scope + "events",
@@ -1139,10 +1197,14 @@ export class SyncClient {
             ![401, 403, 408, 425, 429].includes(error.code)
           ) {
             try {
-              await this.queue!.reject(item, error.code + ": " + error.message);
-              this.hooks.onRejected?.(
-                item.type === "event" ? JSON.parse(item.body).id : undefined,
+              const rejected = await this.queue!.reject(
+                item,
+                error.code + ": " + error.message,
               );
+              if (rejected)
+                this.hooks.onRejected?.(
+                  item.type === "event" ? JSON.parse(item.body).id : undefined,
+                );
               this.pendingError = "";
               this.report();
               attempt = 0;
@@ -1156,7 +1218,7 @@ export class SyncClient {
           }
           this.pendingError = failure(error);
           this.report();
-          await pause(this.signal, delay(attempt++));
+          attempt = await this.backoff("pendingError", attempt, error, wake);
         }
       }
     } finally {

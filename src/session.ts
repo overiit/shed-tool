@@ -926,7 +926,7 @@ export class Workspace {
       if (f.hash) {
         try {
           const data = await client.retrieve(f.hash);
-          if (!current()) return;
+          if (!current() || received.includes(index)) return;
           const type =
             f.mime && /^(image|audio|video|model)\/[a-z0-9.+-]+$/i.test(f.mime)
               ? f.mime
@@ -935,7 +935,11 @@ export class Workspace {
           this.media.set(file, f.hash);
           attachment = { ...localFile(file), source: f.source, mark: f.mark };
         } catch {
-          if (current() && !this.failedMedia.has(row)) {
+          if (
+            current() &&
+            !received.includes(index) &&
+            !this.failedMedia.has(row)
+          ) {
             this.failedMedia.add(row);
             this.notify(
               "Attachment unavailable. Retry or continue without it in Team sync.",
