@@ -4,7 +4,7 @@ import type { Workspace } from "./session";
 import type { Tree } from "./native";
 import { entry, type Entry } from "./state";
 
-export type SharedTree = { branch: string; title: string };
+export type SharedTree = { branch: string; title: string; head?: string };
 export type Inventory = {
   device: string;
   nickname: string;
@@ -21,7 +21,10 @@ export function inventory(value: unknown): value is SharedTree[] {
         t.branch.length > 0 &&
         t.branch.length <= 512 &&
         typeof t.title === "string" &&
-        t.title.length <= 256,
+        t.title.length <= 256 &&
+        (t.head === undefined ||
+          (typeof t.head === "string" &&
+            /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(t.head))),
     )
   );
 }
@@ -32,6 +35,7 @@ export function useWorkspaceList(ws: Workspace, visible: Tree[]) {
       .filter((t) => t.branch)
       .map((t) => ({
         branch: t.branch,
+        head: t.head && !/^0+$/.test(t.head) ? t.head : undefined,
         title: ws.p.titles[t.branch] || t.branch,
       })),
   );
@@ -41,7 +45,7 @@ export function useWorkspaceList(ws: Workspace, visible: Tree[]) {
       if (!localStorage.getItem("shed.workspaceNotice")) {
         localStorage.setItem("shed.workspaceNotice", "seen");
         ws.notify(
-          "Team sync shares workspace names and branch titles. Uncommitted files stay local.",
+          "Team sync shares workspace names and commit IDs. Uncommitted files stay local.",
         );
       }
       if (client === ws.client)
@@ -55,18 +59,25 @@ export function useWorkspaceList(ws: Workspace, visible: Tree[]) {
 export function sharedTrees(ws: Workspace) {
   const groups = new Map<
     string,
-    { title: string; names: Set<string>; at?: number }
+    { title: string; names: Set<string>; at?: number; head?: string }
   >();
-  const add = (branch: string, title: string, nick: string, at = 0) => {
+  const add = (
+    branch: string,
+    title: string,
+    nick: string,
+    at = 0,
+    head?: string,
+  ) => {
     const group = groups.get(branch) || { title, names: new Set<string>() };
     group.names.add(nick);
+    if (at > (group.at || 0)) group.head = head;
     group.at = Math.max(group.at || 0, at);
     groups.set(branch, group);
   };
   for (const member of ws.p.teamTrees || [])
     if (member.device !== ws.client?.profile.deviceId)
       for (const tree of member.trees)
-        add(tree.branch, tree.title, member.nickname, member.at);
+        add(tree.branch, tree.title, member.nickname, member.at, tree.head);
   for (const peer of ws.peers) add(peer.branch, peer.branch, peer.nickname);
   return groups;
 }
@@ -77,10 +88,9 @@ export function SharedWorkspaces({
 }: {
   ws: Workspace;
   local: Tree[];
-  follow: (e: Entry) => Promise<unknown>;
+  follow: (e: Entry, reported?: string) => void;
 }) {
-  const [query, filter] = useState(""),
-    [error, fail] = useState("");
+  const [query, filter] = useState("");
   const groups = sharedTrees(ws);
   for (const t of local)
     if (t.branch && !groups.has(t.branch))
@@ -95,9 +105,9 @@ export function SharedWorkspaces({
     if (!groups.has(m.branch))
       groups.set(m.branch, { title: m.branch, names: new Set([m.author]) });
   const jump = (branch: string, thread?: string) => {
-    fail("");
-    void follow({ ...entry("task", branch), branch, thread }).catch((e) =>
-      fail(String(e)),
+    follow(
+      { ...entry("task", branch), branch, thread },
+      groups.get(branch)?.head,
     );
   };
   return (
@@ -112,10 +122,9 @@ export function SharedWorkspaces({
         />
       </div>
       <small>
-        View synced conversations here. Open a workspace to work locally after
-        the branch has been pushed.
+        Read shared chats here. Check the pushed version before opening a
+        teammate's work.
       </small>
-      {error && <p role="alert">{error}</p>}
       {[...groups]
         .filter(([branch, g]) =>
           [branch, g.title, ...g.names]
@@ -144,9 +153,18 @@ export function SharedWorkspaces({
                         ? " / Last shared " + new Date(g.at).toLocaleString()
                         : ""}
                   </small>
+                  {g.head && (
+                    <small>
+                      Last shared {g.head.slice(0, 8)}
+                      {here &&
+                      local.find((t) => t.branch === branch)?.head !== g.head
+                        ? " / Different from this computer"
+                        : ""}
+                    </small>
+                  )}
                 </div>
                 <button className="outline" onClick={() => jump(branch)}>
-                  {here ? "Open" : "Get workspace"}
+                  {here ? "Check version" : "Get workspace"}
                   <ArrowRight />
                 </button>
               </div>

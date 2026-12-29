@@ -10,6 +10,8 @@ mod checkpoint;
 mod maintenance;
 #[path = "repo/runner.rs"]
 mod runner;
+#[path = "repo/shared.rs"]
+mod shared;
 #[path = "repo/status.rs"]
 mod status;
 #[path = "repo/storage.rs"]
@@ -232,7 +234,10 @@ fn workspace(root: &Path, args: &Value) -> Result<Value> {
     let mut cmd = git(root);
     cmd.args(["worktree", "add"]);
     if existing {
-        revision(root, &format!("refs/heads/{name}"))?;
+        let head = revision(root, &format!("refs/heads/{name}"))?;
+        if args["expected"].as_str().is_some_and(|id| id != head) {
+            return Err("The branch changed. Check the version again.".into());
+        }
         cmd.arg("--").arg(&dest).arg(name);
     } else if revision(root, "HEAD").is_err()
         && (matches!(args["base"].as_str(), None | Some("HEAD"))
@@ -243,6 +248,20 @@ fn workspace(root: &Path, args: &Value) -> Result<Value> {
     } else {
         let from = args["base"].as_str().unwrap_or("HEAD");
         let base = revision(root, from)?;
+        if let Some(expected) = args["expected"].as_str() {
+            let remote = status::remote(root, name)?;
+            if expected != base
+                || remote.is_empty()
+                || from != format!("{remote}/{name}")
+                || shared::remote_head(root, &remote, name)
+                    .ok()
+                    .flatten()
+                    .as_deref()
+                    != Some(expected)
+            {
+                return Err("The branch changed or is offline. Check the version again.".into());
+            }
+        }
         let remote_ref = format!("refs/remotes/{from}");
         let tracking = from
             .split_once('/')
@@ -653,6 +672,7 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
         "changedPaths" => return changed_paths(root, &args),
         "diff" => return diff(root, &args),
         "worktree" => return workspace(root, &args),
+        "sharedRevision" | "advanceShared" => return shared::run(root, op, &args),
         "runnerSnapshot" | "runnerApply" => return runner::run(root, op, &args),
         "workspaceUsage" => return storage::usage(root, args["id"].as_str()),
         "recycleCache" => return storage::recycle(root, &args),

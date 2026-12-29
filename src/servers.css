@@ -1,4 +1,5 @@
 .serverDirectory,
+.sharedRevision,
 .serverDirectory form,
 .sharedSpaces {
   display: flex;
@@ -37,6 +38,7 @@
   line-height: 1.55;
 }
 .serverDirectory [role="alert"],
+.sharedRevision [role="alert"],
 .sharedSpaces [role="alert"] {
   color: var(--error, #ee9388);
 }
@@ -45,6 +47,45 @@
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 14px;
+}
+.sharedRevision {
+  overflow-wrap: anywhere;
+}
+.sharedRevision .row {
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.sharedRevision .grow {
+  min-width: 90px;
+}
+.sharedRevision p {
+  margin: 0;
+}
+.sharedRevision small {
+  color: var(--muted);
+}
+.revisionCompare {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 1px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--line);
+  overflow: hidden;
+}
+.revisionCompare > div {
+  display: flex;
+  flex-direction: column;
+  padding: 15px;
+  background: var(--side);
+  gap: 6px;
+}
+.revisionCompare strong {
+  font-family: monospace;
+  font-size: 16px;
+}
+.revisionCompare span {
+  font-size: 13px;
 }
 .serverShare {
   background: var(--hover);

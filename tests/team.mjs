@@ -1,7 +1,7 @@
 import { desktop } from "./harness.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, renameSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -116,12 +116,13 @@ try {
       .filter({ hasText: sha.slice(0, 8) })
       .first();
     await share.click();
+    await p.getByText("Local edits or pending operation").waitFor();
+    await snap("revision-local-edits");
     await btn("Cancel");
     assert(!git("branch", "--list", "main-review").trim());
+    await p.locator(".oldRevisions > summary").click();
     await share.click();
-    await btn("Continue");
-    await p.getByText("This revision differs", { exact: false }).waitFor();
-    await btn("Continue");
+    await btn("Open separate copy");
     await p.locator(".top strong").getByText("main-review").first().waitFor();
     assert.equal(git("rev-parse", "main-review").trim(), sha);
     assert.match(git("diff"), /speed = 10/);
@@ -140,6 +141,57 @@ try {
     await p.getByRole("button", { name: "More actions" }).click();
     await p.locator("dialog").getByText("Playtest").first().waitFor();
     console.log("Offline desktop handoff passed");
+    await p.keyboard.press("Escape");
+    const teammate = join(tmp, "teammate");
+    git("clone", origin, teammate);
+    const next = (scene) => {
+      writeFileSync(join(teammate, "demo.tscn"), scene);
+      git(
+        "-C",
+        teammate,
+        "-c",
+        "user.name=Alice",
+        "-c",
+        "user.email=alice@example.invalid",
+        "commit",
+        "-am",
+        scene,
+      );
+      git("-C", teammate, "push", "origin", "HEAD:refs/heads/main-review");
+      return git("-C", teammate, "rev-parse", "HEAD").trim();
+    };
+    const check = async () => {
+      await p.locator("aside").getByText("Team work").first().click();
+      await p
+        .locator(".sharedSpace")
+        .filter({ hasText: "main-review" })
+        .getByRole("button", { name: "Check version" })
+        .click();
+      await p.locator(".revisionCompare").waitFor();
+    };
+    next("Move tables away from the door");
+    await check();
+    await p.getByText("Move tables away from the door").waitFor();
+    await snap("revision-update");
+    const latest = next("Add a second exit");
+    await btn("Update and open");
+    await p.getByText(/pushed version changed/).waitFor();
+    assert.equal(git("rev-parse", "main-review").trim(), sha);
+    await btn("Check again");
+    await p.getByText("Add a second exit").waitFor();
+    await btn("Update and open");
+    await p.locator(".sharedRevision").waitFor({ state: "hidden" });
+    assert.equal(git("rev-parse", "main-review").trim(), latest);
+    assert.match(git("diff"), /speed = 10/);
+    renameSync(origin, origin + ".offline");
+    await check();
+    await p.getByText(/Cannot reach origin/).waitFor();
+    assert.equal(
+      await p.getByRole("button", { name: "Update and open" }).count(),
+      0,
+    );
+    await snap("revision-offline");
+    console.log("Stale, refreshed, clean and offline versions passed");
   });
 } finally {
   if (server.exitCode === null) {
