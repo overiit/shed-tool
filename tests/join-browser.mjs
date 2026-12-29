@@ -189,6 +189,15 @@ async function inviteFromDirectory(open, url, key) {
   await admin.getByTitle("Invite to Kitchen Studio").click();
   await btn(admin, "Retry verification");
   await admin.getByLabel("Member label").fill("Level designer");
+  await admin.getByText("How can another computer connect?").click();
+  await admin.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+    configurable: true, value: { writeText: async (value) => { window.copied = value; } },
+  }));
+  await btn(admin, "Copy private network command");
+  assert.equal(await admin.evaluate(() => window.copied), "tailscale serve http://127.0.0.1:" + new URL(url).port);
+  await btn(admin, "Own domain");
+  await admin.getByText(/trusted HTTPS reverse proxy/).waitFor();
+  await admin.getByText("How can another computer connect?").click();
   await admin.screenshot({ path: ".context/screens/directory-invite.png" });
   await admin.evaluate(() =>
     Object.defineProperty(navigator, "clipboard", {
