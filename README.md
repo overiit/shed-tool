@@ -136,7 +136,7 @@ Press **Ctrl Shift O** or click the project name to switch. Type a project name,
 For a server behind your own domain, follow the [Compose and reverse proxy walkthrough](docs/docker.md). The server stores conversations, documents and media. It can run without a game checkout or an agent account. Contributors still fetch branches through Git.
 
 1. Select **Server projects** on the welcome screen or in the sidebar. Enter a server URL, API key and nickname once on this device. You can save multiple servers.
-2. As the server owner, open a repository. In **Server projects**, choose **Share with server**. Check the detected remote and optionally include existing tasks, docs and actions.
+2. As the server owner, open a repository. In **Server projects**, choose **Share with server**. Check the detected remote. Select **Review local tasks and docs after linking** or later open **Team work > Copy local work** in the team project. Select only the items and attachments everyone should see. Copies are independent, and team docs may be included in agent prompts. Linked tasks, chats, commands and unavailable or flagged items stay local. Screening cannot detect every secret.
 3. Teammates choose the same server and project. Shed matches recent local checkouts by remote, including HTTPS and SSH variants. Choose **Link and open** or clone the repository. Projects without a remote require a local copy.
 4. Open **Team work** to read shared conversations and see who has which workspace. New clients publish visible branch names and titles. Upgrading both clients enables discovery even before the first message. Push code through Git before teammates get a branch. Uncommitted files stay on the original device.
 

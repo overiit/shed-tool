@@ -26,7 +26,7 @@ try {
   for (const author of ["Ali", "Bo"]) {
     await desktop(
       "directory-" + author,
-      async ({ p, label, title, btn, git, tmp, snap, repo }) => {
+      async ({ p, label, title, btn, git, tmp, snap, repo, restart }) => {
         const first = author === "Ali";
         git(
           "remote",
@@ -42,6 +42,24 @@ try {
           await p.locator(".navscroll").getByText("Tasks").first().click();
           await btn("New task");
           await label("Title").fill("Offline idea");
+          await btn("Save");
+          await btn("New task");
+          await label("Title").fill("Try a new camera angle");
+          await btn("Save");
+          await btn("Project docs");
+          await btn("New doc");
+          await label("Title").fill("Kitchen lighting");
+          await label("Description").fill(
+            "Keep the counter bright during service.",
+          );
+          await p
+            .locator("dialog input[type=file]")
+            .first()
+            .setInputFiles({
+              name: "lighting.txt",
+              mimeType: "text/plain",
+              buffer: Buffer.from("Table lights stay warm."),
+            });
           await btn("Save");
         }
         if (!first) {
@@ -83,8 +101,17 @@ try {
               exact: true,
             })
             .waitFor();
-          await p.getByLabel(/Include existing tasks/).check();
+          await p.getByLabel(/Review local tasks/).check();
           await btn("Share project");
+          await label("Copy Offline idea").waitFor();
+          assert.equal(
+            await p.locator(".localCopies input:checked").count(),
+            0,
+          );
+          await label("Copy Offline idea").check();
+          await p.locator(".copyItem summary").click();
+          await snap("copy-local-work");
+          await btn("Copy to team");
           await p.locator("dialog[open]").waitFor({ state: "hidden" });
           await title("Server projects");
           await p
@@ -125,13 +152,22 @@ try {
             .click();
           await p.locator(".top[aria-label$=dining-room]").waitFor();
           await label("Message").fill("Look at the restaurant");
+          const upload = (match) =>
+            p.waitForResponse(
+              (response) =>
+                response.ok() &&
+                response.url().endsWith("/events") &&
+                response.request().method() === "POST" &&
+                response.request().postData()?.includes(match),
+            );
+          const sent = upload("Kitchen geometry inspected.");
           await title("Send");
           await p
             .getByText("Kitchen geometry inspected.", { exact: false })
             .first()
             .waitFor();
           await p.getByTitle("Send", { exact: true }).waitFor();
-          await p.waitForTimeout(1500);
+          await sent;
           await p
             .locator(".currentProject strong")
             .getByText("Kitchen Studio")
@@ -157,7 +193,9 @@ try {
             .locator(".taskCard")
             .filter({ hasText: "Offline idea" })
             .waitFor();
-          assert.equal(await p.locator(".taskCard").count(), 1);
+          assert.equal(await p.locator(".taskCard").count(), 2);
+          await btn("Project docs");
+          await p.getByText("lighting.txt", { exact: true }).waitFor();
           await title("Switch project");
           await search.press("ArrowDown");
           await p.keyboard.press("ArrowDown");
@@ -172,6 +210,27 @@ try {
             .filter({ hasText: "Test the counter" })
             .waitFor();
           assert.equal(await p.locator(".taskCard").count(), 2);
+          assert.equal(await p.getByText("Try a new camera angle").count(), 0);
+          await p.locator("aside").getByText("Team work").first().click();
+          await btn("Copy local work");
+          await p.getByText("Already copied").first().waitFor();
+          await btn("Cancel");
+          p = await restart();
+          await p.locator("aside").getByText("Team work").first().click();
+          await btn("Copy local work");
+          await label("Copy Offline idea").waitFor();
+          assert(await label("Copy Offline idea").isDisabled());
+          await label("Copy Kitchen lighting").check();
+          await title("Preview lighting.txt");
+          await p
+            .locator(".mediaDialog")
+            .getByText(/Table lights stay warm/)
+            .waitFor();
+          await p.keyboard.press("Escape");
+          const saveDoc = upload("Kitchen lighting");
+          await btn("Copy to team");
+          await p.locator("dialog[open]").waitFor({ state: "hidden" });
+          await saveDoc;
         } else {
           await p
             .locator(".serverProject")
@@ -231,6 +290,13 @@ try {
             .locator(".taskCard")
             .filter({ hasText: "Offline idea" })
             .filter({ hasText: "Ali" })
+            .waitFor();
+          assert.equal(await p.getByText("Try a new camera angle").count(), 0);
+          await btn("Project docs");
+          await p.getByText("lighting.txt", { exact: true }).click();
+          await p
+            .locator(".mediaDialog")
+            .getByText(/Table lights stay warm/)
             .waitFor();
           const owner = { authorization: "Bearer " + key };
           const killed = await fetch(new URL("v1/keys/" + member.id, url), {
