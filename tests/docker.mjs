@@ -1,13 +1,8 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { checkProxy } from "./https-proxy.mjs";
 import { createHash, randomUUID } from "node:crypto";
-import {
-  chmodSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -25,8 +20,14 @@ const env = Object.fromEntries(
 );
 let hosted = false;
 let generate = false;
-const docker = (args, input) =>
-  execFileSync(
+function diagnostics(text) {
+  return text
+    .replaceAll(key, "[private]")
+    .replace(/[A-Za-z0-9_-]{24,}/g, "[private]")
+    .slice(-1600);
+}
+function compose(...args) {
+  const result = spawnSync(
     "docker",
     [
       "compose",
@@ -36,10 +37,11 @@ const docker = (args, input) =>
       ...args,
     ],
     {
-      input,
       maxBuffer: 16 * 1024 * 1024,
+      timeout: args[0] === "build" ? 300000 : 150000,
       windowsHide: true,
-      stdio: ["pipe", "pipe", "inherit"],
+      stdio: ["ignore", "pipe", "pipe"],
+      encoding: "utf8",
       env: {
         ...env,
         COMPOSE_DISABLE_ENV_FILE: "1",
@@ -53,7 +55,26 @@ const docker = (args, input) =>
       },
     },
   );
-const compose = (...args) => docker(args).toString().trim();
+  if (result.status !== 0) {
+    let detail = diagnostics(result.stderr || "");
+    if (args[0] === "up") {
+      try {
+        detail += "\n" + diagnostics(compose("logs", "--tail", "12", "sync"));
+      } catch {
+        detail += "\nService logs unavailable.";
+      }
+    }
+    throw Error(
+      "docker compose " +
+        args[0] +
+        " failed (" +
+        (result.error?.code || result.status) +
+        ")\n" +
+        detail,
+    );
+  }
+  return (result.stdout + (args[0] === "logs" ? result.stderr : "")).trim();
+}
 
 async function check(previous) {
   compose("up", "-d", "--wait", "--wait-timeout", "120");
@@ -94,31 +115,18 @@ async function check(previous) {
   const download = await request(path, { headers });
   assert.equal(download.status, 200);
   assert.deepEqual(Buffer.from(await download.arrayBuffer()), data);
-  return { container, id: project.id };
+  return { container, id: project.id, address, release };
 }
 
 try {
-  const meta = join(dir, "server.json");
-  execFileSync("bun", [
-    "build",
-    "sync/server.ts",
-    "--target=bun",
-    "--outfile=" + join(dir, "server.js"),
-    "--metafile=" + meta,
-  ]);
-  const allow = new Set(readFileSync(".dockerignore", "utf8").split(/\r?\n/));
-  for (const path of Object.keys(
-    JSON.parse(readFileSync(meta, "utf8")).inputs,
-  )) {
-    const source = path.replaceAll("\\", "/");
-    if (!source.startsWith("node_modules/"))
-      assert(allow.has("!" + source), "Missing Docker build input: " + source);
-  }
+  execFileSync("bun", ["test", "tests/docker-context.test.ts"], {
+    stdio: "inherit",
+  });
   hosted = true;
   const base = JSON.parse(compose("config", "--format", "json")).services.sync;
   assert(!base.secrets && !base.ports);
   assert(base.volumes.every((v) => v.type === "volume"));
-  assert.equal(base.environment.SHED_OWNER_KEY, key);
+  assert(base.environment.SHED_OWNER_KEY === key);
   assert(!JSON.stringify(base.build).includes(key));
   generate = true;
   assert(
@@ -141,6 +149,7 @@ try {
   if (!configOnly) {
     const vault = name + "-backups";
     let created = false;
+    const failures = [];
     try {
       compose("build", "sync");
       chmodSync(file, 0o600);
@@ -229,13 +238,31 @@ try {
       assert.match(compose(...maintenance("backup")), /Local files: 1/);
       assert.match(compose(...maintenance("verify-backup")), /Local files: 1/);
       compose("down", "--volumes");
-      assert.match(compose(...maintenance("restore"), "--dry-run"), /Dry run passed/);
+      assert.match(
+        compose(...maintenance("restore"), "--dry-run"),
+        /Dry run passed/,
+      );
       assert.match(compose(...maintenance("restore")), /Local files: 1/);
-      await check(restarted);
+      const restored = await check(restarted);
+      await checkProxy(restored, key, () => compose("logs", "sync"));
+    } catch (error) {
+      failures.push(error);
     } finally {
-      compose("down", "--volumes", "--rmi", "local");
-      if (created) execFileSync("docker", ["volume", "rm", vault]);
+      try {
+        compose("down", "--volumes", "--rmi", "local");
+      } catch (error) {
+        failures.push(error);
+      }
+      if (created) {
+        try {
+          execFileSync("docker", ["volume", "rm", vault]);
+        } catch (error) {
+          failures.push(error);
+        }
+      }
     }
+    if (failures.length)
+      throw new AggregateError(failures, "Compose test or cleanup failed");
   }
   console.log(
     configOnly ? "Compose configuration passed" : "Docker sync restart passed",
