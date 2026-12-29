@@ -7,6 +7,7 @@ export const treeKey = (tree: Pick<Tree, "branch" | "head">) =>
 export function inShed(p: Project, tree: Tree) {
   const name = treeKey(tree);
   return (
+    p.openedPaths?.includes(tree.path) ||
     Object.hasOwn(p.active, name) ||
     Object.hasOwn(p.titles, name) ||
     p.workspaceModes?.[tree.path] === "pinned"

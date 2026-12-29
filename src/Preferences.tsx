@@ -426,11 +426,12 @@ export function ProjectSetup({
   skip: () => void;
 }) {
   const [picked, set] = useState(defaultSetup);
-  const [agent, chooseAgent] = useState(false);
+  const [method, chooseAgent] = useState<boolean>();
   const [accounts, showAccounts] = useState(false);
   const kinds = useMemo(() => profiles(local?.paths ?? []), [local?.paths]);
   const kind = kinds[0];
   const game = ["Godot", "Unity", "Unreal"].includes(kind);
+  const agent = method ?? (game && !local?.back);
   const offline = local && canDiscover(kinds);
   return (
     <section className="projectSetup">
@@ -460,6 +461,12 @@ export function ProjectSetup({
             </button>
           </div>
         </div>
+      )}
+      {offline && game && !agent && (
+        <p>
+          These commands cover the developer tools. Choose Ask an agent to set
+          up game actions.
+        </p>
       )}
       {offline && !agent ? (
         <LocalActions

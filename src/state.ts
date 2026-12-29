@@ -168,6 +168,7 @@ export type Project = {
   suspendedPlaces?: Record<string, Place>;
   closedBranches?: string[];
   closedPaths?: Record<string, string>;
+  openedPaths?: string[];
   workspaceModes?: Record<string, WorkspaceMode>;
   taskView?: "board" | "list" | "suggestions";
   replies: Record<

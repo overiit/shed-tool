@@ -766,6 +766,7 @@ function Workbench({
     if (!suspended) {
       forgetShortcuts(ws.key, tree.path);
       delete modes[tree.path];
+      p.openedPaths = p.openedPaths?.filter((path) => path !== tree.path);
       (p.closedPaths ??= {})["branch:" + tree.branch] = tree.path;
     }
     if (tree.path === root) {
@@ -1026,6 +1027,12 @@ function Workbench({
     }
     if (!remember && place.page === "Files" && place.file)
       editor.restore(place.root, place.file);
+    if (!wanted && !p.chats.some((c) => c.branch === target && !c.closed)) {
+      const source = page === "New workspace" ? work : chat;
+      const first = chatFor(p, target);
+      first.agent = source.agent;
+      first.choices = { ...source.choices };
+    }
     if (wanted) {
       reopenChat(p, wanted, notify);
       p.active[target] = wanted.id;
@@ -1235,7 +1242,11 @@ function Workbench({
     await ws.stop(root);
     if (jobHere) await send(chat, root, true);
   }
-  async function generateName(context: string, agent: number) {
+  async function generateName(
+    context: string,
+    agent: number,
+    exclude?: string,
+  ) {
     try {
       const answer = await call("agent", root, "title", {
         id: uuid(),
@@ -1243,7 +1254,12 @@ function Workbench({
         prompt: context.slice(0, 2000),
         readOnly: true,
       });
-      return workspaceName(answer.text, Object.values(p.titles));
+      return workspaceName(
+        answer.text,
+        Object.entries(p.titles)
+          .filter(([key]) => key !== exclude)
+          .map(([, value]) => value),
+      );
     } catch (error) {
       notify(
         "Could not generate a workspace name. Retry from the workspace menu. " +
@@ -1258,8 +1274,11 @@ function Workbench({
     naming.current.add(name);
     try {
       const title = await generateName(
-        "Describe the work on Git branch " + name,
+        name
+          .replace(/^(feature|fix|test|chore|refs|heads)\//i, "")
+          .replace(/[-_/]+/g, " "),
         chat.agent,
+        name,
       );
       if (!title) return;
       Object.defineProperty(p.titles, name, {
@@ -1275,6 +1294,10 @@ function Workbench({
   }
   const skipNaming = useRef("");
   useEffect(() => {
+    if (home && root !== home.path && !p.openedPaths?.includes(root)) {
+      (p.openedPaths ??= []).push(root);
+      save();
+    }
     const skip = skipNaming.current === branch;
     skipNaming.current = "";
     if (!skip && home && root !== home.path && !Object.hasOwn(p.titles, branch))
@@ -1285,6 +1308,21 @@ function Workbench({
     if (creating || needsBase) return;
     const prompt = work.draft.trim();
     if (!empty && !prompt && !work.attachments.length) return;
+    const ticket = navigation.current;
+    const attachments = work.attachments.slice();
+    const agent = work.agent;
+    function stillCurrent() {
+      return (
+        current.current === root &&
+        ticket === navigation.current &&
+        p.pending?.chat === work &&
+        p.pending.manualBase === manualBase &&
+        work.draft.trim() === prompt &&
+        agent === work.agent &&
+        attachments.length === work.attachments.length &&
+        attachments.every((a, i) => a === work.attachments[i])
+      );
+    }
     setCreating(true);
     try {
       const fallback =
@@ -1310,11 +1348,14 @@ function Workbench({
         context || "New workspace based on " + base,
         work.agent,
       );
-      const title =
+      const proposed =
         generated || workspaceName(fallback, Object.values(p.titles));
-      if (current.current !== root) return;
+      if (!stillCurrent())
+        throw Error(
+          "Workspace creation cancelled because you moved away or changed the draft. Review the draft and try again.",
+        );
       const name = slug(
-        title,
+        proposed,
         repo.branches.map((b) => b.name),
       );
       const sources = work.attachments.some((a) => a.source && !a.file);
@@ -1389,6 +1430,10 @@ function Workbench({
         for (const path of inside)
           refs.push({ ...(await snapshot(asset(root, path))), source: path });
       }
+      if (!stillCurrent())
+        throw Error(
+          "Workspace creation cancelled. Review the draft and try again.",
+        );
       const created = await git(root, "worktree", {
         name,
         base: manualBase || undefined,
@@ -1398,6 +1443,18 @@ function Workbench({
       );
       if (paths.length)
         await call("assets", created.path, "authorize", { paths }).catch(fail);
+      const title = workspaceName(proposed, Object.values(p.titles));
+      if (!stillCurrent()) {
+        p.titles[created.branch] = title;
+        save();
+        setPrevious((n) => n + 1);
+        notify(
+          "Created " +
+            title +
+            " without starting an agent. Your draft was kept.",
+        );
+        return;
+      }
       work.attachments = refs.map((a) =>
         a.source && !a.file && !a.folder
           ? { ...a, url: asset(created.path, a.source).url }
@@ -3729,7 +3786,9 @@ function Workbench({
                             onClick={() => create()}
                           >
                             {creating
-                              ? "Creating..."
+                              ? "Creating workspace with " +
+                                providers[work.agent] +
+                                "..."
                               : "Start in new workspace"}
                           </button>
                           <button

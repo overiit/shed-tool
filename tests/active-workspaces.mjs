@@ -22,12 +22,25 @@ await browserFixture("join-browser", async (_, open) => {
     window.branchFixture = ({ root: path, op, args }) => {
       if (op === "title") {
         window.requests.push({ op, args });
+        if (window.pause)
+          return new Promise(
+            (resolve) =>
+              (window.finishNaming = () => resolve({ text: "Old title" })),
+          );
         if (window.offline) throw Error("Agent offline");
         return { text: "Kitchen Shadows" };
       }
       if (op === "worktree") {
         window.requests.push({ op, args });
         const t = { branch: args.name, path: "/studio/" + args.name, head };
+        if (window.delayTree)
+          return new Promise(
+            (resolve) =>
+              (window.finishTree = () => {
+                worktrees.push(t);
+                resolve(t);
+              }),
+          );
         worktrees.push(t);
         return t;
       }
@@ -67,6 +80,15 @@ await browserFixture("join-browser", async (_, open) => {
     await input.press("Enter");
     await rows.filter({ hasText: title }).first().waitFor();
   };
+  await add.click();
+  const input = p.getByLabel("Find a branch");
+  await input.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  assert.ok(await input.isVisible());
+  await input.press("Escape");
+  await p.getByTitle("Agent and model", { exact: true }).click();
+  await p
+    .getByRole("button", { name: "Claude Code default", exact: true })
+    .click();
   await choose("dusk", "Kitchen Shadows");
   assert.equal(await rows.count(), 2);
   await choose("oven", "Kitchen Shadows 2");
@@ -91,7 +113,7 @@ await browserFixture("join-browser", async (_, open) => {
   const titles = requests.filter((r) => r.op === "title");
   assert.equal(titles.length, 4);
   assert.ok(
-    titles.every((t) => t.args.readOnly && t.args.provider === "codex"),
+    titles.every((t) => t.args.readOnly && t.args.provider === "claude"),
   );
   assert.equal(titles.at(-1).args.prompt, "Light the baking area");
   await p.screenshot({
@@ -107,4 +129,43 @@ await browserFixture("join-browser", async (_, open) => {
   await rows.filter({ hasText: "Main workspace" }).click();
   await rows.filter({ hasText: "offline-workspace" }).click();
   await rows.filter({ hasText: "Kitchen Shadows 5" }).waitFor();
+  const first = rows.filter({ hasText: "light/dusk" });
+  await first.click({ button: "right" });
+  await p.getByRole("menuitem", { name: "Rename with Claude Code" }).click();
+  await p.waitForFunction(
+    () => window.requests.filter((r) => r.op === "title").length === 7,
+  );
+  await p.getByRole("button", { name: "New workspace", exact: true }).click();
+  assert.equal(
+    await first.locator("strong").evaluate((el) => el.firstChild.textContent),
+    "Kitchen Shadows",
+  );
+  await p.evaluate(() => (window.pause = true));
+  const draft = p.getByLabel("Workspace prompt");
+  await draft.fill("Old request");
+  await p.getByRole("button", { name: "Create empty workspace" }).click();
+  await p.waitForFunction(() => window.finishNaming !== undefined);
+  await draft.fill("New request");
+  await p.evaluate(() => window.finishNaming());
+  await p
+    .getByText(/Workspace creation cancelled/)
+    .first()
+    .waitFor();
+  assert.equal(await draft.inputValue(), "New request");
+  assert.equal(await rows.count(), 6);
+  await p.evaluate(() => {
+    window.pause = false;
+    window.delayTree = true;
+  });
+  await p.getByRole("button", { name: "Create empty workspace" }).click();
+  await p.waitForFunction(() => window.finishTree !== undefined);
+  await rows.filter({ hasText: "Main workspace" }).click();
+  await rows
+    .filter({ hasText: "Main workspace" })
+    .and(p.locator(".here"))
+    .waitFor();
+  await p.evaluate(() => window.finishTree());
+  await rows.filter({ hasText: "Kitchen Shadows 6" }).waitFor();
+  await p.getByRole("button", { name: "New workspace", exact: true }).click();
+  assert.equal(await draft.inputValue(), "New request");
 });

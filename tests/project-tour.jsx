@@ -31,14 +31,16 @@ window.__TAURI_INTERNALS__ = {
     return JSON.stringify({ scripts: window.scripts });
   },
 };
-const paths = [
-  ...(window.mixed ? ["demo.csproj", "editor.csproj"] : []),
-  "tsconfig.json",
-  "bun.lock",
-  "package.json",
-  "src-tauri/tauri.conf.json",
-  "src-tauri/Cargo.toml",
-];
+const paths = window.cook
+  ? ["Cargo.toml", "game/project.godot"]
+  : [
+      ...(window.mixed ? ["demo.csproj", "editor.csproj"] : []),
+      "tsconfig.json",
+      "bun.lock",
+      "package.json",
+      "src-tauri/tauri.conf.json",
+      "src-tauri/Cargo.toml",
+    ];
 function Fixture() {
   const [page, show] = useState("Welcome to your project");
   const [command, edit] = useState("");

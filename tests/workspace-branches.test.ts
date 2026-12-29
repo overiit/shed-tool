@@ -22,6 +22,9 @@ test("A checkout needs local activity, a title or a pin", () => {
   p.active[t.branch] = "first";
   expect(inShed(p, t)).toBe(true);
   delete p.active[t.branch];
+  p.openedPaths = [t.path];
+  expect(inShed(p, { ...t, branch: "changed" })).toBe(true);
+  p.openedPaths = [];
   p.workspaceModes = { [t.path]: "pinned" };
   expect(inShed(p, t)).toBe(true);
   expect(treeKey(tree(""))).toBe("detached-abcde123");

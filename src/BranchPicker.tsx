@@ -44,6 +44,7 @@ export function BranchPicker({
         <div
           className="branchPicker"
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
             if (!["ArrowDown", "ArrowUp", "Enter"].includes(e.key)) return;
             const items = Array.from(
               e.currentTarget.querySelectorAll<HTMLButtonElement>(

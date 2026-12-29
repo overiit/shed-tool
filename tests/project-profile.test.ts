@@ -64,10 +64,14 @@ test("prefer declared package manager and do not infer ambiguous lockfiles", () 
 });
 test("game projects keep agent workflows and root manifests stay scoped", () => {
   expect(profiles(["src/project.godot", "package.json", "Cargo.toml"])).toEqual(
-    ["JavaScript", "Rust"],
+    ["Godot", "JavaScript", "Rust"],
   );
   expect(profiles(["demo/package.json"])).toEqual(["Other"]);
-  expect(profiles(["project.godot", "package.json"])).toEqual(["Godot"]);
+  expect(profiles(["project.godot", "package.json"])).toEqual([
+    "Godot",
+    "JavaScript",
+  ]);
+  expect(profiles(["project.godot", "Cargo.toml"])).toEqual(["Godot", "Rust"]);
   expect(() => suggestions(".NET", ["test.csproj", "demo.csproj"])).toThrow(
     "Multiple",
   );

@@ -67,6 +67,12 @@ await browserFixture("project-tour", async (p, open) => {
       ),
     ),
   );
+  const cook = await open(() => (window.cook = true));
+  await cook.getByText("Godot / Rust project").waitFor();
+  await cook.getByRole("button", { name: "Continue to workspace" }).waitFor();
+  await cook.getByRole("button", { name: "On this computer" }).click();
+  await cook.getByRole("button", { name: "Find actions" }).click();
+  await cook.getByText("cargo build", { exact: true }).waitFor();
   const mixed = await open(() => (window.mixed = true));
   const click = (name) =>
     mixed.getByRole("button", { name, exact: true }).click();

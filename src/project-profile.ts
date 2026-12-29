@@ -16,7 +16,6 @@ type Kind =
   | "Python"
   | "Other";
 export function profiles(paths: string[]): Kind[] {
-  if (paths.includes("project.godot")) return ["Godot"];
   if (paths.includes("ProjectSettings/ProjectVersion.txt")) return ["Unity"];
   if (paths.some((p) => /^[^/]+\.uproject$/.test(p))) return ["Unreal"];
   const kinds: Kind[] = [];
@@ -42,13 +41,16 @@ export function profiles(paths: string[]): Kind[] {
     )
   )
     kinds.push("Python");
+  if (paths.some((p) => p === "project.godot" || p.endsWith("/project.godot")))
+    return ["Godot", ...kinds];
   if (kinds.length) return kinds;
-  if (paths.some((p) => p.endsWith("/project.godot"))) return ["Godot"];
   if (paths.some((p) => p.endsWith(".uproject"))) return ["Unreal"];
   return ["Other"];
 }
 export function canDiscover(kinds: Kind[]) {
-  return !["Other", "Unity", "Unreal", "Godot"].includes(kinds[0]);
+  return kinds.some(
+    (kind) => !["Other", "Unity", "Unreal", "Godot"].includes(kind),
+  );
 }
 const managers = {
   bun: ["bun.lock", "bun.lockb"],
