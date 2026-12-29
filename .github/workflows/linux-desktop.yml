@@ -2,7 +2,7 @@ name: Test the Linux desktop
 
 on:
   pull_request:
-    branches: [main, coop-review, studio-candidate, studio-onboarding]
+    branches: [main, coop-review, studio-candidate, studio-onboarding, studio-session]
     paths:
       - ".github/workflows/linux-desktop.yml"
       - "src/**"
@@ -39,12 +39,16 @@ jobs:
           workspaces: src-tauri
       - run: bun install --frozen-lockfile
       - run: bun run build
-      - run: cargo build --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol --bin shed
+      - run: cargo build --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol --bin shed --bin shed-agent
       - run: bun build --compile sync/server.ts --outfile src-tauri/target/debug/shed-sync
+      - run: bun build --compile sync/runner.ts --outfile src-tauri/target/debug/shed-runner
       - name: Open a project, start sync and add a task
         run: xvfb-run -a -s "-screen 0 1600x1080x24" dbus-run-session -- node tests/linux-desktop.mjs
       - name: Send selected work and pull it on another desktop
         run: xvfb-run -a -s "-screen 0 1600x1080x24" dbus-run-session -- node tests/linux-git-flow.mjs
+      - name: Approve a runner and build saved changes on a separate checkout
+        timeout-minutes: 4
+        run: xvfb-run -a -s "-screen 0 1600x1080x24" dbus-run-session -- node tests/linux-runner.mjs
       - name: Edit, test and attach a failure log in a private draft
         run: xvfb-run -a -s "-screen 0 1600x1080x24" dbus-run-session -- node tests/linux-play.mjs
       - name: Start and stop a Godot game in Shed

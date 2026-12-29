@@ -14,7 +14,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { freePort } from "./harness.mjs";
 
 assert.equal(process.platform, "linux");
-const gitEnv = (home) => ({
+export const gitEnv = (home) => ({
   HOME: home,
   PATH: process.env.PATH,
   LANG: "C.UTF-8",
