@@ -1092,6 +1092,8 @@ fn shared_tools_are_opt_in_and_removable() {
     assert_eq!(load(&dest, "engine"), "updated");
     assert_eq!(share(false).unwrap()["linked"], false);
     assert!(!dest.exists());
+    assert_eq!(share(true).unwrap()["linked"], true);
+    assert_eq!(share(false).unwrap()["linked"], false);
     assert_eq!(load(&source, "engine"), "updated");
     fs::create_dir(&dest).unwrap();
     assert!(share(true).is_err());

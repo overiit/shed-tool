@@ -66,7 +66,7 @@ pub(super) fn shared(root: &Path, args: &Value) -> Result<Value> {
     let state = |linked: bool| json!({"source":source,"linked":linked});
     if change == Some(false) && linked {
         #[cfg(windows)]
-        junction::delete(&dest).map_err(err)?;
+        fs::remove_dir(&dest).map_err(err)?;
         #[cfg(unix)]
         fs::remove_file(&dest).map_err(err)?;
         return Ok(state(false));
