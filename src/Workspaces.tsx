@@ -446,8 +446,8 @@ export function Handoff({
         <small>Private chat. These notes stay on this device.</small>
       ) : (
         <small>
-          Share sends the pushed revision, note, chat and attachments to your
-          team. Push and sync the branch first. Local changes stay here.
+          Review your files and Git destination first. You can then share this
+          note with the pushed commit and choose whether to include the chat.
         </small>
       )}
       <div className="row">
@@ -474,10 +474,7 @@ export function Handoff({
             waiting ||
             checking ||
             !ws.client ||
-            !repo.head ||
-            !repo.upstream ||
-            !!repo.ahead ||
-            !!repo.behind
+            !repo.branch
           }
           onClick={() => share(note)}
         >

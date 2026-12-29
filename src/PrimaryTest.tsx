@@ -111,6 +111,7 @@ export function PrimaryTest({
   root,
   branch,
   shared,
+  expected,
   engine,
   run,
   prepare,
@@ -122,6 +123,7 @@ export function PrimaryTest({
   root: string;
   branch: string;
   shared?: import("./SharedWorkspaces").Report[];
+  expected?: string;
   engine?: string;
   run?: string;
   prepare?: string;
@@ -197,6 +199,7 @@ export function PrimaryTest({
   const tracking = info?.tracking;
   const source = tracking?.replace(/^refs\/remotes\//, "");
   const tip = remote ? info?.remote : info?.local;
+  const mismatch = !!expected && !!tip && tip.sha !== expected;
   const different = shared?.filter((r) => r.head && r.head !== tip?.sha);
   const [picked, pickProject] = useState("");
   const godot = tip?.projects.includes(picked) ? picked : tip?.projects[0];
@@ -302,7 +305,7 @@ export function PrimaryTest({
     }
   }
   async function launch() {
-    if (!tip) return;
+    if (!tip || mismatch) return;
     const steps = command
       ? cmd.trim()
       : [
@@ -387,7 +390,15 @@ export function PrimaryTest({
           (busy || status) && <small role="status">{busy || status}</small>
         )}
         {error && <p role="alert">{error}</p>}
-        {info && tip && (
+        {mismatch && (
+          <p role="alert">
+            This note refers to {expected?.slice(0, 10)}, but the branch now
+            points to {tip?.sha.slice(0, 10)}. Open the revision note to review
+            that commit, or choose Test pushed version in Workspaces to test the
+            latest push.
+          </p>
+        )}
+        {!mismatch && info && tip && (
           <>
             {different?.length ? (
               <p className="differentRevision">
@@ -568,7 +579,11 @@ export function PrimaryTest({
         <button
           className="primary"
           disabled={
-            !tip || !!tip.missing || !!busy || !(command ? cmd.trim() : engine)
+            mismatch ||
+            !tip ||
+            !!tip.missing ||
+            !!busy ||
+            !(command ? cmd.trim() : engine)
           }
           onClick={launch}
         >

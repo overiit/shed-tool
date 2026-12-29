@@ -91,6 +91,25 @@ export function sharedTrees(ws: Workspace) {
           member.device,
         );
   for (const peer of ws.peers) add(peer.branch, peer.branch, peer.nickname);
+  for (const row of ws.p.entries) {
+    if (
+      row.type === "handoff" &&
+      row.branch &&
+      !row.deleted &&
+      !row.localOnly &&
+      row.sharedProject &&
+      row.sharedProject === ws.p.config?.projectId
+    ) {
+      const current = groups.get(row.branch);
+      if (current) current.at = Math.max(current.at || 0, row.updated);
+      else
+        groups.set(row.branch, {
+          title: row.branch,
+          names: new Set(["Shared revision"]),
+          at: row.updated,
+        });
+    }
+  }
   return groups;
 }
 export function visibleToTeam(m: Message, ws: Workspace) {

@@ -68,6 +68,12 @@ await browserFixture("preview-saves", async (p) => {
       .evaluate((el) => el.scrollWidth <= el.clientWidth),
   );
   await save("preview-saves-shared");
+  await p.evaluate(() => {
+    window.missing = 0;
+    window.display("mismatch");
+  });
+  await p.getByText(/This note refers to abc456/).waitFor();
+  assert(await p.getByRole("button", { name: "Test version" }).isDisabled());
   await p.evaluate(() => window.display("current"));
   await p.locator(".launch button").first().click();
   assert.deepEqual(await launch(), { mode: "play", path: "game" });

@@ -162,6 +162,7 @@ import {
   type Program,
 } from "./terminal";
 import { GitActions, GitPage } from "./Git";
+import { SendRevision } from "./SendRevision";
 import { RunReport } from "./RunReport";
 import { describeRun, canReport } from "./run-report";
 import {
@@ -1599,6 +1600,7 @@ function Workbench({
     setModal("Review run report");
   }
   const [sharedTest, testShared] = useState<{
+    expected?: string;
     branch: string;
     root: string;
   }>();
@@ -1998,33 +2000,10 @@ function Workbench({
     },
     choose: newWorkspace,
   };
-  async function shareHandoff(text?: string) {
-    if (chat.privateChat) return notify("Private chats cannot be shared.");
-    if (checking) return notify("Wait for Git to refresh before sharing.");
-    const client = ws.client;
-    const fresh = await git<Repo>(root, "status").catch(fail);
-    if (
-      !fresh ||
-      !client ||
-      client !== ws.client ||
-      root !== current.current ||
-      fresh.branch !== repo.branch ||
-      fresh.head !== repo.head ||
-      !fresh.upstream ||
-      fresh.ahead ||
-      fresh.behind
-    ) {
-      void refresh(false);
-      return notify("Refresh and push the branch before sharing.");
-    }
-    ws.edit({
-      ...entry("handoff", chat.title, repo.head),
-      thread: chat.id,
-      branch,
-      handoffNote: text,
-    });
-    notify("Queued revision and chat for sync");
-    panel("Team work");
+  const [sendNote, setSendNote] = useState("");
+  function offerSend(text = "") {
+    setSendNote(text);
+    setModal("Send to team");
   }
   const entries = p.entries.filter((x) => !x.deleted);
   const findRunner =
@@ -2294,6 +2273,9 @@ function Workbench({
             : []),
           { name: "Workspace storage", run: () => panel("Workspace storage") },
           { name: "Workspace handoff", run: () => panel("Workspace handoff") },
+          ...(p.config
+            ? [{ name: "Send to team", run: () => offerSend() }]
+            : []),
           { name: "Search project", key: "Ctrl P", run: () => panel("Search") },
           { name: "Find in files", key: "Ctrl Shift F", run: editor.search },
           { name: "New workspace", run: () => newWorkspace() },
@@ -2497,6 +2479,27 @@ function Workbench({
         closed={closed}
         lock={lock}
       />
+    ) : modal === "Send to team" ? (
+      <SendRevision
+        key={ws.session?.project.id || "offline"}
+        root={root}
+        branch={repo.branch}
+        ws={ws}
+        chat={chat}
+        lock={lock}
+        refresh={() => void refresh(false)}
+        initialNote={sendNote}
+        files={() => {
+          close();
+          void go("Files");
+        }}
+        done={() => panel("Team work", branch)}
+        changes={() => {
+          close();
+          void go("Changes");
+        }}
+        connect={() => setModal("Team sync")}
+      />
     ) : modal === "Workspace handoff" ? (
       <Handoff
         checking={!!checking}
@@ -2504,7 +2507,7 @@ function Workbench({
         ws={ws}
         chat={chat}
         repo={repo}
-        share={shareHandoff}
+        share={offerSend}
         attach={(text) => {
           attach(
             promptAttachment({ title: "Handoff - " + branch, body: text }),
@@ -2906,7 +2909,13 @@ function Workbench({
       </>
     ) : (modal === previewTitle || testing) && primary ? (
       <PrimaryTest
-        key={JSON.stringify([root, primary.branch, testing?.branch])}
+        key={JSON.stringify([
+          root,
+          primary.branch,
+          testing?.branch,
+          testing?.expected,
+        ])}
+        expected={testing?.expected}
         root={root}
         shared={
           testing
@@ -3658,7 +3667,12 @@ function Workbench({
                       ) : checking ? (
                         <small role="status">Checking Git...</small>
                       ) : (
-                        <GitActions {...gitProps} />
+                        <GitActions
+                          {...gitProps}
+                          sendRevision={
+                            p.config ? () => offerSend() : undefined
+                          }
+                        />
                       )}
                       <div className="launch row" {...play.header}>
                         {!play.visible && play.button}
@@ -3992,33 +4006,11 @@ function Workbench({
                                     : chat.title}
                                 </strong>
                                 <button
-                                  className="outline"
-                                  disabled={
-                                    chat.privateChat ||
-                                    !repo.head ||
-                                    !repo.upstream ||
-                                    !!repo.ahead ||
-                                    !!repo.behind ||
-                                    !ws.client
-                                  }
-                                  onClick={async () => {
-                                    if (
-                                      await confirmAction(
-                                        "Share " +
-                                          branch +
-                                          " at " +
-                                          repo.head?.slice(0, 8) +
-                                          " with " +
-                                          ws.session?.project.name +
-                                          '? This includes the full chat "' +
-                                          chat.title +
-                                          '", replies and attachments. Local file edits stay here.',
-                                      )
-                                    )
-                                      await shareHandoff();
-                                  }}
+                                  className="primary"
+                                  disabled={chat.privateChat || !repo.branch}
+                                  onClick={() => offerSend()}
                                 >
-                                  Share pushed revision
+                                  Send to team
                                 </button>
                                 <button
                                   className="outline"
@@ -4029,7 +4021,7 @@ function Workbench({
                                 <small>
                                   {chat.privateChat
                                     ? "Private chats cannot be shared. Switch to a team chat to share a pushed revision."
-                                    : "Sharing includes earlier chat messages, replies and attachments. Push your branch first. Local edits stay here."}
+                                    : "Choose what to commit, review the push, then share a revision. Including chat is optional."}
                                 </small>
                                 {entries
                                   .filter((x) => x.type === "handoff")
@@ -4044,6 +4036,30 @@ function Workbench({
                                         {e.body.slice(0, 8)}
                                         <ArrowUpRight />
                                       </button>
+                                      {primary &&
+                                        !primary.bare &&
+                                        !primary.prunable &&
+                                        e.branch &&
+                                        e.body &&
+                                        !e.localOnly &&
+                                        e.sharedProject &&
+                                        e.sharedProject ===
+                                          ws.client?.config.projectId && (
+                                          <button
+                                            className="outline"
+                                            disabled={!!activePreview}
+                                            onClick={() => {
+                                              testShared({
+                                                branch: e.branch!,
+                                                root,
+                                                expected: e.body,
+                                              });
+                                              setModal(sharedTestTitle);
+                                            }}
+                                          >
+                                            Test this revision
+                                          </button>
+                                        )}
                                       {e.localOnly &&
                                         e.sharedProject ===
                                           ws.client?.config.projectId && (

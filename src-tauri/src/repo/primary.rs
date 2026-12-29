@@ -190,7 +190,7 @@ pub(super) fn cancel(id: &str) -> Result<Value> {
     Ok(Value::Null)
 }
 
-fn begin(id: &str) -> Result<Job> {
+pub(super) fn begin(id: &str) -> Result<Job> {
     let mut pending = EARLY.lock().map_err(|_| "Download unavailable")?;
     if let Some(i) = pending.iter().position(|key| key == id) {
         pending.remove(i);
