@@ -16,6 +16,13 @@ const server = spawn(resolve("out/shed-sync.exe"), [], {
 try {
   const [message] = await once(server.stdout, "data");
   const url = message.toString().trim().split(" at ")[1];
+  const member = await fetch(new URL("v1/keys", url), {
+    method: "POST",
+    headers: { authorization: "Bearer " + key },
+    body: JSON.stringify({ label: "Contributor" }),
+  }).then((r) => r.json());
+  assert.ok(member.key);
+  let code;
   for (const author of ["Ali", "Bo"]) {
     await desktop(
       "directory-" + author,
@@ -38,11 +45,14 @@ try {
           await btn("Save");
         }
         await title("Server projects");
+        if (first) await snap("connect-server");
         await label("Server address").fill(url);
-        await label("API key").fill(key);
+        await btn("API key");
+        await label("API key").fill(first ? key : member.key);
         await label("Nickname").fill(author);
         await btn("Connect server");
         if (first) {
+          await snap("directory-first-share");
           await btn("Share with server");
           await p
             .getByText("https://example.org/studio/kitchen.git", {
@@ -58,6 +68,13 @@ try {
             .filter({ hasText: "Linked" })
             .waitFor();
           await snap("server-directory");
+          await btn("Invite a teammate");
+          await label("Member label").fill("Chris");
+          await btn("Create invitation");
+          await p
+            .getByRole("button", { name: "Copy invitation link" })
+            .waitFor();
+          code = await p.locator(".inviteMember code").textContent();
           await p.keyboard.press("Escape");
           await p.locator("aside").getByText("Tasks").first().click();
           await btn("New task");
@@ -76,8 +93,45 @@ try {
             .waitFor();
           await p.getByTitle("Send", { exact: true }).waitFor();
           await p.waitForTimeout(1500);
+          await title("Switch project");
+          const menu = p.locator(".projectMenu");
+          await snap("team-and-local");
+          await menu
+            .locator("button")
+            .filter({ hasText: "This computer" })
+            .first()
+            .click();
+          await p
+            .locator(".currentProject small")
+            .filter({ hasText: "This computer" })
+            .waitFor();
+          await p.locator("aside").getByText("Tasks").first().click();
+          await p
+            .locator(".taskCard")
+            .filter({ hasText: "Offline idea" })
+            .waitFor();
+          assert.equal(await p.locator(".taskCard").count(), 1);
+          await title("Switch project");
+          await menu
+            .locator("button")
+            .filter({ hasText: new URL(url).host })
+            .first()
+            .click();
+          await p
+            .locator(".currentProject small")
+            .filter({ hasText: new URL(url).host })
+            .waitFor();
+          await p.locator("aside").getByText("Tasks").first().click();
+          await p
+            .locator(".taskCard")
+            .filter({ hasText: "Test the counter" })
+            .waitFor();
+          assert.equal(await p.locator(".taskCard").count(), 2);
         } else {
-          await btn("Link project");
+          await p
+            .locator(".serverProject")
+            .filter({ hasText: "Link project" })
+            .click();
           assert.equal(
             await label("Local checkout").inputValue(),
             repo.replaceAll("\\", "/"),
@@ -124,6 +178,45 @@ try {
       },
     );
   }
+  const headers = { authorization: "Bearer " + key };
+  const projects = await fetch(new URL("v1/projects", url), { headers }).then(
+    (r) => r.json(),
+  );
+  const shared = projects.find((row) => row.repo.includes("example.org"));
+  assert.ok(code);
+  await desktop(
+    "invite-welcome",
+    async ({ p, btn, label, git, repo, restart, snap }) => {
+      git("remote", "add", "origin", shared.repo);
+      await btn("Server projects");
+      await label("Server address").fill(
+        new URL(shared.path, url).href + "#invite=" + code,
+      );
+      await label("Nickname").fill("Chris");
+      await p.getByText(/Invitation recognized/).waitFor();
+      await btn("Accept invitation");
+      await btn("I have the folder");
+      await label("Local checkout").fill(repo);
+      await btn("Link and open");
+      await p
+        .locator(".currentProject small")
+        .filter({ hasText: new URL(url).host })
+        .waitFor();
+      const again = await restart();
+      await again
+        .locator(".currentProject small")
+        .filter({ hasText: new URL(url).host })
+        .waitFor();
+      await again.locator("aside").getByText("Tasks").first().click();
+      await again
+        .locator(".taskCard")
+        .filter({ hasText: "Test the counter" })
+        .waitFor();
+      await snap("invited-board");
+    },
+    false,
+    null,
+  );
   console.log(
     "Server directory, repository detection, task attribution and offline workspace discovery passed",
   );

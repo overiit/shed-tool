@@ -108,10 +108,12 @@ export async function desktop(name, run, liveReview = false, checkout) {
       resolve(process.env.SHED_EXE || "src-tauri/target/debug/shed.exe"),
       exe,
     );
-    if (name === "services" || name === "projects") {
+    if (name === "services" || name === "projects" || name === "private-host") {
       env.SHED_SERVERS = join(tmp, "servers");
       env.HOME = tmp;
-      for (const file of ["shed-sync.exe", "shed-runner.exe", "shed-agent.exe"])
+      for (const file of name !== "projects"
+        ? ["shed-sync.exe"]
+        : ["shed-sync.exe", "shed-runner.exe", "shed-agent.exe"])
         copyFileSync(resolve("out/package", file), join(tmp, file));
     }
     if (name === "runner-host") {
@@ -177,7 +179,7 @@ export async function desktop(name, run, liveReview = false, checkout) {
       browser = undefined;
       p = undefined;
       await launch();
-      await p.locator(".treeNav").waitFor();
+      await p.locator(".shell.desktop").waitFor();
       return p;
     }
     await launch();
@@ -193,6 +195,8 @@ export async function desktop(name, run, liveReview = false, checkout) {
       await label("Commercial license").fill("test-key");
       await btn("Continue");
     } else await btn("Use personally");
+    if (checkout === null)
+      return await run({ p, btn, title, label, snap, git, repo, tmp, restart });
     await label("Project folder").fill(checkout ?? repo);
     await btn("Open project");
     await p.locator(".treeNav").waitFor();
