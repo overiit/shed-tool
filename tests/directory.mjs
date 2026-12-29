@@ -292,7 +292,10 @@ try {
             .filter({ hasText: "Offline / " + new URL(url).host })
             .waitFor();
           await title("Switch project");
-          await p.locator(".profileRows").getByText("This computer").waitFor();
+          await p
+            .locator(".profileRows")
+            .getByRole("button", { name: "Demo kitchen This computer" })
+            .waitFor();
           await p.locator(".toast").waitFor({ state: "hidden" });
           await snap("switch-offline");
         }
