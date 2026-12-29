@@ -75,6 +75,8 @@ export function Runner({
   const client = ws.client;
   const owner = ws.session?.owner;
   const [tab, go] = useState("Devices");
+  const [remote, setRemote] = useState(!launch);
+  const [focus, show] = useState("");
   const [capability, filter] = useState("all");
   const [platform, system] = useState("");
   const [specs, update] = useState<JobSpec[]>();
@@ -102,6 +104,8 @@ export function Runner({
     setScopes({});
     update(undefined);
     go("Devices");
+    show("");
+    setRemote(!launch);
     filter("all");
     system("");
     setKeys([]);
@@ -128,10 +132,24 @@ export function Runner({
         );
         if (!abort.signal.aborted) {
           setDevices(list);
+          verify((id) =>
+            list.some(
+              (d) =>
+                d.id === id &&
+                !d.approved &&
+                d.online &&
+                d.compatible !== false,
+            )
+              ? id
+              : "",
+          );
           setPollError("");
         }
       } catch (e) {
-        if (!abort.signal.aborted) setPollError(String(e));
+        if (!abort.signal.aborted) {
+          verify("");
+          setPollError(String(e));
+        }
       }
       if (!abort.signal.aborted) setLoading(false);
       if (!abort.signal.aborted) timer = window.setTimeout(load, 3000);
@@ -228,6 +246,7 @@ export function Runner({
           : ["--clear-actions"]
         : [];
       if (
+        !scope &&
         specs &&
         !(await confirmAction(
           specs.length
@@ -240,12 +259,12 @@ export function Runner({
       if (
         scope &&
         !(await confirmAction(
-          "Pair this computer? Stop and revoke any old pairing first. This replaces the saved runner commands and login mappings on this computer. Match the ID in Devices before approving.",
+          "Pair this computer? Stop and revoke any old pairing first. This replaces saved commands and login mappings here. Approved users can run the enabled work with this computer's permissions and receive outputs. Match the ID in Devices before approving.",
         ))
       )
         return;
       const code = scope
-        ? (await runnerCall(connection, "pair", {})).code
+        ? (await runnerCall(connection, "pair", { scope })).code
         : undefined;
       if (ws.client !== client) return;
       launch([
@@ -259,21 +278,31 @@ export function Runner({
   const platforms = [
     ...new Set(devices.map((d) => deviceOS(d.platform))),
   ].sort();
+  function review(id = "") {
+    system("");
+    filter("all");
+    verify("");
+    show(id);
+    go("Devices");
+  }
+  const reviewing = devices.find((d) => d.id === focus);
   const commandVisible = (zip: boolean) =>
     capability === "all" || capability === (zip ? "zip" : "check");
-  const visible = devices.filter((device) => {
-    if (platform && deviceOS(device.platform) !== platform) return false;
-    if (capability === "all") return true;
-    if (!device.approved) return false;
-    const scope = device.scope ?? "both";
-    if (capability === "agent") return allowed(scope, "agent");
-    return (
-      allowed(scope, "action") &&
-      device.actions.some((action) =>
-        commandVisible(!!device.builds?.includes(action)),
-      )
-    );
-  });
+  const visible = reviewing
+    ? [reviewing]
+    : devices.filter((device) => {
+        if (platform && deviceOS(device.platform) !== platform) return false;
+        if (capability === "all") return true;
+        if (!device.approved) return false;
+        const scope = device.scope ?? "both";
+        if (capability === "agent") return allowed(scope, "agent");
+        return (
+          allowed(scope, "action") &&
+          device.actions.some((action) =>
+            commandVisible(!!device.builds?.includes(action)),
+          )
+        );
+      });
   return (
     <section className="runnerPanel">
       <header className="row">
@@ -292,6 +321,8 @@ export function Runner({
               aria-pressed={tab === value}
               onClick={() => {
                 go(value);
+                show("");
+                verify("");
                 setError("");
               }}
             >
@@ -307,87 +338,123 @@ export function Runner({
         <RecentBuilds key={connection.url} config={connection} refresh={tick} />
       ) : tab === "Devices" ? (
         <div className="runnerList">
-          <p id={reasonId}>
-            {blockedReason || (
-              <>
-                Choose where your agent works on <strong>{chat.branch}</strong>.
-                Click any build or test to run it once without moving your chat.
-              </>
-            )}
-          </p>
-          <div className="row runnerCard" data-current={!selected}>
-            <Monitor />
-            <strong className="grow">This computer</strong>
-            <button
-              className={selected ? "outline" : ""}
-              disabled={!selected || locked}
-              aria-pressed={!selected}
-              onClick={() => select()}
-            >
-              {selected ? (
-                "Use locally"
-              ) : (
-                <>
-                  <Check />
-                  Selected
-                </>
-              )}
-            </button>
-          </div>
-          {loading && <small>Checking devices...</small>}
-          {!loading && !devices.length && !pollError && (
-            <div className="runnerSettings">
-              <strong>No paired runners</strong>
-              <p>
-                {owner
-                  ? "Connect a trusted computer to build and test your work."
-                  : "Ask your server owner to grant access to a runner."}
-              </p>
-              {owner && (
-                <button className="outline" onClick={() => go("Set up")}>
-                  Set up a runner
-                </button>
-              )}
-            </div>
-          )}
-          {(devices.length > 0 || platform || capability !== "all") && (
-            <div className="row wrap runnerFilters">
-              <select
-                className="grow"
-                aria-label="Runner capability"
-                value={capability}
-                onChange={(e) => filter(e.target.value)}
-              >
-                <option value="all">All capabilities</option>
-                <option value="zip">Build a ZIP</option>
-                <option value="check">Commands without ZIP</option>
-                <option value="agent">Run an agent</option>
-              </select>
-              <select
-                className="grow"
-                aria-label="Runner platform"
-                value={platform}
-                onChange={(e) => system(e.target.value)}
-              >
-                <option value="">All platforms</option>
-                {platforms.map((os) => (
-                  <option key={os}>{os}</option>
-                ))}
-              </select>
-            </div>
-          )}
-          {!loading && devices.length > 0 && !visible.length && (
-            <p>
-              No devices match these filters.{" "}
-              <button
-                onClick={() => {
-                  system("");
-                  filter("all");
-                }}
-              >
-                Show all
+          {reviewing ? (
+            <div className="row wrap">
+              <button className="outline" onClick={() => review()}>
+                All devices
               </button>
-            </p>
+              <strong>
+                {reviewing.approved ? "Device approved" : "Review this device"}
+              </strong>
+              {reviewing.approved && blockedReason && (
+                <p id={reasonId}>{blockedReason}</p>
+              )}
+            </div>
+          ) : (
+            <>
+              <p id={reasonId}>
+                {blockedReason || (
+                  <>
+                    Choose where your agent works on{" "}
+                    <strong>{chat.branch}</strong>. Click any build or test to
+                    run it once without moving your chat.
+                  </>
+                )}
+              </p>
+              <div className="row runnerCard" data-current={!selected}>
+                <Monitor />
+                <strong className="grow">This computer</strong>
+                <button
+                  className={selected ? "outline" : ""}
+                  disabled={!selected || locked}
+                  aria-pressed={!selected}
+                  onClick={() => select()}
+                >
+                  {selected ? (
+                    "Use locally"
+                  ) : (
+                    <>
+                      <Check />
+                      Selected
+                    </>
+                  )}
+                </button>
+              </div>
+              {loading && <small>Checking devices...</small>}
+              {!loading && !devices.length && !pollError && (
+                <div className="runnerSettings">
+                  <strong>No paired runners</strong>
+                  <p>
+                    {owner
+                      ? "Connect a trusted computer to build and test your work."
+                      : "Ask your server owner to grant access to a runner."}
+                  </p>
+                  {owner && (
+                    <div className="row wrap">
+                      <button
+                        className="primary"
+                        onClick={() => {
+                          setRemote(true);
+                          go("Set up");
+                        }}
+                      >
+                        Set up another device
+                      </button>
+                      {launch && (
+                        <button
+                          className="outline"
+                          onClick={() => {
+                            setRemote(false);
+                            go("Set up");
+                          }}
+                        >
+                          Set up this computer
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+              {(devices.length > 0 || platform || capability !== "all") && (
+                <div className="row wrap runnerFilters">
+                  <select
+                    className="grow"
+                    aria-label="Runner capability"
+                    value={capability}
+                    onChange={(e) => filter(e.target.value)}
+                  >
+                    <option value="all">All capabilities</option>
+                    <option value="zip">Build a ZIP</option>
+                    <option value="check">Commands without ZIP</option>
+                    <option value="agent">Run an agent</option>
+                  </select>
+                  <select
+                    className="grow"
+                    aria-label="Runner platform"
+                    value={platform}
+                    onChange={(e) => system(e.target.value)}
+                  >
+                    <option value="">All platforms</option>
+                    {platforms.map((os) => (
+                      <option key={os}>{os}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              {!loading && devices.length > 0 && !visible.length && (
+                <p>
+                  No devices match these filters.{" "}
+                  <button
+                    onClick={() => {
+                      system("");
+                      filter("all");
+                    }}
+                  >
+                    Show all
+                  </button>
+                </p>
+              )}
+            </>
           )}
           {visible.map((device, index) => {
             const active = selected?.id === device.id;
@@ -522,17 +589,32 @@ export function Runner({
                     <small>Switch to this computer to keep working.</small>
                   )}
                 {owner && (
-                  <details>
+                  <details
+                    key={String(device.approved)}
+                    open={reviewing && !device.approved ? true : undefined}
+                  >
                     <summary>
                       {device.approved ? "Manage access" : "Approve device"}
                     </summary>
-                    <small style={{ overflowWrap: "anywhere" }}>
-                      Device ID {device.id}
+                    <small className="runnerIdentity">
+                      Device ID <code>{device.id}</code>
                     </small>
+                    {!device.approved && device.limit !== "agents" && (
+                      <small>
+                        {device.actions.length
+                          ? "Commands offered: " + device.actions.join(", ")
+                          : "No commands offered."}
+                      </small>
+                    )}
                     {!device.approved && (
                       <label className="row">
                         <input
                           type="checkbox"
+                          disabled={
+                            !!pollError ||
+                            !device.online ||
+                            device.compatible === false
+                          }
                           checked={verified === device.id}
                           onChange={(e) =>
                             verify(e.target.checked ? device.id : "")
@@ -575,7 +657,10 @@ export function Runner({
                         disabled={
                           busy ||
                           (!device.approved &&
-                            (verified !== device.id || !device.online))
+                            (verified !== device.id ||
+                              !device.online ||
+                              device.compatible === false ||
+                              !!pollError))
                         }
                         onClick={() =>
                           run(async () => {
@@ -592,6 +677,7 @@ export function Runner({
                               id: device.id,
                               access: grant[device.id] ?? device.access,
                             });
+                            verify("");
                             setScopes({});
                           })
                         }
@@ -642,6 +728,8 @@ export function Runner({
       {(owner || launch) && (
         <RunnerSetup
           active={tab === "Set up"}
+          remote={remote}
+          setRemote={setRemote}
           key={JSON.stringify([
             connection.url,
             connection.projectId,
@@ -656,7 +744,7 @@ export function Runner({
           hasActions={!!specs?.length}
           hasAccounts={!!mappings.length}
           devices={devices}
-          review={() => go("Devices")}
+          review={review}
         >
           {(scope) => (
             <>

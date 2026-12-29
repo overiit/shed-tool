@@ -9,13 +9,15 @@ your commands need on the runner. Keep the bundled `shed-agent` helper beside
 - **Agents, builds and tests** allows both independently. A command does not start an AI session unless the command itself calls an agent.
 
 1. Connect the desktop app to your sync server. In **Runners > Set up**, choose **This computer** or **Another device**. Choose what this device may run. For local setup, enter an optional name, add any commands, then choose **Pair this computer** and skip to step 3.
-2. On a remote runner, open a terminal in the checkout. Use the displayed command. Replace the sample server URL below with the HTTPS address of your project, including its project path. A loopback address works only on the same machine. Choose **Create pairing code**, then **Copy code**. Paste it into the hidden prompt. Keep the terminal open.
+2. For a remote runner, choose **Set up another device** or **Set up > Another device**. Open a terminal at the root of your checkout on the other computer. Use the displayed command. Replace the sample server URL below with the HTTPS address of your project, including its project path. A loopback address works only on the same machine. Choose **Create pairing code**, then **Copy code**. Paste it into the hidden prompt. Keep the terminal open.
 
    ```sh
    shed-runner --server https://sync.example.org --repo . --allow actions --action "Check=git status --short" --pair-stdin
    ```
 
-3. Match the ID printed in the terminal with the ID under **Devices > Approve device**. Choose the owner alone or also one trusted member key. Codes expire in ten minutes and work once. Use **Cancel code** to invalidate an unused code. Avoid putting the code in shell history. Keep server API keys off runner machines.
+   If the shell cannot find shed-runner, replace just the first word with its full path. In Windows PowerShell, for example, use `& "C:\Tools\Shed\shed-runner.exe"`. In macOS or Linux shells, use a path such as `"$HOME/Shed/shed-runner"`. Adapt these paths to your installation.
+
+3. When **Review device** appears, open it and match the full ID with the terminal before approving. You can also use **Devices > Approve device**. New servers tie the code to your chosen permission and one device ID. If the command asks for different permissions, copy the original command again or cancel the code and create a new one. On older servers, check pending requests and confirm their permissions manually. Choose the owner alone or also one trusted member key. Codes expire in ten minutes and work once. Use **Cancel code** to invalidate an unused code. Avoid putting the code in shell history. Keep server API keys off runner machines.
 4. Choose **Use runner** for agent requests from this workspace. To run just
    one build or test, click its name on a ready device. Your chat stays on
    the original computer. Follow progress and stop work from chat.

@@ -214,3 +214,24 @@
 .runnerPanel .scopeField span {
   min-width: 135px;
 }
+.runnerPanel .runnerGuide {
+  gap: 8px;
+}
+.runnerGuide > code {
+  padding: 10px 12px;
+  background: var(--stroke);
+  border-radius: 6px;
+  line-height: 1.55;
+}
+.runnerGuide small {
+  color: var(--hint);
+}
+.runnerPanel .runnerMatch {
+  border-color: var(--accent);
+}
+
+.runnerIdentity code {
+  user-select: text;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
