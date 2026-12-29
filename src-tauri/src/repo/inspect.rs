@@ -1,45 +1,75 @@
 use super::*;
 use std::time::{Duration, Instant};
 
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::{mpsc, LazyLock, Mutex};
+
 const FAILED: &str = "Could not read the project's Git settings.";
+const TIMEOUT: &str = "Git address lookup timed out.";
+static CHECKING: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Default::default);
+
+fn collect(mut pipe: impl Read + Send + 'static) -> mpsc::Receiver<Result<String>> {
+    let (send, receive) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut output = Vec::new();
+        let data = match pipe.by_ref().take(65537).read_to_end(&mut output) {
+            Ok(n) if n <= 65536 => utf8(output),
+            _ => Err(FAILED.to_string()),
+        };
+        let _ = send.send(data);
+    });
+    receive
+}
 
 fn inspect(root: &Path, args: &[&str], until: Instant) -> Result<String> {
-    let mut child = git(root)
-        .args(args)
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| FAILED)?;
-    let mut pipe = child.stdout.take().ok_or(FAILED)?;
-    let reader = std::thread::spawn(move || {
-        let mut output = Vec::new();
-        pipe.by_ref()
-            .take(65537)
-            .read_to_end(&mut output)
-            .map_err(err)?;
-        if output.len() > 65536 {
-            return Err(FAILED.to_string());
-        }
-        utf8(output)
-    });
+    let mut child = git(root).args(args).spawn().map_err(|_| FAILED)?;
+    let output = collect(child.stdout.take().ok_or(FAILED)?);
+    let errors = collect(child.stderr.take().ok_or(FAILED)?);
     loop {
         match child.try_wait() {
-            Ok(Some(status)) if status.success() => return reader.join().map_err(|_| FAILED)?,
-            Ok(Some(_)) => return Err(FAILED.into()),
+            Ok(Some(status)) if status.success() => {
+                return output
+                    .recv_timeout(until.saturating_duration_since(Instant::now()))
+                    .map_err(|_| TIMEOUT)?
+            }
+            Ok(Some(_)) => {
+                if let Ok(Ok(e)) =
+                    errors.recv_timeout(until.saturating_duration_since(Instant::now()))
+                {
+                    if e.contains("detected dubious ownership") {
+                        return Err("Git declined the folder ownership.".into());
+                    }
+                }
+                return Err(FAILED.into());
+            }
             Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(FAILED.into());
+                return Err(TIMEOUT.into());
             }
         }
     }
 }
 
 pub(super) fn addresses(root: &Path) -> Result<Value> {
+    if !CHECKING.lock().map_err(|_| FAILED)?.insert(root.to_owned()) {
+        return Err("Git is still checking this folder.".into());
+    }
+    let result = scan(root);
+    CHECKING.lock().map_err(|_| FAILED)?.remove(root);
+    result
+}
+
+fn scan(root: &Path) -> Result<Value> {
     let until = Instant::now() + Duration::from_secs(5);
-    let folder = inspect(root, &["rev-parse", "--show-toplevel"], until)?;
-    let top = Path::new(folder.trim_end_matches(['\r', '\n']));
-    if top.canonicalize().map_err(|_| FAILED)? != root.canonicalize().map_err(|_| FAILED)? {
+    let folder = inspect(
+        root,
+        &["rev-parse", "--show-prefix", "--is-inside-work-tree"],
+        until,
+    )?;
+    if !folder.lines().eq(["", "true"]) {
         return Err("Choose the repository root".into());
     }
     let listing = inspect(root, &["remote", "-v"], until)?;

@@ -44,7 +44,12 @@ await browserFixture("join-browser", async (p, open, origin) =>
         return new Promise((resolve) => {
           window.finishScan = () => {
             delete window.queryRemote;
-            resolve("https://example.org/studio/kitchen.git");
+            resolve({
+              choices: [
+                "https://example.org/studio/fork.git",
+                "https://example.org/studio/kitchen.git",
+              ],
+            });
           };
         });
       };

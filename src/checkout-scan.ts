@@ -51,11 +51,19 @@ function readRemote(path: string, fresh: boolean) {
           "Choose a default Git remote with an HTTPS or SSH address. Local paths are not shared.",
       };
     })
-    .catch((): Result => ({
-      url: null,
-      problem:
-        "Check that Git is installed and the project folder is accessible.",
-    }));
+    .catch((error): Result => {
+      const message = error instanceof Error ? error.message : String(error);
+      const problem =
+        message === "Git declined the folder ownership."
+          ? "Git blocked this folder because it has a different owner. Check its ownership before sharing."
+          : message === "Choose the repository root"
+            ? "Choose the top folder of the project."
+            : message === "Git address lookup timed out." ||
+                message === "Git is still checking this folder."
+              ? "The folder is slow to respond. Check the drive and try again."
+              : "Check that Git is installed and the project folder is accessible.";
+      return { url: null, problem };
+    });
   active.set(path, scan);
   const expires = window.setTimeout(() => {
     if (active.get(path) === scan) active.delete(path);

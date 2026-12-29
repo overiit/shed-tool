@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Server } from "lucide-react";
 import { directory, type DirectoryProject } from "../sync/client";
-import { matchingFolders } from "../sync/repository";
+import { matchingFolders, type CheckoutAddresses } from "../sync/repository";
 import { savedHosts } from "./hosts";
 import { serverName } from "./server-labels";
 import { scanCheckouts } from "./checkout-scan";
@@ -37,7 +37,7 @@ export function AvailableProjects({
   const [limits, more] = useState<Record<string, number>>({});
   const [busy, wait] = useState(true);
   const [failed, fail] = useState(false);
-  const [remotes, found] = useState<Record<string, string>>({});
+  const [remotes, found] = useState<CheckoutAddresses>({});
   const [incomplete, missingFolder] = useState(false);
   const [attempt, retry] = useState(0);
   const folders = [...new Set(items.map((p) => p.path).filter(Boolean))];
@@ -83,9 +83,9 @@ export function AvailableProjects({
               scanned = true;
               scanCheckouts(
                 folders,
-                (path, { url }) => {
-                  if (url === null) missingFolder(true);
-                  found((prev) => ({ ...prev, [path]: url || "" }));
+                (path, { url, choices }) => {
+                  if (url === null && !choices) missingFolder(true);
+                  found((prev) => ({ ...prev, [path]: choices || url }));
                 },
                 signal,
               );

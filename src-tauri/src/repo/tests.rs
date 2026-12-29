@@ -1241,6 +1241,11 @@ fn missing_upstream_and_submodules() {
 fn distinguish_missing_and_ambiguous_remotes() {
     let (_dir, root) = repo();
     let address = || run(&root, "remoteUrl", json!({})).unwrap();
+    let nested = root.join("nested");
+    fs::create_dir(&nested).unwrap();
+    assert!(run(&nested, "remoteUrl", json!({}))
+        .unwrap_err()
+        .contains("root"));
     assert_eq!(address(), "");
     query(&root, &["remote", "add", "first", "file:///example"]).unwrap();
     assert_eq!(address(), json!({"choices":[]}));

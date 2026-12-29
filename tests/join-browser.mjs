@@ -44,7 +44,12 @@ await browserFixture("join-browser", async (a, open, origin) =>
               new Promise((resolve) => {
                 window.finish = () => {
                   delete window.queryRemote;
-                  resolve("ssh://git@example.org/studio/kitchen.git");
+                  resolve({
+                    choices: [
+                      "https://example.org/studio/fork.git",
+                      "ssh://git@example.org/studio/kitchen.git",
+                    ],
+                  });
                 };
               });
           });
@@ -100,12 +105,10 @@ await browserFixture("join-browser", async (a, open, origin) =>
             })
             .waitFor();
           await p.evaluate(() => {
-            let calls = 0;
-            window.queryRemote = () =>
-              ++calls === 1 ? "https://example.org/studio/kitchen.git" : null;
+            window.failOpen = true;
           });
           await btn("Share project");
-          await p.getByText(/Project shared. Choose a default Git/).waitFor();
+          await p.getByText(/Folder unavailable/).waitFor();
           await p.evaluate(() => {
             window.queryRemote = () => "git@example.org:studio/kitchen.git";
           });

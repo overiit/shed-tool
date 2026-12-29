@@ -47,6 +47,7 @@ import {
 } from "../sync/client";
 import {
   matchingFolders,
+  type CheckoutAddresses,
   repositoryOptions,
   repositoryId as identity,
 } from "../sync/repository";
@@ -116,7 +117,7 @@ export function Servers({
     [transport, selectTransport] = useState(""),
     [review, record] = useState<RemoteCheck>(),
     [addressChoice, chooseAddress] = useState<string>(),
-    [remotes, found] = useState<Record<string, string | null>>({}),
+    [remotes, found] = useState<CheckoutAddresses>({}),
     [filter, search] = useState(""),
     [include, share] = useState(false),
     [creating, create] = useState(false),
@@ -165,19 +166,20 @@ export function Servers({
   function updateCheck(path: string, result: RemoteCheck) {
     if (path === current) {
       record(result);
-      chooseAddress(undefined);
+      chooseAddress((old) =>
+        old !== undefined &&
+        result.choices &&
+        (old ? result.choices.includes(old) : result.choices.length === 0)
+          ? old
+          : undefined,
+      );
     }
-    found((prev) => ({ ...prev, [path]: result.url }));
+    found((prev) => ({ ...prev, [path]: result.choices || result.url }));
   }
   const paths = [current, ...recent.map((ref) => ref.path)].filter(Boolean);
   const checking = paths.some((p) => !Object.hasOwn(remotes, p));
   const incomplete = paths.some((p) => remotes[p] === null);
-  const matching = (repo: string) =>
-    matchingFolders(
-      repo,
-      paths,
-      origin ? { ...remotes, [current]: origin } : remotes,
-    );
+  const matching = (repo: string) => matchingFolders(repo, paths, remotes);
   const options = repositoryOptions(selected?.repo || "");
   const source = options.find((item) => item.url === transport) || options[0];
   const candidates = matching(selected?.repo || "");
@@ -370,6 +372,7 @@ export function Servers({
     checkout = "",
     created = false,
     download?: ProjectCopy,
+    checked?: RemoteCheck,
   ) {
     const target = projectUrl(host!.url, row.path);
     if (
@@ -393,7 +396,7 @@ export function Servers({
         setTransfer(undefined);
       }
     } else if (!checkout) {
-      const result = await checkRemote(local, true);
+      const result = checked ?? (await checkRemote(local, true));
       const problem = result.problem;
       if (created && !accepts(result, row.repo))
         throw Error(
@@ -722,7 +725,7 @@ export function Servers({
                     });
                     list([row, ...fresh]);
                     createdRow(row);
-                    await connect(row, current, "", true);
+                    await connect(row, current, "", true, undefined, check);
                   })
                 }
               >
