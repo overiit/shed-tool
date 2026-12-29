@@ -90,7 +90,9 @@ export function ConnectServer({
     >
       {initial.invitation ? (
         <div className="joinTarget">
-          <strong>{new URL(url).origin}</strong>
+          <strong>
+            <bdi dir="ltr">{base(url)}</bdi>
+          </strong>
           <small>
             Invitation recognized. Continue only if you trust this server.
           </small>
@@ -141,8 +143,10 @@ export function ConnectServer({
       ) : fromLink ? (
         <small>
           Invitation recognized. Check that you trust{" "}
-          <strong>{new URL(url).host}</strong> before continuing. Nothing is
-          shared until you link a project.
+          <strong>
+            <bdi dir="ltr">{base(url)}</bdi>
+          </strong>{" "}
+          before continuing. Nothing is shared until you link a project.
         </small>
       ) : (
         <>
