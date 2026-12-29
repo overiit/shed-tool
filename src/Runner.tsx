@@ -1,3 +1,4 @@
+import { actionCheck } from "./RunnerCheck";
 import { useEffect, useId, useState } from "react";
 import {
   Monitor,
@@ -530,6 +531,9 @@ export function Runner({
                       {device.actions.map((action) => {
                         const build = device.builds?.includes(action);
                         if (!commandVisible(device, action)) return null;
+                        const check = ready
+                          ? actionCheck(device, action)
+                          : undefined;
                         return (
                           <button
                             key={action}
@@ -570,7 +574,14 @@ export function Runner({
                           >
                             {build ? <PackageOpen /> : <Play />}
                             <span className="grow">{action}</span>
-                            <small>{build ? "Build ZIP" : "Run once"}</small>
+                            <small>
+                              {!!check?.issues.length && (
+                                <span className="runnerWarning">
+                                  Check setup /{" "}
+                                </span>
+                              )}
+                              {build ? "Build ZIP" : "Run once"}
+                            </small>
                           </button>
                         );
                       })}

@@ -1,3 +1,6 @@
+import type { BuildCheck } from "./runner-check";
+import { actionCheck } from "../src/RunnerCheck";
+import { probeRunner } from "./runner-probe";
 import { unzipSync, zipSync } from "fflate";
 import { downloadBuild, readPart } from "./artifact";
 import { archiveOutput, freshOutput } from "./runner-build";
@@ -1616,3 +1619,85 @@ test("private downloads resume at the failed part and authenticate each request"
     globalThis.fetch = prev;
   }
 }, 10000);
+
+test("runner checks are scoped, bounded and discarded on downgrade or action change", async () => {
+  const owner = setup();
+  const { code } = await runnerCall(owner, "pair", {});
+  const { id, key } = await runnerCall({ ...owner, key: "" }, "redeem", {
+    code,
+    name: "Workshop",
+    platform: "linux",
+    actions: ["Package"],
+  });
+  const poll = (data: object) => runnerCall({ ...owner, key }, "next", data);
+  const device = async () => (await runnerCall<Device[]>(owner, ""))[0];
+  const check: BuildCheck = {
+    git: true,
+    checkout: true,
+    helper: true,
+    lfs: false,
+    temporary: true,
+    disk: "low",
+    tools: [{ name: "godot", found: false }],
+  };
+  const data = { checkVersion: 1, checkFor: ["Package"], check };
+  expect((await poll(data)).approved).toBe(false);
+  expect((await device()).check).toBeUndefined();
+  await runnerCall(owner, "approve", { id });
+  expect((await poll({ checkVersion: 1 })).requestCheck).toBe(true);
+  await poll(data);
+  const current = await device();
+  expect(current.check).toEqual(check);
+  const report = actionCheck(current, "Package");
+  expect(report?.issues.join(" ")).toContain("godot");
+  expect(report?.issues.join(" ")).toContain("2 GiB");
+  expect(report?.notes.join(" ")).toContain("LFS");
+  for (const bad of [
+    { online: false },
+    { busy: true },
+    { approved: false },
+    { compatible: false },
+    { checkUntil: 1 },
+    { check: undefined },
+  ])
+    expect(actionCheck({ ...current, ...bad }, "Package")).toBeUndefined();
+  expect(actionCheck(current, "Unknown")).toBeUndefined();
+  await poll({});
+  expect((await device()).check).toBeUndefined();
+  for (const bad of [
+    { ...check, path: "private" },
+    { ...check, tools: [{ name: "private", found: false }] },
+    { ...check, tools: [{ name: "bun", found: true, args: "private" }] },
+    { ...check, tools: [] },
+  ]) {
+    await poll({ ...data, check: bad });
+    expect((await device()).check).toBeUndefined();
+  }
+  await poll(data);
+  await poll({ checkVersion: 1, actions: ["Test"] });
+  await poll(data);
+  expect((await device()).check).toBeUndefined();
+  await runnerCall(owner, "approve", { id, scope: "agents" });
+  expect(
+    (await poll({ ...data, checkFor: ["Test"] })).requestCheck,
+  ).toBeUndefined();
+  expect((await device()).check).toBeUndefined();
+});
+test("runner probes never run commands or expose arguments", () => {
+  setup();
+  const report = probeRunner(dir, join(dir, "missing"), [
+    "node --private=secret",
+    "hidden-tool --secret",
+    "./secret-project",
+    "bun; secret",
+  ]);
+  expect(report.checkout).toBe(false);
+  expect(report.helper).toBe(false);
+  expect(report.tools.map((t) => t?.name ?? null)).toEqual([
+    "node",
+    null,
+    null,
+    null,
+  ]);
+  expect(JSON.stringify(report)).not.toContain("secret");
+});

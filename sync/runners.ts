@@ -1,3 +1,4 @@
+import { validCheck, type BuildCheck } from "./runner-check";
 import { type Database } from "bun:sqlite";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import {
@@ -74,6 +75,7 @@ const maxBody = 48 * 1024 * 1024;
 const canUse = (d: Device, m: Member) => !!m.owner || d.access === m.id;
 
 export class RunnerRoutes {
+  private checks = new Map<string, { time: number; check: BuildCheck }>();
   private db: Database;
   constructor(db: Database) {
     this.db = db;
@@ -289,6 +291,18 @@ export class RunnerRoutes {
             d.id,
           );
         }
+        const supportsChecks =
+          data.checkVersion === 1 && allowed(policy(d.id).scope, "action");
+        if (!supportsChecks || data.actions !== undefined)
+          this.checks.delete(d.id);
+        else if (data.check !== undefined) {
+          if (
+            JSON.stringify(data.checkFor) === d.actions &&
+            validCheck(data.check, JSON.parse(d.actions).length)
+          )
+            this.checks.set(d.id, { time: now, check: data.check });
+          else this.checks.delete(d.id);
+        }
         const task = db
           .transaction(() => {
             if (
@@ -314,6 +328,10 @@ export class RunnerRoutes {
           .immediate();
         return out({
           approved: true,
+          requestCheck:
+            (supportsChecks &&
+              now - (this.checks.get(d.id)?.time ?? 0) > 12000) ||
+            undefined,
           task: task?.task ?? null,
           sender: task?.sender,
           reuse: !!task && !!previous(task.task.id),
@@ -469,6 +487,24 @@ export class RunnerRoutes {
     }
     if (!post && req.method === "GET" && !action) {
       expire();
+      const checkFor = (
+        d: Device & RunnerVersion & { scope?: RunnerScope },
+      ) => {
+        const current = this.checks.get(d.id);
+        if (
+          !d.approved ||
+          !current ||
+          !allowed(d.scope ?? "both", "action") ||
+          now - d.seen > 15000 ||
+          !compatible(VERSION, d.protocol)
+        )
+          return {};
+        const checkTTL = Math.min(
+          15000 - (now - d.seen),
+          20000 - (now - current.time),
+        );
+        return checkTTL > 0 ? { check: current.check, checkTTL } : {};
+      };
       return out(
         db
           .query<
@@ -485,6 +521,7 @@ export class RunnerRoutes {
             limit: ceiling ?? "both",
             scope: d.scope ?? "both",
             actions: JSON.parse(d.actions),
+            ...checkFor(d),
             builds: outputs(d.id),
             busy: !!db
               .query(
@@ -741,9 +778,11 @@ export class RunnerRoutes {
           current.id,
         );
       }).immediate();
+      this.checks.delete(current.id);
       return out({ approved: true, scope });
     }
     if (action === "revoke") {
+      this.checks.delete(current.id);
       db.transaction(() => {
         db.query("DELETE FROM runner_scope WHERE device=?").run(data.id);
         db.query("DELETE FROM runner_outputs WHERE device=?").run(data.id);

@@ -1,3 +1,4 @@
+import { RunnerCheck } from "./RunnerCheck";
 import { useState } from "react";
 import { chooseAction } from "./confirm";
 import { git } from "./native";
@@ -66,6 +67,7 @@ export async function reviewAction(
         The computer runs its own saved command with this name. Only use a
         trusted device.
       </p>
+      <RunnerCheck device={device} action={action} />
       <div>
         Commit <code>{head}</code>
       </div>
