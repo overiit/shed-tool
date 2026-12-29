@@ -1,3 +1,4 @@
+import { servingCounter } from "./test-model.mjs";
 import { sound } from "./test-sound.mjs";
 import { desktop } from "./harness.mjs";
 import { execFileSync, spawn } from "node:child_process";
@@ -58,7 +59,7 @@ try {
     await p
       .locator(".composer input[type=file]")
       .first()
-      .setInputFiles(sound());
+      .setInputFiles([sound(), servingCounter()]);
     await title("Send");
     await p
       .locator(".answer strong")
@@ -153,6 +154,11 @@ try {
       shared.text,
       "[tray.wav @ 0:01.25]\nCan the tray sound fade out here?",
     );
+    await title("Close notes");
+    await p.locator(".feed .mediaTabs").getByTitle("counter.glb").click();
+    await p.locator(".feed .viewport canvas").click();
+    await label("New note on Cup #3").fill("Widen the base of this cup.");
+    await btn("Add note");
     await title("Close notes");
     await p.locator(".feed .mediaTabs").getByTitle("dish.png").click();
     await p.locator("aside").getByText("Tasks").first().click();
@@ -294,6 +300,26 @@ try {
     await a.label("Reply to note 1").fill("A faster fade would help.");
     await p.locator(".photoForm button").click();
     await p.getByText("A faster fade would help.").waitFor();
+    await btn("Mark done");
+    await btn("Reopen");
+    await title("Close notes");
+    assert.equal(await p.locator(".feed article").count(), count);
+    await btn("1 note / counter.glb");
+    await p
+      .locator(".photoEntry")
+      .getByText("Widen the base of this cup.")
+      .waitFor();
+    await p
+      .locator(".feed .selectedObject")
+      .filter({ hasText: "Cup #3" })
+      .waitFor();
+    await a
+      .label("Reply to note 1")
+      .fill("Agreed. Keep the second cup as it is.");
+    await p.locator(".photoForm button").click();
+    await p.getByText("Agreed. Keep the second cup as it is.").waitFor();
+    await p.locator(".feed").evaluate((el) => (el.scrollTop = 0));
+    await snap("model-peer");
     await btn("Mark done");
     await btn("Reopen");
     await title("Close notes");

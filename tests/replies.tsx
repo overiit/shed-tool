@@ -160,7 +160,7 @@ Object.assign(window, {
       queuedMessages: new Map(),
       session: { keyId: "mine" },
       canRecover: Workspace.prototype.canRecover,
-      p: { messages: [message] },
+      p: { messages: [message], chats: [{ id: message.thread }] },
       save() {},
       publish() {
         published++;
