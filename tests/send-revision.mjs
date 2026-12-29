@@ -50,6 +50,7 @@ const scope = () => ({
     })),
 });
 let relation = "";
+let interrupt = false;
 const ops = [];
 function request({ service, op, args }) {
   assert.equal(service, "git");
@@ -124,6 +125,7 @@ function request({ service, op, args }) {
     );
   }
   if (op === "sendVerify") {
+    if (interrupt) throw Error("Verification interrupted");
     if (pushed() !== args.stamp) throw Error("The team branch changed.");
     return scope();
   }
@@ -265,6 +267,62 @@ try {
     assert.equal(await button("Push to Git").count(), 0);
     assert.equal(await posted(), null);
     assert.equal(ops.filter((op) => op === "sendPush").length, 1);
+    relation = "ahead";
+    const tipBefore = pushed();
+    writeFileSync(join(repo, scene), "sunset");
+    await p.setViewportSize({ width: 1140, height: 830 });
+    await setup();
+    await p.getByRole("checkbox", { name: /dining room/ }).check();
+    await p.getByLabel("What changed?").fill("Light the terrace at sunset");
+    const note = p.getByLabel(/What should teammates test/);
+    await note.fill("Can you read the menu outdoors?");
+    await snap("send-update");
+    await click("Review commit");
+    await click("Save and check Git");
+    await button("Send update").waitFor();
+    assert.equal(pushed(), tipBefore);
+    assert.notEqual(head(), tipBefore);
+    assert.equal(await note.inputValue(), "Can you read the menu outdoors?");
+    await snap("send-review");
+    await click("Send update");
+    await click("Cancel");
+    assert.equal(await posted(), null);
+    assert.equal(pushed(), tipBefore);
+    await click("Send update");
+    await click("Push and share");
+    await p.waitForFunction(() => window.posted);
+    assert.equal(pushed(), head());
+    assert.equal((await posted()).body, head());
+    assert.equal(
+      (await posted()).handoffNote,
+      "Can you read the menu outdoors?",
+    );
+    assert.equal((await posted()).thread, undefined);
+    assert.equal(git("diff", "--cached", "--name-only"), draft);
+    writeFileSync(join(repo, scene), "dawn");
+    await setup();
+    await p.getByRole("checkbox", { name: /dining room/ }).check();
+    await p.getByLabel("What changed?").fill("Light the terrace at dawn");
+    await note.fill("Can you see the door?");
+    await click("Review commit");
+    await click("Save and check Git");
+    await click("Send update");
+    interrupt = true;
+    await click("Push and share");
+    await p.getByText("Verification interrupted").waitFor();
+    assert.equal(pushed(), head());
+    assert.equal(await posted(), null);
+    await p
+      .getByText(/Pushed to Git. The team update is still pending/)
+      .waitFor();
+    const pushes = ops.filter((op) => op === "sendPush").length;
+    interrupt = false;
+    await click("Return to review");
+    await click("Share revision");
+    await p.waitForFunction(() => window.posted);
+    assert.equal((await posted()).body, head());
+    assert.equal((await posted()).handoffNote, "Can you see the door?");
+    assert.equal(ops.filter((op) => op === "sendPush").length, pushes);
     active = join(temp, "second");
     run(temp, "clone", remote, active);
     const advance = (name) => {

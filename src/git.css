@@ -360,6 +360,13 @@
   white-space: pre-wrap;
   min-width: 0;
 }
+.sendAddress {
+  color: var(--hint);
+  overflow-wrap: anywhere;
+}
+.sendList label:has(input:checked) {
+  background: var(--line);
+}
 .sendList label:hover {
   background: var(--line);
   cursor: pointer;

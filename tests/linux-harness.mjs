@@ -244,6 +244,8 @@ export async function desktop(home, repo) {
       const actions = [
         "Review commit",
         "Commit locally",
+        "Save and check Git",
+        "Send update",
         "Check Git",
         "Push to Git",
         "Pull changes",

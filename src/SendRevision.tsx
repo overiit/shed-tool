@@ -207,20 +207,50 @@ export function SendRevision({
   const issue = blocked();
   const behind = review?.state === "behind";
   const diverged = review?.state === "different";
+  async function checkGit(saved: Scope) {
+    const problem = guard.current();
+    if (problem || !mounted.current) throw Error(problem || "Closed");
+    const remote = await request<Review>("sendReview", { stamp: saved.stamp });
+    const s = await inspect();
+    if (s.stamp !== saved.stamp)
+      throw Error("The branch changed. Start again.");
+    setScope(s);
+    setReview(remote);
+    go(remote.state === "same" ? "share" : "publish");
+    inform("");
+  }
   function check() {
-    void perform("Checking the Git server...", async () => {
-      const remote = await request<Review>("sendReview");
-      const s = await inspect();
-      if (s.stamp !== scope?.stamp)
-        throw Error("The branch changed. Start again.");
-      setScope(s);
-      setReview(remote);
-      go(remote.state === "same" ? "share" : "publish");
-      inform("");
+    if (scope)
+      void perform("Checking the Git server...", () => checkGit(scope));
+  }
+  function save(checkAfter: boolean) {
+    if (!scope || !selection) return;
+    void perform("Saving commit...", async () => {
+      await request("sendCommit", {
+        paths: picked,
+        message: message.trim(),
+        token: selection.token,
+      });
+      refresh();
+      edit("");
+      inform("Saved locally. Nothing pushed yet.");
+      const saved = await inspect();
+      load(saved, true);
+      if (!checkAfter) return;
+      if (saved.address !== scope.address || saved.remote !== scope.remote)
+        throw Error("The Git destination changed. Review it before checking.");
+      working("Checking the Git server...");
+      await checkGit(saved);
     });
   }
-  async function update() {
-    if (!scope || !review || diverged) return;
+  async function update(sendNote = false) {
+    if (!scope || !review || diverged || (sendNote && behind)) return;
+    const team = sendNote
+      ? "\n\nThen share this revision with " +
+        project?.name +
+        " in Team work." +
+        (note.trim() ? "\nTest note: " + note.trim() : "")
+      : "";
     const prompt = behind
       ? "Update this clean workspace to " +
         short(review.target!) +
@@ -234,9 +264,9 @@ export function SendRevision({
         "? Everyone with Git access can read these commits, including earlier file versions. Your chat is not included.";
     if (
       (await chooseAction(
-        behind ? "Pull changes?" : "Push to Git?",
-        prompt,
-        behind ? "Pull now" : "Push now",
+        behind ? "Pull changes?" : sendNote ? "Send update?" : "Push to Git?",
+        prompt + team,
+        behind ? "Pull now" : sendNote ? "Push and share" : "Push now",
       )) !== "accept"
     )
       return;
@@ -253,6 +283,11 @@ export function SendRevision({
             setUpload("");
           }
         }
+        inform(
+          behind
+            ? "Pulled the team version."
+            : "Pushed to Git. The team update is still pending.",
+        );
         refresh();
         const s = await inspect();
         if (
@@ -267,65 +302,88 @@ export function SendRevision({
           ...review,
           summary: behind ? review.commits[0]?.title || "" : review.summary,
         });
-        inform(behind ? "Pulled the team version." : "Pushed to Git.");
         go("share");
+        if (sendNote) {
+          working("Verifying the pushed commit...");
+          await queueRevision(s, review, false);
+        }
       },
     );
   }
+  const signature = () =>
+    JSON.stringify(
+      messages().map((m) => [
+        m.id,
+        m.text,
+        m.attachments.map((a) => [
+          a.name,
+          a.source,
+          a.file?.size,
+          a.file?.lastModified,
+        ]),
+      ]),
+    );
+  async function queueRevision(
+    saved: Scope,
+    revision: Review,
+    withChat: boolean,
+    approved = "",
+  ) {
+    if (!mounted.current) return;
+    const before = guard.current();
+    if (before) throw Error(before);
+    const result = await request<Scope>("sendVerify", { stamp: saved.stamp });
+    const problem = guard.current();
+    if (!mounted.current) return;
+    if (
+      problem ||
+      saved.stamp !== result.stamp ||
+      (withChat &&
+        (signature() !== approved ||
+          !messages().every(
+            (m) => visibleToTeam(m, ws) && m.state !== "working",
+          )))
+    )
+      throw Error(problem || "The chat or revision changed. Review it again.");
+    const queued = ws.edit({
+      ...entry(
+        "handoff",
+        withChat ? chat.title : revision.summary || branch,
+        saved.head,
+      ),
+      thread: withChat ? chat.id : undefined,
+      branch,
+      handoffNote: note.trim() || undefined,
+    });
+    if (queued === false)
+      throw Error(
+        "The revision could not be queued. Check team access before retrying.",
+      );
+    ws.notify(
+      "Queued " +
+        short(saved.head) +
+        " for team sync. Teammates can test the pushed branch in Team work.",
+    );
+    done();
+  }
   function share() {
     if (!scope || !review || (include && !canInclude)) return;
-    const signature = () =>
-      JSON.stringify(
-        messages().map((m) => [
-          m.id,
-          m.text,
-          m.attachments.map((a) => [
-            a.name,
-            a.source,
-            a.file?.size,
-            a.file?.lastModified,
-          ]),
-        ]),
-      );
-    const approved = include ? signature() : "";
-    void perform("Verifying the pushed commit...", async () => {
-      const result = await request<Scope>("sendVerify");
-      const problem = guard.current();
-      if (!mounted.current) return;
-      if (
-        problem ||
-        scope.stamp !== result.stamp ||
-        (include &&
-          (signature() !== approved ||
-            !messages().every(
-              (m) => visibleToTeam(m, ws) && m.state !== "working",
-            )))
-      )
-        throw Error(
-          problem || "The chat or revision changed. Review it again.",
-        );
-      const queued = ws.edit({
-        ...entry(
-          "handoff",
-          include ? chat.title : review.summary || branch,
-          scope.head,
-        ),
-        thread: include ? chat.id : undefined,
-        branch,
-        handoffNote: note.trim() || undefined,
-      });
-      if (queued === false)
-        throw Error(
-          "The revision could not be queued. Check team access before retrying.",
-        );
-      ws.notify(
-        "Queued " +
-          short(scope.head) +
-          " for team sync. Teammates can test the pushed branch in Team work.",
-      );
-      done();
-    });
+    const snapshot = include ? signature() : "";
+    void perform("Verifying the pushed commit...", () =>
+      queueRevision(scope, review, include, snapshot),
+    );
   }
+  const noteField = (
+    <label>
+      What should teammates test?
+      <textarea
+        rows={2}
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        placeholder="Optional note for Team work"
+      />
+    </label>
+  );
   const local = step === "files" || step === "save";
   return (
     <>
@@ -336,23 +394,18 @@ export function SendRevision({
           </strong>
           {scope?.head && <code title={scope.head}>{short(scope.head)}</code>}
         </div>
-        <small>
-          {local
-            ? "1 / Save locally"
-            : step === "share"
-              ? "3 / Share with the team"
-              : "2 / Publish to Git"}
-        </small>
+        {local && scope && (
+          <small className="sendAddress">{scope.address}</small>
+        )}
         {status && <p role="status">{status}</p>}
         {scope && !issue && !error && !busy && (
           <>
             {step === "files" && (
               <>
-                <h3>Which changes belong in this version?</h3>
+                <h3>Choose files for this version</h3>
                 <p>
-                  Save the full on-disk files, including edits made after
-                  staging. Unchecked edits stay local. Save any open editor
-                  drafts first.
+                  Select whole files, including edits made after staging.
+                  Unchecked edits stay local.
                 </p>
                 <label className="row">
                   <input
@@ -388,7 +441,9 @@ export function SendRevision({
                         {c.path}
                       </span>
                       <small>
-                        {changeLabels[c.work === "." ? c.index : c.work]}
+                        {paths.has(c.path)
+                          ? changeLabels[c.work === "." ? c.index : c.work]
+                          : "Stays local"}
                       </small>
                     </label>
                   )}
@@ -401,6 +456,7 @@ export function SendRevision({
                     placeholder="Adjust the dining room lighting"
                   />
                 </label>
+                {noteField}
               </>
             )}
             {step === "save" && selection && (
@@ -426,7 +482,9 @@ export function SendRevision({
                 {localEdits(remaining)}
                 <p>
                   Nothing is sent yet. Check for passwords, personal files and
-                  private assets before saving.
+                  private assets before saving. Save and check Git creates the
+                  commit locally, then reads the team branch. You review the
+                  upload next.
                 </p>
               </>
             )}
@@ -521,6 +579,16 @@ export function SendRevision({
                 )}
               </>
             )}
+            {step === "publish" && !diverged && !behind && (
+              <>
+                {noteField}
+                <p>
+                  Send update pushes to Git, then shares this version and note
+                  with {project?.name}. For Git only or to attach team chat
+                  later, use Push to Git.
+                </p>
+              </>
+            )}
             {step === "share" && review && (
               <>
                 <h3>Share the pushed revision</h3>
@@ -531,15 +599,7 @@ export function SendRevision({
                   revision in Team work while the branch still points to this
                   commit.
                 </p>
-                <label>
-                  What should teammates test?
-                  <textarea
-                    rows={3}
-                    value={note}
-                    onChange={(e) => setNote(e.target.value)}
-                    placeholder="Optional note"
-                  />
-                </label>
+                {noteField}
                 {canInclude ? (
                   <label className="row">
                     <input
@@ -677,23 +737,9 @@ export function SendRevision({
               {step === "save" && selection && (
                 <>
                   <button onClick={() => go("files")}>Back</button>
-                  <button
-                    className="primary"
-                    onClick={() =>
-                      perform("Saving commit...", async () => {
-                        await request("sendCommit", {
-                          paths: picked,
-                          message: message.trim(),
-                          token: selection.token,
-                        });
-                        refresh();
-                        load(await inspect(), true);
-                        edit("");
-                        inform("Saved locally. Nothing pushed yet.");
-                      })
-                    }
-                  >
-                    Commit locally
+                  <button onClick={() => save(false)}>Commit locally</button>
+                  <button className="primary" onClick={() => save(true)}>
+                    Save and check Git
                   </button>
                 </>
               )}
@@ -710,10 +756,15 @@ export function SendRevision({
               {step === "publish" && !diverged && (
                 <button
                   disabled={behind && !!scope.changes.length}
-                  className="primary"
-                  onClick={update}
+                  className={behind ? "primary" : "outline"}
+                  onClick={() => update()}
                 >
                   {behind ? "Pull changes" : "Push to Git"}
+                </button>
+              )}
+              {step === "publish" && !diverged && !behind && (
+                <button className="primary" onClick={() => update(true)}>
+                  Send update
                 </button>
               )}
               {step === "share" && (

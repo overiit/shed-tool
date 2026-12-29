@@ -114,7 +114,7 @@ await linuxTest(async (home) => {
   await owner.button("Review commit", dialog);
   await owner.visible(".sendRevision details summary");
   assert.equal(head(git), base);
-  await owner.approve(dialog, "Commit locally");
+  await owner.approve(dialog, "Save and check Git");
   await owner.visible(".sendDestination");
   const saved = head(git);
   assert.notEqual(saved, base);
@@ -122,7 +122,6 @@ await linuxTest(async (home) => {
   assert.equal(git("diff", "--name-only", base, saved).trim(), scene);
   assert.equal(git("ls-files", "--stage", "--", draft), pending);
   assert.equal(head(remote), base);
-  await owner.button("Check Git", dialog);
   await owner.visible(".sendRevision details[open] .sendList");
   assert(
     await owner.execute(
