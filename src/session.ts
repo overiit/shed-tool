@@ -79,7 +79,7 @@ type RemoteRow = {
     skipped?: boolean;
   };
 };
-type Downloaded = Attachment & { sharedIndex?: number; originalSlot?:number };
+type Downloaded = Attachment & { sharedIndex?: number; originalSlot?: number };
 const sharedPosition = (a: Downloaded) =>
   a.sharedIndex ?? Number.MAX_SAFE_INTEGER;
 const pendingFiles = ({ incoming }: RemoteRow) =>
@@ -94,6 +94,14 @@ export class Workspace {
   targets = new Map<string, Device>();
   client?: SyncClient;
   session?: Session;
+  private caughtUp?: SyncClient;
+  get readyToCopy() {
+    return (
+      !!this.client &&
+      this.caughtUp === this.client &&
+      this.status === "Connected"
+    );
+  }
   peers: Presence[] = [];
   status = "Local";
   jobs = new Map<string, Job>();
@@ -195,6 +203,10 @@ export class Workspace {
           markSeen(this.p);
           this.save();
         }
+        if (this.caughtUp !== client && this.client === client) {
+          this.caughtUp = client;
+          this.render();
+        }
         this.reconcile(client);
         this.reportInterruptions(client);
       },
@@ -226,6 +238,7 @@ export class Workspace {
       onStatus: (s) => {
         status = s;
         if (this.client === client) {
+          if (!client.connected) this.caughtUp = undefined;
           this.status = s;
           this.render();
         }
@@ -1007,28 +1020,6 @@ export class Workspace {
         (!e.sharedProject ||
           (e.localOnly && e.sharedProject === this.p.config?.projectId)),
     );
-  copyToTeam(source: Workspace) {
-    if (
-      source === this ||
-      !this.client ||
-      source.key !== this.key ||
-      source.p.config
-    )
-      throw Error("Open the local project to share its work.");
-    for (const entry of source.localEntries()) {
-      if (entry.deleted || !["task", "doc", "action"].includes(entry.type))
-        continue;
-      if (this.p.entries.some((e) => e.id === entry.id)) continue;
-      this.edit({
-        ...entry,
-        thread: undefined,
-        sharedProject: undefined,
-        baseRevision: undefined,
-        revision: undefined,
-        attachments: entry.attachments.map((a) => ({ ...a })),
-      });
-    }
-  }
   shareLocal = (ids: string[]) => {
     if (!this.client) throw Error("Connect to a project first.");
     const selected = new Set(ids);
