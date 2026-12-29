@@ -272,6 +272,13 @@ fn main() {
             r#"{"type":"result","result":"fixture-sunrise","usage":{"input_tokens":4}}"#
         );
     }
+    if text.contains("Review the timing of the handoff.") {
+        return println!(
+            "{}",
+            r#"{"type":"item.completed","item":{"type":"agent_message","text":"The handoff is ready for review."}}
+{"type":"turn.completed","usage":{"input_tokens":1}}"#
+        );
+    }
     if text.contains("Check the shared image") {
         return println!(
             "{}",

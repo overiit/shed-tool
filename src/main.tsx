@@ -1,6 +1,8 @@
 import { SyncStatus } from "./SyncStatus";
 import { summaryPrompt, unseen } from "./catchup";
 import { ShareLocalWork, localSource } from "./ShareLocalWork";
+import { PhotoNotes } from "./PhotoNotes";
+import type { NoteView } from "./pins";
 import {
   useWorkspaceList,
   SharedWorkspaces,
@@ -628,7 +630,7 @@ function Workbench({
     [tags, setTags] = useState(""),
     [preview, setPreview] = useState<Attachment>(),
     [compare, setCompare] = useState<{ path: string; rev?: string }>(),
-    [thread, setThread] = useState<Message>(),
+    [thread, setThread] = useState<Message | NoteView>(),
     [paths, setPaths] = useState<string[]>([]),
     [compact, setCompact] = useState(innerWidth < 980),
     [nav, setNav] = useState(innerWidth >= 980),
@@ -1976,7 +1978,19 @@ function Workbench({
       }
     />
   );
-  const notePanel = thread && (
+  const notes = thread && "image" in thread ? thread : undefined;
+  const parent =
+    thread &&
+    p.messages.find(
+      (m) =>
+        m.thread === chat.id &&
+        m.id === ("image" in thread ? thread.parent : thread.id),
+    );
+  const selectNotes = (view?: NoteView) => {
+    setThread(view);
+    if (view) setShelf(null);
+  };
+  const notePanel = parent && (
     <section style={{ width: replies }} className="discussionPane flexcol">
       <Resize
         name="Discussion width"
@@ -1984,15 +1998,27 @@ function Workbench({
         reverse
         set={(n) => resize("thread", n)}
       />
-      <Discussion
-        key={thread.id}
-        ws={ws}
-        chat={chat}
-        parent={thread}
-        close={() => setThread(undefined)}
-        preview={show}
-        attachBatch={attachBatch}
-      />
+      {notes ? (
+        <PhotoNotes
+          key={parent.id + ":" + notes.image}
+          ws={ws}
+          chat={chat}
+          parent={parent}
+          view={notes}
+          select={selectNotes}
+          attach={attachBatch}
+        />
+      ) : (
+        <Discussion
+          key={parent.id}
+          ws={ws}
+          chat={chat}
+          parent={parent}
+          close={() => setThread(undefined)}
+          preview={show}
+          attachBatch={attachBatch}
+        />
+      )}
     </section>
   );
   const assetPanel = shelf && (
@@ -3829,6 +3855,8 @@ function Workbench({
                             root={root}
                             attach={attach}
                             preview={show}
+                            notes={notes}
+                            selectNotes={selectNotes}
                             discuss={(m) => {
                               setThread(m);
                               setShelf(null);
