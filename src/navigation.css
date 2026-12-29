@@ -283,7 +283,7 @@
   border-top: 1px solid var(--line);
   margin-top: auto;
 }
-.navFoot div {
+.navFoot > div:not(.shedPop) {
   display: flex;
   align-items: center;
 }
@@ -303,7 +303,7 @@
   font-weight: 400;
   font-size: 11px;
 }
-.navFoot div button:last-child {
+.navFoot > div:not(.shedPop) button:last-child {
   width: auto;
   padding: 2px 6px;
   font: 11px monospace;
@@ -314,6 +314,58 @@
   width: 16px;
   height: 16px;
   opacity: 0.8;
+}
+.navFoot .syncButton > svg:last-child {
+  margin-left: auto;
+}
+.syncButton [data-warning="true"],
+.syncSummary [role="alert"] {
+  color: var(--accent);
+}
+.navFoot .shedPop:has(.syncSummary) {
+  width: min(340px, calc(100vw - 20px));
+  padding: 12px;
+}
+.syncSummary {
+  display: grid;
+  gap: 8px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.syncSummary p,
+.syncSummary small {
+  color: var(--hint);
+  margin: 0;
+  font-size: 12px;
+}
+.syncSummary .queueDetails {
+  display: grid;
+  gap: 3px;
+  padding: 10px;
+  background: var(--side);
+  border-radius: 6px;
+}
+.syncSummary button:not(.seg button) {
+  white-space: normal;
+  justify-content: space-between;
+  text-align: left;
+  min-width: 0;
+  padding: 6px;
+}
+.syncSummary button span {
+  min-width: 0;
+}
+.syncSummary .syncLinks button {
+  color: var(--text);
+  font-size: 13px;
+}
+.syncSummary button b {
+  color: var(--accent);
+  font-weight: 500;
+}
+.syncLinks {
+  padding-top: 6px;
+  border-top: 1px solid var(--stroke);
 }
 .frame #agentSlot > .agentTrigger {
   width: auto;

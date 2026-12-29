@@ -1,3 +1,4 @@
+import { SyncStatus } from "./SyncStatus";
 import {
   useWorkspaceList,
   SharedWorkspaces,
@@ -2939,20 +2940,7 @@ function Workbench({
                       </button>
                     )}
                     <div className="navFoot">
-                      <button
-                        onClick={() => setModal("Server projects")}
-                        title="Server projects"
-                      >
-                        <Users />
-                        <span>
-                          {ws.status === "Local" ? "Local only" : ws.status}
-                          <small>
-                            {ws.status === "Local"
-                              ? "Server projects"
-                              : "Server projects"}
-                          </small>
-                        </span>
-                      </button>
+                      <SyncStatus key={ws.key} ws={ws} panel={panel} go={go} />
                       <div>
                         <button onClick={() => setModal("Settings")}>
                           <Settings />
