@@ -164,6 +164,8 @@ try {
           "bun",
           "-e",
           `
+        const files=await import("node:fs");
+        if(!files.existsSync("/data/owner.key")||files.readdirSync("/data").some(name=>name.startsWith("owner.key.")&&name.endsWith(".tmp")))process.exit(1);
         const key=await Bun.file("/data/owner.key").text();
         if(!/^[a-f0-9]{64}$/.test(key))process.exit(1);
         const response=await fetch("http://127.0.0.1:4320/v1/session",{headers:{Authorization:"Bearer "+key}});

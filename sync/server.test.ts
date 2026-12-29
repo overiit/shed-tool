@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, test, spyOn } from "bun:test";
 import { Database } from "bun:sqlite";
 import {
   mkdtempSync,
@@ -9,6 +9,7 @@ import {
   linkSync,
   readdirSync,
   renameSync,
+  chmodSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -190,19 +191,95 @@ test("a restart promotes only a staged key matching the committed owner", async 
   writeFileSync(fake, planted, { mode: 0o600 });
   renameSync(path, pending);
   writeFileSync(path, planted, { mode: 0o600 });
-  expect(serve(generated).generatedOwner).toBe(false);
+  const notices: string[] = [];
+  const report = spyOn(console, "warn").mockImplementation((text) =>
+    notices.push(text),
+  );
+  try {
+    expect(serve(generated).generatedOwner).toBe(false);
+    expect(notices.some((text) => text.includes("conflicting owner.key"))).toBe(
+      true,
+    );
+    expect(
+      notices.some((text) => text.includes(planted) || text.includes(key)),
+    ).toBe(false);
+  } finally {
+    report.mockRestore();
+  }
   expect((await call("session", "GET", undefined, planted)).status).toBe(401);
   expect(readFileSync(path, "utf8") === planted).toBe(true);
   expect(existsSync(pending)).toBe(true);
   await servers.pop()!.close();
   rmSync(path);
   expect(serve(generated).generatedOwner).toBe(true);
-  expect(existsSync(fake) || existsSync(pending)).toBe(false);
+  expect(existsSync(pending)).toBe(false);
+  expect(readFileSync(fake, "utf8") === planted).toBe(true);
   expect(readFileSync(path, "utf8") === key).toBe(true);
   expect((await call("session", "GET", undefined, planted)).status).toBe(401);
   expect((await request("session", "GET", undefined, key)).owner).toBe(true);
 });
-for (const failure of ["insert", "link", "cleanup"]) {
+test("a missing database preserves complete staged keys but never adopts one", async () => {
+  root = mkdtempSync(join(tmpdir(), "shed-wrong-volume-"));
+  dirs.push(root);
+  const staged = () => join(root, "owner.key." + crypto.randomUUID() + ".tmp");
+  const original = staged(),
+    partial = staged(),
+    key = "c".repeat(64);
+  writeFileSync(original, key, { mode: 0o600 });
+  writeFileSync(partial, key.slice(0, 20), { mode: 0o600 });
+  expect(serve({ SHED_OWNER_KEY: "" }).generatedOwner).toBe(true);
+  expect(existsSync(partial)).toBe(false);
+  expect(readFileSync(original, "utf8") === key).toBe(true);
+  expect((await call("session", "GET", undefined, key)).status).toBe(401);
+});
+test("explicit rotation is independent of staged file scans", async () => {
+  init();
+  await servers.pop()!.close();
+  const db = new Database(join(root, "shed.sqlite"));
+  const replacement = crypto.randomUUID();
+  try {
+    expect(
+      setupOwner(db, root, replacement, {
+        list: () => {
+          throw Error("Read denied");
+        },
+      }),
+    ).toBe(false);
+  } finally {
+    db.close();
+  }
+  serve({ SHED_OWNER_KEY: "" });
+  expect((await call("session")).status).toBe(401);
+  expect((await request("session", "GET", undefined, replacement)).owner).toBe(
+    true,
+  );
+});
+test("recovery leaves linked or shared staged keys private and preserves access", async () => {
+  const generated = { SHED_OWNER_KEY: "" };
+  init(generated);
+  await servers.pop()!.close();
+  const path = join(root, "owner.key"),
+    pending = path + "." + crypto.randomUUID() + ".tmp",
+    copy = join(root, "linked");
+  renameSync(path, pending);
+  const key = readFileSync(pending, "utf8");
+  linkSync(pending, copy);
+  expect(serve(generated).generatedOwner).toBe(false);
+  expect(existsSync(path)).toBe(false);
+  expect((await request("session", "GET", undefined, key)).owner).toBe(true);
+  await servers.pop()!.close();
+  rmSync(copy);
+  if (process.platform !== "win32") {
+    chmodSync(pending, 0o640);
+    expect(serve(generated).generatedOwner).toBe(false);
+    expect(existsSync(path)).toBe(false);
+    await servers.pop()!.close();
+    chmodSync(pending, 0o600);
+  }
+  expect(serve(generated).generatedOwner).toBe(true);
+  expect(readFileSync(path, "utf8") === key).toBe(true);
+});
+for (const failure of ["insert", "link", "cleanup", "flush"]) {
   test(
     "first boot survives a failed " + failure + " and a restart",
     async () => {
@@ -220,8 +297,13 @@ for (const failure of ["insert", "link", "cleanup"]) {
           db.exec(
             "CREATE TRIGGER reject_owner BEFORE INSERT ON keys BEGIN SELECT RAISE(ABORT,'disk full'); END;",
           );
+        let flushes = 0;
         const create = () =>
           setupOwner(db, root, undefined, {
+            flush: () => {
+              if (++flushes === 2 && failure === "flush")
+                throw Object.assign(Error(), { code: "EIO" });
+            },
             link:
               failure === "link"
                 ? () => {
@@ -232,7 +314,9 @@ for (const failure of ["insert", "link", "cleanup"]) {
               throw Object.assign(Error(), { code: "EBUSY" });
             },
           });
-        if (failure === "cleanup") expect(create()).toBe(true);
+        if (failure === "flush")
+          expect(create).toThrow(/EIO.*Restart with the same data folder/);
+        else if (failure === "cleanup") expect(create()).toBe(true);
         else {
           expect(create).toThrow(
             failure === "link" ? /ENOTSUP.*SHED_OWNER_KEY/ : /Cannot install/,
@@ -249,9 +333,10 @@ for (const failure of ["insert", "link", "cleanup"]) {
       expect(staged()).toHaveLength(1);
       const prior = readFileSync(join(root, staged()[0]), "utf8");
       serve({ SHED_OWNER_KEY: "" });
-      expect(staged()).toHaveLength(0);
+      const installed = failure === "cleanup" || failure === "flush";
+      expect(staged()).toHaveLength(installed ? 0 : 1);
       const active = readFileSync(path, "utf8");
-      expect(active === prior).toBe(failure === "cleanup");
+      expect(active === prior).toBe(installed);
       expect((await request("session", "GET", undefined, active)).owner).toBe(
         true,
       );
