@@ -1,6 +1,13 @@
 import { type Database } from "bun:sqlite";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
-import { BUILD_CHUNK, isFileId, isText, isId, type Project } from "./protocol";
+import {
+  BUILD_CHUNK,
+  isFileId,
+  isText,
+  isId,
+  validStage,
+  type Project,
+} from "./protocol";
 import { VERSION, compatible } from "./version";
 import { validScope, allowed, type RunnerScope } from "./runner-scope";
 
@@ -184,6 +191,7 @@ export class RunnerRoutes {
       ).run(
         JSON.stringify({
           error: "Runner lease expired. Review the workspace before retrying.",
+          expired: true,
         }),
         now,
         now - 60000,
@@ -372,8 +380,20 @@ export class RunnerRoutes {
               ]),
             );
         }
-        db.query("UPDATE runner_jobs SET updated=? WHERE id=?").run(
+        const detail = JSON.parse(task.result);
+        if (validStage(data.stage)) {
+          detail.stage = data.stage;
+          detail.percent =
+            data.stage === "uploading" &&
+            Number.isInteger(data.percent) &&
+            data.percent >= 0 &&
+            data.percent <= 100
+              ? data.percent
+              : undefined;
+        }
+        db.query("UPDATE runner_jobs SET updated=?,result=? WHERE id=?").run(
           Date.now(),
+          JSON.stringify(detail),
           task.id,
         );
       } else {
@@ -437,12 +457,14 @@ export class RunnerRoutes {
       );
     if (req.method === "GET" && action === "builds") {
       expire();
+      const selected = new URL(req.url).searchParams.get("job");
+      if (selected !== null && !isId(selected)) return error("Invalid job ID.");
       return out(
         db
           .query(
-            "SELECT b.job AS id,b.name,b.revision,b.bytes,b.expires FROM runner_builds b JOIN runner_jobs j ON j.id=b.job WHERE j.state='done' AND b.expires>? AND ((j.sender=? AND EXISTS (SELECT 1 FROM runners r WHERE r.id=j.device AND r.approved=1 AND r.access=j.sender)) OR ?=1) ORDER BY b.expires DESC LIMIT 50",
+            "SELECT b.job AS id,b.name,b.revision,b.bytes,b.expires FROM runner_builds b JOIN runner_jobs j ON j.id=b.job WHERE j.state='done' AND b.expires>? AND ((j.sender=? AND EXISTS (SELECT 1 FROM runners r WHERE r.id=j.device AND r.approved=1 AND r.access=j.sender)) OR ?=1) AND (? IS NULL OR b.job=?) ORDER BY b.expires DESC LIMIT 50",
           )
-          .all(now, member.id, member.owner),
+          .all(now, member.id, member.owner, selected, selected),
       );
     }
     if (!post && req.method === "GET" && !action) {
@@ -507,6 +529,14 @@ export class RunnerRoutes {
       if (data.kind === "action") {
         if (!JSON.parse(d.actions).includes(data.action))
           return error("Action unavailable.", 403);
+        if (
+          data.expectsZip !== undefined &&
+          data.expectsZip !== outputs(d.id).includes(data.action)
+        )
+          return error(
+            "The output settings changed. Review the action in Runners before submitting.",
+            409,
+          );
       } else if (
         data.kind !== "agent" ||
         !["codex", "claude"].includes(data.request?.provider) ||
@@ -614,19 +644,33 @@ export class RunnerRoutes {
       const task = isId(data.id) && job(data.id);
       if (!task || (task.sender !== sender.id && !sender.owner))
         return error("Unknown runner job.", 404);
-      if (action === "cancel" || now - task.updated > 60000) {
+      if (
+        action === "status" &&
+        (task.state === "queued" || task.state === "running") &&
+        now - task.updated > 60000
+      )
+        expire();
+      if (action === "cancel") {
         db.query(
-          "UPDATE runner_jobs SET state=?,payload='',result='{}',updated=? WHERE id=? AND state IN ('queued','running')",
-        ).run(action === "cancel" ? "cancelled" : "failed", now, task.id);
+          "UPDATE runner_jobs SET state='cancelled',payload='',result='{}',updated=? WHERE id=? AND state IN ('queued','running')",
+        ).run(now, task.id);
       }
       const rows = db
         .query<{ seq: number; events: string }, [string, number]>(
           "SELECT seq,events FROM runner_log WHERE job=? AND seq>? ORDER BY seq LIMIT 8",
         )
         .all(task.id, Number.isSafeInteger(data.after) ? data.after : 0);
-      const final = job(task.id)!;
+      const final = job(task.id);
+      if (!final) return error("This job has expired.", 404);
+      const running =
+        final.state === "running" ? JSON.parse(final.result) : undefined;
       return out({
         state: final.state,
+        stage: running?.stage,
+        percent: running?.percent,
+        heartbeatMs: running
+          ? Math.max(0, Date.now() - final.updated)
+          : undefined,
         result:
           rows.length < 8 && ["done", "failed"].includes(final.state)
             ? JSON.parse(final.result)

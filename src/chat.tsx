@@ -1,5 +1,7 @@
 import { confirmAction as confirmRun } from "./confirm";
 import { Activity, activityLabel } from "./Activity";
+import { actionConsent } from "./runner-client";
+import { RunnerProgress, actionStatus } from "./RunnerProgress";
 import { ResponseText, responseText } from "./response";
 import { AttachIcon, CopyAction } from "./chat-actions";
 import { Suggestions } from "./suggestions";
@@ -47,13 +49,15 @@ function RunStatus({ message }: { message: Message }) {
     event?.type === "error" ||
     !!event?.exitCode ||
     event?.status === "failed";
-  const label = !live
-    ? message.text.trim().split("\n").at(-1) || "Request failed"
-    : event
-      ? activityLabel(event).label
-      : message.text
-        ? "Responding"
-        : "Starting";
+  const label = message.remoteAction
+    ? actionStatus(message, now)
+    : !live
+      ? message.text.trim().split("\n").at(-1) || "Request failed"
+      : event
+        ? activityLabel(event).label
+        : message.text
+          ? "Responding"
+          : "Starting";
   return (
     <button
       type="button"
@@ -591,6 +595,9 @@ export function Feed({
                   </button>
                 </div>
               </div>
+              {m.remoteAction && (
+                <RunnerProgress message={m} ws={ws} root={root} />
+              )}
               <Activity message={m} />
               {approvalFailed && (
                 <div className="turnFailure" role="alert">
@@ -617,7 +624,7 @@ export function Feed({
               {m.state === "done" && !!notes.length && (
                 <small className="finalAnswer">Final answer</small>
               )}
-              {m.state === "failed" && (
+              {m.state === "failed" && !m.remoteAction && (
                 <div className="turnFailure" role="alert">
                   <CircleAlert />
                   Request failed
@@ -656,17 +663,7 @@ export function Feed({
                                 );
                               const device = matches[0];
                               if (
-                                await confirmRun(
-                                  "Run " +
-                                    action +
-                                    " on " +
-                                    name +
-                                    " (" +
-                                    device.platform +
-                                    ", " +
-                                    device.id +
-                                    ") with your current workspace files?",
-                                )
+                                await confirmRun(actionConsent(device, action))
                               ) {
                                 if (ws.client !== client)
                                   throw Error(
@@ -693,7 +690,7 @@ export function Feed({
                     review={actions}
                   />
                 )}
-              {m.state === "interrupted" && <small>{m.state}</small>}
+              {m.state === "interrupted" && !m.remoteAction && <small>{m.state}</small>}
               {gallery.length > 0 && (
                 <Gallery
                   items={gallery}
@@ -753,6 +750,7 @@ export function Feed({
                 </div>
               )}
               {m === end &&
+                !m.remoteAction &&
                 ["failed", "interrupted"].includes(m.state || "") && (
                   <button className="outline" onClick={repeat}>
                     Continue with {providers[chat.agent]}
