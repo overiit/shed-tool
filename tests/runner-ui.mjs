@@ -20,7 +20,7 @@ try {
   await p.route("**/v1/runners/pair", (r) =>
     r.fulfill({
       headers,
-      json: { code: phrase, expires: Date.now() + 600000 },
+      json: { code: phrase, expires: Date.now() - 600000, ttlMs: 600000 },
     }),
   );
   await p.route("**/v1/runners/cancel-pair", (r) =>
@@ -135,9 +135,15 @@ try {
   await p.getByText("Continue", { exact: true }).click();
   await p.getByLabel("Playtest link").waitFor();
   await p.getByText("Set up", { exact: true }).click();
+  await p.getByPlaceholder("Use this computer's name").fill("My PC");
   await p.getByRole("button", { name: "Another device" }).click();
   await p.getByLabel("New device can run").selectOption("actions");
   await p.getByRole("button", { name: "Create pairing code" }).click();
+  await p.getByRole("button", { name: "Copy code" }).waitFor();
+  await p
+    .getByRole("button", { name: /View devices|Review pending devices/ })
+    .click();
+  await p.getByText("Set up", { exact: true }).click();
   await p.getByRole("button", { name: "Copy code" }).waitFor();
   assert(!(await p.locator("body").innerText()).includes(phrase));
   assert.match(
@@ -148,6 +154,10 @@ try {
   await p.getByRole("button", { name: "Cancel code" }).click();
   await p.getByText("Code cancelled.").waitFor();
   await p.getByRole("button", { name: "This computer" }).click();
+  assert.equal(
+    await p.getByPlaceholder("Use this computer's name").inputValue(),
+    "My PC",
+  );
   await p.getByLabel("New device can run").selectOption("both");
   await shot("local");
   await p.getByText("Add command", { exact: true }).click();

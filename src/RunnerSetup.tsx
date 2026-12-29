@@ -68,6 +68,7 @@ export function DeviceHelp({ device }: { device: Device }) {
 }
 type Ticket = { code: string; expires: number };
 export function RunnerSetup({
+  active,
   connection,
   launch,
   owner,
@@ -77,6 +78,7 @@ export function RunnerSetup({
   devices,
   review,
 }: {
+  active: boolean;
   connection: Config;
   launch: boolean;
   owner: boolean;
@@ -88,7 +90,7 @@ export function RunnerSetup({
 }) {
   const [remote, setRemote] = useState(!launch),
     [name, rename] = useState(""),
-    [scope, setScope] = useState<RunnerScope>("both"),
+    [scope, setScope] = useState<RunnerScope>("actions"),
     [ticket, setTicket] = useState<Ticket>(),
     [notice, say] = useState(""),
     [loading, wait] = useState(false),
@@ -132,7 +134,10 @@ export function RunnerSetup({
       } else {
         const next = await runnerCall(connection, "pair", {});
         tick(Date.now());
-        setTicket(next);
+        const ttl = Number.isFinite(next.ttlMs)
+          ? Math.min(next.ttlMs, 600000)
+          : 600000;
+        setTicket({ code: next.code, expires: Date.now() + ttl });
       }
     } catch (e) {
       say(String(e));
@@ -148,6 +153,7 @@ export function RunnerSetup({
       say("Clipboard unavailable. Allow clipboard access and try again.");
     }
   }
+  if (!active) return null;
   const pending = devices.filter((d) => !d.approved);
   return (
     <section className="runnerList">

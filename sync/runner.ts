@@ -794,7 +794,9 @@ export async function runRunner(argv: string[]) {
   }
   const names = Array.from(actions.keys());
   if (limit === "actions" && !names.length)
-    throw Error("Add an --action before pairing a builds and tests runner.");
+    throw Error(
+      "Builds and tests runners need a command. Keep saved actions or add an --action before starting.",
+    );
   const outputs = new Map<string, string>();
   for (const spec of outputSpecs) {
     const pos = spec.indexOf("="),
@@ -930,11 +932,7 @@ export async function runRunner(argv: string[]) {
           if (v.once) break;
         } else await delay(800);
       } catch (e) {
-        if (e instanceof HttpError && [401, 403].includes(e.code))
-          throw Error(
-            "Runner key revoked or unavailable. Pair again in Settings > Runners > Set up.",
-          );
-        if (e instanceof HttpError && e.code === 426) throw e;
+        if (e instanceof HttpError && [401, 403, 426].includes(e.code)) throw e;
         if (verified && !controller.signal.aborted)
           console.warn("Lost contact with sync. Reconnecting...");
         verified = false;

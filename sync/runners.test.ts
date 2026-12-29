@@ -171,6 +171,21 @@ test("owner can expire a code and narrow device permissions but cannot exceed th
   await expect(runnerCall(owner, "submit", agent)).rejects.toThrow("job type");
   await runnerCall(owner, "submit", action);
   expect((await runnerCall(device, "next", {})).task).toEqual(action);
+  const db = new Database(join(dir, "server", "shed.sqlite"));
+  try {
+    db.exec(
+      "CREATE TRIGGER blocked BEFORE DELETE ON runners BEGIN SELECT RAISE(ABORT, 'busy'); END",
+    );
+    await expect(runnerCall(owner, "revoke", { id })).rejects.toThrow();
+    expect((await runnerCall(owner, ""))[0]).toMatchObject({
+      limit: "actions",
+      scope: "actions",
+      approved: true,
+    });
+    db.exec("DROP TRIGGER blocked");
+  } finally {
+    db.close();
+  }
   await runnerCall(owner, "revoke", { id });
   await expect(runnerCall(device, "next", {})).rejects.toThrow("Pair");
   const second = await redeem(await pair(), "both");

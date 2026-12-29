@@ -70,6 +70,7 @@ export async function runRemote(
   },
   signal: AbortSignal,
   emit: (line: EventLine) => void,
+  persist: () => Promise<void>,
 ) {
   const { config, device, action } = target;
   const origin = message.runnerOrigin;
@@ -142,7 +143,16 @@ export async function runRemote(
     submitted = false,
     failures = 0;
   try {
-    if (origin) message.runnerOrigin = origin;
+    if (!origin)
+      throw Error("Reconnect to Team sync before starting a runner job.");
+    message.runnerOrigin = origin;
+    try {
+      await persist();
+      signal.throwIfAborted();
+    } catch (e) {
+      delete message.runnerOrigin;
+      throw e;
+    }
     await submitRunner(config, data, signal);
     submitted = true;
     for (;;) {

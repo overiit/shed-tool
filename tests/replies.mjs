@@ -100,9 +100,18 @@ try {
         : [],
     }),
   );
-  await p.route("**/v1/runners/submit", (r) =>
-    r.fulfill({ headers, json: {} }),
+  let submissions = 0;
+  await p.route("**/v1/runners/submit", (r) => {
+    submissions++;
+    return r.fulfill({ headers, json: {} });
+  });
+  await p.evaluate(() => (document.body.dataset.failSave = "1"));
+  await assert.rejects(
+    p.evaluate(() => window.recover(true)),
+    /Save failed/,
   );
+  assert.equal(submissions, 0);
+  await p.evaluate(() => delete document.body.dataset.failSave);
   assert.deepEqual(await p.evaluate(() => window.recover(true)), [
     "failed",
     1,

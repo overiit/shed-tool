@@ -203,6 +203,10 @@ Object.assign(window, {
         { id: message.id, history: [], readOnly: false },
         new AbortController().signal,
         (row) => message.events.push(row),
+        async () => {
+          if (!message.runnerOrigin) throw Error("Missing recovery pointer");
+          if (document.body.dataset.failSave) throw Error("Save failed");
+        },
       );
       message.state = res.error ? "failed" : "done";
       const applied = message.events.some(

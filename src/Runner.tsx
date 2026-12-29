@@ -189,6 +189,19 @@ export function Runner({
   async function start(scope?: RunnerScope, name?: string) {
     if (!launch) return;
     await run(async () => {
+      if (scope === "actions" && !specs?.length)
+        throw Error(
+          "Add a build or test command to pair an actions-only runner.",
+        );
+      if (
+        !scope &&
+        specs?.length === 0 &&
+        devices.length &&
+        devices.every((d) => d.limit === "actions")
+      )
+        throw Error(
+          "A builds and tests runner needs a command. Keep saved actions or add a new command before restarting.",
+        );
       const flags = specs
         ? specs.length
           ? ["--merge-actions", ...actionArgs(specs)]
@@ -204,10 +217,6 @@ export function Runner({
       )
         return;
       if (ws.client !== client) return;
-      if (scope === "actions" && !specs?.length)
-        throw Error(
-          "Add a build or test command to pair an actions-only runner.",
-        );
       if (
         scope &&
         !(await confirmAction(
@@ -537,47 +546,47 @@ export function Runner({
               </p>
             )}
         </div>
-      ) : (
-        <div className="runnerList">
-          <RunnerSetup
-            key={connection.url}
-            connection={connection}
-            owner={!!owner}
-            launch={!!launch}
-            start={start}
-            busy={busy}
-            devices={devices}
-            review={() => go("Devices")}
-          >
-            {launch && (
-              <HostActions
-                entries={ws.p.entries}
-                specs={specs}
-                update={update}
-              />
-            )}
-            {launch && owner && (
-              <RunnerAccounts
-                root={root}
-                members={keys}
-                mappings={mappings}
-                change={(next) => {
-                  setMappings(next);
-                  setClearMappings(!next.length);
-                }}
-                clear={clearMappings}
-                onClear={setClearMappings}
-              />
-            )}
-            {launch && !projectRoot && (
-              <p>
-                This project has a bare Git repository. Pair and restart the
-                runner from this same workspace each time. Pairing is saved for{" "}
-                <code>{root}</code>.
-              </p>
-            )}
-          </RunnerSetup>
-        </div>
+      ) : null}
+      {(owner || launch) && (
+        <RunnerSetup
+          active={tab === "Set up"}
+          key={JSON.stringify([
+            connection.url,
+            connection.projectId,
+            ws.session?.keyId,
+          ])}
+          connection={connection}
+          owner={!!owner}
+          launch={!!launch}
+          start={start}
+          busy={busy}
+          devices={devices}
+          review={() => go("Devices")}
+        >
+          {launch && (
+            <HostActions entries={ws.p.entries} specs={specs} update={update} />
+          )}
+          {launch && owner && (
+            <RunnerAccounts
+              root={root}
+              members={keys}
+              mappings={mappings}
+              change={(next) => {
+                setMappings(next);
+                setClearMappings(!next.length);
+              }}
+              clear={clearMappings}
+              onClear={setClearMappings}
+            />
+          )}
+          {launch && !projectRoot && (
+            <p>
+              This project has a bare Git repository. Pair and restart the
+              runner from this same workspace each time. Pairing is saved for{" "}
+              <code>{root}</code>.
+            </p>
+          )}
+        </RunnerSetup>
       )}
       {(error || pollError) && (
         <p role="alert">

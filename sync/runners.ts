@@ -586,7 +586,12 @@ export class RunnerRoutes {
         digest(code),
         expires,
       );
-      return out({ code, expires, project: project.id });
+      return out({
+        code,
+        expires,
+        ttlMs: expires - Date.now(),
+        project: project.id,
+      });
     }
     const current = isId(data.id) && device(data.id);
     if (!current) return error("Unknown runner.", 404);
@@ -628,13 +633,15 @@ export class RunnerRoutes {
       return out({ approved: true, scope });
     }
     if (action === "revoke") {
-      db.query("DELETE FROM runner_scope WHERE device=?").run(data.id);
-      db.query("DELETE FROM runner_outputs WHERE device=?").run(data.id);
-      db.query("DELETE FROM runner_versions WHERE device=?").run(data.id);
-      db.query("DELETE FROM runners WHERE id=?").run(data.id);
-      db.query(
-        "UPDATE runner_jobs SET state='cancelled',payload='',result='{}' WHERE device=? AND state IN ('queued','running')",
-      ).run(data.id);
+      db.transaction(() => {
+        db.query("DELETE FROM runner_scope WHERE device=?").run(data.id);
+        db.query("DELETE FROM runner_outputs WHERE device=?").run(data.id);
+        db.query("DELETE FROM runner_versions WHERE device=?").run(data.id);
+        db.query("DELETE FROM runners WHERE id=?").run(data.id);
+        db.query(
+          "UPDATE runner_jobs SET state='cancelled',payload='',result='{}' WHERE device=? AND state IN ('queued','running')",
+        ).run(data.id);
+      }).immediate();
       return out({ removed: true });
     }
     return error("Unknown runner route.", 404);
