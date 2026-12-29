@@ -1026,7 +1026,9 @@ export class Workspace {
       undefined,
       AbortSignal.timeout(2500),
     );
-    return devices.filter((d) => d.approved && d.online && d.actions.length);
+    return devices.filter(
+      (d) => d.approved && d.online && !d.busy && d.actions.length,
+    );
   }
   async send(
     root: string,

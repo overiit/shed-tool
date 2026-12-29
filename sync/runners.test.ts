@@ -1,4 +1,7 @@
-import { runGitProcess } from "./runner";
+import { unzipSync } from "fflate";
+import { archiveOutput, freshOutput } from "./runner-build";
+import { request } from "./client";
+import { runGitProcess, runRunner } from "./runner";
 import { Database } from "bun:sqlite";
 import { runnerAccounts } from "./runner-accounts";
 import { VERSION } from "./version";
@@ -13,13 +16,20 @@ import {
   readdirSync,
   copyFileSync,
   statSync,
+  linkSync,
+  symlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname, delimiter } from "node:path";
 import { execFileSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { startSync } from "./server";
-import { runnerCall, submitRunner, type Device } from "./runner-api";
+import {
+  runnerCall,
+  submitRunner,
+  outputPath,
+  type Device,
+} from "./runner-api";
 
 let dir: string, host: ReturnType<typeof startSync>;
 function setup() {
@@ -137,6 +147,7 @@ test("one-use pairing, per-runner access and cancellation", async () => {
     name: "Windows",
     platform: "win32",
     actions: ["Test"],
+    builds: ["Test"],
   };
   const { id, key } = await runnerCall(anonymous, "redeem", redeem);
   const runner = { url: owner.url, key };
@@ -227,7 +238,24 @@ test("one-use pairing, per-runner access and cancellation", async () => {
     progress.events,
   );
   await expect(runnerCall(guest, "status", status)).rejects.toThrow();
+  const badHash = "0".repeat(64);
+  const part = (key: string) =>
+    request(
+      owner.url + "/v1/runners/parts/" + job.id + "/" + badHash,
+      { method: "PUT", body: "bytes" },
+      key,
+    );
+  await expect(part(guest.key)).rejects.toThrow("not active");
+  await expect(part(runner.key)).rejects.toThrow("checksum");
+  await expect(
+    runnerCall(runner, "finish", {
+      id: job.id,
+      result: { build: { name: "test.zip", parts: [badHash] } },
+    }),
+  ).rejects.toThrow("incomplete");
+  expect(await runnerCall(owner, "builds")).toEqual([]);
   await runnerCall(owner, "cancel", status);
+  await expect(part(runner.key)).rejects.toThrow("not active");
   expect((await runnerCall(runner, "progress", progress)).cancel).toBe(true);
   await runnerCall(owner, "approve", { id, access: member.id });
   const second = {
@@ -411,6 +439,7 @@ test.skipIf(!existsSync(worker))(
       }).trim();
     git(local, "init");
     writeFileSync(join(local, "seed.txt"), "start\n");
+    writeFileSync(join(local, ".gitignore"), "/release/\n");
     git(local, "add", ".");
     git(
       local,
@@ -423,6 +452,20 @@ test.skipIf(!existsSync(worker))(
       "Start",
     );
     git(dir, "clone", local, remote);
+    const alias = join(dir, "alias");
+    symlinkSync(remote, alias, win ? "junction" : "dir");
+    await expect(
+      runRunner([
+        "--server",
+        owner.url,
+        "--repo",
+        remote,
+        "--worker",
+        worker,
+        "--state-dir",
+        join(alias, "keys"),
+      ]),
+    ).rejects.toThrow("outside the Git checkout");
     writeFileSync(join(local, "seed.txt"), "local edits\n");
     const operation = (op: string, input: object = {}) =>
       JSON.parse(
@@ -434,6 +477,7 @@ test.skipIf(!existsSync(worker))(
     const snapshot = operation("runnerSnapshot");
     const { code } = await runnerCall(owner, "pair", {});
     let progress = 0,
+      uploaded = 0,
       finish = 0;
     const proxy = Bun.serve({
       hostname: "127.0.0.1",
@@ -453,6 +497,8 @@ test.skipIf(!existsSync(worker))(
           }
           return new Response(null, { status: 503 });
         }
+        if (path.includes("/runners/parts/") && ++uploaded === 1)
+          return new Response(null, { status: 503 });
         const deliver = path.endsWith("/finish");
         if (deliver && ++finish === 1)
           return new Response(null, { status: 503 });
@@ -474,8 +520,8 @@ test.skipIf(!existsSync(worker))(
       },
     });
     const action = win
-      ? 'type "seed.txt" && copy "seed.txt" "proof copy.txt" && move "proof copy.txt" proof.txt'
-      : "cat seed.txt && cp seed.txt proof.txt";
+      ? 'type "seed.txt" && copy "seed.txt" "proof copy.txt" && move "proof copy.txt" proof.txt && mkdir release && copy seed.txt release\\game.txt'
+      : "cat seed.txt && cp seed.txt proof.txt && mkdir release && cp seed.txt release/game.txt";
     const run = (env?: NodeJS.ProcessEnv) =>
       Bun.spawn(
         [
@@ -490,7 +536,9 @@ test.skipIf(!existsSync(worker))(
           join(dir, "keys"),
           "--worker",
           worker,
-          ...(env ? [] : ["--action", "Verify=" + action]),
+          ...(env
+            ? []
+            : ["--action", "Verify=" + action, "--output", "Verify=release"]),
           "--once",
         ],
         { stdout: "pipe", stderr: "pipe", env },
@@ -506,6 +554,10 @@ test.skipIf(!existsSync(worker))(
       }
       if (!device) throw Error("CLI not registered");
       await runnerCall(owner, "approve", { id: device.id });
+      for (let attempts = 0; attempts < 60; attempts++) {
+        if ((await runnerCall(owner, ""))[0].builds?.includes("Verify")) break;
+        await delay(100);
+      }
       const id = crypto.randomUUID();
       await runnerCall(owner, "submit", {
         ...snapshot,
@@ -514,14 +566,51 @@ test.skipIf(!existsSync(worker))(
         kind: "action",
         action: "Verify",
       });
+      expect((await runnerCall(owner, ""))[0].busy).toBe(true);
       const status = await proc.exited;
       const log = await new Response(proc.stderr).text();
       expect(status, log).toBe(0);
-      expect(progress).toBeGreaterThan(3);
-      expect(finish).toBe(3);
+      expect(progress, log).toBeGreaterThan(3);
+      expect(finish, log).toBe(3);
       const done = await runnerCall(owner, "status", { id });
       expect(done.state, log + JSON.stringify(done)).toBe("done");
       expect(JSON.stringify(done.events)).toContain("local edits");
+      expect(JSON.stringify(done.events)).toContain("Uploading build: 100%");
+      expect(uploaded).toBeGreaterThan(1);
+      const builds = await runnerCall(owner, "builds");
+      expect(builds[0].id).toBe(id);
+      expect((await runnerCall(owner, ""))[0].busy).toBe(false);
+      expect(
+        (
+          await (
+            await request(owner.url + "/v1/playtests", {}, owner.key)
+          ).json()
+        ).length,
+      ).toBe(0);
+      const other = await (
+        await request(
+          owner.url + "/v1/keys",
+          { method: "POST", body: JSON.stringify({ label: "Reviewer" }) },
+          owner.key,
+        )
+      ).json();
+      const reviewer = { url: owner.url, key: other.key };
+      expect(await runnerCall(reviewer, "builds")).toEqual([]);
+      await expect(
+        runnerCall(reviewer, "link", { id, days: 1 }),
+      ).rejects.toThrow("unavailable");
+      const { token } = await runnerCall(owner, "link", { id, days: 1 });
+      const archive = await fetch(
+        owner.url + "/v1/playtests/" + token + "/download",
+      );
+      expect(archive.status).toBe(200);
+      expect(
+        Buffer.from(
+          unzipSync(new Uint8Array(await archive.arrayBuffer()))["game.txt"],
+        )
+          .toString()
+          .trim(),
+      ).toBe("local edits");
       operation("runnerApply", { ...snapshot, patch: done.result.patch });
       expect(readFileSync(join(local, "proof.txt"), "utf8").trim()).toBe(
         "local edits",
@@ -534,6 +623,14 @@ test.skipIf(!existsSync(worker))(
       if (!win) expect(statSync(state).mode & 0o777).toBe(0o600);
       const credential = JSON.parse(readFileSync(state, "utf8"));
       expect(credential.actions).toEqual(["Verify=" + action]);
+      expect(credential.outputs).toEqual(["Verify=release"]);
+      await expect(
+        request(
+          owner.url + "/v1/runners/parts/" + id + "/" + "0".repeat(64),
+          { method: "PUT", body: "x" },
+          credential.key,
+        ),
+      ).rejects.toThrow("not active");
       const paired = { url: owner.url, key: credential.key };
       await runnerCall(paired, "next", { actions: ["Server override"] });
       expect((await runnerCall(owner, ""))[0].actions).toEqual([
@@ -781,3 +878,48 @@ test("a background process cannot hold a completed checkout open", async () => {
   ).toBe("ready");
   expect(Date.now() - start).toBeLessThan(5000);
 }, 10000);
+
+test("runner build packages only new regular files in a bounded relative path", async () => {
+  setup();
+  for (const path of [
+    "../bin",
+    "C:\\bin",
+    "/bin",
+    "build/.git",
+    "build/../x",
+    "build/.env.local",
+    "build:secret",
+    "build\\..\\x",
+    "foo///bar",
+  ])
+    expect(() => outputPath(path)).toThrow();
+  const destination = join(dir, "out.zip"),
+    output = join(dir, "export");
+  const run = () =>
+    archiveOutput(dir, "export", destination, new AbortController().signal);
+  await freshOutput(dir, "export");
+  await expect(run()).rejects.toThrow("missing");
+  mkdirSync(output);
+  await expect(freshOutput(dir, "export")).rejects.toThrow("already");
+  await expect(run()).rejects.toThrow("empty");
+  rmSync(destination);
+  const secret = join(dir, "private");
+  writeFileSync(secret, "private");
+  linkSync(secret, join(output, "shared"));
+  await expect(run()).rejects.toThrow("without links");
+  rmSync(destination);
+  rmSync(join(output, "shared"));
+  symlinkSync(
+    join(dir, "server"),
+    join(output, "linked"),
+    win ? "junction" : "dir",
+  );
+  await expect(run()).rejects.toThrow("without links");
+  rmSync(destination);
+  mkdirSync(join(dir, "ready"));
+  writeFileSync(join(dir, "ready", "example.exe"), Buffer.alloc(500000, 2));
+  await archiveOutput(dir, "ready", destination, new AbortController().signal);
+  expect(unzipSync(readFileSync(destination))["example.exe"].byteLength).toBe(
+    500000,
+  );
+});

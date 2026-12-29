@@ -1,0 +1,152 @@
+import { Zip, ZipPassThrough } from "fflate";
+import { open, lstat, readdir, realpath } from "node:fs/promises";
+import { closeSync, openSync, writeSync } from "node:fs";
+import { join, basename, relative } from "node:path";
+import { uploadBuild } from "./client";
+
+import { outputPath } from "./runner-api";
+export async function freshOutput(root: string, path: string) {
+  let dir = root;
+  for (const part of outputPath(path).split("/")) {
+    dir = join(dir, part);
+    const info = await lstat(dir).catch((e) => {
+      if (e.code === "ENOENT") return;
+      throw e;
+    });
+    if (!info) return;
+    if (info.isSymbolicLink() || !info.isDirectory())
+      throw Error("Choose a new build folder or ZIP without links.");
+  }
+  throw Error(
+    "Build output already exists. Choose a new ignored folder or ZIP.",
+  );
+}
+async function inspect(root: string, path: string) {
+  const file = join(root, path);
+  const info = await lstat(file).catch(() => {
+    throw Error("Build output missing. Check the command and output path.");
+  });
+  if (
+    info.isSymbolicLink() ||
+    (!info.isDirectory() && (!info.isFile() || info.nlink !== 1)) ||
+    relative(file, await realpath(file)) !== ""
+  )
+    throw Error(
+      "Builds must contain only regular files and folders without links.",
+    );
+  return info;
+}
+export async function archiveOutput(
+  root: string,
+  path: string,
+  target: string,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  path = outputPath(path);
+  const info = await inspect(root, path);
+  if (info.isFile()) {
+    if (!/\.zip$/i.test(path))
+      throw Error("Select the folder containing the build, or a ZIP file.");
+    return join(root, path);
+  }
+  let count = 0,
+    total = 0;
+  const zipFile = openSync(target, "wx", 0o600);
+  try {
+    const archive = new Zip((error, chunk) => {
+      if (error) throw error;
+      total += chunk.byteLength;
+      if (total >= 0xffffffff)
+        throw Error(
+          "Build folder exceeds 4 GiB. Supply a ZIP up to 8 GiB instead.",
+        );
+      let written = 0;
+      while (written < chunk.length) {
+        const size = writeSync(zipFile, chunk, written, chunk.length - written);
+        if (!size) throw Error("Unable to write build archive.");
+        written += size;
+      }
+    });
+    async function walk(dir: string) {
+      const files = await readdir(join(root, path, dir));
+      for (const file of files.sort()) {
+        signal.throwIfAborted();
+        if (file.includes("\\") || file.includes("/"))
+          throw Error("Unsupported filename in build output.");
+        const name = dir + outputPath(file);
+        const item = await inspect(root, path + "/" + name);
+        if (item.isDirectory()) {
+          await walk(name + "/");
+          continue;
+        }
+        if (++count >= 65535 || item.size >= 0xffffffff)
+          throw Error(
+            "Build folder is too large. Supply a ZIP up to 8 GiB instead.",
+          );
+        const entry = new ZipPassThrough(name);
+        entry.os = 3;
+        entry.attrs = (item.mode & 0o100777) << 16;
+        const handle = await open(join(root, path, name), "r");
+        try {
+          const current = await handle.stat();
+          if (
+            current.dev !== item.dev ||
+            current.ino !== item.ino ||
+            current.nlink !== 1 ||
+            current.size !== item.size
+          )
+            throw Error("Build output changed during packaging.");
+          archive.add(entry);
+          let received = 0;
+          for await (const chunk of handle.createReadStream({
+            autoClose: false,
+            highWaterMark: 262144,
+          })) {
+            signal.throwIfAborted();
+            received += chunk.length;
+            entry.push(chunk);
+          }
+          if (received !== item.size)
+            throw Error("Build output changed during packaging.");
+          entry.push(new Uint8Array(), true);
+        } finally {
+          await handle.close();
+        }
+      }
+    }
+    await walk("");
+    if (!count) throw Error("Build output folder is empty.");
+    archive.end();
+  } finally {
+    closeSync(zipFile);
+  }
+  return target;
+}
+
+export async function sendBuild(
+  file: string,
+  config: { url: string; key: string },
+  job: string,
+  signal: AbortSignal,
+  note: (text: string) => void,
+) {
+  const zip = Bun.file(file);
+  let previous = -5;
+  return uploadBuild(
+    {
+      name: basename(file),
+      size: zip.size,
+      slice: (start, end) => zip.slice(start, end),
+    },
+    config.url + "/v1/runners/parts/" + encodeURIComponent(job) + "/",
+    config.key,
+    signal,
+    (percent) => {
+      if (percent === 100 || percent >= previous + 5) {
+        note("Uploading build: " + percent + "%");
+        previous = percent;
+      }
+    },
+  );
+}

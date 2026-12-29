@@ -185,6 +185,7 @@ export async function runRemote(
             throw Error("Runner returned changes during read-only review.");
           signal.throwIfAborted();
           try {
+            if (action && error) throw Error(error);
             await git(root, "runnerApply", {
               head: snapshot.head,
               tree: snapshot.tree,
