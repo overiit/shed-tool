@@ -234,3 +234,14 @@
     flex-wrap: wrap;
   }
 }
+
+.folderMatches {
+  display: grid;
+  gap: 4px;
+  max-height: 200px;
+  overflow: auto;
+}
+.folderMatches .serverProject[aria-pressed="true"] {
+  background: var(--hover);
+  box-shadow: inset 2px 0 var(--accent);
+}
