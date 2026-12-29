@@ -192,6 +192,18 @@ try {
     };
     await setup("offline");
     await p.getByText(/Connect to the team server/).waitFor();
+    await p.evaluate(() => window.online(true));
+    const summaryField = p.getByLabel("What changed?");
+    await summaryField.fill("Personal draft");
+    await p.evaluate(() => window.online(false));
+    await p.getByText(/Connect to the team server/).waitFor();
+    assert(await summaryField.evaluate((e) => document.activeElement === e));
+    assert.equal(await button("Review commit").count(), 0);
+    await p.evaluate(() => window.online(true));
+    await button("Review commit").waitFor();
+    assert.equal(await summaryField.inputValue(), "Personal draft");
+    assert.deepEqual(ops, ["sendInspect"]);
+    ops.length = 0;
     await setup("private");
     await p.getByText(/Private chat/).waitFor();
     assert.deepEqual(ops, []);

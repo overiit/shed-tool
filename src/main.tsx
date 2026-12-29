@@ -2494,7 +2494,7 @@ function Workbench({
       />
     ) : modal === "Send to team" ? (
       <SendRevision
-        key={ws.session?.project.id || "offline"}
+        key={ws.p.config?.projectId || "offline"}
         root={root}
         branch={repo.branch}
         ws={ws}

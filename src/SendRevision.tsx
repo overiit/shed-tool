@@ -59,19 +59,7 @@ function localEdits(files: Scope["changes"]) {
   );
 }
 
-export function SendRevision({
-  ws,
-  chat,
-  root,
-  branch,
-  initialNote,
-  lock,
-  refresh,
-  done,
-  changes,
-  files,
-  connect,
-}: {
+type Props = {
   ws: Workspace;
   chat: Chat;
   root: string;
@@ -83,7 +71,42 @@ export function SendRevision({
   changes: () => void;
   files: () => void;
   connect: () => void;
-}) {
+};
+
+export function SendRevision(props: Props) {
+  const ready = !!(props.ws.readyToCopy && props.ws.session);
+  const [started, start] = useState(ready);
+  useEffect(() => {
+    if (ready) start(true);
+  }, [ready]);
+  if (!started && !ready)
+    return (
+      <>
+        <section className="sendRevision">
+          <p role="status">
+            Connect to the team server and let sync finish before sending.
+          </p>
+        </section>
+        <footer>
+          <button onClick={props.connect}>Team sync</button>
+        </footer>
+      </>
+    );
+  return <RevisionReview {...props} />;
+}
+function RevisionReview({
+  ws,
+  chat,
+  root,
+  branch,
+  initialNote,
+  lock,
+  refresh,
+  done,
+  changes,
+  files,
+  connect,
+}: Props) {
   const source = useRef({
     root,
     branch,
@@ -180,6 +203,8 @@ export function SendRevision({
       lock(false);
     }
   }
+  const issue = blocked();
+  const opened = useRef(false);
   function restart() {
     void perform("Reading saved files...", async () => {
       load(await inspect());
@@ -188,11 +213,14 @@ export function SendRevision({
   }
   useEffect(() => {
     mounted.current = true;
-    if (!blocked()) restart();
+    if (!issue && !opened.current) {
+      opened.current = true;
+      restart();
+    }
     return () => {
       mounted.current = false;
     };
-  }, []);
+  }, [issue]);
   const messages = () =>
     ws.p.messages.filter((m) => m.thread === source.thread);
   const history = messages();
@@ -204,7 +232,14 @@ export function SendRevision({
   const request = async <T,>(op: string, args: object = {}) =>
     git<T>(root, op, { branch, stamp: scope?.stamp, approved: true, ...args });
   const destination = scope?.address + " / " + branch;
-  const issue = blocked();
+  const reconnecting =
+    !ws.readyToCopy &&
+    !chat.privateChat &&
+    ws.client === source.client &&
+    chat.id === source.thread &&
+    root === source.root &&
+    branch === source.branch &&
+    project?.id === ws.p.config?.projectId;
   const behind = review?.state === "behind";
   const diverged = review?.state === "different";
   async function checkGit(saved: Scope) {
@@ -442,7 +477,7 @@ export function SendRevision({
           <small className="sendAddress">{scope.address}</small>
         )}
         {status && <p role="status">{status}</p>}
-        {scope && !issue && !error && !busy && (
+        {scope && (!issue || reconnecting) && !error && !busy && (
           <>
             {step === "files" && (
               <>
@@ -485,9 +520,8 @@ export function SendRevision({
                         {c.path}
                       </span>
                       <small>
-                        {paths.has(c.path)
-                          ? changeLabels[c.work === "." ? c.index : c.work]
-                          : "Stays local"}
+                        {changeLabels[c.work === "." ? c.index : c.work]}
+                        {!paths.has(c.path) && " / Stays local"}
                       </small>
                     </label>
                   )}
