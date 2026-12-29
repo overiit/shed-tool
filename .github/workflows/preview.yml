@@ -2,7 +2,7 @@ name: Check Shed
 
 on:
   pull_request:
-    branches: [main, studio-preview, studio-next, team-onboarding]
+    branches: [main, studio-preview, studio-next, team-onboarding, coop-preview]
     paths:
       - ".github/workflows/preview.yml"
       - "src/**"
@@ -94,6 +94,7 @@ jobs:
       - run: bun test --timeout 120000 tests sync
         env:
           SHED_WORKER: src-tauri/target/debug/shed-agent${{ runner.os == 'Windows' && '.exe' || '' }}
+      - run: git lfs version
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --bin shed
       - name: Check the Windows desktop binary without launching it
         if: runner.os == 'Windows'
@@ -128,6 +129,7 @@ jobs:
           node tests/board-browser.mjs
           node tests/updates.mjs
           node tests/join-browser.mjs
+          node tests/server-labels.mjs
           node tests/feedback-browser.mjs
           node tests/asset-comparison.mjs
           node tests/model-browser.mjs
