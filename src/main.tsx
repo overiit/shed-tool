@@ -237,6 +237,7 @@ function guardFileDrop(e: React.DragEvent) {
   if (e.dataTransfer.types.includes("Files")) e.preventDefault();
 }
 function App() {
+  const [redeeming, lockInvite] = useState(false);
   const [directory, showDirectory] = useState<boolean | Invitation>(false);
   const link: LinkProject = async (path, clone, config, include) => {
     await choose(
@@ -526,9 +527,11 @@ function App() {
               title={
                 typeof directory === "object" ? "Join team" : "Server projects"
               }
+              locked={redeeming}
               close={() => showDirectory(false)}
             >
               <Servers
+                lockInvite={lockInvite}
                 invitation={
                   typeof directory === "object" ? directory : undefined
                 }

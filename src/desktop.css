@@ -46,7 +46,7 @@
 .joinProject {
   gap: 10px;
 }
-.joinProject label {
+.joinProject > div {
   border: 1px solid var(--line);
   background: var(--side);
   min-width: 0;
@@ -54,10 +54,10 @@
   padding: 0 12px;
   gap: 10px;
 }
-.joinProject label:focus-within {
+.joinProject > div:focus-within {
   border-color: var(--accent);
 }
-.joinProject input[type="password"] {
+.joinProject input:is([type="password"], [type="text"]) {
   flex: 1;
   background: transparent;
   outline: 0;

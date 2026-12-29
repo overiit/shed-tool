@@ -14,18 +14,20 @@ export function ConnectServer({
   initial,
   hosts,
   submit,
+  saved,
   cancel,
 }: {
   busy: boolean;
   initial: Pick<Host, "url" | "nickname"> & { invitation?: Invitation };
   hosts: Host[];
   submit: (connect: () => Promise<Config>, invited: boolean) => void;
+  saved: (h: Host) => void;
   cancel?: () => void;
 }) {
   const [url, address] = useState(initial.invitation?.url || initial.url);
   const [nick, nickname] = useState(initial.nickname);
   const [secret, key] = useState(initial.invitation?.code || "");
-  const [invite, useInvite] = useState(!initial.url);
+  const [invite, useInvite] = useState(!!initial.invitation || !initial.url);
   const [fromLink, linked] = useState(!!initial.invitation);
   const [error, fail] = useState("");
   const [redeemed, retain] = useState<Config>();
@@ -68,7 +70,7 @@ export function ConnectServer({
             nickname: nick.trim(),
           };
         throw Error(
-          "Select the saved server to see your projects. Your invitation has not been used.",
+          "This project is missing from your saved server. Open the saved server or ask its owner for a new link. This invitation is unused.",
         );
       } catch (e) {
         if (!(e instanceof HttpError && [401, 403].includes(e.code))) throw e;
@@ -133,8 +135,8 @@ export function ConnectServer({
         </small>
       ) : initial.invitation ? (
         <small>
-          Next, choose a local folder or download a new copy. Your local chats
-          and tasks stay separate.
+          Next, choose a local folder or download a new copy. Your existing work
+          stays local unless you choose to share it.
         </small>
       ) : fromLink ? (
         <small>
@@ -195,6 +197,15 @@ export function ConnectServer({
                 : "Accept invitation"
               : "Connect server"}
         </button>
+        {returning && !redeemed && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => saved(returning)}
+          >
+            Open saved server
+          </button>
+        )}
         {cancel && (
           <button type="button" disabled={busy} onClick={cancel}>
             Cancel

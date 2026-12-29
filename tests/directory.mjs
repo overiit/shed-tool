@@ -349,22 +349,14 @@ try {
       assert.equal(await paste(link.slice(0, -code.length) + "short"), false);
       await p
         .getByRole("alert")
-        .getByText(/Paste the full/)
-        .or(p.getByText(/Paste the full invitation/))
-        .first()
+        .filter({ hasText: /Paste the full invitation/ })
         .waitFor();
       assert.equal(await paste(link), false);
       await p.getByText(/Invitation recognized/).waitFor();
-      await p
-        .locator(".joinTarget strong")
-        .getByText(new URL(url).origin)
-        .or(
-          p
-            .locator(".joinTarget strong")
-            .filter({ hasText: new URL(url).origin }),
-        )
-        .first()
-        .waitFor();
+      assert.equal(
+        await p.locator(".joinTarget strong").innerText(),
+        new URL(url).origin,
+      );
       assert.equal(await p.locator("dialog .projectLocations").count(), 0);
       assert.equal(await label("Project folder").inputValue(), "");
       assert(
@@ -380,11 +372,46 @@ try {
       await snap("accept-team");
       await label("Nickname").fill("Chris");
       await p.getByText(/Invitation recognized/).waitFor();
+      let release;
+      const gate = new Promise((done) => {
+        release = done;
+      });
+      await p.route(
+        "**/v1/join",
+        async (route) => {
+          await gate;
+          await route.continue();
+        },
+        { times: 1 },
+      );
       await btn("Accept invitation");
+      try {
+        await p.locator('dialog button[title="Close"]:disabled').waitFor();
+        await p.keyboard.press("Escape");
+        assert(await p.locator("dialog[open]").isVisible());
+      } finally {
+        release();
+      }
       await label("Download using").selectOption(
         "git@example.org:studio/kitchen.git",
       );
       await snap("download-options");
+      await p.keyboard.press("Escape");
+      const invitation = label("Team invitation link");
+      await invitation.fill(
+        new URL("/p/" + randomUUID(), url).href + "#invite=" + code,
+      );
+      await btn("Join team");
+      await btn("Continue");
+      await p.getByText(/This project is missing/).waitFor();
+      await btn("Open saved server");
+      await p.locator(".serverProject").first().waitFor();
+      await p.keyboard.press("Escape");
+      await invitation.fill(link);
+      await btn("Join team");
+      await p.getByText(/Already connected/).waitFor();
+      await btn("Continue");
+      await label("Download using").waitFor();
       assert.equal(joined, 1);
       await btn("I have the folder");
       await label("Local checkout").fill(repo);

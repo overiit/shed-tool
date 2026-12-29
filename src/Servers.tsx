@@ -48,6 +48,7 @@ export type LinkProject = (
   include: boolean,
 ) => Promise<void>;
 export function Servers({
+  lockInvite,
   invitation,
   ws,
   recent,
@@ -57,6 +58,7 @@ export function Servers({
   openProject,
   local,
 }: {
+  lockInvite?: (busy: boolean) => void;
   invitation?: Invitation;
   local: () => void;
   ws?: Workspace;
@@ -467,9 +469,17 @@ export function Servers({
               }}
               hosts={hosts}
               busy={busy}
+              saved={(h) => {
+                offer(undefined);
+                select(h);
+                show(false);
+                list([]);
+                void run(() => load(h));
+              }}
               cancel={host ? () => show(false) : undefined}
-              submit={(connect, invited) =>
-                run(async () => {
+              submit={(connect, invited) => {
+                if (invited) lockInvite?.(true);
+                void run(async () => {
                   const config = await connect();
                   const h = {
                     url: base(config.url),
@@ -494,8 +504,10 @@ export function Servers({
                     folder(local || "");
                     copy(!local && !!target.repo);
                   }
-                })
-              }
+                }).finally(() => {
+                  if (invited) lockInvite?.(false);
+                });
+              }}
             />
             {!url && !incoming && (
               <details className="localHostSetup">

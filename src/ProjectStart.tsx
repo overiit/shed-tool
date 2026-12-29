@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Link2, Server } from "lucide-react";
+import { Link2, Server, Eye, EyeOff } from "lucide-react";
 import { parseInvite } from "./hosts";
 
 export type Invitation = NonNullable<ReturnType<typeof parseInvite>>;
@@ -13,12 +13,14 @@ export function ProjectStart({
 }) {
   const [problem, fail] = useState("");
   const [draft, setDraft] = useState("");
+  const [visible, reveal] = useState(false);
   function accept(text: string) {
     fail("");
-    setDraft("");
     try {
       const link = parseInvite(text);
       if (link) {
+        setDraft("");
+        reveal(false);
         connect(link);
         return;
       }
@@ -53,13 +55,14 @@ export function ProjectStart({
           accept(draft);
         }}
       >
-        <label className="row grow">
+        <div className="row grow">
           <Link2 />
           <input
             autoFocus
             aria-label="Team invitation link"
             autoComplete="off"
-            type="password"
+            spellCheck={false}
+            type={visible ? "text" : "password"}
             placeholder="Paste a team invitation link"
             value={draft}
             onChange={(e) => {
@@ -67,7 +70,16 @@ export function ProjectStart({
               setDraft(e.target.value);
             }}
           />
-        </label>
+          {!!draft && (
+            <button
+              type="button"
+              aria-label={visible ? "Hide invitation" : "Show invitation"}
+              onClick={() => reveal(!visible)}
+            >
+              {visible ? <EyeOff /> : <Eye />}
+            </button>
+          )}
+        </div>
         <button className={draft ? "primary" : "outline"}>Join team</button>
       </form>
       {problem && <p role="alert">{problem}</p>}
