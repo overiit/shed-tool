@@ -9,10 +9,10 @@ use std::{
 };
 
 static WRITES: Mutex<()> = Mutex::new(());
-const LIMIT: usize = 2 * 1024 * 1024;
+pub(crate) const LIMIT: usize = 2 * 1024 * 1024;
 type Result<T> = std::result::Result<T, String>;
 
-fn resolve(root: &Path, path: &str, create: bool) -> Result<PathBuf> {
+pub(crate) fn resolve(root: &Path, path: &str, create: bool) -> Result<PathBuf> {
     let mut target = root.to_owned();
     for part in path.split('/') {
         if part.is_empty()
@@ -26,7 +26,14 @@ fn resolve(root: &Path, path: &str, create: bool) -> Result<PathBuf> {
         target.push(part);
         match target.symlink_metadata() {
             Ok(meta) if meta.is_symlink() => return Err("Links cannot be edited.".into()),
-            Ok(_) => {
+            Ok(meta) => {
+                #[cfg(windows)]
+                if std::os::windows::fs::MetadataExt::file_attributes(&meta) & 0x400 != 0 {
+                    return Err("Use a path without reparse points.".into());
+                }
+                if !meta.is_dir() && !meta.is_file() {
+                    return Err("Choose a regular file or directory.".into());
+                }
                 if target.canonicalize().map_err(|e| e.to_string())? != target {
                     return Err("Use the original file path.".into());
                 }

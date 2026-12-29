@@ -1,3 +1,5 @@
+import { fileCommand, fileHelp } from "./file-cli";
+import { doctor } from "./doctor";
 import { slug } from "../src/slug";
 import { spawn, execFileSync } from "node:child_process";
 import {
@@ -27,6 +29,8 @@ shed desktop                     Open the desktop
 shed install [--no-path]         Install this package for the current user
 shed sync [--data DIR] [--port N] [--host HOST] [--project NAME]
 shed runner --server URL --repo DIR [--pair CODE] [--action NAME=COMMAND]
+${fileHelp}
+shed doctor [--json]             Diagnose local setup
 shed accounts                    Check local CLI sessions
 shed ask [--claude] [--read-only] [--subagents] [--model MODEL] [--effort LEVEL] PROMPT
 shed new TITLE                   Start from the local primary branch
@@ -181,6 +185,9 @@ function repo(op: string, body: object) {
 }
 async function main() {
   if (["--help", "help", "-h"].includes(cmd)) return console.log(help);
+  if (cmd === "doctor") return doctor(args);
+  if (["files", "read", "search", "edit"].includes(cmd))
+    return fileCommand(exe("agent"), cmd, args);
   if (cmd === "install") return install();
   if (!cmd || cmd === "desktop") return run(exe("desktop"), args);
   if (cmd === "runner") return run(exe("runner"), args);

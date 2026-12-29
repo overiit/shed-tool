@@ -370,6 +370,39 @@ fn windows_sandbox(cmd: &mut Command, home: &Path) {
     cmd.args(["-c", r#"windows.sandbox="elevated""#]);
 }
 
+fn workspace_env(cmd: &mut Command, root: &Path, read_only: bool, executable: &Path) {
+    cmd.env("SHED_WORKSPACE", display(root))
+        .env("SHED_READ_ONLY", if read_only { "1" } else { "0" });
+    let Some(dir) = executable.parent() else {
+        return;
+    };
+    let cli = dir.join(format!("shed{}", std::env::consts::EXE_SUFFIX));
+    // Cargo calls the unbundled desktop binary shed too.
+    if cli == executable
+        || (dir
+            .file_name()
+            .is_some_and(|p| p == "debug" || p == "release")
+            && dir.join("deps").is_dir())
+        || !cli.is_file()
+        || !dir
+            .join(format!("shed-agent{}", std::env::consts::EXE_SUFFIX))
+            .is_file()
+    {
+        return;
+    }
+    let path = cmd
+        .get_envs()
+        .find(|(k, _)| *k == "PATH")
+        .and_then(|(_, v)| v.map(|p| p.to_owned()))
+        .or_else(|| std::env::var_os("PATH"))
+        .unwrap_or_default();
+    let dirs =
+        std::iter::once(dir.to_owned()).chain(std::env::split_paths(&path).filter(|p| p != dir));
+    if let Ok(value) = std::env::join_paths(dirs) {
+        cmd.env("PATH", value);
+    }
+}
+
 pub(super) fn command(
     mut cmd: Command,
     root: &Path,
@@ -377,6 +410,12 @@ pub(super) fn command(
     ctx: &Context,
 ) -> Result<Command, String> {
     configure(&mut cmd);
+    workspace_env(
+        &mut cmd,
+        root,
+        req.read_only,
+        &std::env::current_exe().map_err(|e| e.to_string())?,
+    );
     cmd.current_dir(display(root));
     let supported = |flag: &str| !req.missing_flags.iter().any(|x| x == flag);
     let require = |flags: &[&str]| {
@@ -756,4 +795,28 @@ fn windows_cli_installations_work_without_path() {
     std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
     std::fs::write(&bin, "fixture").unwrap();
     assert_eq!(packaged(local, "codex").unwrap(), bin);
+}
+
+#[test]
+fn agents_prefer_bundled_cli_and_keep_tools() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let tool = dir.join("other");
+    let file = |name: &str| dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    std::fs::write(file("shed"), "").unwrap();
+    std::fs::write(file("shed-agent"), "").unwrap();
+    for agent in ["claude", "codex"] {
+        for host in ["shed-agent", "shed-desktop"] {
+            let mut cmd = Command::new(agent);
+            cmd.env("PATH", &tool);
+            workspace_env(&mut cmd, dir, true, &file(host));
+            let env = |name: &str| cmd.get_envs().find(|(k, _)| *k == name).unwrap().1.unwrap();
+            assert_eq!(env("SHED_READ_ONLY"), "1");
+            assert_eq!(env("SHED_WORKSPACE"), dir.as_os_str());
+            assert_eq!(
+                std::env::split_paths(env("PATH")).collect::<Vec<_>>(),
+                [dir, &tool]
+            );
+        }
+    }
 }
