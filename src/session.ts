@@ -68,6 +68,7 @@ type SharedMessage = Message &
 const collaborative = (row: Entry) =>
   row.type === "task" || row.type === "doc" || row.type === "license";
 export class Workspace {
+  usageRevision = 0;
   targets = new Map<string, Device>();
   client?: SyncClient;
   session?: Session;
@@ -98,6 +99,8 @@ export class Workspace {
     public p: Project,
     public render: () => void,
     public notify: (s: string) => void,
+    public readonly id = key,
+    private occupied: (root: string) => boolean = () => false,
   ) {}
   save = () => {
     this.render();
@@ -107,7 +110,7 @@ export class Workspace {
   flush = (strict = false) => {
     clearTimeout(this.writeTimer);
     this.writeTimer = 0;
-    const pending = store(this.key, this.p);
+    const pending = store(this.id, this.p);
     if (strict) return pending;
     return pending.catch((e) => this.notify("Unable to save workspace: " + e));
   };
@@ -215,6 +218,10 @@ export class Workspace {
       }
       this.p.cursorProject = session.project.id;
       this.p.config = { ...client.config };
+      this.p.previousLink = {
+        url: client.config.url,
+        projectId: client.config.projectId,
+      };
       this.session = session;
       for (const row of [...this.p.messages, ...this.p.entries])
         this.restoreMedia(client, row);
@@ -242,6 +249,8 @@ export class Workspace {
     this.recoverQueue();
     this.targets.clear();
     this.stopSync();
+    const c = this.p.config;
+    if (c) this.p.previousLink = { url: c.url, projectId: c.projectId };
     this.p.config = undefined;
     this.peers = [];
     this.session = undefined;
@@ -387,6 +396,8 @@ export class Workspace {
         if (v.append) {
           prior.text += v.text;
           prior.events = prior.events.concat(v.events);
+          if (v.events.some((event: EventLine) => event.type === "usage"))
+            this.usageRevision++;
           prior.state = v.state;
           return;
         }
@@ -398,6 +409,7 @@ export class Workspace {
           title: v.title,
         });
       const row: SharedMessage = {
+        usageSource: "shared",
         live,
         id: v.id,
         thread: e.thread,
@@ -426,6 +438,7 @@ export class Workspace {
         : this.p.messages.findIndex(
             (m) => m.thread === e.thread && m.at > row.at,
           );
+      this.usageRevision++;
       if (next < 0) upsert(this.p.messages, row);
       else this.p.messages.splice(next, 0, row);
       target = prior || row;
@@ -728,6 +741,7 @@ export class Workspace {
         ...delta?.payload,
         attachments: undefined,
         runnerOrigin: undefined,
+        usageSource: undefined,
         checkpoint: undefined,
         sharedProject: undefined,
         localOnly: undefined,
@@ -825,11 +839,33 @@ export class Workspace {
         (!e.sharedProject ||
           (e.localOnly && e.sharedProject === this.p.config?.projectId)),
     );
+  copyToTeam(source: Workspace) {
+    if (
+      source === this ||
+      !this.client ||
+      source.key !== this.key ||
+      source.p.config
+    )
+      throw Error("Open the local project to share its work.");
+    for (const entry of source.localEntries()) {
+      if (entry.deleted || !["task", "doc", "action"].includes(entry.type))
+        continue;
+      if (this.p.entries.some((e) => e.id === entry.id)) continue;
+      this.edit({
+        ...entry,
+        thread: undefined,
+        sharedProject: undefined,
+        baseRevision: undefined,
+        revision: undefined,
+        attachments: entry.attachments.map((a) => ({ ...a })),
+      });
+    }
+  }
   shareLocal = (ids: string[]) => {
     if (!this.client) throw Error("Connect to a project first.");
     const selected = new Set(ids);
     const rows = this.localEntries().filter((e) => selected.has(e.id));
-    for (const row of rows) this.edit({ ...row });
+    for (const row of rows) this.edit({ ...row, privateAction: undefined });
     return rows.length;
   };
   edit = (row: Entry & RemoteRow, removed?: ReadonlySet<Attachment>) => {
@@ -841,6 +877,12 @@ export class Workspace {
     const prior: (Entry & RemoteRow) | undefined = this.p.entries.find(
       (e) => e.id === row.id,
     );
+    if (row.type === "action" && row.privateAction && !row.sharedProject) {
+      row.updated = Date.now();
+      upsert(this.p.entries, row);
+      this.save();
+      return;
+    }
     if (collaborative(row)) {
       if (
         prior &&
@@ -1120,6 +1162,10 @@ export class Workspace {
       throw Error(
         "Open Team sync to retry the download or continue without the file.",
       );
+    if (this.occupied(root))
+      throw Error(
+        "An agent is already working in this folder in another project. Switch to its chat or choose a separate workspace.",
+      );
     if (this.jobs.has(root))
       throw Error("An agent is already using this workspace");
     if (
@@ -1179,6 +1225,7 @@ export class Workspace {
       role: "assistant",
       at: at + 1,
       author: action ? device!.name : providers[agent],
+      usageSource: device ? "runner" : "local",
       attachments: [],
       text: "",
       state: "working",
@@ -1321,9 +1368,10 @@ export class Workspace {
       const event = (e: EventLine) => {
         if (e.id !== m.id) return;
         if (e.type === "usage" && e.usage && typeof e.usage === "object") {
+          this.usageRevision++;
           const delegated = /^(Codex|Claude Code) usage$/i.test(e.text);
           const model = delegated ? options.specialist?.model : options.model;
-          if (model) e.usage = { ...e.usage, model };
+          if (model && !("model" in e.usage)) e.usage = { ...e.usage, model };
         }
         if (e.type === "text") m.text += e.text;
         else {

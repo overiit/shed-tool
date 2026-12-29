@@ -1,11 +1,16 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Download,
+  CodeXml,
+  Terminal,
+  Gamepad2,
   Archive,
+  ChartColumn,
   Boxes,
   Database,
   Folder,
   Keyboard,
+  ListChecks,
   LayoutGrid,
   Monitor,
   Palette,
@@ -18,6 +23,8 @@ import {
   ShieldCheck,
   Users,
 } from "lucide-react";
+import { call } from "./native";
+import { profiles, suggestions, type Suggestion } from "./project-profile";
 import { Pop } from "./controls";
 import type { Entry } from "./state";
 import { searchText } from "./search";
@@ -28,6 +35,7 @@ import type { Attachment } from "./media";
 const sections = [
   ["Settings", Settings2, "Personal"],
   ["AI accounts", Plug],
+  ["Usage history", ChartColumn],
   ["Updates", Download],
   ["Change license", ShieldCheck],
   ["Project setup", LayoutGrid, "Project"],
@@ -118,50 +126,232 @@ export function General({ project }: { project: string }) {
     </>
   );
 }
+type LocalSetup = {
+  root: string;
+  paths: string[];
+  entries: Entry[];
+  save: (items: Suggestion[]) => Promise<void>;
+};
+function LocalActions({
+  local,
+  skip,
+}: {
+  local: LocalSetup;
+  skip: () => void;
+}) {
+  const { root, paths, entries } = local;
+  const kinds = useMemo(() => profiles(paths), [paths]);
+  const [items, setItems] = useState<Suggestion[]>();
+  const [checked, select] = useState<string[]>([]);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const saved = (command: string) =>
+    entries.some(
+      (e) => e.type === "action" && !e.deleted && e.body.trim() === command,
+    );
+  const picked =
+    items?.filter(
+      (item) => !saved(item.command) && checked.includes(item.command),
+    ) ?? [];
+  const inspect = async () => {
+    setLoading(true);
+    setError("");
+    select([]);
+    const next: Suggestion[] = [];
+    const errors: string[] = [];
+    for (const kind of kinds) {
+      try {
+        const text =
+          kind === "JavaScript"
+            ? await call<string>("assets", root, "readText", {
+                path: "package.json",
+              })
+            : "";
+        next.push(...suggestions(kind, paths, text));
+      } catch (e) {
+        errors.push(String(e));
+      }
+    }
+    setItems(next);
+    setError(errors.join(" "));
+    setLoading(false);
+  };
+  return (
+    <>
+      <p>
+        {items?.length
+          ? "Choose the actions you want in this project. Saving them won't run any commands."
+          : kinds.includes("JavaScript")
+            ? "Read package.json to find development, build and test commands."
+            : "Use project files to suggest build and test commands."}{" "}
+        {!items?.length &&
+          "This stays on your computer. Nothing runs during setup."}
+      </p>
+      {error && <p role="alert">{error}</p>}
+      {!!items?.length && (
+        <>
+          <div className="setupOptions">
+            {items.map(({ command, title, scripts }, i) => {
+              const exists = saved(command);
+              return (
+                <label key={command} className="prefLine">
+                  <input
+                    type="checkbox"
+                    aria-label={title}
+                    aria-describedby={"setup-command-" + i}
+                    disabled={exists}
+                    checked={exists || checked.includes(command)}
+                    onChange={(event) =>
+                      select(
+                        event.target.checked
+                          ? [...checked, command]
+                          : checked.filter((value) => value !== command),
+                      )
+                    }
+                  />
+                  <div id={"setup-command-" + i}>
+                    <div className="row wrap">
+                      <strong className="grow">
+                        {title}
+                        {exists ? " (already saved)" : ""}
+                      </strong>
+                      <code>{command}</code>
+                    </div>
+                    {scripts?.map((script) => (
+                      <small key={script}>{script}</small>
+                    ))}
+                  </div>
+                </label>
+              );
+            })}
+          </div>
+          <small>
+            Saved in Project actions on this computer until you choose to share.
+            Review scripts before running. Hooks depend on your package manager.
+          </small>
+        </>
+      )}
+      {items?.length === 0 && (
+        <p role="status">
+          No standard commands found at the project root. Add one under Project
+          actions or ask an agent to inspect the project.
+        </p>
+      )}
+      <footer className="row">
+        <button onClick={skip}>Skip setup</button>
+        <div className="grow" />
+        <button
+          className={items ? "" : "primary"}
+          onClick={inspect}
+          disabled={loading}
+        >
+          {loading ? "Reading..." : items ? "Check again" : "Find actions"}
+        </button>
+        {!!items?.length && (
+          <button
+            className="primary"
+            disabled={!picked.length || loading}
+            onClick={async () => {
+              setLoading(true);
+              try {
+                await local.save(picked);
+              } catch (e) {
+                setError("Could not save actions. " + String(e));
+                setLoading(false);
+              }
+            }}
+          >
+            Save selected
+          </button>
+        )}
+      </footer>
+    </>
+  );
+}
 export function ProjectSetup({
+  local,
   project,
   submit,
   skip,
 }: {
+  local?: LocalSetup;
   project: string;
   submit: (value: Attachment) => void;
   skip: () => void;
 }) {
   const [picked, set] = useState(defaultSetup);
+  const [agent, chooseAgent] = useState(false);
+  const kinds = useMemo(() => profiles(local?.paths ?? []), [local?.paths]);
+  const kind = kinds[0];
+  const game = ["Godot", "Unity", "Unreal"].includes(kind);
+  const offline = local && !game && kind !== "Other";
   return (
     <section className="projectSetup">
       <h3>Get started with {project}</h3>
-      <p>
-        Choose what to inspect. Review the attached prompt and pick your agent
-        before starting a new workspace.
-      </p>
-      {setupPrompts.map(({ title }, i) => (
-        <label className="prefLine" key={title}>
-          <input
-            type="checkbox"
-            checked={picked.includes(i)}
-            onChange={() =>
-              set(
-                picked.includes(i)
-                  ? picked.filter((x) => x !== i)
-                  : [...picked, i],
+      {offline && (
+        <div className="row wrap setupChoice">
+          <small className="grow">
+            {kinds
+              .map((k) =>
+                k === "JavaScript" && local.paths.includes("tsconfig.json")
+                  ? "TypeScript"
+                  : k,
               )
-            }
-          />
-          <strong>{title}</strong>
-        </label>
-      ))}
-      <footer className="row">
-        <button onClick={skip}>Skip setup</button>
-        <div className="grow" />
-        <button
-          className="primary"
-          disabled={!picked.length}
-          onClick={() => submit(promptAttachment(projectSetup(picked)))}
-        >
-          Continue to workspace
-        </button>
-      </footer>
+              .join(" / ")}{" "}
+            project
+          </small>
+          <div
+            className="taskSwitch row"
+            role="group"
+            aria-label="Setup method"
+          >
+            <button aria-pressed={!agent} onClick={() => chooseAgent(false)}>
+              On this computer
+            </button>
+            <button aria-pressed={agent} onClick={() => chooseAgent(true)}>
+              Ask an agent
+            </button>
+          </div>
+        </div>
+      )}
+      {offline && !agent ? (
+        <LocalActions key={kinds.join(",")} local={local} skip={skip} />
+      ) : (
+        <>
+          <p>
+            {game ? kind + " game. " : ""}Choose what to inspect. Review the
+            attached prompt and pick your agent before starting a new workspace.
+          </p>
+          {setupPrompts.map(({ title }, i) => (
+            <label className="prefLine" key={title}>
+              <input
+                type="checkbox"
+                checked={picked.includes(i)}
+                onChange={() => {
+                  chooseAgent(true);
+                  set(
+                    picked.includes(i)
+                      ? picked.filter((x) => x !== i)
+                      : [...picked, i],
+                  );
+                }}
+              />
+              <strong>{title}</strong>
+            </label>
+          ))}
+          <footer className="row">
+            <button onClick={skip}>Skip setup</button>
+            <div className="grow" />
+            <button
+              className="primary"
+              disabled={!picked.length}
+              onClick={() => submit(promptAttachment(projectSetup(picked)))}
+            >
+              Continue to workspace
+            </button>
+          </footer>
+        </>
+      )}
     </section>
   );
 }
@@ -214,9 +404,46 @@ export function ShareGuide({
     </section>
   );
 }
+export function WorkspaceTools({
+  godot,
+  launch,
+  close,
+}: {
+  godot?: string;
+  launch: (mode: string, path?: string) => unknown;
+  close: () => void;
+}) {
+  const open = (mode: string, path?: string) => () => {
+    close();
+    launch(mode, path);
+  };
+  return (
+    <>
+      {godot !== undefined && (
+        <button onClick={open("godot", godot)}>
+          <Gamepad2 />
+          Open in Godot
+        </button>
+      )}
+      <button onClick={open("folder")}>
+        <Folder />
+        Open workspace folder
+      </button>
+      <button onClick={open("editor")}>
+        <CodeXml />
+        Open in editor
+      </button>
+      <button onClick={open("terminal")}>
+        <Terminal />
+        Open in terminal
+      </button>
+    </>
+  );
+}
+
 export function LaunchMenu({
-  ready = true,
-  playing,
+  standalone,
+  trusted,
   running,
   items,
   godot,
@@ -224,8 +451,8 @@ export function LaunchMenu({
   review,
   more,
 }: {
-  ready?: boolean;
-  playing: boolean;
+  standalone?: boolean;
+  trusted?: (item: Entry) => boolean;
   running: (item: Entry) => boolean;
   items: Entry[];
   godot?: string;
@@ -249,7 +476,7 @@ export function LaunchMenu({
   return (
     <Pop
       title="Project actions"
-      label={godot === undefined ? "Actions" : null}
+      label={(standalone ?? godot === undefined) ? "Actions" : null}
       cls="primary launchMenu"
     >
       {(close) => (
@@ -263,58 +490,7 @@ export function LaunchMenu({
               onChange={(e) => Q(e.target.value)}
             />
           )}
-          {!q && (
-            <>
-              {godot !== undefined && (
-                <>
-                  <button
-                    onClick={() => {
-                      close();
-                      if (ready) launch("play", godot);
-                      else more();
-                    }}
-                  >
-                    {playing ? (
-                      <>
-                        <Square />
-                        Stop playtest
-                      </>
-                    ) : (
-                      <>
-                        <Play />
-                        {ready ? "Playtest" : "Set up playtest"}
-                      </>
-                    )}
-                  </button>
-                  <button
-                    onClick={() => {
-                      close();
-                      launch("godot", godot);
-                    }}
-                  >
-                    Open in Godot
-                  </button>
-                </>
-              )}
-              <button
-                onClick={() => {
-                  close();
-                  launch("folder");
-                }}
-              >
-                <Folder />
-                Open workspace folder
-              </button>
-              <button
-                onClick={() => {
-                  close();
-                  launch("editor");
-                }}
-              >
-                Open in editor
-              </button>
-            </>
-          )}
+          {!q && <WorkspaceTools godot={godot} launch={launch} close={close} />}
           {[...groups].map(([group, list]) => (
             <section key={group}>
               <small>{group}</small>
@@ -332,8 +508,10 @@ export function LaunchMenu({
                       <Square />
                       Stop{" "}
                     </>
-                  ) : (
+                  ) : trusted?.(item) ? (
                     <Play />
+                  ) : (
+                    <ListChecks />
                   )}
                   {item.title}
                   <small>{item.actionTags}</small>

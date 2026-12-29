@@ -32,8 +32,24 @@ try {
     "Initial",
   );
   assert.equal(JSON.parse(run("repo", "status")).branch, "main");
-  run("new", "WIP test!");
+  const primary = run("rev-parse", "HEAD");
+  const side = JSON.parse(run("new", "WIP test!")).path;
   assert.match(run("worktree", "list"), /wip-test/);
+  run(
+    "-C",
+    side,
+    "-c",
+    "user.name=Tester",
+    "-c",
+    "user.email=test@example.com",
+    "commit",
+    "--allow-empty",
+    "-m",
+    "Draft",
+  );
+  execFileSync(file, ["new", "Nested"], { ...options, cwd: side });
+  assert.equal(run("rev-parse", "nested"), primary);
+  assert.notEqual(run("rev-parse", "wip-test"), primary);
   writeFileSync(join(cwd, "note"), "two");
   assert.ok(JSON.parse(run("checkpoint")));
   console.log(

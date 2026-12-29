@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod agents;
 mod assets;
+mod local_host;
 mod repo;
 mod sync_probe;
 mod terminal;
@@ -21,6 +22,16 @@ async fn request(
         return sync_probe::diagnose(args["url"].as_str().unwrap_or_default()).await;
     }
     tauri::async_runtime::spawn_blocking(move || match service.as_str() {
+        "host" => app.state::<local_host::Host>().request(&op, args),
+        "updates"
+            if matches!(op.as_str(), "download" | "install")
+                && !app
+                    .state::<local_host::Host>()
+                    .request("status", Value::Null)?
+                    .is_null() =>
+        {
+            Err("Stop the private server in Settings > Host sync before updating.".into())
+        }
         "updates" => update::run(&app, &op, args).map_err(|e| e.to_string()),
         "git" => repo::run(&root, &op, args),
         "assets" => assets::run(&app, &root, &op, args),
@@ -62,12 +73,14 @@ fn main() {
             Ok(())
         })
         .manage(terminal::Terminals::default())
+        .manage(local_host::Host::default())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![request])
         .build(tauri::generate_context!())
         .expect("Shed failed to start")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<local_host::Host>().stop();
                 app.state::<terminal::Terminals>().close_all();
                 agents::shutdown();
             }

@@ -420,6 +420,7 @@ export function Composer({
 type FeedProps = {
   notes?: NoteView;
   selectNotes?: (view?: NoteView) => void;
+  currentVersion?: React.ReactNode;
   suggestWorkspace?: (prompt: string) => void;
   actions: (name: string, cmd: string) => void;
   ws: Workspace;
@@ -435,6 +436,7 @@ type FeedProps = {
 export function Feed({
   notes: activeNotes,
   selectNotes,
+  currentVersion,
   suggestWorkspace,
   actions,
   ws,
@@ -473,6 +475,7 @@ export function Feed({
   }, [
     chat.id,
     end?.id,
+    end?.state,
     end?.text,
     end?.events.length,
     end?.attachments.length,
@@ -696,6 +699,10 @@ export function Feed({
               {selectNotes && (
                 <NoteLinks parent={m} rows={all} ws={ws} select={selectNotes} />
               )}
+              {m === end &&
+                m.role === "assistant" &&
+                m.state === "done" &&
+                currentVersion}
               {m.checkpoint && (
                 <div className="row">
                   <button onClick={review}>Review changes</button>

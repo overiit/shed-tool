@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { AttachIcon } from "./chat-actions";
 import { Model, ModelTile } from "./model";
+import { Blender, isBlend } from "./Blender";
 import { readAttachment } from "./native";
 import { usePreview } from "./media-version";
 export type Mark = {
@@ -145,7 +146,7 @@ export function Destination({
 }
 export function kind(a: Attachment) {
   const type = a.file?.type || "";
-  if (/\.(glb|gltf|obj|stl)$/i.test(a.name)) return "Model";
+  if (isBlend(a) || /\.(glb|gltf|obj|stl)$/i.test(a.name)) return "Model";
   if (
     type.startsWith("audio/") ||
     /\.(mp3|wav|flac|m4a|opus|oga|aac|ogg|weba)$/i.test(a.name)
@@ -178,6 +179,8 @@ export function PreviewImage({ item }: { item: Attachment }) {
   const preview = usePreview(item);
   if (preview && kind(item) === "Image")
     return <img draggable={false} src={preview.url} loading="lazy" alt="" />;
+  if (preview && isBlend(item))
+    return <Blender key={preview.url} item={preview} tile />;
   if (preview && kind(item) === "Model")
     return <ModelTile key={preview.url} item={preview} />;
   return <FileIcon item={item} />;
@@ -391,6 +394,22 @@ function Player({
         </div>
       );
     case "Model":
+      if (isBlend(item))
+        return (
+          <>
+            <Blender
+              key={preview.url}
+              item={preview}
+              pick={
+                attach
+                  ? (part) => pick({ part, label: "Object: " + part })
+                  : undefined
+              }
+            />
+            {form}
+            {saved}
+          </>
+        );
       return (
         <>
           <Model
@@ -470,9 +489,8 @@ function Player({
         return <TextPreview item={preview} />;
       return (
         <p>
-          {/\.blend$/i.test(item.name)
-            ? "Open this source in Blender. Export a GLB to rotate it here."
-            : "No inline preview for this file. Download the original to open it locally."}
+          No inline preview for this file. Download the original to open it
+          locally.
         </p>
       );
   }

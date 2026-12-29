@@ -3,9 +3,11 @@
 !bun.lock
 !src-tauri/tauri.conf.json
 !sync/server.ts
+!sync/backup.ts
 !sync/local-s3.ts
 !sync/playtests.ts
 !sync/protocol.ts
+!sync/repository.ts
 !sync/release.ts
 !sync/runners.ts
 !sync/storage.ts

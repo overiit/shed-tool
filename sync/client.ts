@@ -87,6 +87,28 @@ export function projectUrl(base: string, path?: string) {
   return endpoint(base).replace(/\/p\/[a-f0-9-]{36}$/, "") + path;
 }
 export type DirectoryProject = import("./protocol").Project & { path: string };
+export type ServerDirectory = {
+  owner: boolean;
+  projects: DirectoryProject[];
+  emptyRoot?: string;
+};
+export async function directory(
+  url: string,
+  key: string,
+): Promise<ServerDirectory> {
+  const base = projectUrl(url, "");
+  await checkServer(base);
+  const data = await (
+    await request(base + "/v1/projects?view=directory", {}, key)
+  ).json();
+  if (Array.isArray(data)) {
+    const session = await (await request(base + "/v1/session", {}, key)).json();
+    return { owner: session.owner === true, projects: data };
+  }
+  if (!Array.isArray(data?.projects) || typeof data.owner !== "boolean")
+    throw Error("Invalid project directory.");
+  return data;
+}
 export async function projects(
   url: string,
   key: string,
@@ -124,6 +146,15 @@ export class ProtocolError extends HttpError {
     super(426, incompatibility(server));
   }
 }
+let resolvePrivateKey:
+  ((key: string, origin: string) => Promise<string>) | undefined;
+export function privateHostAuth(
+  resolve: NonNullable<typeof resolvePrivateKey>,
+) {
+  resolvePrivateKey = resolve;
+}
+export const isPrivateHost = (key: string) =>
+  /^local-host:[a-f0-9]{64}$/.test(key);
 export async function request(
   url: string,
   init: RequestInit,
@@ -136,6 +167,11 @@ export async function request(
   if (!url.endsWith("/v1/version"))
     for (const [header, value] of Object.entries(clientHeaders))
       headers.set(header, value);
+  if (key && isPrivateHost(key)) {
+    if (!resolvePrivateKey)
+      throw Error("Open Shed to connect to this private server.");
+    key = await resolvePrivateKey(key, new URL(url).origin);
+  }
   if (key) headers.set("Authorization", "Bearer " + key);
   if (typeof init.body === "string")
     headers.set("Content-Type", "application/json");
