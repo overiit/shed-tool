@@ -127,6 +127,46 @@ test("legacy feeds see only accepted tasks and current clients receive read-only
   expect(other.p.entries[0].ideaIds).toEqual(["idea-earlier"]);
   expect(other.p.messages.length).toBe(1);
   expect(other.p.investigationCursor).toBe(4);
+  for (const [reason, valid] of [
+    ["a".repeat(600), true],
+    ["b".repeat(601), false],
+    [false, false],
+  ] as const) {
+    const event = {
+      ...events[3],
+      payload: { ...events[3].payload, dismissalReason: reason },
+    };
+    expect(validEvent(event)).toBe(valid);
+    expect(desktopEvent(event)).toBe(valid);
+  }
+  expect(
+    validEvent({
+      ...events[2],
+      payload: {
+        ...events[2].payload,
+        type: "doc",
+        dismissalReason: "Not a proposal",
+      },
+    }),
+  ).toBe(false);
+  const review = workspace("read");
+  await review["receive"](review.client!, [
+    ...events.slice(0, 2),
+    ...["Too wide", "Too bright"].map((reason, index) => ({
+      ...events[3],
+      id: "dismiss-" + index,
+      seq: 3 + index,
+      payload: {
+        ...events[3].payload,
+        dismissalReason: reason,
+        revision: "dismissal-" + index,
+      },
+    })),
+  ]);
+  expect(review.p.entries.map((e) => [e.stage, e.dismissalReason])).toEqual([
+    ["Dismissed", "Too wide"],
+    ["Dismissed", "Too bright"],
+  ]);
   const third = workspace("third");
   await third["receive"](third.client!, [
     events[0],

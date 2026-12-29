@@ -93,6 +93,19 @@ await browserFixture("idea-choice", async (p, open) => {
   await button("Continue", t).click();
   await t.waitForFunction(() => window.notice?.includes("suggestion changed"));
   assert.equal(await t.evaluate(() => window.review), undefined);
+  const keyboard = await open();
+  await keyboard.getByTitle("Inspect suggestions").click();
+  await keyboard.getByTitle("Dismiss suggestion").click();
+  await button("Dismiss", keyboard.getByRole("dialog")).click();
+  await keyboard
+    .locator('.proposalList button[aria-current="true"]:focus')
+    .waitFor();
+  await button("Dismissed", keyboard).click();
+  await button("Add reason", keyboard).waitFor();
+  await button("Restore", keyboard).click();
+  await keyboard.locator(".catalogBlank:focus").waitFor();
+  await button("Back to suggestions", keyboard).click();
+  await keyboard.locator(".proposalList button").nth(2).waitFor();
   console.log(
     "Selected-only workspace drafts, stale results and keyboard comparison passed",
   );

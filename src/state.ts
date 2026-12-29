@@ -124,6 +124,7 @@ export type Entry = {
   evidenceIds?: string[];
   investigation?: string;
   parentSuggestion?: string;
+  dismissalReason?: string;
   creator?: string;
   handoffNote?: string;
   needsReview?: boolean;

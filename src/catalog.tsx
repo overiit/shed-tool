@@ -373,6 +373,7 @@ export function Catalog({
           [
             e.title,
             e.body,
+            e.dismissalReason,
             e.stage,
             e.branch,
             ...e.attachments.map((a) => a.name),

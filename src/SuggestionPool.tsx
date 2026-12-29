@@ -3,6 +3,7 @@ import {
   available,
   likelyMatch,
   openTask,
+  usable,
   type IdeaDraft,
 } from "./idea-review";
 import {
@@ -24,7 +25,8 @@ import {
   investigationChat,
   inPool,
 } from "./investigation";
-import { Chips } from "./ui";
+import { Chips, Modal } from "./ui";
+import { reasonLimit } from "../sync/protocol";
 import { kind, PreviewImage, type Attachment } from "./media";
 import type { Workspace } from "./session";
 import { lanes, type Entry } from "./state";
@@ -119,6 +121,72 @@ export function PoolTools({
   );
 }
 
+function DismissIdea({
+  ws,
+  row,
+  close,
+  save,
+}: {
+  ws: Workspace;
+  row: Entry;
+  close: () => void;
+  save: (reason: string) => void;
+}) {
+  const [opened] = useState(() => ({ ...row }));
+  const [reason, write] = useState(opened.dismissalReason || "");
+  const editing = opened.stage === dismissed;
+  const valid = () =>
+    row.updated === opened.updated &&
+    row.revision === opened.revision &&
+    row.sharedProject === opened.sharedProject &&
+    row.stage === opened.stage &&
+    ws.p.entries.includes(row) &&
+    usable(ws.p, row) &&
+    inPool(row);
+  return (
+    <Modal
+      title={editing ? "Reason for dismissal" : "Dismiss suggestion?"}
+      close={close}
+    >
+      <strong className="dismissTitle">{opened.title}</strong>
+      <label>
+        Reason (optional)
+        <textarea
+          className="dismissReason"
+          autoFocus
+          maxLength={reasonLimit}
+          placeholder="What should a future investigation avoid?"
+          value={reason}
+          onChange={(e) => write(e.target.value)}
+        />
+      </label>
+      <p>
+        {opened.sharedProject
+          ? "Everyone on this project can see the reason. "
+          : "Saved on this device. "}
+        The idea and its files stay in Dismissed. Choose References in an
+        investigation to include this feedback.
+      </p>
+      {!valid() && (
+        <p role="alert">This suggestion changed. Reopen it before saving.</p>
+      )}
+      <footer className="row">
+        <span className="grow" />
+        <button onClick={close}>Cancel</button>
+        <button
+          className="primary"
+          disabled={!valid()}
+          onClick={() => {
+            if (valid()) save(reason.trim());
+          }}
+        >
+          {editing ? "Save reason" : "Dismiss"}
+        </button>
+      </footer>
+    </Modal>
+  );
+}
+
 export function SuggestionPool({
   plan,
   useReference,
@@ -144,6 +212,7 @@ export function SuggestionPool({
   investigate: (item?: Entry, resume?: string) => void;
 }) {
   const [compare, setCompare] = useState<Entry>();
+  const [decline, setDecline] = useState<Entry>();
   const [picked, pick] = useState(rows[0]?.id || "");
   const first = rows[0]?.id;
   useEffect(() => {
@@ -152,6 +221,7 @@ export function SuggestionPool({
   const index = rows.findIndex((row) => row.id === picked);
   const selected = rows[index];
   const list = useRef<HTMLDivElement>(null);
+  const empty = useRef<HTMLDivElement>(null);
   function focus(at: number) {
     const row = rows[at];
     if (!row) return;
@@ -159,7 +229,16 @@ export function SuggestionPool({
     (list.current?.children[at] as HTMLButtonElement)?.focus();
   }
   const move = (row: Entry, stage: string) => {
-    if (inspect) focus(index + 1 < rows.length ? index + 1 : index - 1);
+    if (inspect && stage !== row.stage) {
+      pick((rows[index + 1] || rows[index - 1])?.id || "");
+      requestAnimationFrame(() =>
+        (
+          list.current?.querySelector<HTMLButtonElement>(
+            'button[aria-current="true"]',
+          ) || empty.current
+        )?.focus(),
+      );
+    }
     ws.edit({ ...row, stage });
     if (stage === lanes[0]) ws.notify("Added to the task board");
   };
@@ -183,9 +262,17 @@ export function SuggestionPool({
   const actions = (row: Entry, similar?: Entry) => (
     <div className="row wrap proposalFoot">
       {past ? (
-        <button onClick={() => move(row, proposed)}>
-          <RotateCcw /> Restore
-        </button>
+        <>
+          <button
+            title="Return to suggestions and clear the dismissal reason"
+            onClick={() => move(row, proposed)}
+          >
+            <RotateCcw /> Restore
+          </button>
+          <button onClick={() => setDecline(row)}>
+            {row.dismissalReason ? "Edit reason" : "Add reason"}
+          </button>
+        </>
       ) : (
         <>
           <button
@@ -206,10 +293,7 @@ export function SuggestionPool({
             {rows.length > 1 ? "Compare" : "Workspace draft"}
           </button>
           <div className="grow" />
-          <button
-            title="Dismiss suggestion"
-            onClick={() => move(row, dismissed)}
-          >
+          <button title="Dismiss suggestion" onClick={() => setDecline(row)}>
             <X />
             {inspect && <span>Dismiss</span>}
           </button>
@@ -270,6 +354,12 @@ export function SuggestionPool({
             <strong>{row.title}</strong>
             {!inspect && <span>{row.body}</span>}
           </button>
+          {past && row.dismissalReason && (
+            <div className="dismissNote">
+              <small>Why it was dismissed</small>
+              {row.dismissalReason}
+            </div>
+          )}
           {inspect && (
             <>
               <p>{row.body}</p>
@@ -312,9 +402,9 @@ export function SuggestionPool({
       </article>
     );
   }
-  if (!rows.length)
+  if (!rows.length && !decline)
     return (
-      <div className="catalogBlank">
+      <div className="catalogBlank" ref={empty} tabIndex={-1}>
         <strong>
           {searched
             ? "No matching suggestions"
@@ -343,15 +433,27 @@ export function SuggestionPool({
         )}
       </div>
     );
-  const dialog = compare && (
-    <IdeaChoice
-      project={ws.p}
-      rows={rows}
-      first={compare}
-      preview={preview}
-      plan={plan}
-      close={() => setCompare(undefined)}
+  const dialog = decline ? (
+    <DismissIdea
+      ws={ws}
+      row={decline}
+      close={() => setDecline(undefined)}
+      save={(reason) => {
+        setDecline(undefined);
+        move({ ...decline, dismissalReason: reason || undefined }, dismissed);
+      }}
     />
+  ) : (
+    compare && (
+      <IdeaChoice
+        project={ws.p}
+        rows={rows}
+        first={compare}
+        preview={preview}
+        plan={plan}
+        close={() => setCompare(undefined)}
+      />
+    )
   );
   if (!inspect)
     return (
@@ -389,7 +491,7 @@ export function SuggestionPool({
           >
             <span>
               <strong>{row.title}</strong>
-              <span>{row.body}</span>
+              <span>{row.dismissalReason || row.body}</span>
               {!!row.attachments.length && (
                 <small>
                   <Paperclip />

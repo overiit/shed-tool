@@ -4,12 +4,17 @@ import { blank, addChat } from "../src/state";
 import { Workspace } from "../src/session";
 import { Composer } from "../src/chat";
 window.calls = [];
+window.staged = {};
 window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
 window.__TAURI_INTERNALS__ = {
   transformCallback: () => 0,
   unregisterCallback: () => {},
   invoke: async (cmd, data) => {
     if (cmd !== "request") return 1;
+    if (data.service === "agent" && data.op === "stage") {
+      window.staged[data.args.id] = atob(data.args.data);
+      return;
+    }
     if (data.service !== "agent" || data.op !== "run")
       throw Error("Unexpected native action");
     window.calls.push(data.args);

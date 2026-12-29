@@ -55,7 +55,8 @@ await desktop(
       git("diff"),
     ];
     const initial = state();
-    const tasks = () => p.locator(".navscroll").getByText("Tasks").first().click();
+    const tasks = () =>
+      p.locator(".navscroll").getByText("Tasks").first().click();
     const pool = () =>
       p.locator(".researchMode").getByText("Suggestion pool").click();
     const card = (name) =>
@@ -167,6 +168,10 @@ await desktop(
     assert(await detail.evaluate((el) => el.scrollWidth <= el.clientWidth));
     await cdp.send("Emulation.clearDeviceMetricsOverride");
     await detail.getByTitle("Dismiss suggestion").click();
+    await p
+      .getByRole("dialog")
+      .getByRole("button", { name: "Dismiss", exact: true })
+      .click();
     assert.equal(await p.locator(".proposalList button").count(), 2);
     await btn("Dismissed");
     await detail.getByText("Restore").click();
@@ -176,6 +181,10 @@ await desktop(
     assert.equal(await p.locator(".boardItem").count(), 0);
     await btn("Suggestion pool");
     await card(second).getByTitle("Dismiss suggestion").click();
+    await p
+      .getByRole("dialog")
+      .getByRole("button", { name: "Dismiss", exact: true })
+      .click();
     await btn("Dismissed");
     await card(second).getByText("Restore").click();
     await btn("Back to suggestions");

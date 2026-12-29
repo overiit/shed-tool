@@ -8,6 +8,7 @@ import {
   ideaDraft,
   available,
   duplicate,
+  dismissedIdeas,
   likelyMatch,
   photoEvidence,
 } from "../src/idea-review";
@@ -313,4 +314,53 @@ test("opening a shared checkout keeps earlier suggestions on its local profile",
   expect(ideaDraft(legacy, option)).toBeUndefined();
   expect(ideaDraft(team, option)).toBeUndefined();
   expect(available(local)).toEqual([idea]);
+});
+
+test("dismissed evidence is scoped to the current project and includes only approved visual types", () => {
+  const p = blank();
+  const source = addChat(p, "main");
+  source.investigation = { concepts: false };
+  const image = (name: string) => ({
+    name,
+    file: new File(["picture"], name, { type: "image/png" }),
+    url: "blob:pic",
+  });
+  const row = {
+    ...entry("task", "Reduce contrast", "Other details"),
+    investigation: source.id,
+    stage: "Dismissed",
+    dismissalReason: "Hard to read",
+    attachments: [
+      image("reference.png"),
+      image("concept-1.png"),
+      image("concept-9.png"),
+    ],
+  };
+  p.entries.push(
+    row,
+    { ...row, id: "linked", sharedProject: "team" },
+    { ...row, id: "deleted", deleted: true },
+    {
+      ...row,
+      id: "restricted",
+      attachments: [
+        Object.assign(image("concept-3.png"), { privateChat: true }),
+      ],
+    },
+  );
+  const result = dismissedIdeas(p);
+  expect(result).toHaveLength(1);
+  expect(result[0].images.map((i) => i.item.name)).toEqual(["concept-1.png"]);
+  expect(result[0].text).toBe(
+    "Dismissed suggestion: Reduce contrast\nReason: Hard to read",
+  );
+  source.privateChat = true;
+  expect(dismissedIdeas(p)).toEqual([]);
+  source.privateChat = false;
+  p.entries.push({
+    ...entry("task", "Existing"),
+    stage: "Done",
+    ideaIds: [row.id],
+  });
+  expect(dismissedIdeas(p)).toEqual([]);
 });

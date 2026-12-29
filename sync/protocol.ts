@@ -86,6 +86,7 @@ export function contentKind(kind: string) {
   if (kind === "proposal") return "entry";
   return kind;
 }
+export const reasonLimit = 600;
 export function validEvent(input: WriteEvent) {
   if (
     !isProfile(input) ||
@@ -135,6 +136,11 @@ export function validEvent(input: WriteEvent) {
   if (kind === "entry")
     return (
       typeof p.body === "string" &&
+      (p.dismissalReason === undefined ||
+        (input.kind === "proposal" &&
+          p.stage === "Dismissed" &&
+          typeof p.dismissalReason === "string" &&
+          p.dismissalReason.length <= reasonLimit)) &&
       Number.isFinite(p.updated) &&
       isText(p.type, 32)
     );

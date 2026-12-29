@@ -34,6 +34,7 @@ import {
   researchRequest,
   readProposals,
   inPool,
+  dismissed,
 } from "./investigation";
 import { runnerCall, type Device } from "../sync/runner-api";
 import { allowed } from "../sync/runner-scope";
@@ -660,6 +661,7 @@ export class Workspace {
       const diverged = (row: Entry & RemoteRow) =>
         row.title !== v.title ||
         row.body !== v.body ||
+        (row.dismissalReason || "") !== (v.dismissalReason || "") ||
         !!row.attachments.length ||
         !!row.incoming ||
         !!incoming;
@@ -760,6 +762,7 @@ export class Workspace {
         ideaIds: v.ideaIds ?? prior?.ideaIds,
         evidenceIds: v.evidenceIds ?? prior?.evidenceIds,
         parentSuggestion: v.parentSuggestion,
+        dismissalReason: v.stage === dismissed ? v.dismissalReason : undefined,
         creator:
           v.type === "task"
             ? prior?.creator && prior.creator !== "You"
@@ -1275,6 +1278,7 @@ export class Workspace {
     row.localOnly = !row.awaitingEcho;
     row.pendingEvent = undefined;
     if (row.type === "task") {
+      if (row.stage !== dismissed) row.dismissalReason = undefined;
       row.creator =
         prior?.creator ||
         row.creator ||

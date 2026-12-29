@@ -2,7 +2,7 @@ import { createPortal } from "react-dom";
 import { useState } from "react";
 import { Paperclip } from "lucide-react";
 import { Modal } from "./ui";
-import { documentSnapshot, localFile } from "./files";
+import { documentSnapshot, localFile, sameFile } from "./files";
 import { PreviewImage, type Attachment } from "./media";
 import type { Chat, Project } from "./state";
 import {
@@ -13,7 +13,7 @@ import {
   visible,
   requestedLimit,
 } from "./investigation";
-import { usable } from "./idea-review";
+import { dismissedIdeas, usable } from "./idea-review";
 
 export function InvestigationContext({
   chat,
@@ -39,7 +39,7 @@ export function InvestigationContext({
       <button
         type="button"
         onClick={() => show(true)}
-        title="Choose project docs and previous images"
+        title="Choose feedback, project docs and previous images"
       >
         <Paperclip />
         References
@@ -109,7 +109,33 @@ function ReferencePicker({
   const [ids, pick] = useState<string[]>([]);
   const [query, filter] = useState("");
   const [source] = useState(() => project.config?.projectId);
-  const pictures = choices(project, chat.id);
+  const allowed = () =>
+    visible(chat) &&
+    project.chats.includes(chat) &&
+    source === project.config?.projectId;
+  const feedback = allowed() ? dismissedIdeas(project) : [];
+  const snapshot = ({ row, text }: (typeof feedback)[number]) =>
+    documentSnapshot("Dismissed - " + row.title, text, row.updated);
+  const added = new Set(
+    feedback
+      .filter((decision) => {
+        if (
+          !chat.attachments.some(
+            (a) => a.file?.lastModified === decision.row.updated,
+          )
+        )
+          return false;
+        const item = snapshot(decision);
+        return chat.attachments.some((a) => sameFile(a, item));
+      })
+      .map((row) => row.key),
+  );
+  const [reasonsAtOpen] = useState(
+    () => new Map(feedback.map((row) => [row.key, row.text])),
+  );
+  const concepts = feedback.flatMap((row) => row.images);
+  const otherPictures = choices(project, chat.id);
+  const pictures = [...otherPictures, ...concepts];
   const [imagesAtOpen] = useState(
     () => new Map(pictures.map((p) => [p.key, p.item.file])),
   );
@@ -129,7 +155,19 @@ function ReferencePicker({
   const [initialTitles] = useState(() => JSON.stringify(titles));
   const matches = (s: string) =>
     s.toLowerCase().includes(query.trim().toLowerCase());
-  const images = pictures.filter(
+  const alternatives = feedback.filter(
+    ({ row, key, images }) =>
+      matches(
+        [
+          row.title,
+          row.dismissalReason,
+          ...images.map((i) => i.item.name),
+        ].join(" "),
+      ) ||
+      ids.includes(key) ||
+      images.some((i) => ids.includes(i.key)),
+  );
+  const images = otherPictures.filter(
     (r) => matches(r.label + " " + r.item.name) || ids.includes(r.key),
   );
   const rows = docs.filter(
@@ -151,22 +189,51 @@ function ReferencePicker({
       pictures.some(
         (s) => s.key === id && imagesAtOpen.get(id) === s.item.file,
       ) ||
+      feedback.some(
+        (row) => row.key === id && row.text === reasonsAtOpen.get(id),
+      ) ||
       docs.some((d) => docKey(d) === id) ||
       (id === "titles" &&
         titles.length &&
         initialTitles === JSON.stringify(titles)),
   );
+  const selectedPhotos = new Map(
+    pictures
+      .filter((p) => ids.includes(p.key))
+      .map((p) => [p.item.file, p.key]),
+  );
+  function gallery(pictures: typeof images, title?: string) {
+    return (
+      pictures.length > 0 && (
+        <div className="referenceImages">
+          {pictures.map(({ key, item, label }) => (
+            <label key={key}>
+              <PreviewImage item={item} />
+              <span>
+                {tick(
+                  selectedPhotos.get(item.file) || key,
+                  title ? item.name + " / " + title : item.name,
+                  attached(item),
+                )}
+                {item.name}
+              </span>
+              {(attached(item) || !title) && (
+                <small>{attached(item) ? "In draft" : label}</small>
+              )}
+            </label>
+          ))}
+        </div>
+      )
+    );
+  }
   function apply() {
-    if (
-      !visible(chat) ||
-      source !== project.config?.projectId ||
-      selected.length !== ids.length
-    )
-      return;
+    if (!allowed() || selected.length !== ids.length) return;
     const files: Attachment[] = [];
     for (const key of selected) {
       const photo = pictures.find((r) => r.key === key);
       if (photo) files.push(photo.item);
+      const decision = feedback.find((row) => row.key === key);
+      if (decision) files.push(snapshot(decision));
       const doc = docs.find((d) => docKey(d) === key);
       if (doc) files.push(documentSnapshot(doc.title, doc.body, doc.updated));
       if (key === "titles")
@@ -184,34 +251,52 @@ function ReferencePicker({
   return (
     <Modal title="Investigation references" close={close} wide>
       <p>
-        The agent can read this workspace and earlier messages in this chat.
-        Only files in your draft go with the next request. Docs are text
-        snapshots without attachments.
+        The agent can read this workspace and earlier chat messages. Only files
+        in your draft go with the next request. Docs include text only.
+        {project.config && " Project members can see sent references."}
       </p>
-      {project.config && <p>Sent references are visible to project members.</p>}
       <input
         type="search"
         className="referenceFilter"
         aria-label="Find references"
-        placeholder="Find a concept, screenshot or document"
+        placeholder="Find feedback, concepts, screenshots or docs"
         value={query}
         onChange={(e) => filter(e.target.value)}
       />
       <section className="referenceList">
-        {!!images.length && (
-          <div className="referenceImages">
-            {images.map(({ key, item, label }) => (
-              <label key={key}>
-                <PreviewImage item={item} />
-                <span>
-                  {tick(key, item.name, attached(item))}
-                  {item.name}
-                </span>
-                <small>{attached(item) ? "In draft" : label}</small>
-              </label>
+        {!!alternatives.length && (
+          <details
+            className="priorIdeas"
+            key={query.trim() ? "filtered" : "all"}
+            open={!!query.trim()}
+          >
+            <summary>Dismissed suggestions ({alternatives.length})</summary>
+            <small>
+              Select feedback and images separately. Feedback includes only the
+              title and reason.
+            </small>
+            {alternatives.map(({ row, key, images }) => (
+              <div key={key} className="priorIdea">
+                <label>
+                  {tick(
+                    key,
+                    "Dismissed suggestion / " + row.title,
+                    added.has(key),
+                  )}
+                  <span>
+                    <strong>Dismissed suggestion: {row.title}</strong>
+                    {added.has(key) && <small> In draft</small>}
+                    {row.dismissalReason && (
+                      <span>Reason: {row.dismissalReason}</span>
+                    )}
+                  </span>
+                </label>
+                {gallery(images, row.title)}
+              </div>
             ))}
-          </div>
+          </details>
         )}
+        {gallery(images)}
         {rows.map((doc) => (
           <div key={doc.id}>
             <label className="row">
@@ -237,7 +322,8 @@ function ReferencePicker({
             </details>
           </div>
         )}
-        {!images.length &&
+        {!alternatives.length &&
+          !images.length &&
           !rows.length &&
           !(titles.length && matches("task titles")) && (
             <p>
@@ -257,10 +343,7 @@ function ReferencePicker({
         <button
           className="primary"
           disabled={
-            !selected.length ||
-            selected.length !== ids.length ||
-            source !== project.config?.projectId ||
-            !visible(chat)
+            !selected.length || selected.length !== ids.length || !allowed()
           }
           onClick={apply}
         >

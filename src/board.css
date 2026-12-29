@@ -1189,3 +1189,73 @@
 .surfaceDialog > .dialogbody:has(.ideaOptions) > footer:last-child {
   position: static;
 }
+
+.dismissTitle,
+.dismissNote {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.dismissReason {
+  min-height: 90px;
+  resize: vertical;
+  width: 100%;
+  margin-top: 6px;
+  line-height: 1.55;
+}
+.dismissNote {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border-left: 2px solid var(--accent);
+  background: var(--side);
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+.dismissNote small {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--muted);
+}
+.referenceList .priorIdeas summary {
+  margin: 6px 0;
+  color: var(--text);
+  font-weight: 550;
+}
+.priorIdeas {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.priorIdea {
+  padding: 12px 0;
+}
+.priorIdea + .priorIdea {
+  border-top: 1px solid var(--line);
+}
+.priorIdea > label {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  line-height: 1.55;
+  margin: 0;
+  cursor: pointer;
+}
+.priorIdea > label span span {
+  display: block;
+  white-space: pre-wrap;
+  color: var(--muted);
+}
+.priorIdea .referenceImages {
+  margin: 8px 0 0 22px;
+  grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr));
+}
+.priorIdea .referenceImages label {
+  margin: 0;
+  cursor: pointer;
+}
+
+.surfaceDialog > .dialogbody > .referenceList {
+  flex: 1 1 auto;
+  min-height: 120px;
+}
+.surfaceDialog > .dialogbody:has(> .referenceList) {
+  gap: 8px;
+}

@@ -82,7 +82,7 @@ export function folderReference(path: string, count: number): Attachment {
     folder: true,
   };
 }
-function sameFile(a: Attachment, b: Attachment) {
+export function sameFile(a: Attachment, b: Attachment) {
   if (a === b) return true;
   if (a.task || b.task) return a.task?.id === b.task?.id;
   if (a.prompt || b.prompt)

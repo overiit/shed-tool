@@ -1,4 +1,10 @@
-import { visible as publicItem, proposed, inPool } from "./investigation";
+import {
+  visible as publicItem,
+  proposed,
+  dismissed,
+  conceptSlot,
+  inPool,
+} from "./investigation";
 import { lanes, type Entry, type Project, type Message } from "./state";
 import type { Attachment } from "./media";
 import { MAX_EVENT, MAX_FILE } from "../sync/protocol";
@@ -295,4 +301,32 @@ export function ideaDraft(
         : undefined,
     valid,
   };
+}
+
+export function dismissedIdeas(project: Project) {
+  const covered = linked(project);
+  return project.entries
+    .filter(
+      (row) =>
+        row.type === "task" &&
+        row.stage === dismissed &&
+        !covered.has(row.id) &&
+        usable(project, row),
+    )
+    .sort((a, b) => b.updated - a.updated)
+    .map((row) => {
+      const key = "dismissed/" + row.id + "/" + (row.revision || row.updated);
+      const text =
+        "Dismissed suggestion: " +
+        row.title +
+        (row.dismissalReason ? "\nReason: " + row.dismissalReason : "");
+      const images = row.attachments
+        .filter((item) => conceptSlot(item.name) && visualFile(item))
+        .map((item, i) => ({
+          key: key + "/" + i,
+          item: { name: item.name, file: item.file, url: item.url },
+          label: row.title,
+        }));
+      return { row, key, text, images };
+    });
 }

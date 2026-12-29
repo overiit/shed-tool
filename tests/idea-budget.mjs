@@ -84,4 +84,48 @@ await browserFixture("idea-budget", async (p) => {
   await p.getByText(/Turn off concept images to continue/).waitFor();
   await images.click();
   assert.equal(await images.count(), 0);
+  await p.evaluate(() => {
+    const idea = window.project.entries[0];
+    idea.stage = "Dismissed";
+    idea.dismissalReason = "Too dim outdoors";
+  });
+  const ask = async (count) => {
+    await message.fill("What should be tested?");
+    await p.getByTitle("Send", { exact: true }).click();
+    await p.waitForFunction(
+      (n) =>
+        window.calls.length === n &&
+        window.project.messages.at(-1)?.state === "done",
+      count,
+    );
+  };
+  await ask(5);
+  assert(
+    await p.evaluate(
+      () =>
+        !window.calls[4].attachments.length &&
+        !JSON.stringify(window.calls[4]).includes("Too dim outdoors"),
+    ),
+  );
+  await p.getByRole("button", { name: "References", exact: true }).click();
+  await p.getByText(/^Dismissed suggestions/).click();
+  await p.getByRole("checkbox", { name: /^Dismissed suggestion / }).check();
+  await p.getByRole("button", { name: "Add to draft" }).click();
+  await ask(6);
+  assert(
+    await p.evaluate(
+      () =>
+        window.calls[5].attachments.length === 1 &&
+        window.staged[window.calls[5].attachments[0].staged] ===
+          "Dismissed suggestion: Improve contrast\nReason: Too dim outdoors",
+    ),
+  );
+  await ask(7);
+  assert(
+    await p.evaluate(
+      () =>
+        !window.calls[6].attachments.length &&
+        !JSON.stringify(window.calls[6]).includes("Too dim outdoors"),
+    ),
+  );
 });
