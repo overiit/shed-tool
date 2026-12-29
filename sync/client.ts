@@ -957,7 +957,8 @@ export class SyncClient {
     this.changed = true;
   }
   private async beatLoop() {
-    let next = 0;
+    let next = 0,
+      retry = 250;
     while (!this.signal.aborted) {
       if (
         this.current &&
@@ -965,13 +966,19 @@ export class SyncClient {
         (this.changed || Date.now() >= next)
       ) {
         this.changed = false;
-        await this.json(
-          this.scope + "presence",
-          "POST",
-          { ...this.current, ...this.profile },
-          5000,
-        ).catch(() => {});
-        next = Date.now() + 10000;
+        try {
+          await this.json(
+            this.scope + "presence",
+            "POST",
+            { ...this.current, ...this.profile },
+            5000,
+          );
+          retry = 250;
+          next = Date.now() + 10000;
+        } catch {
+          next = Date.now() + retry;
+          retry = Math.min(5000, 2 * retry);
+        }
       }
       await pause(this.signal, this.changed ? 80 : 150);
     }

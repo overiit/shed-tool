@@ -97,11 +97,22 @@ await browserFixture("presence-review", async (p, open, origin) =>
         window.peer()?.x > 0 &&
         window.peer()?.y > 0,
     );
+    let dropped = false;
+    await p.route("**/presence", async (route) => {
+      const r = route.request();
+      if (!dropped && r.method() === "POST" && !r.postDataJSON().typing) {
+        dropped = true;
+        return route.abort();
+      }
+      return route.continue();
+    });
     await observer.waitForFunction(
       () => window.peer()?.x > 0 && !window.peer()?.typing,
       undefined,
       { timeout: 10000 },
     );
+    assert(dropped);
+    await p.unroute("**/presence");
     await draft.fill("Typing only");
     await observer.waitForFunction(
       () => window.peer()?.typing === "Typing only",

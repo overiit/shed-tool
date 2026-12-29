@@ -136,7 +136,12 @@ import { Routes, Preview, type Attachment } from "./media";
 import { addFiles, localFile, RepoFiles } from "./files";
 import { indexActivity } from "./FileActivity";
 import { usePresence } from "./presence";
-import { hiddenChanges, clearHiddenChanges } from "./private-paths";
+import {
+  hiddenChanges,
+  clearHiddenChanges,
+  privateRunPath,
+  hasRunningJob,
+} from "./private-paths";
 import { preferences, FilePrefs, FileSettings, visibleFile } from "./search";
 import { Pop } from "./controls";
 import { Composer, Feed, Discussion } from "./chat";
@@ -970,22 +975,26 @@ function Workbench({
     let received = false;
     try {
       const hidden =
-        !projects.some((w) => w.jobs.has(root)) && hiddenChanges(root);
-      const privateRun = !ws.jobs.has(root) && ws.p.privateRuns?.[root];
+        !projects.some((w) => hasRunningJob(root, w.jobs)) &&
+        hiddenChanges(root);
+      const path = privateRunPath(root, ws.p.privateRuns);
+      const privateRun =
+        path && !hasRunningJob(root, ws.jobs) && ws.p.privateRuns?.[path];
       const next = await git<Repo>(root, "status");
       if (current.current !== root || counter !== version.current) return;
       if (
         hidden &&
         !next.changes.length &&
-        !projects.some((w) => w.jobs.has(root))
+        !projects.some((w) => hasRunningJob(root, w.jobs))
       )
         clearHiddenChanges(root, hidden);
       if (
         privateRun &&
         !next.changes.length &&
-        ws.p.privateRuns?.[root] === privateRun
+        path &&
+        ws.p.privateRuns?.[path] === privateRun
       ) {
-        delete ws.p.privateRuns[root];
+        delete ws.p.privateRuns[path];
         ws.save();
       }
       ws.changedRoots.delete(root);
@@ -3595,7 +3604,13 @@ function Workbench({
                       </button>
                     )}
                     <div className="navFoot">
-                      <SyncStatus key={ws.id} ws={ws} panel={panel} go={go} />
+                      <SyncStatus
+                        root={root}
+                        key={ws.id}
+                        ws={ws}
+                        panel={panel}
+                        go={go}
+                      />
                       <div>
                         <button onClick={() => setModal("Settings")}>
                           <Settings />

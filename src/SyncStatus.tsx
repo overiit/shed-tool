@@ -1,3 +1,4 @@
+import { hiddenChanges, privateRunPath } from "./private-paths";
 import { inReviewScope, savedText } from "./edit-review";
 import { useState, useEffect } from "react";
 import { Cloud, CloudOff, CloudAlert, Users } from "lucide-react";
@@ -72,10 +73,12 @@ function useQueue(ws: Workspace) {
 }
 
 export function SyncStatus({
+  root,
   ws,
   panel,
   go,
 }: {
+  root?: string;
   ws: Workspace;
   panel: (name: string) => void;
   go: (page: string, item: string) => void;
@@ -245,14 +248,19 @@ export function SyncStatus({
                       p.config.shareCursor ||
                       p.config.shareFilenames) && (
                       <small>
-                        Enabled in team chats -{" "}
+                        Sharing preferences -{" "}
                         {[
                           p.config.shareCursor && "cursor position",
                           p.config.shareTyping && "text while typing",
-                          p.config.shareFilenames && "changed filenames",
+                          p.config.shareFilenames &&
+                            (root &&
+                            (hiddenChanges(root) ||
+                              privateRunPath(root, p.privateRuns))
+                              ? "filenames paused until workspace is clean"
+                              : "changed filenames"),
                         ]
                           .filter(Boolean)
-                          .join(" and ")}
+                          .join(", ")}
                         .
                       </small>
                     )}

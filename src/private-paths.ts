@@ -3,6 +3,21 @@ const key = (root: string) =>
   (root.includes("\\") || /^[a-z]:\//i.test(root)
     ? root.replaceAll("\\", "/").toLowerCase()
     : root);
+export function hasRunningJob(
+  root: string,
+  jobs: ReadonlyMap<string, unknown>,
+) {
+  if (!jobs.size) return false;
+  const target = key(root);
+  for (const path of jobs.keys()) if (key(path) === target) return true;
+  return false;
+}
+export function privateRunPath(root: string, runs?: Record<string, string>) {
+  if (!runs) return;
+  if (runs[root]) return root;
+  const target = key(root);
+  return Object.keys(runs).find((path) => key(path) === target);
+}
 const fallback = new Map<string, string>();
 export function hiddenChanges(root: string) {
   const name = key(root);

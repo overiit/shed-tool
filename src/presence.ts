@@ -3,7 +3,7 @@ import type { Workspace } from "./session";
 import type { Chat } from "./state";
 import type { Repo } from "./native";
 import { changedPaths } from "./FileActivity";
-import { hiddenChanges, hideChanges } from "./private-paths";
+import { hiddenChanges, hideChanges, privateRunPath } from "./private-paths";
 
 type Interaction = {
   draft?: { field: HTMLTextAreaElement; value: string; until: number };
@@ -34,7 +34,7 @@ export function usePresence(
   const filenames =
     shared &&
     client.config.shareFilenames === true &&
-    !ws.p.privateRuns?.[root];
+    !privateRunPath(root, ws.p.privateRuns);
   const paths = useMemo(
     () => (filenames ? changedPaths(changes).slice(0, 80) : undefined),
     [filenames, changes],
@@ -84,7 +84,9 @@ export function usePresence(
         ...(cursor ? state.cursor : undefined),
         typing: state.draft?.value.slice(0, 1024),
         files:
-          paths && !ws.p.privateRuns?.[root] && !hiddenChanges(root)
+          paths &&
+          !privateRunPath(root, ws.p.privateRuns) &&
+          !hiddenChanges(root)
             ? paths
             : undefined,
       });

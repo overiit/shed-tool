@@ -1,3 +1,4 @@
+import { privateRunPath, hasRunningJob } from "../src/private-paths";
 import { test, expect } from "bun:test";
 import { SyncClient, type Presence } from "../sync/client";
 import { validPresence, PRESENCE_TTL, presencePath } from "../sync/protocol";
@@ -73,4 +74,13 @@ test("peer expiry survives clock skew or a stalled connection", async () => {
   expect(live).toHaveLength(1);
   client.stop();
   expect(live).toHaveLength(0);
+});
+
+test("private runs follow the checkout across Windows path spellings", () => {
+  const root = "C:\\Studio\\Workspace";
+  expect(privateRunPath("c:/studio/workspace", { [root]: "job" })).toBe(root);
+  expect(hasRunningJob("c:/studio/workspace", new Map([[root, "job"]]))).toBe(
+    true,
+  );
+  expect(privateRunPath("/studio", { "/Studio": "job" })).toBeUndefined();
 });
