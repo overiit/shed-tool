@@ -85,7 +85,7 @@ See the [installation guide](docs/install.md) for commands, checksums, unsigned 
 ### Your first project
 
 1. Open a trusted Git folder, clone a remote or start a local project.
-2. Select what to inspect on the welcome screen. **Continue to workspace** prepares a draft with a Project setup prompt attached. Preview the instructions, choose an agent and review the base branch. Nothing runs until you start the workspace. Skip setup to work manually.
+2. Use **Find actions** for supported software projects or select what an agent should inspect on the welcome screen. **Continue to workspace** prepares a draft with a Project setup prompt attached. Preview the instructions, choose an agent and review the base branch. Nothing runs until you start the workspace. Skip setup to work manually.
 3. Review suggested actions. Save the commands you want in **Project actions**. Run a trusted command to see its logs in the docked terminal. **Stop** ends that run. **Hide** leaves it running.
 4. Save repeat instructions under **Attach files > Prompt library**. Attaching a prompt copies its text into the draft. Editing the library later leaves earlier conversations intact.
 
@@ -178,6 +178,10 @@ For automatic startup, first pair interactively. Use absolute paths and run unde
 - macOS LaunchAgents in `~/Library/LaunchAgents` use a separate `Label` and `ProgramArguments` array per service, with `RunAtLoad` and `KeepAlive`. Set PATH explicitly for tools installed by a package manager.
 
 ## First project
+
+On the welcome screen, **On this computer** finds common commands from project files without starting an agent. For example, a Bun project can offer `bun run check` and `bun run verify` when those scripts exist. Tauri projects with a Rust manifest and a Tauri configuration under `src-tauri` also offer desktop checks and tests. Select commands and choose **Save selected**. They stay local in **Project actions**. You can repeat this from Settings or **Find project actions locally** when setting up a shortcut.
+
+For a simple command such as `bun run check`, **Review action** shows the script and any pre- and post-scripts in the current workspace's `package.json`. Use **Refresh** after editing it. The preview cannot inspect every nested command or guarantee what dependencies will execute. A shortcut runs the current project code, even after branch changes. Only run commands from sources you trust.
 
 Open one checkout. Project setup can start a read-only conversation about launch commands, repository health, documentation and assets. You can skip it or revisit it in Settings. Review suggested actions before saving or running them. Setup prioritizes Build, Run and Development run. On Windows, direct .ps1 actions use PowerShell 7 when available and otherwise Windows PowerShell. Install PowerShell 7 for scripts that require it. If all policy scopes are undefined, the child process uses RemoteSigned. Existing execution policies stay in effect. Check that ignored tools and engine binaries exist in the selected workspace. Use More actions to organize saved commands by group and tags.
 
