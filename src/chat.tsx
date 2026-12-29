@@ -233,19 +233,21 @@ export function Composer({
           <Eye />
           <strong>Investigation</strong>
           <div className="grow" />
-          {chat.agent === 0 && !(root && ws?.targets.has(root)) && (
-            <label title="Allow Codex to generate concept images for this turn. May use image credits.">
-              <input
-                type="checkbox"
-                checked={chat.investigation.concepts}
-                onChange={(e) => {
-                  chat.investigation!.concepts = e.target.checked;
-                  refresh();
-                }}
-              />
-              Concept images
-            </label>
-          )}
+          {chat.agent === 0 &&
+            (chat.investigation.concepts ||
+              (!chat.privateChat && !(root && ws?.targets.has(root)))) && (
+              <label title="Allow Codex to generate concept images for this turn. May use image credits.">
+                <input
+                  type="checkbox"
+                  checked={chat.investigation.concepts}
+                  onChange={(e) => {
+                    chat.investigation!.concepts = e.target.checked;
+                    refresh();
+                  }}
+                />
+                Concept images
+              </label>
+            )}
           <button type="button" onClick={openPool}>
             Suggestion pool
           </button>
@@ -275,14 +277,7 @@ export function Composer({
           {chat.queue.map((item, i) => (
             <div key={item.id} className="queuedMessage">
               <div className="row">
-                <small>
-                  {providers[item.agent]}
-                  {item.concepts
-                    ? " / Images requested: " +
-                      requestedLimit(item.conceptLimit) +
-                      " / May use credits"
-                    : ""}
-                </small>
+                <small>{providers[item.agent]}</small>
                 <span className="grow" title={item.draft}>
                   {item.draft || "Review attachments"}
                 </span>
@@ -322,6 +317,13 @@ export function Composer({
                   <X />
                 </button>
               </div>
+              {item.concepts && (
+                <small>
+                  Requested {requestedLimit(item.conceptLimit)}{" "}
+                  {requestedLimit(item.conceptLimit) === 1 ? "image" : "images"}
+                  . May use credits. No spending cap.
+                </small>
+              )}
               <Chips items={item.attachments} show={preview} />
             </div>
           ))}

@@ -1226,11 +1226,32 @@ export class Workspace {
     }
     await job.complete;
   };
+  private investigationImages(
+    chat: Chat,
+    agent: number,
+    enabled?: boolean,
+    target?: Device,
+  ) {
+    if (!chat.investigation || agent !== 0 || !enabled) return false;
+    if (chat.privateChat || this.isPrivate(chat.id))
+      throw Error(
+        "Concept requests are unavailable in private chats. Turn off concept images or start a project investigation.",
+      );
+    if (target)
+      throw Error(
+        "Concept requests need local Codex. Switch back to this computer or turn off concept images.",
+      );
+    return true;
+  }
   enqueue(root: string, chat: Chat) {
     if (this.jobs.get(root)?.message.thread !== chat.id)
       throw Error("Open the running chat to queue a follow-up.");
     if (!chat.draft.trim() && !chat.attachments.length)
       throw Error("Write a message or attach a file first.");
+    const target =
+      chat.privateChat || this.isPrivate(chat.id)
+        ? undefined
+        : this.targets.get(root);
     const item: QueuedPrompt = {
       privateChat: chat.privateChat,
       id: uuid(),
@@ -1242,14 +1263,16 @@ export class Workspace {
       choices: structuredClone(chat.choices),
       delegate: !chat.investigation && chat.delegate,
       readonly: !!chat.investigation || chat.readonly,
-      concepts:
-        !!chat.investigation?.concepts &&
-        chat.agent === 0 &&
-        !this.targets.has(root),
+      concepts: this.investigationImages(
+        chat,
+        chat.agent,
+        chat.investigation?.concepts,
+        target,
+      ),
       conceptLimit: chat.investigation
         ? requestedLimit(chat.investigation.limit)
         : undefined,
-      target: chat.privateChat ? undefined : this.targets.get(root)?.id,
+      target: target?.id,
       server: this.client?.config.url,
       project: this.client?.config.projectId,
       member: this.session?.keyId,
@@ -1307,7 +1330,7 @@ export class Workspace {
     result: Parameters<typeof resultFiles>[0]["media"],
   ) {
     const request = m.investigationRequest;
-    if (!request || m.state !== "done" || this.restricted(m)) return;
+    if (!request || m.state !== "done") return;
     const user = this.p.messages.find(
       (row) =>
         row.id === request.id &&
@@ -1316,6 +1339,7 @@ export class Workspace {
         row.role === "user",
     );
     if (
+      this.restricted(m) ||
       !user ||
       !visible(user) ||
       !user.attachments.every(visible) ||
@@ -1327,6 +1351,10 @@ export class Workspace {
           visible(c),
       )
     ) {
+      if (request.concepts)
+        this.notify(
+          "The investigation changed. Concept previews were withheld. Your provider may still charge for generation.",
+        );
       delete m.investigationRequest;
       return;
     }
@@ -1480,12 +1508,12 @@ export class Workspace {
     const conceptLimit = requestedLimit(
       queued ? queued.conceptLimit : c.investigation?.limit,
     );
-    const concepts =
-      !continuing &&
-      !!c.investigation &&
-      !device &&
-      !input.agent &&
-      !!(queued ? queued.concepts : c.investigation.concepts);
+    const concepts = this.investigationImages(
+      c,
+      input.agent,
+      !continuing && (queued ? queued.concepts : c.investigation?.concepts),
+      device,
+    );
     if (action && !device?.actions.includes(action))
       throw Error("Select an approved runner action.");
     if (device && !this.client)

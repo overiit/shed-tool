@@ -555,3 +555,27 @@ test("the approved preview count follows a queued turn and ambiguous outputs sta
   );
   expect(p.entries).toHaveLength(3);
 });
+
+test("private and runner concept requests are never silently dropped or dispatched", async () => {
+  const p = blank(),
+    chat = addChat(p, "main");
+  chat.investigation = { concepts: true, limit: 2 };
+  chat.draft = "Compare";
+  const ws = new Workspace(
+    "kitchen",
+    p,
+    () => {},
+    () => {},
+  );
+  ws.targets.set("root", { id: "runner" } as never);
+  for (const privateChat of [false, true]) {
+    chat.privateChat = privateChat;
+    ws.jobs.set("root", { message: { thread: chat.id } } as never);
+    expect(() => ws.enqueue("root", chat)).toThrow("Concept requests");
+    ws.jobs.delete("root");
+    await expect(ws.send("root", chat)).rejects.toThrow("Concept requests");
+    expect(chat.investigation.concepts).toBe(true);
+    expect(chat.draft).toBe("Compare");
+    expect(p.messages).toHaveLength(0);
+  }
+});

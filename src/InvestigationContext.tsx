@@ -33,7 +33,7 @@ export function InvestigationContext({
   const history = investigationHistory(project, chat.id);
   const count = chat.attachments.length;
   const limit = requestedLimit(research.limit);
-  const canGenerate = chat.agent === 0 && local;
+  const canGenerate = chat.agent === 0 && local && !chat.privateChat;
   return (
     <>
       <button
@@ -48,6 +48,12 @@ export function InvestigationContext({
         Read only / No subagents / Up to {proposalMax} suggestions /{" "}
         {history.length ? "Chat text and tools" : "No earlier messages"} /{" "}
         {count} {count === 1 ? "file" : "files"}
+        {chat.agent === 0 && !canGenerate && research.concepts && (
+          <span className="conceptBudget">
+            Turn off concept images to continue. Only local Codex in a project
+            investigation can request previews.
+          </span>
+        )}
         {canGenerate && research.concepts && (
           <span className="conceptBudget">
             <label>
