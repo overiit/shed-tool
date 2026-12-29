@@ -1,0 +1,372 @@
+import { useEffect, useRef, useState } from "react";
+import { Download, Play, GitBranch } from "lucide-react";
+import { git } from "./native";
+import { confirmAction } from "./confirm";
+import type { PrimaryRun, Program } from "./terminal";
+
+type Tip = {
+  sha: string;
+  title: string;
+  date: string;
+  projects: string[];
+  missing: number;
+  size: number;
+};
+type Info = { local: Tip; remote?: Tip; tracking?: string; relation?: string };
+export const previewTitle = "Test primary version";
+
+export function PrimaryTest({
+  root,
+  branch,
+  engine,
+  run,
+  prepare,
+  start,
+  open,
+  close,
+  refresh,
+}: {
+  root: string;
+  branch: string;
+  engine?: string;
+  run?: string;
+  prepare?: string;
+  start: (preview: PrimaryRun, cmd?: string, program?: Program) => void;
+  open?: () => void;
+  close: () => void;
+  refresh: () => void;
+}) {
+  const [info, setInfo] = useState<Info>();
+  const [busy, setBusy] = useState("Reading commits...");
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState("");
+  const [remote, choose] = useState(false);
+  const [useCommand, setMode] = useState(!!run);
+  const [cmd, edit] = useState(run || "");
+  const [before, setBefore] = useState(prepare || "");
+  const [pin, setPin] = useState(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    let active = true;
+    mounted.current = true;
+    git<Info>(root, "primaryInfo", { branch })
+      .then((data) => {
+        if (active) setInfo(data);
+      })
+      .catch((e) => {
+        if (active) setError(String(e));
+      })
+      .finally(() => {
+        if (active) setBusy("");
+      });
+    return () => {
+      active = false;
+      mounted.current = false;
+    };
+  }, [root, branch]);
+  const tracking = info?.tracking;
+  const source = tracking?.replace(/^refs\/remotes\//, "");
+  const tip = remote ? info?.remote : info?.local;
+  const [picked, pickProject] = useState("");
+  const godot = tip?.projects.includes(picked) ? picked : tip?.projects[0];
+  const command = useCommand || !godot;
+  const missing = tip
+    ? tip.missing +
+      " missing Git LFS asset" +
+      (tip.missing === 1 ? "" : "s") +
+      " (" +
+      (tip.size < 1024
+        ? tip.size + " bytes"
+        : Math.ceil((tip.size / 1024 / 1024) * 10) / 10 + " MB") +
+      ")"
+    : "";
+  async function download() {
+    if (
+      !tip ||
+      !(await confirmAction(
+        "Download " +
+          missing +
+          " from the configured Git LFS server for " +
+          tip.sha.slice(0, 10) +
+          "? This only updates the local asset cache.",
+      ))
+    )
+      return;
+    if (!mounted.current) return;
+    setBusy("Downloading assets...");
+    setStatus("");
+    setError("");
+    try {
+      const data = await git<Info>(root, "primaryAssets", {
+        branch,
+        tracking,
+        sha: tip.sha,
+        remote,
+        approved: true,
+      });
+      if (!mounted.current) return;
+      setInfo(data);
+      const downloaded = remote ? data.remote : data.local;
+      if (downloaded?.sha !== tip.sha)
+        setError("The branch changed. Review the new version before testing.");
+      else if (downloaded.missing)
+        setError(
+          "Some assets are still missing. Check the Git LFS server and local cache.",
+        );
+      else setStatus("Assets downloaded.");
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy("");
+    }
+  }
+  const canPin = !!engine?.endsWith("_win64.exe") && !!before.trim();
+  const staged = canPin && pin && !command;
+  async function check() {
+    if (
+      !info ||
+      !(await confirmAction(
+        "Download updates for " +
+          source +
+          "? This contacts the Git server and updates the saved remote version. Your local branch and files stay as they are.",
+      ))
+    )
+      return;
+    if (!mounted.current) return;
+    setBusy("Checking for updates...");
+    setStatus("");
+    setError("");
+    try {
+      const data = await git<Info>(root, "primaryFetch", {
+        branch,
+        tracking,
+        sha: info.local.sha,
+        approved: true,
+      });
+      if (!mounted.current) return;
+      setInfo(data);
+      choose(false);
+      setStatus(
+        data.remote?.sha === data.local.sha
+          ? "Up to date. Both versions match."
+          : (data.relation || "The versions differ.") +
+              " Choose which one to test.",
+      );
+      refresh();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy("");
+    }
+  }
+  async function launch() {
+    if (!tip) return;
+    const steps = command
+      ? cmd.trim()
+      : [
+          staged
+            ? "Copy the selected Godot and its console executable into .context/tools/engine."
+            : "",
+          before.trim(),
+          engine,
+          "Import and play " +
+            (godot === "." ? "from the project root" : godot),
+        ]
+          .filter(Boolean)
+          .join("\n");
+    if (
+      !(await confirmAction(
+        "Run " +
+          (remote ? source : branch) +
+          " at " +
+          tip.sha.slice(0, 10) +
+          " on this device? Only run trusted code. It can download files, change saves and access other folders.\n\n" +
+          steps,
+      ))
+    )
+      return;
+    if (!mounted.current) return;
+    start(
+      {
+        branch,
+        sha: tip.sha,
+        remote,
+        tracking,
+        approved: true,
+        prepare: (!command && before.trim()) || undefined,
+        pin: staged,
+      },
+      command ? cmd.trim() : undefined,
+      command ? undefined : { name: "preview", args: [godot!], engine },
+    );
+  }
+  return (
+    <>
+      <div className="primaryTest">
+        <div className="row">
+          <GitBranch />
+          <strong className="grow">{branch}</strong>
+          {source && (
+            <button className="outline" disabled={!!busy} onClick={check}>
+              <Download />
+              Check for updates
+            </button>
+          )}
+        </div>
+        <p>
+          Run a temporary copy of a commit. Your current workspace stays open.
+          Local edits and installed dependencies are left out.
+        </p>
+        {(busy || status) && <small role="status">{busy || status}</small>}
+        {error && <p role="alert">{error}</p>}
+        {info && tip && (
+          <>
+            {[info.local, info.remote].map(
+              (commit, i) =>
+                commit &&
+                (!i || commit.sha !== info.local.sha) && (
+                  <label key={i} className="commitChoice">
+                    {info.remote && info.remote.sha !== info.local.sha && (
+                      <input
+                        disabled={!!busy}
+                        type="radio"
+                        name="version"
+                        checked={remote === !!i}
+                        onChange={() => choose(!!i)}
+                      />
+                    )}
+                    <span>
+                      <small>
+                        {i ? "Downloaded from " + source : "Last local commit"}{" "}
+                        /{" "}
+                        {new Date(Number(commit.date) * 1000).toLocaleString()}
+                      </small>
+                      <strong>{commit.title}</strong>
+                      <code>{commit.sha.slice(0, 10)}</code>
+                    </span>
+                  </label>
+                ),
+            )}
+            {tip.missing > 0 && (
+              <div role="status" className="row">
+                <small className="grow">
+                  {missing}
+                  {!source &&
+                    ". Link this branch to a remote to download them."}
+                </small>
+                {source && (
+                  <button
+                    className="outline"
+                    disabled={!!busy}
+                    onClick={download}
+                  >
+                    <Download />
+                    Download assets
+                  </button>
+                )}
+              </div>
+            )}
+            {godot && (
+              <label>
+                How to run
+                <select
+                  value={command ? "custom" : "game"}
+                  onChange={(e) => setMode(e.target.value === "custom")}
+                >
+                  <option value="game">Import and play in Godot</option>
+                  <option value="custom">Run a command</option>
+                </select>
+              </label>
+            )}
+            {command ? (
+              <label>
+                Run command
+                <textarea
+                  value={cmd}
+                  placeholder="Include setup steps, then start the app"
+                  rows={2}
+                  onChange={(e) => edit(e.target.value)}
+                />
+                <small>
+                  Use a foreground command. The temporary folder is removed when
+                  it exits.
+                </small>
+              </label>
+            ) : (
+              <>
+                {tip.projects.length > 1 && (
+                  <label>
+                    Godot project
+                    <select
+                      value={godot}
+                      onChange={(e) => pickProject(e.target.value)}
+                    >
+                      {tip.projects.map((path) => (
+                        <option key={path} value={path}>
+                          {path === "." ? "Project root" : path}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <small>
+                  {engine
+                    ? engine + (godot === "." ? "" : " (folder: " + godot + ")")
+                    : "Select a Godot executable in Project actions first."}
+                </small>
+                <details open={!!prepare || undefined}>
+                  <summary>Build before playing</summary>
+                  <label>
+                    Preparation command (
+                    {navigator.platform.startsWith("Win") ? "PowerShell" : "sh"}
+                    )
+                    <textarea
+                      rows={2}
+                      value={before}
+                      onChange={(e) => setBefore(e.target.value)}
+                      placeholder="Optional build or setup script"
+                    />
+                  </label>
+                  {canPin && (
+                    <label className="row">
+                      <input
+                        type="checkbox"
+                        checked={pin}
+                        onChange={(e) => setPin(e.target.checked)}
+                      />
+                      Copy this engine and its console executable to
+                      .context/tools/engine
+                    </label>
+                  )}
+                </details>
+              </>
+            )}
+          </>
+        )}
+      </div>
+      <footer className="row">
+        {open && (
+          <button
+            disabled={!!busy}
+            onClick={open}
+            title="Open the primary workspace to review edits and pull updates"
+          >
+            Open primary workspace
+          </button>
+        )}
+        <div className="grow" />
+        <button onClick={close}>Cancel</button>
+        <button
+          className="primary"
+          disabled={
+            !tip || !!tip.missing || !!busy || !(command ? cmd.trim() : engine)
+          }
+          onClick={launch}
+        >
+          <Play />
+          Test version
+        </button>
+      </footer>
+    </>
+  );
+}

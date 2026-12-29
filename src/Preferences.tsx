@@ -4,6 +4,7 @@ import {
   CodeXml,
   Terminal,
   Gamepad2,
+  GitBranch,
   Archive,
   ChartColumn,
   Boxes,
@@ -405,11 +406,13 @@ export function ShareGuide({
   );
 }
 export function WorkspaceTools({
+  primary,
   compact,
   godot,
   launch,
   close,
 }: {
+  primary?: string;
   godot?: string;
   launch: (mode: string, path?: string) => unknown;
   close?: () => void;
@@ -420,6 +423,7 @@ export function WorkspaceTools({
     launch(mode, path);
   };
   const tools = [
+    ...(primary ? [["primary", primary, GitBranch] as const] : []),
     ["folder", "Open workspace folder", Folder],
     ...(godot !== undefined
       ? [["godot", "Open in Godot", Gamepad2] as const]
@@ -448,6 +452,7 @@ export function WorkspaceTools({
 }
 
 export function LaunchMenu({
+  primary,
   standalone,
   quiet,
   trusted,
@@ -458,6 +463,7 @@ export function LaunchMenu({
   review,
   more,
 }: {
+  primary?: string;
   standalone?: boolean;
   quiet?: boolean;
   trusted?: (item: Entry) => boolean;
@@ -498,7 +504,14 @@ export function LaunchMenu({
               onChange={(e) => Q(e.target.value)}
             />
           )}
-          {!q && <WorkspaceTools godot={godot} launch={launch} close={close} />}
+          {!q && (
+            <WorkspaceTools
+              primary={primary}
+              godot={godot}
+              launch={launch}
+              close={close}
+            />
+          )}
           {[...groups].map(([group, list]) => (
             <section key={group}>
               <small>{group}</small>

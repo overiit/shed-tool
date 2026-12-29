@@ -111,6 +111,7 @@ export function ChooseShortcut({
 }
 
 export function useCurrentVersion({
+  primaryLabel,
   root,
   project,
   notify,
@@ -129,6 +130,7 @@ export function useCurrentVersion({
   more,
   report,
 }: {
+  primaryLabel?: string;
   root: string;
   project: string;
   notify: (message: string) => void;
@@ -415,7 +417,12 @@ export function useCurrentVersion({
                   </button>
                 )}
                 <section>
-                  <WorkspaceTools godot={godot} launch={launch} close={close} />
+                  <WorkspaceTools
+                    primary={primaryLabel}
+                    godot={godot}
+                    launch={launch}
+                    close={close}
+                  />
                 </section>
                 <button className="moreActions" onClick={act(more)}>
                   <Settings2 />

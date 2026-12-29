@@ -118,6 +118,8 @@ import {
 } from "./state";
 import { Design } from "./Design";
 import { Modal, License, Projects, Resize } from "./ui";
+import { DevServices } from "./DevServices";
+import { PrimaryTest, previewTitle } from "./PrimaryTest";
 import { Assets, Extensions } from "./panels";
 import { Installing, Updates, useUpdates } from "./Updates";
 import { Routes, Preview, type Attachment } from "./media";
@@ -1601,6 +1603,12 @@ function Workbench({
     selectReport(id);
     setModal("Review run report");
   }
+  const activePreview = localTerms.find((t) => t.preview && t.exit == null);
+  const primaryLabel = activePreview
+    ? "Show primary test"
+    : primary?.branch && !primary.bare && !primary.prunable
+      ? previewTitle
+      : undefined;
   const term =
     localTerms.find((t) => t.id === selectedTerms[root]) ?? localTerms.at(-1);
   function activate(id: string) {
@@ -1633,7 +1641,7 @@ function Workbench({
     (t) => t.program?.name === "play" && t.exit == null,
   );
   const runningCommand = (cmd: string) =>
-    localTerms.find((t) => t.cmd === cmd && t.exit == null);
+    localTerms.find((t) => !t.preview && t.cmd === cmd && t.exit == null);
   const stopping = useRef(new Set<string>());
   const editorOpen = terminals.tabs.some(
     (t) => t.program?.name === "editor" && t.exit == null,
@@ -1764,7 +1772,8 @@ function Workbench({
     save();
   };
   const godot = paths
-    .find((f) => f === "project.godot" || f.endsWith("/project.godot"))
+    .filter((f) => f === "project.godot" || f.endsWith("/project.godot"))
+    .sort((a, b) => a.split("/").length - b.split("/").length)[0]
     ?.split("/")
     .slice(0, -1)
     .join("/");
@@ -1793,6 +1802,10 @@ function Workbench({
   }, [root, godot, engine, modal === "Project actions"]);
   const launching = useRef(new Set<string>());
   const launch = async (mode: string, path = "") => {
+    if (mode === "primary")
+      return activePreview
+        ? activate(activePreview.id)
+        : setModal(previewTitle);
     if (mode === "terminal") return terminal(undefined, true);
     if (mode !== "play" && mode !== "godot")
       return call("assets", root, mode, { path }).catch(fail);
@@ -1970,13 +1983,14 @@ function Workbench({
   }
   const entries = p.entries.filter((x) => !x.deleted);
   const play = useCurrentVersion({
+    primaryLabel,
     root,
     project: ws.id,
     notify,
     failedPlay,
     branch,
     items: entries,
-    tabs: localTerms,
+    tabs: localTerms.filter((t) => !t.preview),
     report: reports.length ? () => reviewRun(reports[0].id) : undefined,
     godot,
     ready: readyToPlay,
@@ -2863,6 +2877,34 @@ function Workbench({
           </button>
         </footer>
       </>
+    ) : modal === previewTitle && primary ? (
+      <PrimaryTest
+        key={JSON.stringify([root, primary.branch])}
+        root={root}
+        branch={primary.branch}
+        engine={engine || detected?.path}
+        run={play.saved.run?.body}
+        prepare={play.saved.prepare?.body}
+        close={close}
+        open={
+          root !== primary.path
+            ? () => {
+                close();
+                void openWorkspace(primary.path);
+              }
+            : undefined
+        }
+        refresh={() => void refresh()}
+        start={(preview, cmd, program) => {
+          if (current.current !== root || activePreview) return;
+          const id = uuid();
+          const name =
+            "Test " + preview.branch + " / " + preview.sha.slice(0, 8);
+          terminals.start(ws, { id, root, name, cmd, program, preview });
+          activate(id);
+          close();
+        }}
+      />
     ) : modal === "Project actions" ? (
       <div className="actionLibrary">
         <small>
@@ -3567,6 +3609,7 @@ function Workbench({
                       <div className="launch row" {...play.header}>
                         {!play.visible && play.button}
                         <LaunchMenu
+                          primary={primaryLabel}
                           quiet={play.visible || !play.button}
                           standalone={play.visible || !play.button}
                           trusted={(item) =>
@@ -4197,7 +4240,9 @@ function Workbench({
                             Stop
                           </button>
                         )}
-                      <button onClick={() => setTermOpen(false)}>Hide</button>
+                      <button onClick={() => setTermOpen(false)}>
+                        {session.preview ? "Back to workspace" : "Hide"}
+                      </button>
                     </header>
                     <TerminalDock mount={session.mount} />
                   </section>
@@ -4229,6 +4274,13 @@ function Workbench({
                       <small>{localTerms.length}</small>
                     )}
                   </button>
+                  <DevServices
+                    key={root}
+                    tabs={localTerms}
+                    checks={terminals.checks.get(ws)?.get(root)}
+                    notify={notify}
+                    activate={activate}
+                  />
                   <div className="grow" />
                   <button onClick={() => setModal("Usage history")}>
                     {providers[chat.agent]} / Usage

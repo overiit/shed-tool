@@ -103,6 +103,10 @@ The arrow beside the button opens the folder, editor, terminal or Godot. Use **B
 
 When reviewing an action, choose a workspace shortcut and **Save shortcut** to approve one-click launches here. **Run once** runs without saving. Commands can sync with teammates but approvals stay local to this checkout. Only trust projects and commands you have reviewed. The same command can run different code as project files change.
 
+When a running terminal prints a local web address such as `http://localhost:5173/`, click the address in the status bar to open it. Shed checks the port only after your click. It accepts plain HTTP or HTTPS addresses on localhost, 127.0.0.1 and [::1] with ports from 1024 to 65535. It skips credentials, paths, query strings and fragments. The address shows what a terminal printed. A different program may be using the same port.
+
+Click **Tests failed** or **Build failed** in the status bar to reopen the output without stopping your app. After closing the terminal tab, a short excerpt stays in memory for that workspace. URLs and the workspace path are hidden, but other sensitive output can remain. A successful rerun, **Dismiss result** or quitting Shed clears it. These excerpts are never synced.
+
 ### Command line
 
 For headless use, install Git and the agent CLIs on the machine that runs them. Run `shed accounts` to check sign-in. From the project directory try these commands.
@@ -176,6 +180,14 @@ Enable subagents in the composer to let the lead ask the other signed-in provide
 Sign in separately on each runner. The [runner guide](sync/RUNNERS.md) explains how to map a team identity to a profile on that device. The client never sends provider credentials through team sync.
 
 ## Chat and playtesting
+
+Choose **Test primary version** from the Playtest or Actions menu to run the primary branch's last local commit in a temporary folder. **Check for updates** asks before fetching the tracked branch and lets you test the downloaded commit without merging. To update the actual checkout, open the primary workspace and review **Pull**. Use **Back** to return.
+
+Review the command or Godot executable before running. For Godot, choose a project if the commit has several and expand **Build before playing** to add a preparation command. Automatic import requires Godot 4.1 or later. Use foreground commands only. Shed removes the temporary folder after the process stops. A crash or locked files can leave a copy in the system temp folder.
+
+The copy excludes uncommitted changes, ignored files and Git metadata. It reads Git LFS assets from the default local store. If any are missing, use **Download assets** to fetch them for the selected commit without merging. Projects with submodules or symlinks need a regular workspace. Only run trusted code. Commands and games can access files outside the copy, use the network and change saved games.
+
+**Back to workspace** hides the running preview. Use **Show primary test** in the same menu to return to its terminal and stop it. On Windows with Godot on PATH, run `node tests/primary-playtest.mjs` to check both launch modes with disposable repositories.
 
 Use **Queue** to send a follow-up when the current request finishes. Each message keeps its own files and model settings. **Steer** interrupts the active CLI and starts a new request with the conversation and new context. Partial local edits remain in the checkout. For a stopped remote job, inspect the retained runner checkout before continuing.
 

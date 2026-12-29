@@ -8,10 +8,20 @@ import { createPortal } from "react-dom";
 import type { Workspace } from "./session";
 import { powerShellScript } from "../sync/action-shell";
 import { call } from "./native";
+import { useChecks } from "./DevServices";
 export type Program = {
-  name: "runner" | "sync" | "play" | "editor" | "auth";
+  name: "runner" | "sync" | "play" | "editor" | "auth" | "preview";
   args: string[];
   engine?: string;
+};
+export type PrimaryRun = {
+  branch: string;
+  sha: string;
+  tracking?: string;
+  remote: boolean;
+  approved: true;
+  prepare?: string;
+  pin?: boolean;
 };
 export type TerminalTab = {
   project: Workspace;
@@ -20,6 +30,7 @@ export type TerminalTab = {
   root: string;
   cmd?: string;
   program?: Program;
+  preview?: PrimaryRun;
   name?: string;
   exit?: number;
   stopped?: boolean;
@@ -27,9 +38,11 @@ export type TerminalTab = {
   finished?: number;
   launchFailed?: boolean;
   report?: RunDetails;
+  origins?: string[];
 };
 export function useTerminalPool() {
   const [tabs, update] = useState<TerminalTab[]>([]);
+  const checks = useChecks(tabs);
   const start = (
     project: Workspace,
     tab: Omit<TerminalTab, "project" | "mount">,
@@ -46,7 +59,21 @@ export function useTerminalPool() {
         command={t.cmd}
         program={t.program}
         report={t.report}
-        ended={(exit, launchFailed) => {
+        preview={t.preview}
+        service={(origins) =>
+          update((prev) =>
+            prev.map((row) =>
+              row.id === t.id && row.exit == null ? { ...row, origins } : row,
+            ),
+          )
+        }
+        saveLog={
+          t.shortcut && t.shortcut !== "run"
+            ? (log) => checks.attach(t, log)
+            : undefined
+        }
+        ended={(exit, launchFailed, log) => {
+          checks.finished(t.id, exit, log || "");
           t.project.changedRoots.add(t.root);
           update((prev) =>
             prev.map((row) =>
@@ -61,7 +88,7 @@ export function useTerminalPool() {
       t.id,
     ),
   );
-  return { tabs, update, start, hosts };
+  return { tabs, update, start, hosts, checks: checks.results };
 }
 export function TerminalDock({ mount }: { mount: HTMLDivElement }) {
   return (
@@ -74,16 +101,21 @@ export function TerminalDock({ mount }: { mount: HTMLDivElement }) {
   );
 }
 const starting = new Map<string, Promise<void>>();
-export async function stopTerminal({ root, id }: TerminalTab) {
-  await starting.get(id);
+const preparing = new Map<string, () => void>();
+export async function stopTerminal({ root, id, preview }: TerminalTab) {
+  if (preview) preparing.get(id)?.();
+  else await starting.get(id);
   await call("pty", root, "stop", { id });
 }
 export function Shell({
+  saveLog,
+  service,
   id,
   root,
   command,
   program,
   report,
+  preview,
   ended,
 }: {
   id: string;
@@ -91,7 +123,10 @@ export function Shell({
   command?: string;
   program?: Program;
   report?: RunDetails;
-  ended: (code: number, launchFailed?: boolean) => void;
+  preview?: PrimaryRun;
+  service?: (origins: string[]) => void;
+  saveLog?: (log: string) => void;
+  ended: (code: number, launchFailed?: boolean, log?: string) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const instance = useRef<Terminal | null>(null);
@@ -125,6 +160,12 @@ export function Shell({
       ready = false,
       off: (() => void) | undefined;
     let visible = false;
+    let draining = false;
+    let cancelled = false;
+    if (preview)
+      preparing.set(id, () => {
+        cancelled = true;
+      });
     const obs = new ResizeObserver(() => {
       const shown = node.clientWidth > 0;
       if (shown && ready) {
@@ -135,21 +176,51 @@ export function Shell({
     });
     obs.observe(node);
     const fail = (e: unknown) => term.writeln(String(e));
+    const tail = () => {
+      const buffer = term.buffer.active;
+      const lines: string[] = [];
+      for (let i = Math.max(0, buffer.length - 100); i < buffer.length; i++) {
+        const row = buffer.getLine(i);
+        if (!row) continue;
+        const text = row.translateToString(!buffer.getLine(i + 1)?.isWrapped);
+        if (row.isWrapped && lines.length) lines[lines.length - 1] += text;
+        else lines.push(text);
+      }
+      if (lines[0]?.startsWith("Microsoft Windows") && command) {
+        const prompt = lines.findIndex((line) =>
+          line.endsWith(">" + command.trimEnd() + " & exit"),
+        );
+        if (prompt >= 0) lines.splice(0, prompt + 1);
+      }
+      return lines.join("\n").trim().slice(-12000);
+    };
     async function start() {
       off = await listen<{
         id: string;
         data: number[];
+        origins?: string[];
         closed?: boolean;
+        warning?: string;
         exit?: number;
       }>("pty", ({ payload: e }) => {
         if (e.id === id) {
-          if (e.closed) {
+          if (e.origins) service?.(e.origins);
+          else if (e.closed) {
+            if (e.warning) term.writeln("\r\n" + e.warning);
             ready = false;
             finished = true;
+            draining = !!saveLog && e.exit !== 0;
+            ended(e.exit ?? -1, false, draining ? tail() : "");
             term.writeln(
               "\r\nProcess exited with code " + (e.exit ?? "unknown"),
+              () => {
+                if (draining) {
+                  draining = false;
+                  saveLog?.(tail());
+                  if (stopped) term.dispose();
+                }
+              },
             );
-            ended(e.exit ?? 1);
           } else term.write(new Uint8Array(e.data));
         }
       });
@@ -157,10 +228,22 @@ export function Shell({
         off();
         return;
       }
+      if (preview) {
+        term.writeln(
+          "Preparing a temporary copy of " + preview.sha.slice(0, 10) + "...",
+        );
+        await send("reservePreview");
+        if (stopped || cancelled) {
+          await send("close");
+          if (!stopped) ended(1);
+          return;
+        }
+      }
       const { initial } = await send("start", {
         program,
+        preview,
         command,
-        script: powerShellScript(command),
+        script: powerShellScript(preview?.prepare || command),
         cols: term.cols,
         rows: term.rows,
       });
@@ -188,10 +271,12 @@ export function Shell({
     const pending = start()
       .catch((e) => {
         if (stopped) return;
+        if (preview) void send("close").catch(() => {});
         fail(e);
-        ended(1, true);
+        ended(1, true, String(e).slice(-12000));
       })
       .finally(() => {
+        preparing.delete(id);
         if (starting.get(id) === pending) starting.delete(id);
       });
     starting.set(id, pending);
@@ -200,10 +285,10 @@ export function Shell({
       off?.();
       obs.disconnect();
       instance.current = null;
-      term.dispose();
+      if (!draining) term.dispose();
       void send("close").catch(() => {});
     };
-  }, [id, root, command, program]);
+  }, [id, root, command, program, preview]);
   useEffect(() => {
     if (!report) return;
     report.read = () =>
