@@ -1,0 +1,114 @@
+import { chromium } from "playwright";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
+import { spawn } from "node:child_process";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+
+const root = mkdtempSync(join(tmpdir(), "shed-welcome-"));
+const owner = randomUUID();
+const server = spawn("bun", ["sync/server.ts"], {
+  env: {
+    ...Object.fromEntries(
+      Object.entries(process.env).filter(([k]) => !k.startsWith("SHED_")),
+    ),
+    SHED_DATA: root,
+    SHED_OWNER_KEY: owner,
+    SHED_PORT: "0",
+  },
+  stdio: ["ignore", "pipe", "inherit"],
+  windowsHide: true,
+});
+const exit = once(server, "exit");
+let browser;
+try {
+  const [line] = await Promise.race([
+    once(createInterface({ input: server.stdout }), "line", {
+      signal: AbortSignal.timeout(10000),
+    }),
+    exit.then(() => {
+      throw Error("Server failed to start");
+    }),
+  ]);
+  const url = new URL(line.split(" at ")[1]);
+  const id = randomUUID();
+  const secret = randomUUID();
+  const invite = url.origin + "/p/" + id + "#invite=" + secret;
+  browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
+  const p = await browser.newPage({ viewport: { width: 1080, height: 740 } });
+  p.setDefaultTimeout(5000);
+  const requests = [];
+  p.on("request", (r) => requests.push(r.url()));
+  await p.addInitScript(() =>
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (text) => {
+          if (window.blocked) throw Error("Clipboard unavailable");
+          window.copied = text;
+        },
+      },
+    }),
+  );
+  const response = await p.goto(invite);
+  assert.equal(response.status(), 200);
+  assert.equal(response.headers()["referrer-policy"], "no-referrer");
+  assert.match(
+    response.headers()["content-security-policy"],
+    /frame-ancestors 'none'/,
+  );
+  await p.getByRole("button", { name: "Copy invitation link" }).click();
+  assert.equal(await p.evaluate(() => window.copied), invite);
+  assert.equal(
+    await p.evaluate(() =>
+      document.body.innerText.includes(location.hash.slice(8)),
+    ),
+    false,
+  );
+  assert.deepEqual(requests, [invite.split("#")[0]]);
+  await p.reload();
+  await p.getByText("Join a project in Shed").waitFor();
+  await p.screenshot({ path: ".context/screens/invitation.png" });
+  await p.setViewportSize({ width: 360, height: 720 });
+  assert(
+    await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+  );
+  await p.screenshot({ path: ".context/screens/invitation-small.png" });
+  await p.evaluate(() => (window.blocked = true));
+  await p.getByRole("button", { name: "Copy invitation link" }).click();
+  await p.getByText(/Select the full link/).waitFor();
+  await p.evaluate(() => (location.hash = "invite=partial"));
+  await p.getByText("Check your invitation").waitFor();
+  assert(await p.locator("button").isHidden());
+  await p.goto(url.href);
+  await p.getByText("Copy server address").click();
+  assert.equal(await p.evaluate(() => window.copied), url.origin);
+  await p.evaluate(() => (navigator.clipboard.writeText = undefined));
+  await p.getByText("Copy server address").click();
+  await p.getByText(/Copy the server address shown/).waitFor();
+  assert.equal(await p.locator("#server").innerText(), url.origin);
+  const head = await fetch(url.origin + "/p/" + id + "/", { method: "HEAD" });
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), "");
+  await p.goto(url.origin + "/#invite=" + secret);
+  await p.reload();
+  await p.getByRole("button", { name: "Copy invitation link" }).click();
+  assert.equal(
+    await p.evaluate(() => window.copied),
+    url.origin + "#invite=" + secret,
+  );
+  const health = await fetch(url.origin + "/v1/version");
+  assert.equal(health.status, 200);
+  assert.equal((await fetch(url.origin + "/v1/unrecognized")).status, 401);
+  assert.equal((await fetch(url.origin, { method: "POST" })).status, 404);
+  console.log(
+    "Server home, invitation privacy, small screens and API routing passed",
+  );
+} finally {
+  await browser?.close();
+  server.kill();
+  await exit;
+  rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+}
