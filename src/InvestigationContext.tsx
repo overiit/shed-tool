@@ -7,6 +7,8 @@ import { PreviewImage, type Attachment } from "./media";
 import type { Chat, Project } from "./state";
 import {
   choices,
+  conceptMax,
+  proposalMax,
   investigationHistory,
   visible,
   requestedLimit,
@@ -43,30 +45,35 @@ export function InvestigationContext({
         References
       </button>
       <small className="investigationSummary">
-        Next request /{" "}
+        Read only / No subagents / Up to {proposalMax} suggestions /{" "}
         {history.length ? "Chat text and tools" : "No earlier messages"} /{" "}
-        {count} {count === 1 ? "file" : "files"} / Read-only workspace
+        {count} {count === 1 ? "file" : "files"}
         {canGenerate && research.concepts && (
-          <label>
-            {" "}
-            Request up to
-            <select
-              aria-label="Concept image limit"
-              value={limit}
-              onChange={(e) => {
-                research.limit = Number(e.target.value);
-                refresh();
-              }}
-            >
-              {[1, 2, 3, 4, 5, 6].map((n) => (
-                <option key={n} value={n}>
-                  {n}
-                </option>
-              ))}
-            </select>{" "}
-            {limit === 1 ? "image" : "images"}. May use credits. Provider
-            controls usage.
-          </label>
+          <span className="conceptBudget">
+            <label>
+              Ask Codex for
+              <select
+                aria-label="Concept image limit"
+                value={limit}
+                onChange={(e) => {
+                  research.limit = requestedLimit(Number(e.target.value));
+                  refresh();
+                }}
+              >
+                {Array.from({ length: conceptMax }, (_, i) => (
+                  <option key={i} value={i + 1}>
+                    {i + 1}
+                  </option>
+                ))}
+              </select>
+              {limit === 1 ? "image" : "images"} this turn
+            </label>
+            <span>
+              Price unknown. May use credits. Shed keeps up to {limit}{" "}
+              {limit === 1 ? "preview" : "previews"}. Codex may generate more.
+              No spending cap.
+            </span>
+          </span>
         )}
       </small>
       {open &&

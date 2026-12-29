@@ -451,3 +451,107 @@ test("requested concept count persists on the queued turn only", () => {
   for (const invalid of [-1, 0, 7, 2.4, undefined])
     expect(requestedLimit(invalid)).toBe(1);
 });
+
+test("proposal IDs keep request order and never guess ambiguous or missing references", () => {
+  const file = (name: string) => ({ name, url: "" });
+  const generated = [
+    file("concept-3.png"),
+    file("concept-1.png"),
+    file("concept-1.jpg"),
+    file("../concept-2.png"),
+  ];
+  const refs = [file("notes.md"), file("pickup.png")];
+  const rows = [
+    idea("A", { image: 1 }),
+    idea("B", { image: 2 }),
+    idea("C", { image: "3", reference: "2" }),
+    idea("D", { reference: "../secret" }),
+    idea("E", { image: 1.2, reference: 0 }),
+  ];
+  const { ideas, answer } = readProposals(
+    rows.join("\n"),
+    "t",
+    [],
+    refs,
+    generated,
+  );
+  expect(ideas.map((i) => i.attachments)).toEqual([
+    [],
+    [],
+    [generated[0], refs[1]],
+    [],
+    [],
+  ]);
+  expect(answer).toContain("Reference for D was unavailable");
+});
+test("the approved preview count follows a queued turn and ambiguous outputs stay detached", () => {
+  const p = blank(),
+    chat = addChat(p, "main");
+  chat.investigation = { concepts: true, limit: 2 };
+  chat.delegate = true;
+  chat.draft = "Compare";
+  const ws = new Workspace(
+    "kitchen",
+    p,
+    () => {},
+    () => {},
+  );
+  ws.save = () => {};
+  ws.jobs.set("root", { message: { thread: chat.id } } as never);
+  const queued = ws.enqueue("root", chat);
+  expect(queued.delegate).toBe(false);
+  expect(queued.readonly).toBe(true);
+  expect(chat.investigation).toEqual({ concepts: false });
+  const user = {
+    thread: chat.id,
+    branch: chat.branch,
+    role: "user" as const,
+    id: "q",
+    text: "Compare",
+    author: "Me",
+    at: 1,
+    events: [],
+    attachments: [],
+  };
+  p.messages.push(user);
+  const result = {
+    ...user,
+    id: "a",
+    role: "assistant" as const,
+    author: "Codex",
+    state: "done" as const,
+    investigationRequest: {
+      id: "q",
+      concepts: true,
+      limit: queued.conceptLimit,
+    },
+    text: [
+      idea("A", { image: 1 }),
+      idea("B", { image: 2 }),
+      idea("C", { image: 3 }),
+    ].join("\n"),
+  };
+  ws["finishInvestigation"](
+    result,
+    [1, 3, 2, 1].map((n) => ({ name: "concept-" + n + ".png", data: "YQ==" })),
+  );
+  expect(result.attachments).toHaveLength(1);
+  expect(p.entries.map((e) => e.attachments.map((f) => f.name))).toEqual([
+    [],
+    ["concept-2.png"],
+    [],
+  ]);
+  expect(result.text).toContain("1 of 2 requested previews attached");
+  const secret = { ...user, id: "wrong", thread: "unrelated" };
+  p.messages.push(secret);
+  ws["finishInvestigation"](
+    {
+      ...result,
+      id: "b",
+      text: idea("Unrelated"),
+      investigationRequest: { id: secret.id, concepts: true },
+    },
+    [],
+  );
+  expect(p.entries).toHaveLength(3);
+});

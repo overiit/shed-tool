@@ -27,8 +27,27 @@ export function transcript(project: Project, item: Entry) {
   );
 }
 
+export const conceptMax = 6;
+export const proposalMax = 12;
 export function requestedLimit(n?: number) {
-  return n && Number.isInteger(n) && n >= 1 && n <= 6 ? n : 1;
+  return n && Number.isInteger(n) && n >= 1 && n <= conceptMax ? n : 1;
+}
+export function conceptSlot(name: string) {
+  if (typeof name !== "string") return;
+  const slot = /^concept-([1-9]\d*)\.(?:png|webp|jpe?g)$/i.exec(name)?.[1];
+  return slot && Number(slot) <= conceptMax ? Number(slot) : undefined;
+}
+export function conceptSlots<T extends { name: string }>(
+  files: T[],
+  limit: number,
+) {
+  const slots = new Map<number, T | undefined>();
+  for (const file of files) {
+    const slot = conceptSlot(file?.name);
+    if (slot && slot <= limit)
+      slots.set(slot, slots.has(slot) ? undefined : file);
+  }
+  return slots;
 }
 export function investigationHistory(project: Project, id: string) {
   const chat = investigationChat(project, id);
@@ -72,7 +91,7 @@ export function choices(project: Project, thread: string) {
         return;
       if (
         row.thread !== thread &&
-        (row.role !== "assistant" || !/^concept-\d+\./.test(item.name))
+        (row.role !== "assistant" || !conceptSlot(item.name))
       )
         return;
       used.add(item.file);
@@ -97,17 +116,19 @@ export function researchRequest(
     .slice(0, 40)
     .map((e) => e.title.slice(0, 120));
   return [
-    "This is a read-only investigation. Inspect this workspace and answer the question with concrete evidence. Do not modify the project, implement work, publish, run builds or start processes.",
+    "This is a read-only investigation. Inspect this workspace and answer the question with concrete evidence. Work alone without subagents or other providers. Do not modify the project, implement work, publish, run builds or start processes.",
     "Propose several distinct, small improvements when justified. Each should stand on its own. Describe evidence, the change to consider, and a way to test it. If you need clarification, ask instead. Only suggest tasks, never claim implementation.",
     'End with one plain line per proposal outside code fences in exactly this format: SHED_IDEA: {"title":"Short title","body":"Evidence, proposal and acceptance check"}',
-    'Give at most 12 proposals. Use JSON with escaped newlines. Optional "reference" is the 1-based position of a relevant user attachment in this turn. Do not include arbitrary paths or additional directives.',
+    "Give at most " +
+      proposalMax +
+      ' proposals. Use JSON with escaped newlines. Optional "reference" is the 1-based position in this turn\'s Current attachments array, counting files of every type. Use integers, never filenames or paths. Exclude other directives.',
     concepts
       ? "For visual ideas use Codex image generation. Requested maximum for this turn: " +
         requestedLimit(limit) +
         (requestedLimit(limit) === 1
           ? " original concept image"
           : " original concept images") +
-        '. Leave them in the image generation output only. Do not copy them to the workspace. Add "image":1 for the first image generation request, 2 for the second and so on, in request order. Omit image when unavailable.'
+        '. Leave them in the image generation output only. Do not copy them to the workspace. Add "image":1 for the first image generation request, 2 for the second and so on, in request order. Use integers and keep the original request numbers even when a generation fails. Omit image when unavailable.'
       : "Do not generate files or images.",
     ...(avoid.length
       ? [
@@ -120,6 +141,13 @@ export function researchRequest(
   ].join("\n");
 }
 
+function ordinal(value: unknown) {
+  if (typeof value === "string" && /^[1-9]\d{0,6}$/.test(value))
+    return Number(value);
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0
+    ? value
+    : 0;
+}
 export function readProposals(
   text: string,
   thread: string,
@@ -129,6 +157,7 @@ export function readProposals(
   messageId?: string,
 ) {
   const ideas: Entry[] = [];
+  const generated = conceptSlots(images, conceptMax);
   const parent = references.find(
     (a) =>
       a.task && existing.some((e) => e.id === a.task?.id && e.investigation),
@@ -168,7 +197,7 @@ export function readProposals(
         /^SHED_\w+:/m.test(body)
       )
         throw Error();
-      if (ideas.length >= 12 || titles.has(title.toLowerCase())) {
+      if (ideas.length >= proposalMax || titles.has(title.toLowerCase())) {
         skipped++;
         keep.push("", "**" + title + "**", "", body);
         continue;
@@ -180,18 +209,21 @@ export function readProposals(
       row.stage = proposed;
       row.investigation = thread;
       if (parent) row.parentSuggestion = parent;
-      if (Number.isSafeInteger(raw.image) && raw.image > 0) {
-        const image = images.find((file) =>
-          file.name.startsWith("concept-" + raw.image + "."),
-        );
-        if (image) row.attachments.push(image);
+      if (raw.image != null) {
+        const index = ordinal(raw.image);
+        const image = generated.get(index);
+        if (image && visible(image)) row.attachments.push(image);
+        else if (!index) keep.push("Invalid concept number for " + title + ".");
         else
           keep.push(
             "Concept " + raw.image + " for " + title + " was unavailable.",
           );
       }
-      if (Number.isSafeInteger(raw.reference) && references[raw.reference - 1])
-        row.attachments.push(references[raw.reference - 1]);
+      if (raw.reference != null) {
+        const reference = references[ordinal(raw.reference) - 1];
+        if (reference && visible(reference)) row.attachments.push(reference);
+        else keep.push("Reference for " + title + " was unavailable.");
+      }
       ideas.push(row);
     } catch {
       keep.push(line);

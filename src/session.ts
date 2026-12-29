@@ -17,6 +17,8 @@ import {
 } from "./runner-client";
 import {
   requestedLimit,
+  conceptSlots,
+  conceptSlot,
   visible,
   investigationHistory,
   researchRequest,
@@ -42,7 +44,7 @@ import {
   isText,
   validEvent,
 } from "../sync/protocol";
-import { asset, call, git, AgentFiles, readAttachment } from "./native";
+import { asset, call, git, AgentFiles, readAttachment, leaf } from "./native";
 import {
   type Project,
   type Message,
@@ -1238,17 +1240,22 @@ export class Workspace {
       attachments: chat.attachments,
       agent: chat.agent,
       choices: structuredClone(chat.choices),
-      delegate: chat.delegate,
-      readonly: chat.readonly,
-      concepts: chat.investigation?.concepts,
-      conceptLimit: chat.investigation?.limit,
+      delegate: !chat.investigation && chat.delegate,
+      readonly: !!chat.investigation || chat.readonly,
+      concepts:
+        !!chat.investigation?.concepts &&
+        chat.agent === 0 &&
+        !this.targets.has(root),
+      conceptLimit: chat.investigation
+        ? requestedLimit(chat.investigation.limit)
+        : undefined,
       target: chat.privateChat ? undefined : this.targets.get(root)?.id,
       server: this.client?.config.url,
       project: this.client?.config.projectId,
       member: this.session?.keyId,
     };
     (chat.queue ??= []).push(item);
-    if (chat.investigation) chat.investigation.concepts = false;
+    if (chat.investigation) chat.investigation = { concepts: false };
     chat.draft = "";
     chat.attachments = [];
     this.save();
@@ -1301,29 +1308,64 @@ export class Workspace {
   ) {
     const request = m.investigationRequest;
     if (!request || m.state !== "done" || this.restricted(m)) return;
-    const user = this.p.messages.find((row) => row.id === request.id);
-    const images = request.concepts ? resultFiles({ media: result }) : [];
+    const user = this.p.messages.find(
+      (row) =>
+        row.id === request.id &&
+        row.thread === m.thread &&
+        row.branch === m.branch &&
+        row.role === "user",
+    );
     if (
-      !visible(m) ||
       !user ||
       !visible(user) ||
       !user.attachments.every(visible) ||
-      this.p.chats.some((c) => c.id === m.thread && !visible(c))
+      !this.p.chats.some(
+        (c) =>
+          c.id === m.thread &&
+          c.branch === m.branch &&
+          c.investigation &&
+          visible(c),
+      )
     ) {
-      m.attachments.push(...images);
       delete m.investigationRequest;
       return;
+    }
+    const images: Attachment[] = [];
+    const limit = requestedLimit(request.limit);
+    if (request.concepts && Array.isArray(result)) {
+      const slots = conceptSlots(result, limit);
+      for (let index = 1; index <= limit; index++) {
+        const file = slots.get(index);
+        if (typeof file?.data !== "string" || !file.data) continue;
+        try {
+          images.push(...resultFiles({ media: [file] }));
+        } catch {
+          continue;
+        }
+      }
     }
     const { ideas, answer } = readProposals(
       m.text,
       m.thread,
       this.p.entries,
-      user?.attachments ?? [],
+      user.attachments,
       images,
       m.id,
     );
     m.attachments.push(...images);
     m.text = answer;
+    if (
+      request.concepts &&
+      (images.length !== limit ||
+        (Array.isArray(result) && result.length > images.length))
+    ) {
+      m.text +=
+        "\n\n" +
+        images.length +
+        " of " +
+        limit +
+        " requested previews attached. Extra, ambiguous or unavailable previews are omitted. Provider usage may differ.";
+    }
     for (const idea of ideas) {
       if (!this.p.entries.some((row) => row.id === idea.id)) this.edit(idea);
     }
@@ -1435,7 +1477,11 @@ export class Workspace {
     const device = privateChat ? undefined : (once ?? this.targets.get(root));
     if (action && c.investigation)
       throw Error("Runner actions cannot run in an investigation.");
+    const conceptLimit = requestedLimit(
+      queued ? queued.conceptLimit : c.investigation?.limit,
+    );
     const concepts =
+      !continuing &&
       !!c.investigation &&
       !device &&
       !input.agent &&
@@ -1509,7 +1555,8 @@ export class Workspace {
       c.draft = "";
       c.attachments = [];
     }
-    if (!queued && c.investigation) c.investigation.concepts = false;
+    if (!queued && !continuing && c.investigation)
+      c.investigation = { concepts: false };
     if (
       !c.manualTitle &&
       (/^New chat(?: \d+)?$/.test(c.title) ||
@@ -1519,7 +1566,7 @@ export class Workspace {
     const m: Message = {
       ...user,
       ...(c.investigation && {
-        investigationRequest: { id: user.id, concepts },
+        investigationRequest: { id: user.id, concepts, limit: conceptLimit },
       }),
       id: uuid(),
       role: "assistant",
@@ -1565,13 +1612,11 @@ export class Workspace {
     job.complete = this.run(root, job, user, action ? [] : prior, {
       provider: agent ? "claude" : "codex",
       ...choice,
-      specialist: input.choices[1 - agent],
+      specialist: c.investigation ? undefined : input.choices[1 - agent],
       subagents: !c.investigation && input.delegate,
       investigation: !!c.investigation,
       concepts,
-      conceptLimit: requestedLimit(
-        queued ? queued.conceptLimit : c.investigation?.limit,
-      ),
+      conceptLimit,
       readOnly: !!c.investigation || (!action && input.readonly),
     });
     await job.complete;
@@ -1759,6 +1804,7 @@ export class Workspace {
         m.text = m.text.replace(title[0], "").trim();
       }
       for (const file of result.media ?? []) {
+        if (investigation && conceptSlot(leaf(file))) continue;
         try {
           const path = await call<string>("assets", root, "media", {
             path: file,

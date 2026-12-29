@@ -1,3 +1,4 @@
+import { requestedLimit } from "./investigation";
 import { InvestigationContext } from "./InvestigationContext";
 import { requestsFor, question } from "./feedback";
 import { confirmAction as confirmRun } from "./confirm";
@@ -277,7 +278,9 @@ export function Composer({
                 <small>
                   {providers[item.agent]}
                   {item.concepts
-                    ? " / Up to " + (item.conceptLimit || 1) + " concepts"
+                    ? " / Images requested: " +
+                      requestedLimit(item.conceptLimit) +
+                      " / May use credits"
                     : ""}
                 </small>
                 <span className="grow" title={item.draft}>
@@ -394,20 +397,21 @@ export function Composer({
         />
         <AgentControl c={chat} refresh={refresh} />
         <Voice c={chat} refresh={refresh} focus={() => ref.current?.focus()} />
-        <button
-          title="Allow subagents"
-          disabled={!!chat.investigation}
-          data-hint="Allow Codex and Claude to share selected context and work in this workspace. Up to three cross-provider requests per turn."
-          aria-description="Allow Codex and Claude to share selected context and work in this workspace. Up to three cross-provider requests per turn."
-          aria-pressed={chat.delegate}
-          onClick={() => {
-            chat.delegate = !chat.delegate;
-            refresh();
-          }}
-        >
-          <Network />
-          {chat.delegate && "Subagents"}
-        </button>
+        {!chat.investigation && (
+          <button
+            title="Allow subagents"
+            data-hint="Allow Codex and Claude to share selected context and work in this workspace. Up to three cross-provider requests per turn."
+            aria-description="Allow Codex and Claude to share selected context and work in this workspace. Up to three cross-provider requests per turn."
+            aria-pressed={chat.delegate}
+            onClick={() => {
+              chat.delegate = !chat.delegate;
+              refresh();
+            }}
+          >
+            <Network />
+            {chat.delegate && "Subagents"}
+          </button>
+        )}
         {!chat.investigation && (
           <button
             title="Read-only review"
