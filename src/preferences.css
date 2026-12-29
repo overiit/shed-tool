@@ -301,17 +301,63 @@
 .projectSetup .setupChoice {
   margin: 12px 0;
 }
+.setupCount {
+  margin: 16px 0 2px;
+  padding: 0 6px 9px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.setupCount small {
+  color: var(--hint);
+}
+.scriptReview {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  min-width: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.scriptReview > .row button {
+  min-height: 24px;
+  color: var(--accent);
+}
+.scriptLines {
+  margin: 5px 0;
+  max-height: 155px;
+  overflow: auto;
+}
+.scriptReview .scriptLines small {
+  display: block;
+  line-height: 1.55;
+  font-size: 12px;
+  color: var(--text);
+  font-family: monospace;
+  white-space: pre-wrap;
+}
 .projectSetup .setupOptions {
-  max-height: min(40vh, 350px);
+  max-height: min(44vh, 405px);
   overflow: auto;
   margin-bottom: 12px;
 }
 .projectSetup .setupOptions .prefLine {
-  align-items: flex-start;
-  padding: 10px 6px;
+  gap: 10px;
+  padding: 7px 6px;
+}
+.projectSetup .setupOptions .scriptLines {
+  margin: 2px 0;
+  max-height: none;
+}
+.projectSetup .setupOptions .prefLine:focus-within {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 .projectSetup .setupOptions code {
-  padding: 4px 8px;
+  padding: 2px 6px;
+  line-height: 1.55;
+  height: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
   min-height: 0;
   border-radius: 4px;
   color: var(--accent);
@@ -322,6 +368,9 @@
   font-size: 12px;
   white-space: pre-wrap;
   font-family: monospace;
+}
+.projectSetup .setupOptions .prefLine:has(:checked:not(:disabled)) {
+  background: var(--hover);
 }
 .projectSetup .prefLine:hover {
   color: var(--accent);
