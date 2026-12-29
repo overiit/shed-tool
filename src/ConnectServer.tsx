@@ -1,3 +1,4 @@
+import { VersionCheck } from "./ConnectionCheck";
 import type { Invitation } from "./ProjectStart";
 import { useState } from "react";
 import {
@@ -194,7 +195,11 @@ export function ConnectServer({
         </div>
       ) : (
         <>
-          <h3>{initial.url ? "Edit connection" : "Connect to a server"}</h3>
+          <h3>
+            {initial.url && hosts.some((h) => h.url === initial.url)
+              ? "Edit connection"
+              : "Connect to a server"}
+          </h3>
           <label>
             {initial.url
               ? "Server address"
@@ -211,6 +216,9 @@ export function ConnectServer({
             />
           </label>
         </>
+      )}
+      {!replace && !error && !busy && !redeemed && !issue && url.trim() && (
+        <VersionCheck key={url + invite} address={url} directory={!invite} onCheck={clearError} />
       )}
       {error && <p role="alert">{error}</p>}
       <label>
