@@ -344,7 +344,10 @@ export function startSync(env: Env) {
                 return error("File too large.", 413);
               if (hash(bytes) !== id)
                 return error("File checksum mismatch.", 422);
-              if (!registry.query("SELECT 1 FROM files WHERE id=?").get(id))
+              if (
+                !registry.query("SELECT 1 FROM files WHERE id=?").get(id) ||
+                (part && !(await files.matches(id, bytes.byteLength)))
+              )
                 await files.write(id, bytes);
               if (part) store.record(project.id, id, bytes.byteLength);
               else {
@@ -362,6 +365,21 @@ export function startSync(env: Env) {
           if (path === "runners" || path.startsWith("runners/"))
             return await runners.handle({
               uploadPart: (id, valid, done) => upload(id, true, valid, done),
+              reusePart: async (id, size, valid, done) => {
+                if (uploading >= 4 || files.busy || store.busy(id))
+                  return out({ reused: false });
+                uploading++;
+                try {
+                  if (!(await files.matches(id, size)))
+                    return out({ reused: false });
+                  if (!valid()) return error("Build upload not active.", 403);
+                  store.record(project.id, id, size);
+                  done(size);
+                  return out({ id, reused: true });
+                } finally {
+                  uploading--;
+                }
+              },
               createLink: builds.create,
               download: (build) => builds.downloadBuild(build, headers),
               path,

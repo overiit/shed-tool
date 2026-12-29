@@ -363,6 +363,117 @@ test("one-use pairing, per-runner access and cancellation", async () => {
 });
 
 const win = process.platform === "win32";
+test("reuse only matches a live prior export by the same sender, project, device and action", async () => {
+  const owner = setup();
+  const make = async (path: string, data: object) =>
+    (
+      await request(
+        owner.url + "/v1/" + path,
+        { method: "POST", body: JSON.stringify(data) },
+        owner.key,
+      )
+    ).json();
+  const member = await make("keys", { label: "Studio" });
+  const project = await make("projects", { name: "Other" });
+  const pair = async (url = owner.url) => {
+    const admin = { url, key: owner.key };
+    const { code } = await runnerCall(admin, "pair", {});
+    const actions = ["Build", "Preview"];
+    const { id, key } = await runnerCall({ url, key: "" }, "redeem", {
+      code,
+      actions,
+      builds: actions,
+      name: "Lab",
+      platform: "linux",
+    });
+    await runnerCall(admin, "approve", { id, access: member.id });
+    return { id, key, url };
+  };
+  const device = await pair();
+  const bytes = zipSync({ "kitchen.pck": new Uint8Array([0, 1, 2]) });
+  const part = await hash(new Uint8Array(bytes).buffer);
+  const start = async (target = device, key = owner.key, action = "Build") => {
+    const who = { key, url: target.url };
+    const id = crypto.randomUUID();
+    await runnerCall(who, "submit", {
+      id,
+      device: target.id,
+      head: "0".repeat(40),
+      tree: "1".repeat(40),
+      patch: "",
+      kind: "action",
+      action,
+    });
+    const { reuse } = await runnerCall(target, "next", {});
+    await runnerCall(target, "ack", { id, claim: crypto.randomUUID() });
+    const url = target.url + "/v1/runners/parts/" + id + "/" + part;
+    return {
+      id,
+      reuse,
+      probe: async (auth = target.key) =>
+        (await request(url, { method: "POST" }, auth)).json(),
+      put: () =>
+        request(
+          url,
+          { method: "PUT", body: new Uint8Array(bytes) },
+          target.key,
+        ),
+      cancel: () => runnerCall(who, "cancel", { id }),
+      finish: () =>
+        runnerCall(target, "finish", {
+          id,
+          result: { build: { name: "game.zip", parts: [part] } },
+        }),
+    };
+  };
+  const initial = await start();
+  expect(initial.reuse).toBe(false);
+  await initial.put();
+  await initial.finish();
+  for (const next of [
+    () => start(device, member.key),
+    () => start(device, owner.key, "Preview"),
+    async () => start(await pair()),
+    async () => start(await pair(owner.url + project.path)),
+  ]) {
+    const test = await next();
+    expect(test.reuse).toBe(false);
+    expect((await test.probe()).reused).toBe(false);
+    await test.cancel();
+  }
+  const next = await start();
+  expect(next.reuse).toBe(true);
+  await expect(next.probe(owner.key)).rejects.toThrow("not active");
+  expect((await next.probe()).reused).toBe(true);
+  await next.finish();
+  const damaged = await start();
+  writeFileSync(join(dir, "server", "files", part), Buffer.alloc(bytes.length));
+  expect((await damaged.probe()).reused).toBe(false);
+  await damaged.put();
+  expect(Buffer.from(readFileSync(join(dir, "server", "files", part)))).toEqual(
+    Buffer.from(bytes),
+  );
+  await damaged.finish();
+  const last = await start();
+  for (const item of [initial, next, damaged])
+    await runnerCall(owner, "remove-build", { id: item.id });
+  expect((await last.probe()).reused).toBe(false);
+  await last.cancel();
+  await expect(last.probe()).rejects.toThrow("not active");
+  const expire = await start();
+  await expire.put();
+  await expire.finish();
+  const db = new Database(join(dir, "server", "shed.sqlite"));
+  try {
+    db.query("UPDATE runner_builds SET expires=0 WHERE job=?").run(expire.id);
+  } finally {
+    db.close();
+  }
+  const stale = await start();
+  expect(stale.reuse).toBe(false);
+  expect((await stale.probe()).reused).toBe(false);
+  await stale.cancel();
+}, 15000);
 test("parallel devices keep jobs separate and page logs before the final patch", async () => {
   const owner = setup();
   const pair = async (name: string) => {

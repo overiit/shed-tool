@@ -173,7 +173,11 @@ export async function archiveOutput(
     }
   }
   const names: Names = new Map();
-  let count = 0,
+  const contents: {
+    name: string;
+    item: Awaited<ReturnType<typeof inspect>>;
+  }[] = [];
+  let required = 0,
     total = 0;
   const zipFile = openSync(target, "wx", 0o600);
   try {
@@ -211,48 +215,57 @@ export async function archiveOutput(
           await walk(name + "/");
           continue;
         }
-        if (++count >= 65535 || item.size >= 0xffffffff)
+        required += item.size + 92 + Buffer.byteLength(name) * 2;
+        if (contents.length >= 65534 || required >= 0xffffffff)
           throw Error(
             "Build folder is too large. Supply a ZIP up to 8 GiB instead.",
           );
-        const entry = new ZipPassThrough(name);
-        const { bavail, bsize } = statfsSync(root);
-        if (bavail * bsize < item.size + 32 * 1024 * 1024)
-          throw Error(
-            "Not enough disk space on the runner to package the build.",
-          );
-        entry.os = 3;
-        entry.attrs = (item.mode & 0o100777) << 16;
-        const handle = await open(join(root, path, name), "r");
-        try {
-          const current = await handle.stat();
-          if (
-            current.dev !== item.dev ||
-            current.ino !== item.ino ||
-            current.nlink !== 1 ||
-            current.size !== item.size
-          )
-            throw Error("Build output changed during packaging.");
-          archive.add(entry);
-          let received = 0;
-          for await (const chunk of handle.createReadStream({
-            autoClose: false,
-            highWaterMark: 262144,
-          })) {
-            signal.throwIfAborted();
-            received += chunk.length;
-            entry.push(chunk);
-          }
-          if (received !== item.size)
-            throw Error("Build output changed during packaging.");
-          entry.push(new Uint8Array(), true);
-        } finally {
-          await handle.close();
-        }
+        contents.push({ name, item });
       }
     }
     await walk("");
-    if (!count) throw Error("Build output folder is empty.");
+    if (!contents.length) throw Error("Build output folder is empty.");
+    const { bavail, bsize } = statfsSync(target);
+    if (bavail * bsize < required + 32 * 1024 * 1024)
+      throw Error("Not enough disk space on the runner to package the build.");
+    contents.sort((a, b) => b.item.size - a.item.size);
+    for (const { name, item } of contents) {
+      signal.throwIfAborted();
+      const entry = new ZipPassThrough(name);
+      entry.mtime = new Date(2000, 0, 1);
+      entry.os = 3;
+      entry.attrs = (item.mode & 0o100777) << 16;
+      const handle = await open(join(root, path, name), "r");
+      try {
+        const current = await handle.stat();
+        if (
+          current.dev !== item.dev ||
+          current.ino !== item.ino ||
+          current.nlink !== 1 ||
+          current.mtimeMs !== item.mtimeMs ||
+          current.size !== item.size
+        )
+          throw Error("Build output changed during packaging.");
+        archive.add(entry);
+        let received = 0;
+        for await (const chunk of handle.createReadStream({
+          autoClose: false,
+          highWaterMark: 262144,
+        })) {
+          signal.throwIfAborted();
+          received += chunk.length;
+          entry.push(chunk);
+        }
+        if (
+          received !== item.size ||
+          (await handle.stat()).mtimeMs !== item.mtimeMs
+        )
+          throw Error("Build output changed during packaging.");
+        entry.push(new Uint8Array(), true);
+      } finally {
+        await handle.close();
+      }
+    }
     archive.end();
   } finally {
     closeSync(zipFile);
@@ -266,10 +279,12 @@ export async function sendBuild(
   job: string,
   signal: AbortSignal,
   note: (text: string) => void,
+  reuse = false,
 ) {
   const zip = Bun.file(file);
   let previous = -5;
-  return uploadBuild(
+  let saved = 0;
+  const uploaded = await uploadBuild(
     {
       name: basename(file),
       size: zip.size,
@@ -285,5 +300,17 @@ export async function sendBuild(
       }
     },
     (attempt) => note("Retrying build upload (" + attempt + " of 9)"),
+    reuse
+      ? (bytes) => {
+          saved += bytes;
+        }
+      : undefined,
   );
+  if (saved)
+    note(
+      "Reused " +
+        (saved / 1048576).toFixed(2) +
+        " MiB from your previous build.",
+    );
+  return uploaded;
 }

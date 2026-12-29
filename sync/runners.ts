@@ -6,6 +6,12 @@ import { validScope, allowed, type RunnerScope } from "./runner-scope";
 
 type Member = { id: string; owner: number };
 type Route = {
+  reusePart: (
+    id: string,
+    size: number,
+    valid: () => boolean,
+    done: (size: number) => void,
+  ) => Promise<Response>;
   uploadPart: (
     hash: string,
     valid: () => boolean,
@@ -67,6 +73,7 @@ export class RunnerRoutes {
     db.exec(`
  CREATE TABLE IF NOT EXISTS runner_outputs(device TEXT PRIMARY KEY,builds TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS runner_builds(job TEXT PRIMARY KEY,revision TEXT NOT NULL,name TEXT,bytes INTEGER,parts TEXT,expires INTEGER);
+ CREATE TABLE IF NOT EXISTS runner_exports(job TEXT PRIMARY KEY,action TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS runner_parts(job TEXT,hash TEXT,size INTEGER,touched INTEGER,PRIMARY KEY(job,hash));
  CREATE TABLE IF NOT EXISTS runner_codes(digest TEXT PRIMARY KEY, expires INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS runner_scope(device TEXT PRIMARY KEY, ceiling TEXT NOT NULL, scope TEXT NOT NULL);
@@ -86,6 +93,7 @@ export class RunnerRoutes {
     body,
     project,
     uploadPart,
+    reusePart,
     createLink,
     download,
   }: Route) {
@@ -185,11 +193,23 @@ export class RunnerRoutes {
         "DELETE FROM runner_log WHERE job NOT IN (SELECT id FROM runner_jobs)",
       );
       db.exec(
-        "DELETE FROM runner_builds WHERE job NOT IN (SELECT id FROM runner_jobs);DELETE FROM runner_parts WHERE job NOT IN (SELECT job FROM runner_builds)",
+        "DELETE FROM runner_builds WHERE job NOT IN (SELECT id FROM runner_jobs);DELETE FROM runner_parts WHERE job NOT IN (SELECT job FROM runner_builds);DELETE FROM runner_exports WHERE job NOT IN (SELECT job FROM runner_builds)",
       );
       db.query("DELETE FROM runner_codes WHERE expires<?").run(now);
     };
-    if (req.method === "PUT" && action.startsWith("parts/")) {
+    const previous = (id: string) =>
+      db
+        .query<{ job: string; parts: string }, [string, number]>(
+          `SELECT b.job,b.parts FROM runner_jobs current
+       JOIN runner_exports e ON e.job=current.id
+       JOIN runner_jobs old ON old.device=current.device AND old.sender=current.sender
+       JOIN runner_exports prior ON prior.job=old.id AND prior.action=e.action
+       JOIN runner_builds b ON b.job=old.id
+       WHERE current.id=? AND old.state='done' AND b.expires>?
+       ORDER BY old.updated DESC LIMIT 1`,
+        )
+        .get(id, Date.now());
+    if ((req.method === "PUT" || post) && action.startsWith("parts/")) {
       const [, id, hash, extra] = action.split("/");
       if (!isId(id) || !isFileId(hash) || extra !== undefined)
         return error("Invalid build part.");
@@ -205,11 +225,28 @@ export class RunnerRoutes {
         );
       };
       if (!valid()) return error("Build upload not active.", 403);
-      return await uploadPart(hash, valid, (size) =>
+      const done = (size: number) =>
         db
           .query("INSERT OR REPLACE INTO runner_parts VALUES(?,?,?,?)")
-          .run(id, hash, size, Date.now()),
-      );
+          .run(id, hash, size, Date.now());
+      if (post) {
+        const source = previous(id);
+        if (!source || !(JSON.parse(source.parts) as string[]).includes(hash))
+          return out({ reused: false });
+        const part = db
+          .query<{ size: number }, [string, string]>(
+            "SELECT size FROM runner_parts WHERE job=? AND hash=?",
+          )
+          .get(source.job, hash);
+        if (!part) return out({ reused: false });
+        return await reusePart(
+          hash,
+          part.size,
+          () => valid() && previous(id)?.job === source.job,
+          done,
+        );
+      }
+      return await uploadPart(hash, valid, done);
     }
     if (post && ["next", "ack", "progress", "finish"].includes(action)) {
       if (!runner())
@@ -271,6 +308,7 @@ export class RunnerRoutes {
           approved: true,
           task: task?.task ?? null,
           sender: task?.sender,
+          reuse: !!task && !!previous(task.task.id),
         });
       }
       const task = isId(data.id) && job(data.id);
@@ -500,7 +538,7 @@ export class RunnerRoutes {
           .changes
       )
         return error("Duplicate job.", 409);
-      if (data.kind === "action" && outputs(d.id).includes(data.action))
+      if (data.kind === "action" && outputs(d.id).includes(data.action)) {
         db.query("INSERT INTO runner_builds(job,revision) VALUES(?,?)").run(
           data.id,
           [
@@ -514,6 +552,11 @@ export class RunnerRoutes {
             .join(" / ")
             .slice(0, 160),
         );
+        db.query("INSERT INTO runner_exports VALUES(?,?)").run(
+          data.id,
+          data.action,
+        );
+      }
       return out({ id: data.id });
     }
     const data = await body(req, 4096);

@@ -243,6 +243,18 @@ export function createStorage(
     read(id: string) {
       return backend(state.active).file(prefix + id);
     },
+    async matches(id: string, size: number) {
+      if (!isFileId(id) || busy()) return false;
+      try {
+        await bounded(
+          verified(backend(state.active), prefix + id, { id, size }),
+          20,
+        );
+        return true;
+      } catch {
+        return false;
+      }
+    },
     async write(id: string, data: Uint8Array) {
       if (busy()) throw Error("Uploads paused.");
       await bounded(backend(state.active).write(prefix + id, data));

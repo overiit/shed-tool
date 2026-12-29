@@ -232,6 +232,7 @@ export async function uploadBuild(
   upload: AbortSignal,
   progress: (percent: number) => void,
   retry?: (attempt: number) => void,
+  reuse?: (bytes: number) => void,
 ) {
   const chunk = BUILD_CHUNK;
   if (
@@ -253,6 +254,28 @@ export async function uploadBuild(
     upload.throwIfAborted();
     const block = file.slice(i, i + chunk);
     const id = await hash(await block.arrayBuffer());
+    if (reuse) {
+      const cached = await request(
+        url + id,
+        { method: "POST" },
+        key,
+        upload,
+        25000,
+      )
+        .then((r) => r.json())
+        .catch((e) => {
+          if (e instanceof HttpError && [401, 403, 426].includes(e.code))
+            throw e;
+          return null;
+        });
+      upload.throwIfAborted();
+      if (cached?.reused === true && cached.id === id) {
+        reuse(block.size);
+        parts.push(id);
+        progress(Math.floor((100 * (i + block.size)) / file.size));
+        continue;
+      }
+    }
     for (let attempt = 0; ; attempt++) {
       upload.throwIfAborted();
       try {
