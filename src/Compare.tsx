@@ -4,7 +4,13 @@ import { binary, git, leaf, type Commit, type Repo } from "./native";
 import { Gallery, kind, type Attachment } from "./media";
 import { localFile } from "./files";
 import { MediaCompare } from "./MediaCompare";
-import { ImageCompare } from "./ImageCompare";
+import {
+  ImageCompare,
+  VersionLabel,
+  measureImage,
+  type Size,
+} from "./ImageCompare";
+import { AssetReferences } from "./AssetReferences";
 
 type Props = {
   repo: Repo;
@@ -235,12 +241,21 @@ function Version({
   offset: number;
 }) {
   const start = Math.floor(offset / 16) * 16;
+  const [size, measure] = useState<Size>();
   return (
-    <section>
-      <div className="row">
-        <strong className="grow">{title}</strong>
-        <small>{side.file?.file && number(side.file.file.size) + " B"}</small>
-      </div>
+    <section
+      onLoadCapture={(e) => {
+        const image = e.target;
+        if (
+          image instanceof HTMLImageElement &&
+          image.classList.contains("still") &&
+          image.naturalWidth &&
+          !size
+        )
+          measure(measureImage(image));
+      }}
+    >
+      <VersionLabel title={title} file={side.file} size={size} />
       {side.notice ? (
         <p>{side.notice}</p>
       ) : (
@@ -272,12 +287,15 @@ function Version({
 export function Compare({ repo, path, rev, attach }: Props) {
   const [history, H] = useState<Commit[]>([]),
     [version, V] = useState(rev ?? (repo.head ? "HEAD" : "")),
-    [result, R] = useState<Result>(),
+    [result, R] = useState<Result & { source: string }>(),
     [error, E] = useState(""),
     [mode, show] = useState<"sides" | "wipe" | "difference">("sides"),
     [paired, link] = useState(true),
     [reload, U] = useState(0),
     [historyError, F] = useState("");
+  const asset = JSON.stringify([repo.root, path]);
+  const working = JSON.stringify([asset, repo.head, reload]);
+  const source = working + version;
   useEffect(() => {
     let active = true;
     F("");
@@ -302,7 +320,7 @@ export function Compare({ repo, path, rev, attach }: Props) {
     E("");
     compare(repo, path, version)
       .then((data) => {
-        if (active) R(data);
+        if (active) R({ ...data, source });
       })
       .catch((e) => {
         if (active) E(String(e));
@@ -321,6 +339,7 @@ export function Compare({ repo, path, rev, attach }: Props) {
   const a = result?.left?.file,
     b = result?.right?.file;
   const images = a && b && kind(a) === "Image" && kind(b) === "Image";
+  const media = kind({ name: leaf(path), url: "" }) !== "File";
   const playable =
     a &&
     b &&
@@ -333,7 +352,15 @@ export function Compare({ repo, path, rev, attach }: Props) {
         ? "Changed / same file size"
         : number(Math.abs(sizeDelta)) +
           " bytes " +
-          (sizeDelta > 0 ? "larger" : "smaller")
+          (sizeDelta > 0 ? "larger" : "smaller") +
+          (a?.file?.size
+            ? " (" +
+              (Math.abs(sizeDelta) / a.file.size).toLocaleString(undefined, {
+                style: "percent",
+                maximumSignificantDigits: 3,
+              }) +
+              ")"
+            : "")
       : result?.summary;
   return (
     <section className="fileCompare">
@@ -404,7 +431,7 @@ export function Compare({ repo, path, rev, attach }: Props) {
       )}
       {error ? (
         <p role="alert">{error}</p>
-      ) : !result ? (
+      ) : result?.source !== source ? (
         <p role="status">Loading versions...</p>
       ) : result.patch ? (
         <Patch text={result.patch} path={path} attach={attach} />
@@ -471,6 +498,14 @@ export function Compare({ repo, path, rev, attach }: Props) {
             </div>
           )}
         </>
+      )}
+      {media && (
+        <AssetReferences
+          key={asset}
+          root={repo.root}
+          path={path}
+          revision={working}
+        />
       )}
     </section>
   );

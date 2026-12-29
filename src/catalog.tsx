@@ -17,7 +17,8 @@ import { List, Plus, Columns3, Search, Star, X, BookOpen } from "lucide-react";
 import { Blocks } from "./blocks";
 import { Modal, Chips } from "./ui";
 import { entry, lanes, type Entry, type Place } from "./state";
-import { call, git, type Commit, type Repo } from "./native";
+import { git, type Commit, type Repo } from "./native";
+import { useReferences, ScanNote } from "./AssetReferences";
 import { searchText } from "./search";
 import type { Attachment } from "./media";
 import type { Workspace } from "./session";
@@ -646,34 +647,18 @@ export function Inspector({
   compare: () => void;
   show: (path: string) => void;
 }) {
-  const [data, D] = useState<{
-      uses: string[];
-      usedBy: string[];
-      licenses: string[];
-      scanned: number;
-      limited: boolean;
-      incomplete?: boolean;
-    }>(),
-    [edit, E] = useState<Entry>();
+  const [edit, E] = useState<Entry>();
   const path = item.source;
+  const { data, status } = useReferences(
+    repo.root,
+    item.file ? undefined : path,
+  );
   const [selectedLicense, selectLicense] = useState<string>();
   const [dirty, setDirty] = useState(false);
   const records = ws.p.entries.filter(
     (e) => !e.deleted && e.type === "license" && e.path === path,
   );
   const doc = records.find((e) => e.id === selectedLicense) || records[0];
-  useEffect(() => {
-    let active = true;
-    if (path && !item.file)
-      call("assets", repo.root, "related", { path })
-        .then((d) => {
-          if (active) D(d);
-        })
-        .catch((e) => ws.notify(String(e)));
-    return () => {
-      active = false;
-    };
-  }, [path]);
   if (!path || item.file) return null;
   return (
     <div className="inspector">
@@ -702,14 +687,10 @@ export function Inspector({
               ))}
             </details>
           ))}
-          <small>
-            Path and UID references in {data.scanned} text files.{" "}
-            {data.limited && "Scan limit reached. "}Check runtime and binary
-            references separately.
-          </small>
+          <ScanNote data={data} />
         </>
       ) : (
-        <small>Finding dependencies...</small>
+        status
       )}
       <h3>Asset license</h3>
       {records.length > 1 && (

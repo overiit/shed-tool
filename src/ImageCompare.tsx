@@ -1,8 +1,33 @@
 import { useState, useRef, useEffect } from "react";
 import type { Attachment } from "./media";
 
-type Size = { width: number; height: number };
-const dimensions = ({ width, height }: Size) => width + " x " + height;
+export type Size = { width: number; height: number };
+export const measureImage = (image: HTMLImageElement): Size => ({
+  width: image.naturalWidth,
+  height: image.naturalHeight,
+});
+
+export function VersionLabel({
+  title,
+  file,
+  size,
+}: {
+  title: string;
+  file?: Attachment;
+  size?: Size;
+}) {
+  return (
+    <div className="versionLabel row">
+      <strong className="grow">{title}</strong>
+      {size && (
+        <small>
+          {size.width} x {size.height} px
+        </small>
+      )}
+      {file?.file && <small>{file.file.size.toLocaleString()} B</small>}
+    </div>
+  );
+}
 export function ImageCompare({
   left,
   right,
@@ -66,11 +91,9 @@ export function ImageCompare({
   };
   return (
     <div className="imageWipe">
-      <div className="row compareAction">
-        <small className="grow">
-          Before{ready && " / " + dimensions(sizes[0])}
-        </small>
-        <small>Working copy{ready && " / " + dimensions(sizes[1])}</small>
+      <div className="versionSides">
+        <VersionLabel title="Before" file={left} size={sizes[0]} />
+        <VersionLabel title="Working copy" file={right} size={sizes[1]} />
       </div>
       <div className="swipeFrame">
         <div
@@ -113,13 +136,10 @@ export function ImageCompare({
                     : {}
                 }
                 onLoad={(e) => {
-                  const img = e.currentTarget;
+                  const size = measureImage(e.currentTarget);
                   measure((s) => {
                     const next = s.slice();
-                    next[i] = {
-                      width: img.naturalWidth,
-                      height: img.naturalHeight,
-                    };
+                    next[i] = size;
                     return next;
                   });
                 }}
