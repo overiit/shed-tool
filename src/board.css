@@ -654,6 +654,18 @@
   flex: none;
   width: 14px;
 }
+.proposalParent {
+  display: block;
+}
+.proposalParent button {
+  max-width: 100%;
+  display: inline-block;
+  vertical-align: middle;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--text);
+}
 .proposalImage {
   width: 100%;
   aspect-ratio: 16/9;

@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Pop } from "./controls";
-import { dismissed, proposed } from "./investigation";
+import { dismissed, proposed, investigationChat } from "./investigation";
 import { Chips } from "./ui";
 import { kind, PreviewImage, type Attachment } from "./media";
 import type { Workspace } from "./session";
@@ -24,8 +24,7 @@ type Pool = {
   scope: string;
   inspect: boolean;
 };
-const source = (ws: Workspace, id?: string) =>
-  ws.p.chats.find((c) => c.id === id && c.investigation);
+const source = (ws: Workspace, id?: string) => investigationChat(ws.p, id);
 
 export function PoolTools({
   ws,
@@ -173,6 +172,15 @@ export function SuggestionPool({
     </div>
   );
   function content(row: Entry) {
+    const parent =
+      row.parentSuggestion &&
+      ws.p.entries.find(
+        (e) =>
+          e.id === row.parentSuggestion &&
+          e.investigation &&
+          !e.deleted &&
+          e.sharedProject === row.sharedProject,
+      );
     const cover = row.attachments.find((item) => kind(item) === "Image");
     const thread = source(ws, row.investigation);
     const image = cover && (
@@ -199,6 +207,12 @@ export function SuggestionPool({
             </button>
           ) : (
             <small>{row.creator || "Suggestion"}</small>
+          )}
+          {parent && (
+            <small className="proposalParent">
+              Refined from{" "}
+              <button onClick={() => edit(parent)}>{parent.title}</button>
+            </small>
           )}
           <button
             className="proposalText"

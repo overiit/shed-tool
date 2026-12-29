@@ -173,6 +173,7 @@ export function desktopEvent(event: SyncEvent) {
       !optionalStrings(
         p.stage,
         p.investigation,
+        p.parentSuggestion,
         p.handoffNote,
         p.branch,
         p.path,
