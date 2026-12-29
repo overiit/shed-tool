@@ -53,7 +53,6 @@ import {
   ArrowRight,
   ArrowUpRight,
   ArrowLeftRight,
-  FolderGit2,
   BookOpen,
   FileCode2,
   ChevronRight,
@@ -67,7 +66,6 @@ import {
   MessageSquare,
   Minimize2,
   PanelLeft,
-  Pin,
   Archive as ArchiveIcon,
   Plus,
   RefreshCw,
@@ -90,7 +88,7 @@ import {
   type Tree,
 } from "./native";
 import { CloseWorkspace, treeArgs } from "./CloseWorkspace";
-import { HardDrive } from "lucide-react";
+import { WorkspaceList, focusWorkspaceSearch } from "./WorkspaceList";
 import { setupPrompts } from "./prompts";
 import { powerShellScript } from "../sync/action-shell";
 import { promptAttachment, taskAttachment } from "./files";
@@ -916,6 +914,12 @@ function Workbench({
         ([name]) => !trees.some((t) => t.branch === name),
       )
     : [];
+  const multipleTrees = visible.length + remoteTrees.length > 1;
+  function findWorkspace() {
+    setModal("");
+    setNav(true);
+    requestAnimationFrame(focusWorkspaceSearch);
+  }
   function organize(path: string, next?: WorkspaceMode) {
     const hiding = next === "hidden" || next === "archived";
     if (
@@ -1465,6 +1469,17 @@ function Workbench({
       ) {
         e.preventDefault();
         openSwitcher();
+        return;
+      }
+      if (
+        multipleTrees &&
+        (e.ctrlKey || e.metaKey) &&
+        e.shiftKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === "k"
+      ) {
+        e.preventDefault();
+        findWorkspace();
         return;
       }
       if (e.key === "F1") {
@@ -2158,6 +2173,15 @@ function Workbench({
       <Commands
         close={close}
         actions={[
+          ...(multipleTrees
+            ? [
+                {
+                  name: "Filter workspaces",
+                  key: "Ctrl Shift K",
+                  run: findWorkspace,
+                },
+              ]
+            : []),
           { name: "Workspace storage", run: () => panel("Workspace storage") },
           { name: "Workspace handoff", run: () => panel("Workspace handoff") },
           { name: "Search project", key: "Ctrl P", run: () => panel("Search") },
@@ -3278,192 +3302,131 @@ function Workbench({
                           </small>
                         )}
                       </button>
-                      <div className="group row">
-                        <span className="grow">Workspaces</span>
-                        {previousWorkspace && (
-                          <button
-                            title={
-                              "Switch to " +
-                              titleOf(previousWorkspace) +
-                              " (Ctrl+Tab)"
-                            }
-                            aria-label={
-                              "Switch to " + titleOf(previousWorkspace)
-                            }
-                            onClick={() => quickOpen(previousWorkspace.path)}
-                          >
-                            <ArrowLeftRight />
-                          </button>
-                        )}
-                        <button
-                          title="Workspace storage"
-                          onClick={() => panel("Workspace storage")}
-                        >
-                          <HardDrive />
-                        </button>
-                      </div>
-                      {visible.map((t, index) => (
-                        <button
-                          key={t.path}
-                          onContextMenu={(e) =>
-                            menu(e, [
-                              {
-                                name: "Open workspace",
-                                run: () => openWorkspace(t.path),
-                              },
-                              {
-                                name: "Explore files",
-                                run: () =>
-                                  jump({
-                                    root: t.path,
-                                    page: "Files",
-                                    thread: "",
-                                  }),
-                              },
-                              {
-                                name: "Review changes",
-                                run: () =>
-                                  jump({
-                                    root: t.path,
-                                    page: "Changes",
-                                    thread: "",
-                                  }),
-                              },
-                              {
-                                name: "Open folder",
-                                run: () => call("assets", t.path, "folder"),
-                              },
-                              {
-                                name: "Revision notes",
-                                run: async () => {
-                                  if (
-                                    t.path !== root &&
-                                    !(await openWorkspace(t.path))
-                                  )
-                                    return;
-                                  panel("Workspace handoff");
-                                },
-                              },
-                              ...(t === home
-                                ? []
-                                : [
-                                    {
-                                      name:
-                                        mode(t.path) === "pinned"
-                                          ? "Unpin workspace"
-                                          : "Pin workspace",
-                                      run: () =>
-                                        organize(
-                                          t.path,
-                                          mode(t.path) === "pinned"
-                                            ? undefined
-                                            : "pinned",
-                                        ),
-                                    },
-                                    {
-                                      name: "Hide workspace",
-                                      run: () => organize(t.path, "hidden"),
-                                    },
-                                    {
-                                      name: "Archive workspace",
-                                      run: () => organize(t.path, "archived"),
-                                    },
-                                    ...(t.branch && t.head && !t.locked
-                                      ? [
-                                          {
-                                            name: "Suspend workspace...",
-                                            run: () => moveTree(t),
-                                          },
-                                          {
-                                            name: "Close workspace...",
-                                            run: () => closeWorkspace(t),
-                                          },
-                                        ]
-                                      : []),
-                                  ]),
-                              {
-                                name: "Copy branch",
-                                run: () =>
-                                  navigator.clipboard.writeText(
-                                    t.branch || t.head,
-                                  ),
-                              },
-                              {
-                                name: "Copy folder path",
-                                run: () =>
-                                  navigator.clipboard.writeText(t.path),
-                              },
-                            ])
-                          }
-                          className={
-                            "branchrow workspaceLink " +
-                            (t.path === (opening || root) && showWorkspaceTabs
-                              ? "here"
-                              : "")
-                          }
-                          aria-current={
-                            t.path === (opening || root) && showWorkspaceTabs
-                              ? "page"
-                              : undefined
-                          }
-                          aria-keyshortcuts={
-                            index < 9 ? "Control+" + (index + 1) : undefined
-                          }
-                          onAuxClick={(e) => {
-                            if (e.button === 1 && t !== home)
-                              organize(t.path, "hidden");
-                          }}
-                          title={
-                            t.branch +
-                            " / " +
-                            t.path +
-                            (index < 9 ? " (Ctrl+" + (index + 1) + ")" : "")
-                          }
-                          onClick={() => openWorkspace(t.path)}
-                        >
-                          {t === home ? (
-                            <FolderGit2 />
-                          ) : mode(t.path) === "pinned" ? (
-                            <Pin />
-                          ) : (
-                            <GitBranch />
-                          )}
-                          <span className="workspaceName">
-                            <strong>
-                              {t === home ? "Main workspace" : titleOf(t)}
-                            </strong>
-                            {(t === home || titleOf(t) !== t.branch) && (
-                              <small>
-                                {t.branch || "Detached " + t.head.slice(0, 8)}
-                              </small>
-                            )}
-                          </span>
-                          {ws.jobs.has(t.path) ? (
-                            <small className="workingLabel">Working</small>
-                          ) : (
-                            index < 9 && (
-                              <kbd aria-hidden="true">Ctrl {index + 1}</kbd>
-                            )
-                          )}
-                        </button>
-                      ))}
-                      {remoteTrees.length > 0 && (
-                        <>
-                          <div className="group">Team workspaces</div>
-                          {remoteTrees.map(([name, t]) => (
+                      <WorkspaceList
+                        ws={ws}
+                        previous={
+                          previousWorkspace && (
                             <button
-                              className="branchrow"
-                              key={name}
-                              title={name + " / " + [...t.names].join(", ")}
-                              onClick={() => panel("Team work")}
+                              title={
+                                "Switch to " +
+                                titleOf(previousWorkspace) +
+                                " (Ctrl+Tab)"
+                              }
+                              aria-label={
+                                "Switch to " + titleOf(previousWorkspace)
+                              }
+                              onClick={() => quickOpen(previousWorkspace.path)}
                             >
-                              <Users />
-                              <strong>{t.title}</strong>
-                              <small>{[...t.names][0]}</small>
+                              <ArrowLeftRight />
                             </button>
-                          ))}
-                        </>
-                      )}
+                          )
+                        }
+
+                        trees={visible}
+                        remote={remoteTrees}
+                        home={home}
+                        active={
+                          !isNew && !pages.includes(page) ? opening || root : ""
+                        }
+                        thread={chat.id}
+                        title={titleOf}
+                        open={(path, thread) => {
+                          if (thread)
+                            void jump({
+                              root: path,
+                              page: "Chat",
+                              thread,
+                            }).catch(fail);
+                          else void openWorkspace(path);
+                        }}
+                        hide={(path) => organize(path, "hidden")}
+                        panel={panel}
+                        actions={(t) => [
+                          {
+                            name: "Open workspace",
+                            run: () => openWorkspace(t.path),
+                          },
+                          {
+                            name: "Explore files",
+                            run: () =>
+                              jump({
+                                root: t.path,
+                                page: "Files",
+                                thread: "",
+                              }),
+                          },
+                          {
+                            name: "Review changes",
+                            run: () =>
+                              jump({
+                                root: t.path,
+                                page: "Changes",
+                                thread: "",
+                              }),
+                          },
+                          {
+                            name: "Open folder",
+                            run: () => call("assets", t.path, "folder"),
+                          },
+                          {
+                            name: "Revision notes",
+                            run: async () => {
+                              if (
+                                t.path !== root &&
+                                !(await openWorkspace(t.path))
+                              )
+                                return;
+                              panel("Workspace handoff");
+                            },
+                          },
+                          ...(t === home
+                            ? []
+                            : [
+                                {
+                                  name:
+                                    mode(t.path) === "pinned"
+                                      ? "Unpin workspace"
+                                      : "Pin workspace",
+                                  run: () =>
+                                    organize(
+                                      t.path,
+                                      mode(t.path) === "pinned"
+                                        ? undefined
+                                        : "pinned",
+                                    ),
+                                },
+                                {
+                                  name: "Hide workspace",
+                                  run: () => organize(t.path, "hidden"),
+                                },
+                                {
+                                  name: "Archive workspace",
+                                  run: () => organize(t.path, "archived"),
+                                },
+                                ...(t.branch && t.head && !t.locked
+                                  ? [
+                                      {
+                                        name: "Suspend workspace...",
+                                        run: () => moveTree(t),
+                                      },
+                                      {
+                                        name: "Close workspace...",
+                                        run: () => closeWorkspace(t),
+                                      },
+                                    ]
+                                  : []),
+                              ]),
+                          {
+                            name: "Copy branch",
+                            run: () =>
+                              navigator.clipboard.writeText(t.branch || t.head),
+                          },
+                          {
+                            name: "Copy folder path",
+                            run: () => navigator.clipboard.writeText(t.path),
+                          },
+                        ]}
+                      />
                       {!!hidden.length && (
                         <>
                           <button
