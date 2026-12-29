@@ -995,7 +995,7 @@
   gap: 10px;
   font-size: 12px;
 }
-.hostGuide .setupSnippet {
+.setupSnippet {
   display: flex;
   align-items: flex-start;
   gap: 6px;
@@ -1007,7 +1007,7 @@
   padding: 6px 7px;
   margin: 6px 0;
 }
-.hostGuide .setupSnippet code {
+.setupSnippet code {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   flex: 1;
@@ -1018,8 +1018,29 @@
   padding: 5px;
   font-size: 12px;
 }
-.hostGuide .setupSnippet small {
+.setupSnippet small {
   flex: 0 0 100%;
+}
+.privateAccess {
+  font-size: 13px;
+  line-height: 1.5;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.inviteMember .privateAccess p > code {
+  display: inline;
+  padding: 1px 3px;
+  white-space: normal;
+}
+.privateAccess summary {
+  cursor: pointer;
+  color: var(--text);
+}
+.inviteMember .privateAccess > :is(p, .row, small) {
+  margin: 6px 0;
+}
+.privateAccess button[aria-pressed="true"] {
+  background: var(--line);
 }
 .hostCheck {
   display: grid;

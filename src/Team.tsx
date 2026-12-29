@@ -8,6 +8,7 @@ import {
   localAddress,
   inviteLink,
 } from "./hosts";
+import { PrivateAccess } from "./PrivateAccess";
 import { Storage } from "./Storage";
 import { Diagnostics, Playtests } from "./ServerTools";
 import { describeVersion, compatible } from "../sync/version";
@@ -307,6 +308,7 @@ export function OwnerTools({
               />
             </label>
           )}
+          {mode === "Invitation" && local && <PrivateAccess server={client.config.url} />}
           {mode === "Invitation" && (
             <details
               onToggle={(e) => {
