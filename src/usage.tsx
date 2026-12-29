@@ -772,10 +772,9 @@ export function UsageSummary({
             {aggregate.missing > 0 && aggregate.missing + " unpriced. "}
             {aggregate.needRates > 0 &&
               (aggregate.needRates === 1
-                ? "Set model rates below for one report. "
-                : "Set model rates below for " +
-                  aggregate.needRates +
-                  " reports. ")}
+                ? "One report lacks applicable model rates. "
+                : aggregate.needRates +
+                  " reports lack applicable model rates. ")}
             {aggregate.specialists > 0 &&
               (aggregate.specialists === 1
                 ? "1 specialist report. "
