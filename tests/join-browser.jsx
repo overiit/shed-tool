@@ -19,6 +19,9 @@ mockIPC(
     if (cmd.startsWith("plugin:")) return;
     const { service, op } = data;
     switch (service + "/" + op) {
+      case "sync/diagnose":
+        if (window.diagnose) return window.diagnose(data.args.url);
+        throw Error("No diagnostic service");
       case "assets/index":
         return ["README.md"];
       case "host/status":

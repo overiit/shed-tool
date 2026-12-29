@@ -42,6 +42,19 @@
 .sharedSpaces [role="alert"] {
   color: var(--error, #ee9388);
 }
+.versionCheck small {
+  min-width: min(185px, 100%);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.versionCheck small[data-result="issue"] {
+  color: var(--error, #ee9388);
+}
+.versionCheck small[data-result="success"] {
+  color: var(--text);
+}
 .copyPanel {
   display: grid;
   gap: 9px;

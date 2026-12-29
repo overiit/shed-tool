@@ -11,6 +11,7 @@ import {
   type Session,
 } from "../sync/client";
 import { describeVersion } from "../sync/version";
+import { connectionError } from "./ConnectionCheck";
 import { runnerCall, type Device } from "../sync/runner-api";
 
 const mb = (bytes: number) =>
@@ -128,8 +129,8 @@ export function Diagnostics({
             : 0;
       add(
         step,
-        step === "Network" && code === 401
-          ? "The version endpoint requires authentication. Check the proxy or update the server."
+        step === "Network"
+          ? await connectionError(e)
           : code === 401
             ? "Key invalid or revoked. Reconnect with a valid key."
             : code === 426
