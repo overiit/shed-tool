@@ -11,66 +11,107 @@ import {
   localDate,
   previousDay,
   reports,
+  readUsage,
   savedReports,
   type Report,
 } from "./usage-history";
 
-export function totals(records: unknown[]) {
-  const count = (key: string) =>
-    records.reduce<number>((total, r) => {
-      const n = (r as Record<string, unknown>)?.[key];
-      return typeof n === "number" && Number.isSafeInteger(n) && n >= 0
-        ? total + n
-        : total;
-    }, 0);
-  const read = count("cache_read_input_tokens");
-  return {
-    input: count("input_tokens") + read + count("cache_creation_input_tokens"),
-    cached: count("cached_input_tokens") + read,
-    output: count("output_tokens"),
-  };
+function counts(records: Report["usage"][]) {
+  let input = 0,
+    cached = 0,
+    write = 0,
+    output = 0;
+  for (const u of records) {
+    const read = u.cache_read_input_tokens ?? 0;
+    input +=
+      (u.input_tokens ?? 0) + read + (u.cache_creation_input_tokens ?? 0);
+    cached += read + (u.cached_input_tokens ?? 0);
+    write += u.cache_creation_input_tokens ?? 0;
+    output += u.output_tokens ?? 0;
+  }
+  return { input, cached, write, output };
 }
-
-function Counts({ records }: { records: unknown[] }) {
-  const { input, output, cached } = totals(records);
+export function totals(records: unknown[]) {
+  const { input, cached, output } = counts(
+    records.map((r) => readUsage(r).usage),
+  );
+  return { input, cached, output };
+}
+function Counts({ records }: { records: Report["usage"][] }) {
+  const { input, output, cached, write } = counts(records);
+  const one = records.length === 1 ? records[0] : undefined;
+  const inputs =
+    one && one.input_tokens === undefined && !input
+      ? "Input unavailable"
+      : input.toLocaleString() + " input";
+  const outputs =
+    one && one.output_tokens === undefined
+      ? "output unavailable"
+      : output.toLocaleString() + " output";
   return (
     <span>
-      {input.toLocaleString()} input ({cached.toLocaleString()} cached),{" "}
-      {output.toLocaleString()} output
+      {inputs}
+      {(cached > 0 || write > 0) &&
+        " (" +
+          [
+            cached > 0 && cached.toLocaleString() + " read from cache",
+            write > 0 && write.toLocaleString() + " written to cache",
+          ]
+            .filter(Boolean)
+            .join(", ") +
+          ")"}
+      , {outputs}
     </span>
   );
 }
-
 export function Usage({ report }: { report: unknown }) {
+  const { usage, incomplete } = readUsage(report);
   return (
     <details>
       <summary>
-        Tokens: <Counts records={[report]} />
-        {reported(report) !== undefined && " / " + usd(reported(report)!)}
+        {incomplete ? "Known tokens: " : "Tokens: "}
+        <Counts records={[usage]} />
+        {usage.total_cost_usd !== undefined &&
+          " / " + usd(usage.total_cost_usd)}
       </summary>
-      <JsonTree value={report} />
+      <JsonTree value={usage} />
     </details>
   );
 }
-
-type Rate = { input: string; cached: string; output: string };
+const rateFields = {
+  input: "Input",
+  cached: "Cache read",
+  write: "Cache write",
+  output: "Output",
+};
+type Rate = Partial<Record<keyof typeof rateFields, string>>;
 const empty: Rate = { input: "", cached: "", output: "" };
 const rateStore = "shed.rates.1";
 const usd = (n: number) =>
-  n.toLocaleString("en-US", {
-    style: "currency",
-    currency: "USD",
-    maximumFractionDigits: 4,
-  });
-function reported(value: unknown) {
-  const n = (value as { total_cost_usd?: unknown })?.total_cost_usd;
-  return typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : undefined;
-}
+  n > 0 && n < 0.0001
+    ? "<$0.0001"
+    : n.toLocaleString("en-US", {
+        style: "currency",
+        currency: "USD",
+        maximumFractionDigits: 4,
+      });
 export function cost(value: unknown, rate?: Rate) {
-  const price = reported(value);
-  if (price !== undefined) return { reported: price, estimated: 0, missing: 0 };
-  const { input, output, cached } = totals([value]);
-  const used = { input: Math.max(input - cached, 0), cached, output };
+  return priceReport(readUsage(value), rate);
+}
+function priceReport(
+  { usage, incomplete }: Pick<Report, "usage" | "incomplete">,
+  rate?: Rate,
+) {
+  if (usage.total_cost_usd !== undefined)
+    return { reported: usage.total_cost_usd, estimated: 0, missing: 0 };
+  if (incomplete) return { reported: 0, estimated: 0, missing: 1 };
+  const { input, output, cached, write } = counts([usage]);
+  const used = {
+    input: Math.max(input - cached - write, 0),
+    cached,
+    write,
+    output,
+  };
   let estimate = 0;
   for (const key of Object.keys(used) as (keyof Rate)[]) {
     if (!used[key]) continue;
@@ -102,20 +143,34 @@ type Rates = Record<string, Rate>;
 type Metric = "Tokens" | "Reports" | "Cost";
 function summarize(rows: Report[], rates: Rates) {
   const values = rows.map((r) => r.usage);
-  const tokens = totals(values);
+  const tokens = counts(values);
   let actual = 0,
     estimate = 0,
     reportedCount = 0,
-    missing = 0;
+    missing = 0,
+    needRates = 0,
+    partial = 0,
+    specialists = 0,
+    stopped = 0;
   for (const row of rows) {
-    const fee = cost(
-      row.usage,
+    const fee = priceReport(
+      row,
       row.key.endsWith(" / Unknown model") ? undefined : rates[row.key],
     );
     actual += fee.reported;
-    if (reported(row.usage) !== undefined) reportedCount++;
+    if (row.usage.total_cost_usd !== undefined) reportedCount++;
     estimate += fee.estimated;
     missing += fee.missing;
+    if (
+      fee.missing &&
+      !row.incomplete &&
+      !row.key.endsWith(" / Unknown model") &&
+      Object.values(row.usage).some((n) => n > 0)
+    )
+      needRates++;
+    if (row.incomplete) partial++;
+    if (row.specialist) specialists++;
+    if (row.stopped) stopped++;
   }
   return {
     ...tokens,
@@ -124,7 +179,11 @@ function summarize(rows: Report[], rates: Rates) {
     reportedCount,
     estimate,
     missing,
+    needRates,
     count: rows.length,
+    partial,
+    specialists,
+    stopped,
   };
 }
 type Summary = ReturnType<typeof summarize>;
@@ -166,7 +225,7 @@ function Trend({
   const [hover, setHover] = useState<number>();
   const labels =
     metric === "Tokens"
-      ? ["Input", "Cache read", "Output"]
+      ? ["Input", "Cache read", "Output", "Cache write"]
       : metric === "Cost"
         ? ["Reported", "Estimated"]
         : ["Reports"];
@@ -174,7 +233,12 @@ function Trend({
     const s = summarize(records, rates);
     const parts =
       metric === "Tokens"
-        ? [Math.max(0, s.input - s.cached), s.cached, s.output]
+        ? [
+            Math.max(0, s.input - s.cached - s.write),
+            s.cached,
+            s.output,
+            s.write,
+          ]
         : metric === "Cost"
           ? [s.actual, s.estimate]
           : [s.count];
@@ -186,6 +250,7 @@ function Trend({
       legend.push({ text: "Cost unavailable" });
     else {
       parts.forEach((value, i) => {
+        if (metric === "Tokens" && i === 3 && !value) return;
         if (
           metric === "Cost" &&
           !(i ? s.count - s.missing - s.reportedCount : s.reportedCount)
@@ -199,6 +264,8 @@ function Trend({
           series: i,
         });
       });
+      if (metric === "Tokens" && s.partial)
+        legend.push({ text: "Incomplete token counts" });
       if (metric === "Cost" && s.missing)
         legend.push({ text: s.missing + " unpriced" });
     }
@@ -654,15 +721,22 @@ export function UsageSummary({
         <>
           <div className="usageGrid">
             <div>
-              <small>Total tokens</small>
+              <small>
+                {aggregate.partial ? "Known tokens" : "Total tokens"}
+              </small>
               <strong>{aggregate.total.toLocaleString()}</strong>
             </div>
             <div>
-              <small>Cached input</small>
+              <small>
+                {aggregate.partial ? "Known cache reads" : "Cached input"}
+              </small>
               <strong>
-                {aggregate.input
-                  ? Math.round((100 * aggregate.cached) / aggregate.input) + "%"
-                  : "-"}
+                {aggregate.partial
+                  ? aggregate.cached.toLocaleString()
+                  : aggregate.input
+                    ? Math.round((100 * aggregate.cached) / aggregate.input) +
+                      "%"
+                    : "-"}
               </strong>
             </div>
             <div>
@@ -695,9 +769,23 @@ export function UsageSummary({
               usd(aggregate.actual) + " reported. "}
             {aggregate.reportedCount + aggregate.missing < aggregate.count &&
               usd(aggregate.estimate) + " estimated. "}
-            {aggregate.missing > 0 &&
-              aggregate.missing +
-                " unpriced. Set model rates below to estimate missing costs."}
+            {aggregate.missing > 0 && aggregate.missing + " unpriced. "}
+            {aggregate.needRates > 0 &&
+              (aggregate.needRates === 1
+                ? "Set model rates below for one report. "
+                : "Set model rates below for " +
+                  aggregate.needRates +
+                  " reports. ")}
+            {aggregate.specialists > 0 &&
+              (aggregate.specialists === 1
+                ? "1 specialist report. "
+                : aggregate.specialists + " specialist reports. ")}
+            {aggregate.stopped > 0 &&
+              (aggregate.stopped === 1
+                ? "1 report from a stopped or failed run. "
+                : aggregate.stopped + " reports from stopped or failed runs. ")}
+            {aggregate.partial > 0 &&
+              "Incomplete reports use only provider costs."}
           </small>
           {previous && (
             <button
@@ -761,7 +849,8 @@ export function UsageSummary({
                 </summary>
                 <Counts records={values} />
                 <p>
-                  {costText(s)} / {s.cached.toLocaleString()} cached tokens
+                  {costText(s)}
+                  {s.partial > 0 && " / Incomplete token counts"}
                 </p>
                 {key.endsWith(" / Unknown model") ? (
                   <small>
@@ -770,37 +859,37 @@ export function UsageSummary({
                 ) : (
                   <>
                     <small>
-                      Local USD per million tokens. Estimates use current rates
-                      for all unpriced reports. Input includes cache writes.
+                      USD per million tokens. Current rates apply to complete
+                      reports without a provider cost.{" "}
+                      {s.write > 0 &&
+                        "Use one rate for all cache writes. Leave it blank if unsure."}
                     </small>
-                    <div className="usageFilters">
-                      {(["input", "cached", "output"] as const).map((k) => (
-                        <label key={k}>
-                          {k === "cached"
-                            ? "Cache read"
-                            : k === "input"
-                              ? "Input"
-                              : "Output"}
-                          <input
-                            type="number"
-                            step="any"
-                            min={0}
-                            placeholder="Unset"
-                            value={rate[k]}
-                            onChange={(e) => {
-                              const next = {
-                                ...rates,
-                                [key]: { ...rate, [k]: e.target.value },
-                              };
-                              localStorage.setItem(
-                                rateStore,
-                                JSON.stringify(next),
-                              );
-                              save(next);
-                            }}
-                          />
-                        </label>
-                      ))}
+                    <div className="usageFilters usageRates">
+                      {(Object.keys(rateFields) as (keyof Rate)[])
+                        .filter((k) => k !== "write" || s.write > 0)
+                        .map((k) => (
+                          <label key={k}>
+                            {rateFields[k]}
+                            <input
+                              type="number"
+                              step="any"
+                              min={0}
+                              placeholder="Unset"
+                              value={rate[k] ?? ""}
+                              onChange={(e) => {
+                                const next = {
+                                  ...rates,
+                                  [key]: { ...rate, [k]: e.target.value },
+                                };
+                                localStorage.setItem(
+                                  rateStore,
+                                  JSON.stringify(next),
+                                );
+                                save(next);
+                              }}
+                            />
+                          </label>
+                        ))}
                     </div>
                   </>
                 )}
@@ -815,8 +904,9 @@ export function UsageSummary({
       )}
 
       <small>
-        Saved Shed conversations by local date. Shared history includes older
-        synced reports without a confirmed device. Provider bills can differ.
+        Only saved reports count. Stopped runs and provider-managed subagents
+        may have no separate report. Shared history includes older synced
+        reports without a confirmed device. Provider bills can differ.
       </small>
     </section>
   );
@@ -928,6 +1018,13 @@ function ConversationRow({
               <summary>
                 <span>
                   {r.key} / {sourceName[r.source]}
+                  {r.specialist && " / Specialist"}
+                  {r.stopped &&
+                    " / " +
+                      (r.stopped === "failed"
+                        ? "Failed run"
+                        : "Interrupted run")}
+                  {r.incomplete && <small>Incomplete token counts</small>}
                   <small>
                     {new Date(r.at).toLocaleString(undefined, {
                       dateStyle: "medium",

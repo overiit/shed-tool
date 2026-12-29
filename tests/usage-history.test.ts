@@ -232,3 +232,134 @@ test("an openable local copy links to the original usage without losing reported
     "private",
   );
 });
+
+test("cache writes need a rate of their own unless the CLI reported a price", () => {
+  const usage = {
+    input_tokens: 1000000,
+    cache_read_input_tokens: 500000,
+    cache_creation_input_tokens: 250000,
+    output_tokens: 100000,
+  };
+  const base = { input: "2", cached: "0.5", output: "10" };
+  expect(cost(usage, base).missing).toBe(1);
+  expect(cost(usage, { ...base, write: "0" }).estimated).toBe(3.25);
+  expect(cost(usage, { ...base, write: "3" }).estimated).toBe(4);
+  expect(cost({ ...usage, total_cost_usd: 0 }, base)).toEqual({
+    reported: 0,
+    estimated: 0,
+    missing: 0,
+  });
+  expect(cost({ ...usage, total_cost_usd: 0.008 }, base).reported).toBe(0.008);
+});
+
+test("incomplete or contradictory token fields prevent estimates and prefer a complete replica", () => {
+  const rates = { input: "1", output: "2", cached: "3", write: "4" };
+  for (const usage of [
+    { input_tokens: 1 },
+    { output_tokens: 2 },
+    { input_tokens: 1, output_tokens: 2, cached_input_tokens: 5 },
+    {
+      input_tokens: 5,
+      output_tokens: 2,
+      cached_input_tokens: 2,
+      cache_read_input_tokens: 2,
+    },
+    { input_tokens: 1, output_tokens: 0, cache_creation_input_tokens: -1 },
+    { input_tokens: 1, output_tokens: 0, cache_read_input_tokens: "x" },
+  ]) {
+    expect(cost(usage, rates)).toEqual({
+      reported: 0,
+      estimated: 0,
+      missing: 1,
+    });
+    expect(cost({ ...usage, total_cost_usd: 0.03 }, rates).reported).toBe(0.03);
+    const [bad] = reports("a", [
+      { ...row, events: [{ ...row.events[0], usage }] },
+    ]);
+    expect(bad.incomplete).toBe(true);
+    const [good] = reports("a", [row]);
+    expect(deduplicate([bad, good])).toEqual([good]);
+  }
+});
+
+test("a stopped lead and repeated specialist turns count once per emitted report", () => {
+  const m = {
+    ...row,
+    state: "interrupted" as const,
+    events: [...row.events, ...row.events],
+  };
+  const local = reports("studio", [m]);
+  const shared = reports("team", [{ ...m, sharedProject: "team" }]);
+  const rows = deduplicate([...shared, ...local]);
+  expect(rows).toHaveLength(4);
+  expect(rows.every((r) => r.stopped === "interrupted")).toBe(true);
+  expect(rows.filter((r) => r.specialist).map((r) => r.provider)).toEqual([
+    "Claude Code",
+    "Claude Code",
+  ]);
+  expect(rows.every((r) => r.source === "local")).toBe(true);
+  expect(reports("studio", [{ ...row, state: "failed", events: [] }])).toEqual(
+    [],
+  );
+});
+
+test("a shared replica cannot rewrite a local report or its link", () => {
+  const [own] = reports("local", [
+    {
+      ...row,
+      events: [
+        { ...row.events[0], usage: { model: "model-a", input_tokens: 1 } },
+      ],
+    },
+  ]);
+  const [remote] = reports("remote", [
+    {
+      ...row,
+      sharedProject: "other",
+      events: [
+        {
+          ...row.events[0],
+          usage: {
+            model: "model-a",
+            input_tokens: 1,
+            output_tokens: 1,
+            total_cost_usd: 2,
+          },
+        },
+      ],
+    },
+  ]);
+  for (const rows of [
+    [own, remote],
+    [remote, own],
+  ]) {
+    expect(deduplicate(rows, "", (r) => r.project === "remote")).toEqual([own]);
+  }
+});
+test("malformed fields never count as a price and tie breaks preserve interrupted state", () => {
+  const [bad] = reports("a", [
+    {
+      ...row,
+      events: [
+        {
+          ...row.events[0],
+          usage: {
+            cached_input_tokens: -1,
+            output_tokens: "missing",
+            total_cost_usd: -4,
+          },
+        },
+      ],
+    },
+  ]);
+  expect(bad.usage).toEqual({});
+  expect(bad.incomplete).toBe(true);
+  const stopped = { ...bad, stopped: "interrupted" as const };
+  expect(deduplicate([bad, stopped])).toEqual([stopped]);
+  expect(deduplicate([stopped, bad])).toEqual([stopped]);
+  expect(
+    reports("a", [
+      { ...row, events: [{ ...row.events[0], usage: { other: "absent" } }] },
+    ]),
+  ).toEqual([]);
+});
