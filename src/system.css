@@ -1448,3 +1448,27 @@ dialog[aria-label="Save commit"] {
   min-width: 0;
   width: 100%;
 }
+
+.top .workspaceShortcuts {
+  gap: 0;
+  border-right: 1px solid var(--line);
+  padding-right: 8px;
+  margin-right: 4px;
+}
+.top .workspaceShortcuts button {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: var(--hint);
+}
+.top .workspaceShortcuts button:hover {
+  color: inherit;
+}
+.top .launch .outline.launchMenu {
+  height: 32px;
+}
+@media (max-width: 1010px) {
+  .top .workspaceShortcuts {
+    display: none;
+  }
+}

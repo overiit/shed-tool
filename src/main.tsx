@@ -24,6 +24,7 @@ import {
   ProjectSetup,
   Hints,
   LaunchMenu,
+  WorkspaceTools,
   ShareGuide,
   isPreference,
 } from "./Preferences";
@@ -3600,6 +3601,13 @@ function Workbench({
                         data-tauri-drag-region=""
                         style={{ alignSelf: "stretch" }}
                       />
+                      <div
+                        className="workspaceShortcuts row"
+                        role="group"
+                        aria-label="Open workspace in"
+                      >
+                        <WorkspaceTools compact godot={godot} launch={launch} />
+                      </div>
                       {(repo.remote ||
                         repo.changes.length > 0 ||
                         repo.operation) && (
@@ -3628,9 +3636,10 @@ function Workbench({
                         <GitActions {...gitProps} />
                       )}
                       <div className="launch row">
-                        {play.button}
+                        {!play.visible && play.button}
                         <LaunchMenu
-                          standalone={!play.button}
+                          quiet={play.visible || !play.button}
+                          standalone={play.visible || !play.button}
                           trusted={(item) =>
                             Object.values(play.saved).includes(item)
                           }

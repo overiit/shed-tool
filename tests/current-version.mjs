@@ -59,6 +59,26 @@ await desktop("current-version", async (app) => {
     .getByText(/^Stopped/)
     .waitFor();
   await reply(app, "Suggest kitchen commands again");
+  await p
+    .locator(".top .launch")
+    .getByText("Actions", { exact: true })
+    .waitFor();
+  assert.equal(
+    await p.locator(".top .launch").getByText("Run", { exact: true }).count(),
+    0,
+  );
+  await p.locator(".workspaceShortcuts").getByTitle("Open in editor").waitFor();
+  const feed = p.locator(".feed");
+  await feed.evaluate((el) => (el.scrollTop = 0));
+  await p
+    .locator(".top .launch")
+    .getByRole("button", { name: "Run", exact: true })
+    .waitFor();
+  await feed.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await p
+    .locator(".top .launch")
+    .getByText("Actions", { exact: true })
+    .waitFor();
   await snap("current-software");
   await title("Run and build options");
   await btn("Set up tests");
@@ -273,6 +293,15 @@ func _ready():
   }
   assert.ok(pid > 1);
   await btn("Hide");
+  await p.locator(".workspaceShortcuts").getByTitle("Open in Godot").waitFor();
+  await p
+    .locator(".top .launch")
+    .getByText("Actions", { exact: true })
+    .waitFor();
+  assert.equal(
+    await p.getByRole("button", { name: "Stop playtest", exact: true }).count(),
+    1,
+  );
   await snap("current-game");
   await p
     .locator(".playCurrent")
