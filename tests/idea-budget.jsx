@@ -13,6 +13,11 @@ window.__TAURI_INTERNALS__ = {
     if (data.service !== "agent" || data.op !== "run")
       throw Error("Unexpected native action");
     window.calls.push(data.args);
+    if (window.pause)
+      await new Promise((ok) => {
+        window.pause = false;
+        window.resume = ok;
+      });
     const dataUrl = document.createElement("canvas").toDataURL().split(",")[1];
     return {
       text: 'SHED_IDEA: {"title":"Improve contrast","body":"Test the pickup zone in low light.","image":2}',
@@ -56,6 +61,7 @@ function App() {
             chat={chat}
             root="test"
             ws={workspace}
+            busy={workspace.jobs.has("test")}
             branch={chat.branch}
             preview={() => {}}
             refresh={render}

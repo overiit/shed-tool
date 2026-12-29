@@ -55,4 +55,33 @@ await browserFixture("idea-budget", async (p) => {
         !window.project.messages.at(-1).attachments.length,
     ),
   );
+  await p.evaluate(() => {
+    window.pause = true;
+  });
+  await message.fill("Review the kitchen.");
+  await p.getByTitle("Send", { exact: true }).click();
+  await p.waitForFunction(() => window.resume !== undefined);
+  await message.fill("Compare three alternatives.");
+  await images.check();
+  await limit.selectOption("3");
+  await p.getByTitle("Queue after this response").click();
+  await p
+    .locator(".messageQueue")
+    .getByText(/Requested 3 images/)
+    .waitFor();
+  await p.evaluate(() => window.resume());
+  await p.waitForFunction(
+    () =>
+      window.calls.length === 4 &&
+      window.project.messages.at(-1)?.state === "done",
+  );
+  const queued = await p.evaluate(() => window.calls[3]);
+  assert(queued.concepts && !queued.subagents && queued.readOnly);
+  assert.match(queued.prompt, /3 original concept images/);
+  await images.check();
+  await p.getByTitle("Agent and model").click();
+  await p.getByText("Claude Code default", { exact: true }).click();
+  await p.getByText(/Turn off concept images to continue/).waitFor();
+  await images.click();
+  assert.equal(await images.count(), 0);
 });

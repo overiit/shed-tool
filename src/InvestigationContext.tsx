@@ -48,7 +48,7 @@ export function InvestigationContext({
         Read only / No subagents / Up to {proposalMax} suggestions /{" "}
         {history.length ? "Chat text and tools" : "No earlier messages"} /{" "}
         {count} {count === 1 ? "file" : "files"}
-        {chat.agent === 0 && !canGenerate && research.concepts && (
+        {!canGenerate && research.concepts && (
           <span className="conceptBudget">
             Turn off concept images to continue. Only local Codex in a project
             investigation can request previews.

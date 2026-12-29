@@ -233,21 +233,22 @@ export function Composer({
           <Eye />
           <strong>Investigation</strong>
           <div className="grow" />
-          {chat.agent === 0 &&
-            (chat.investigation.concepts ||
-              (!chat.privateChat && !(root && ws?.targets.has(root)))) && (
-              <label title="Allow Codex to generate concept images for this turn. May use image credits.">
-                <input
-                  type="checkbox"
-                  checked={chat.investigation.concepts}
-                  onChange={(e) => {
-                    chat.investigation!.concepts = e.target.checked;
-                    refresh();
-                  }}
-                />
-                Concept images
-              </label>
-            )}
+          {(chat.investigation.concepts ||
+            (chat.agent === 0 &&
+              !chat.privateChat &&
+              !(root && ws?.targets.has(root)))) && (
+            <label title="Allow Codex to generate concept images for this turn. May use image credits.">
+              <input
+                type="checkbox"
+                checked={chat.investigation.concepts}
+                onChange={(e) => {
+                  chat.investigation!.concepts = e.target.checked;
+                  refresh();
+                }}
+              />
+              Concept images
+            </label>
+          )}
           <button type="button" onClick={openPool}>
             Suggestion pool
           </button>

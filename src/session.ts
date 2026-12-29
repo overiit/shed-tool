@@ -1232,12 +1232,12 @@ export class Workspace {
     enabled?: boolean,
     target?: Device,
   ) {
-    if (!chat.investigation || agent !== 0 || !enabled) return false;
+    if (!chat.investigation || !enabled) return false;
     if (chat.privateChat || this.isPrivate(chat.id))
       throw Error(
         "Concept requests are unavailable in private chats. Turn off concept images or start a project investigation.",
       );
-    if (target)
+    if (target || agent !== 0)
       throw Error(
         "Concept requests need local Codex. Switch back to this computer or turn off concept images.",
       );
@@ -1351,10 +1351,11 @@ export class Workspace {
           visible(c),
       )
     ) {
-      if (request.concepts)
-        this.notify(
-          "The investigation changed. Concept previews were withheld. Your provider may still charge for generation.",
-        );
+      this.notify(
+        request.concepts
+          ? "The investigation changed. Concept previews were withheld. Your provider may still charge for generation."
+          : "The investigation changed. Suggestions were not added.",
+      );
       delete m.investigationRequest;
       return;
     }
