@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { confirmAction } from "./confirm";
-import { call } from "./native";
+import { connectionError, VersionCheck } from "./ConnectionCheck";
 import {
   base,
   invitationAddress,
@@ -16,8 +16,6 @@ import type { FailedItem } from "../sync/outbox";
 import { Clipboard, KeyRound, Link2, RefreshCw, Users } from "lucide-react";
 import {
   type SyncClient,
-  checkServer,
-  VersionUnavailable,
   type AccessKey,
   type Config,
   type Presence,
@@ -51,53 +49,6 @@ const muted = { color: "var(--muted)", fontSize: 12, lineHeight: 1.55 };
 const fieldset = { border: 0, margin: 0, padding: 0, minWidth: 0 };
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
-export async function connectionError(error: unknown) {
-  if (!(error instanceof VersionUnavailable)) return errorText(error);
-  const result = await call<{ status: number; same: boolean }>(
-    "sync",
-    ".",
-    "diagnose",
-    { url: error.url },
-  ).catch(() => null);
-  if (!result) return error.message;
-  const { status, same } = result;
-  if (status >= 300 && status < 400) {
-    return same
-      ? `Redirect loop (HTTP ${status}). The version URL redirects to itself. Check proxy HTTPS rules. With Cloudflare, use Full (strict) with a valid origin certificate.`
-      : `The server redirected the version check (HTTP ${status}). Enter the final server address and check proxy login rules.`;
-  }
-  if (status === 200)
-    return "The host responds, but Shed cannot read the version. Check CORS, allowed origins and proxy access rules.";
-  return `Version check returned HTTP ${status}. Check the proxy and sync service port.`;
-}
-function VersionCheck({ address }: { address: string }) {
-  const [result, setResult] = useState("");
-  const [busy, setBusy] = useState(false);
-  return (
-    <div className="row wrap">
-      <small className="grow" style={muted} aria-live="polite">
-        {result || describeVersion()}
-      </small>
-      <button
-        type="button"
-        className="outline"
-        disabled={busy || !address.trim()}
-        onClick={async () => {
-          setBusy(true);
-          try {
-            setResult(describeVersion(await checkServer(address)));
-          } catch (error) {
-            setResult(await connectionError(error));
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        {busy ? "Checking..." : "Check compatibility"}
-      </button>
-    </div>
-  );
-}
 function SharingOptions({
   value,
   change,

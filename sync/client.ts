@@ -25,6 +25,7 @@ import {
   serverVersion,
   validVersion,
   type VersionInfo,
+  versionProblem,
 } from "./version";
 import type {
   StorageStatus,
@@ -322,7 +323,7 @@ export class ProtocolError extends HttpError {
     readonly server?: VersionInfo,
     readonly status?: number,
   ) {
-    super(426, incompatibility(server));
+    super(426, status && !server ? versionProblem(status) : incompatibility(server));
   }
 }
 let resolvePrivateKey:
@@ -423,7 +424,7 @@ export async function checkServer(
         (error instanceof DOMException && error.name === "TimeoutError"))
     )
       throw new VersionUnavailable(target);
-    if (error instanceof HttpError && [401, 404, 405].includes(error.code))
+    if (error instanceof HttpError && [401, 403, 404, 405].includes(error.code))
       throw new ProtocolError(undefined, error.code);
     throw error;
   }

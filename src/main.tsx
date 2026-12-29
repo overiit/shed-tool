@@ -33,6 +33,7 @@ import {
 } from "./Preferences";
 import { LocalHost, restoreLocalHost, hostStarted } from "./LocalHost";
 import { ProjectStart, type Invitation } from "./ProjectStart";
+import { HostGuide, type Setup } from "./HostGuide";
 import { Servers, type LinkProject } from "./Servers";
 import { remember, base as serverBase } from "./hosts";
 import { connectProject } from "./reconnect";
@@ -1828,6 +1829,12 @@ function Workbench({
     setModal("");
   };
   const pages = ["Tasks", "Docs", "Team work"];
+  const [connecting, startConnection] = useState<Setup>();
+  const [hosting, showHosting] = useState(false);
+  useEffect(() => {
+    if (modal !== "Server projects") startConnection(undefined);
+    if (modal !== "Host sync") showHosting(false);
+  }, [modal]);
   const profiles = visibleProfiles(projects);
   const currentProfile = profiles.find((ref) => ref.id === ws.id);
   const projectTitle = currentProfile
@@ -2314,6 +2321,7 @@ function Workbench({
       </form>
     ) : modal === "Server projects" ? (
       <Servers
+        startingSetup={connecting}
         lockInvite={lock}
         recent={recent()}
         ws={ws}
@@ -2508,44 +2516,64 @@ function Workbench({
       />
     ) : modal === "Host sync" ? (
       <>
-        <LocalHost
-          connect={async (host) => {
-            await remember(
-              { ...host, nickname: ws.p.config?.nickname || "You" },
-              true,
-            );
-            panel("Server projects");
-          }}
-        />
-        <details className="manualHost">
-          <summary>Manual terminal server</summary>
-          <p>
-            Start a private server on this computer. Your data stays in
-            ~/.shed/servers under this port. Keep the terminal open while using
-            it.
-          </p>
-          <label>
-            Port
-            <input
-              type="number"
-              value={port}
-              onChange={(e) => setPort(e.target.value)}
-            />
-          </label>
-          <p>
-            Connect through Team sync at http://127.0.0.1:{port}. Save the owner
-            key printed on first launch. Use an HTTPS reverse proxy for remote
-            access.
-          </p>
-          <button
-            className="primary"
-            onClick={() =>
-              program("Sync " + port, { name: "sync", args: [port] })
-            }
-          >
-            Start sync server
+        <div className="seg row" role="group" aria-label="Host location">
+          <button aria-pressed={!hosting} onClick={() => showHosting(false)}>
+            This computer
           </button>
-        </details>
+          <button aria-pressed={hosting} onClick={() => showHosting(true)}>
+            Team server
+          </button>
+        </div>
+        {hosting ? (
+          <HostGuide
+            connect={(setup) => {
+              startConnection(setup);
+              panel("Server projects");
+            }}
+          />
+        ) : (
+          <>
+            <LocalHost
+              connect={async (host) => {
+                await remember(
+                  { ...host, nickname: ws.p.config?.nickname || "You" },
+                  true,
+                );
+                sessionStorage.setItem("openHost", host.url);
+                panel("Server projects");
+              }}
+            />
+            <details className="manualHost">
+              <summary>Manual terminal server</summary>
+              <p>
+                Start a private server on this computer. Your data stays in
+                ~/.shed/servers under this port. Keep the terminal open while
+                using it.
+              </p>
+              <label>
+                Port
+                <input
+                  type="number"
+                  value={port}
+                  onChange={(e) => setPort(e.target.value)}
+                />
+              </label>
+              <p>
+                Open http://127.0.0.1:{port} and save the owner key printed on first launch. Keep it private. To stop
+                the server, return to this project and close its Sync terminal.
+                Use an HTTPS reverse proxy for remote access.
+              </p>
+              <button
+                className="primary"
+                onClick={() =>
+                  program("Sync " + port, { name: "sync", args: [port] })
+                }
+              >
+                Start sync server
+              </button>
+            </details>
+          </>
+        )}
       </>
     ) : modal === "Runners" ? (
       <Runner
