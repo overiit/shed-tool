@@ -51,7 +51,7 @@ import {
 import type { Attachment } from "./media";
 import { localFile } from "./files";
 import { withPrompts } from "./prompts";
-import { readPin } from "./pins";
+import { readPin, legacyTime, localNote } from "./pins";
 
 type Job = {
   remote?: Target;
@@ -521,6 +521,7 @@ export class Workspace {
             readonly: true,
           }),
         });
+      const pin = v.role === "comment" && v.parent ? readPin(v.pin) : undefined;
       const row: SharedMessage = {
         usageSource: "shared",
         live,
@@ -529,10 +530,12 @@ export class Workspace {
         branch: e.branch,
         role: v.role,
         continuation: v.continuation === true,
-        text: v.text + (unavailable ? "\n\n[Attachment unavailable]" : ""),
+        text:
+          localNote(v.text, pin) +
+          (unavailable ? "\n\n[Attachment unavailable]" : ""),
         author: v.role === "assistant" ? v.author || "Agent" : e.nickname,
         parent: v.parent,
-        pin: v.role === "comment" && v.parent ? readPin(v.pin) : undefined,
+        pin,
         resolved:
           v.role === "comment" && v.parent && typeof v.resolved === "boolean"
             ? v.resolved
@@ -927,6 +930,8 @@ export class Workspace {
         live: undefined,
         incoming: undefined,
       });
+      if ("role" in copy && copy.role === "comment")
+        copy.text = legacyTime(copy.pin) + copy.text;
       const attachments: ({ local: Attachment } | { remote: Upload })[] =
         item.attachments.map((local) => ({ local }));
       const batch = (item as RemoteRow).incoming;

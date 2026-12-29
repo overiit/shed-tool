@@ -1,3 +1,4 @@
+import { sound } from "./test-sound.mjs";
 import { desktop } from "./harness.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -67,6 +68,10 @@ try {
     await title("Refresh");
     await label("Message").fill("Check the shared image @dish");
     await p.locator(".refMenu button").first().click();
+    await p
+      .locator(".composer input[type=file]")
+      .first()
+      .setInputFiles(sound());
     await title("Send");
     await p
       .locator(".answer strong")
@@ -220,6 +225,33 @@ try {
     await btn("Reopen");
     await title("Close notes");
     assert.equal(await p.locator(".composer .draftFile").count(), 0);
+    await p.locator(".feed .mediaTabs").getByTitle("tray.wav").click();
+    await p.locator(".feed audio").evaluate(async (el) => {
+      if (!el.readyState)
+        await new Promise((r) =>
+          el.addEventListener("loadedmetadata", r, { once: true }),
+        );
+      el.currentTime = 1.25;
+    });
+    await btn("Note at playhead");
+    await label("New note at 0:01.25").fill(
+      "Can the tray sound fade out here?",
+    );
+    const timed = p.waitForRequest(
+      (r) =>
+        r.method() === "POST" &&
+        r.url().endsWith("/events") &&
+        r.postData()?.includes("tray sound fade out"),
+    );
+    await btn("Add note");
+    const shared = JSON.parse((await timed).postData()).payload;
+    assert.equal(shared.pin.time, 1.25);
+    assert.equal(
+      shared.text,
+      "[tray.wav @ 0:01.25]\nCan the tray sound fade out here?",
+    );
+    await title("Close notes");
+    await p.locator(".feed .mediaTabs").getByTitle("dish.png").click();
     const sent = [];
     p.on("request", (r) => {
       if (r.url().startsWith(url) && r.postDataBuffer())
@@ -250,6 +282,7 @@ try {
           mimeType: "image/png",
           buffer: readFileSync(join(a.repo, "dish.png")),
         },
+        { ...sound(), name: "unpublished-audio.wav" },
       ]);
     await label("Message").press("Enter");
     await p.locator(".messageQueue").getByText("private-review.txt").waitFor();
@@ -266,6 +299,22 @@ try {
     await p.locator(".feed .pinImage img").first().click();
     await label("New note").fill("Private pin");
     await btn("Add note");
+    await title("Close notes");
+    await p
+      .locator(".feed .mediaTabs")
+      .getByTitle("unpublished-audio.wav")
+      .click();
+    await p.waitForFunction(
+      () => document.querySelector(".feed audio")?.readyState >= 1,
+    );
+    await p.locator(".feed audio").evaluate((el) => (el.currentTime = 0.5));
+    await btn("Note at playhead");
+    await label("New note at 0:00.50").fill("Private timed feedback");
+    await btn("Add note");
+    await label("Reply to note 1").fill("Personal sound reply");
+    await p.locator(".photoForm button").click();
+    await p.locator(".photoEntry").getByText("Attach to chat").click();
+    await p.locator(".composer .draftFile").getByText("thread.md").waitFor();
     await title("Close notes");
     await p
       .locator(".feed article")
@@ -322,7 +371,7 @@ try {
       await delay(100);
     assert.doesNotMatch(
       sent.join(" "),
-      /Internal notes|Queue fixture|inspect serving counts|Private typing|private-review|Private reply|Private pin|Planning first pass|Queued turn complete/,
+      /Internal notes|Queue fixture|inspect serving counts|Private typing|private-review|Private reply|Private pin|Private timed feedback|Personal sound reply|unpublished-audio.wav|Planning first pass|Queued turn complete/,
     );
     assert(sent.some((s) => s.includes("Image checked.")));
   });
@@ -445,6 +494,23 @@ try {
     await p.locator(".composer .draftFile").getByText("thread.md").waitFor();
     assert.equal(await p.locator(".feed article").count(), count);
     await title("Close notes");
+    await btn("1 note / tray.wav");
+    await p
+      .locator(".photoEntry")
+      .getByText("Can the tray sound fade out here?")
+      .waitFor();
+    await p.waitForFunction(
+      () =>
+        Math.abs(document.querySelector(".feed audio")?.currentTime - 1.25) <
+        0.01,
+    );
+    await a.label("Reply to note 1").fill("A faster fade would help.");
+    await p.locator(".photoForm button").click();
+    await p.getByText("A faster fade would help.").waitFor();
+    await btn("Mark done");
+    await btn("Reopen");
+    await title("Close notes");
+    assert.equal(await p.locator(".feed article").count(), count);
     await btn("Project actions");
     await p.getByRole("button", { name: "More actions" }).click();
     await p.locator("dialog").getByText("Playtest").first().waitFor();

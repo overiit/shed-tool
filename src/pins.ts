@@ -1,7 +1,45 @@
 import type { Message } from "./state";
-import type { Attachment } from "./media";
+import type { Attachment, Mark } from "./media";
 
-export type Pin = { x: number; y: number; image: number; name: string };
+export type Pin = { image: number; name: string } & (
+  | { x: number; y: number; time?: never }
+  | { time: number; x?: never; y?: never }
+);
+export function timecode(seconds: number) {
+  const units = Math.round(seconds * 100);
+  return (
+    Math.floor(units / 6000) +
+    ":" +
+    String(Math.floor(units / 100) % 60).padStart(2, "0") +
+    "." +
+    String(units % 100).padStart(2, "0")
+  );
+}
+export function pinLabel(pin: Pin) {
+  return pin.time !== undefined
+    ? timecode(pin.time)
+    : Math.round(pin.x * 100) + "%, " + Math.round(pin.y * 100) + "%";
+}
+export function legacyTime(pin?: Pin) {
+  return pin?.time === undefined
+    ? ""
+    : "[" +
+        pin.name.replace(/[\x00-\x1f]/g, " ").slice(-240) +
+        " @ " +
+        timecode(pin.time) +
+        "]\n";
+}
+export function localNote(text: string, pin?: Pin) {
+  const prefix = legacyTime(pin);
+  return prefix && text.startsWith(prefix) ? text.slice(prefix.length) : text;
+}
+export function noteMark(pin: Pin, note: string): Mark {
+  return {
+    label: pinLabel(pin),
+    note,
+    ...(pin.time !== undefined ? { time: pin.time } : { x: pin.x, y: pin.y }),
+  };
+}
 export type NoteView = {
   parent: string;
   thread: string;
@@ -12,15 +50,24 @@ export type NoteView = {
 };
 export function readPin(value: unknown): Pin | undefined {
   if (!value || typeof value !== "object") return;
-  const { x, y, name, image } = value as Pin;
+  const { x, y, name, image, time } = value as Pin;
+  if (typeof name !== "string" || !Number.isSafeInteger(image) || image < 0)
+    return;
+  if (time !== undefined)
+    return x === undefined &&
+      y === undefined &&
+      Number.isFinite(time) &&
+      time >= 0 &&
+      time <= Number.MAX_SAFE_INTEGER / 100
+      ? { time, name, image }
+      : undefined;
   if (
-    ![x, y].every((n) => Number.isFinite(n) && n >= 0 && n <= 1) ||
-    typeof name !== "string" ||
-    !Number.isSafeInteger(image) ||
-    image < 0
+    ![x, y].every(
+      (n) => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 1,
+    )
   )
     return;
-  return { x, y, name, image };
+  return { x: x!, y: y!, name, image };
 }
 export function slot(parent: Message, item: Attachment) {
   const { sharedIndex, originalSlot } = item as {
@@ -53,6 +100,7 @@ export const draftKey = (view: NoteView) =>
     view.image,
     view.name,
     view.active,
+    ...(view.draft?.time !== undefined ? [timecode(view.draft.time)] : []),
   ]);
 const order = (a: Message, b: Message) =>
   a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -64,14 +112,22 @@ export function pinsFor(rows: Message[], view: NoteView) {
     if (!children.has(row.parent)) children.set(row.parent, []);
     children.get(row.parent)!.push(row);
   }
-  return (children.get(view.parent) || []).sort(order).flatMap((row) => {
-    const point = row.pin;
-    if (!point || point.image !== view.image || point.name !== view.name)
-      return [];
-    const replies = (children.get(row.id) || []).sort(order);
-    const done = replies.findLast((r) => r.resolved != null)?.resolved ?? false;
-    return [
-      { row, point, done, replies: replies.filter((r) => r.resolved == null) },
-    ];
-  });
+  return (children.get(view.parent) || [])
+    .sort((a, b) => (a.pin?.time ?? -1) - (b.pin?.time ?? -1) || order(a, b))
+    .flatMap((row) => {
+      const point = row.pin;
+      if (!point || point.image !== view.image || point.name !== view.name)
+        return [];
+      const replies = (children.get(row.id) || []).sort(order);
+      const done =
+        replies.findLast((r) => r.resolved != null)?.resolved ?? false;
+      return [
+        {
+          row,
+          point,
+          done,
+          replies: replies.filter((r) => r.resolved == null),
+        },
+      ];
+    });
 }

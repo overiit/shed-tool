@@ -25,7 +25,7 @@ import {
   ChevronsDown,
 } from "lucide-react";
 import { chipsForThread } from "./context";
-import { type Attachment, Gallery, kind } from "./media";
+import { type Attachment, Gallery, reviewable } from "./media";
 import { photoNotes, NoteLinks } from "./PhotoNotes";
 import type { NoteView } from "./pins";
 import { FileMenu, Prompt, localFile, addFiles, fileDrop } from "./files";
@@ -551,11 +551,11 @@ export function Feed({
           const gallery =
             m.role === "assistant"
               ? m.attachments
-              : m.attachments.filter((a) => kind(a) === "Image");
+              : m.attachments.filter(reviewable);
           const other =
             m.role === "assistant"
               ? []
-              : m.attachments.filter((a) => kind(a) !== "Image");
+              : m.attachments.filter((a) => !reviewable(a));
           const text = m.role === "assistant" ? responseText(m.text) : m.text;
           const addMessage = () =>
             chipsForThread(chat, [{ ...m, text }]).forEach(attach);

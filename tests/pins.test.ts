@@ -1,5 +1,15 @@
 import { expect, test } from "bun:test";
-import { readPin, pinsFor, slot, imageFor } from "../src/pins";
+import {
+  noteMark,
+  localNote,
+  legacyTime,
+  draftKey,
+  timecode,
+  readPin,
+  pinsFor,
+  slot,
+  imageFor,
+} from "../src/pins";
 import type { Message } from "../src/state";
 
 const view = { parent: "screen", thread: "root", image: 2, name: "dish.png" };
@@ -63,4 +73,49 @@ test("simultaneous resolution changes converge independent of delivery order", (
   ] as Message[];
   expect(pinsFor(rows, view)[0].done).toBe(false);
   expect(pinsFor(rows.reverse(), view)[0].done).toBe(false);
+});
+
+test("media notes keep precise times and reject mixed coordinates", () => {
+  const p = { image: 0, name: "clip.webm", time: 0 };
+  expect(readPin(p)).toEqual(p);
+  expect(noteMark(p, "start")).toEqual({
+    time: 0,
+    label: "0:00.00",
+    note: "start",
+  });
+  expect(noteMark({ ...p, time: 1.0348 }, "start").time).toBe(1.0348);
+  expect(timecode(59.999)).toBe("1:00.00");
+  expect(timecode(3721.23)).toBe("62:01.23");
+  for (const time of [-1, NaN, Infinity, "1", null])
+    expect(readPin({ ...p, time })).toBeUndefined();
+  expect(readPin({ ...p, x: 0.3, y: 0.1 })).toBeUndefined();
+});
+
+test("timed drafts keep separate moments and timeline order matches discussion", () => {
+  const a = { image: view.image, name: "tray.wav", time: 2.5 };
+  const b = { ...a, time: 0 };
+  const media = { ...view, name: a.name };
+  expect(draftKey({ ...media, draft: a })).not.toBe(
+    draftKey({ ...media, draft: b }),
+  );
+  expect(draftKey({ ...media, draft: a })).toBe(
+    draftKey({ ...media, draft: { ...a, time: 2.500001 } }),
+  );
+  const comment = { thread: view.thread, role: "comment", parent: view.parent };
+  const rows = [
+    { ...comment, at: 1, id: "later", pin: a },
+    { ...comment, at: 3, id: "earlier", pin: b },
+  ] as Message[];
+  expect(pinsFor(rows, media).map((e) => e.row.id)).toEqual([
+    "earlier",
+    "later",
+  ]);
+});
+test("legacy recipients keep a readable timestamp when pin data is omitted", () => {
+  const pin = { name: "tray.wav", image: 1, time: 1.75 };
+  const wire = { text: legacyTime(pin) + "Review fade", pin };
+  const legacy = JSON.parse(JSON.stringify({ ...wire, pin: undefined }));
+  expect(legacy.text).toBe("[tray.wav @ 0:01.75]\nReview fade");
+  expect(localNote(legacy.text, readPin(legacy.pin))).toBe(legacy.text);
+  expect(localNote(wire.text, readPin(wire.pin))).toBe("Review fade");
 });
