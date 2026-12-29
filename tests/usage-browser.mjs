@@ -1,6 +1,6 @@
 import { browserFixture } from "./browser-fixture.mjs";
 import assert from "node:assert/strict";
-await browserFixture("usage-browser", async (page) => {
+await browserFixture("usage-browser", async (page, _open, origin) => {
   const source = page.getByLabel("Usage source");
   const period = page.getByLabel("Usage period");
   const stats = page.locator(".usageStats");
@@ -10,7 +10,9 @@ await browserFixture("usage-browser", async (page) => {
   const rows = page.locator(".usageConversation");
   const network = [];
   page.on("request", (r) => {
-    if (!/^http:\/\/127\.0\.0\.1\/geist(-mono)?\.woff2$/.test(r.url()))
+    if (
+      ![origin + "/geist.woff2", origin + "/geist-mono.woff2"].includes(r.url())
+    )
       network.push(r.url());
   });
   await source.selectOption("");
