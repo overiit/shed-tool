@@ -1,3 +1,5 @@
+import type { Shortcut } from "./play-shortcuts";
+import { logTail, type RunDetails } from "./run-report";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { listen } from "@tauri-apps/api/event";
@@ -21,7 +23,10 @@ export type TerminalTab = {
   name?: string;
   exit?: number;
   stopped?: boolean;
+  shortcut?: Shortcut;
+  finished?: number;
   launchFailed?: boolean;
+  report?: RunDetails;
 };
 export function useTerminalPool() {
   const [tabs, update] = useState<TerminalTab[]>([]);
@@ -40,11 +45,14 @@ export function useTerminalPool() {
         root={t.root}
         command={t.cmd}
         program={t.program}
+        report={t.report}
         ended={(exit, launchFailed) => {
           t.project.changedRoots.add(t.root);
           update((prev) =>
             prev.map((row) =>
-              row.id === t.id ? { ...row, exit, launchFailed } : row,
+              row.id === t.id
+                ? { ...row, exit, launchFailed, finished: Date.now() }
+                : row,
             ),
           );
         }}
@@ -75,15 +83,18 @@ export function Shell({
   root,
   command,
   program,
+  report,
   ended,
 }: {
   id: string;
   root: string;
   command?: string;
   program?: Program;
+  report?: RunDetails;
   ended: (code: number, launchFailed?: boolean) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  const instance = useRef<Terminal | null>(null);
   useEffect(() => {
     const node = host.current!,
       term = new Terminal({
@@ -107,6 +118,7 @@ export function Shell({
       call("pty", root, op, { id, ...data });
     term.loadAddon(fit);
     term.open(node);
+    instance.current = term;
     fit.fit();
     let stopped = false,
       finished = false,
@@ -187,9 +199,18 @@ export function Shell({
       stopped = true;
       off?.();
       obs.disconnect();
+      instance.current = null;
       term.dispose();
       void send("close").catch(() => {});
     };
   }, [id, root, command, program]);
+  useEffect(() => {
+    if (!report) return;
+    report.read = () =>
+      instance.current ? logTail(instance.current, root, command) : "";
+    return () => {
+      delete report.read;
+    };
+  }, [report, root, command]);
   return <div ref={host} className="pty" />;
 }

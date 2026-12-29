@@ -54,9 +54,52 @@ await desktop("current-version", async (app) => {
     .locator(".playCurrent")
     .getByRole("button", { name: "Stop", exact: true })
     .click();
-  await p.locator(".playCurrent").getByText("Stopped").waitFor();
+  await p
+    .locator(".playCurrent")
+    .getByText(/^Stopped/)
+    .waitFor();
   await reply(app, "Suggest kitchen commands again");
+  await p
+    .locator(".top .launch")
+    .getByText("Actions", { exact: true })
+    .waitFor();
+  assert.equal(
+    await p.locator(".top .launch").getByText("Run", { exact: true }).count(),
+    0,
+  );
+  await p.locator(".workspaceShortcuts").getByTitle("Open in editor").waitFor();
+  const feed = p.locator(".feed");
+  await feed.evaluate((el) => (el.scrollTop = 0));
+  await p
+    .locator(".top .launch")
+    .getByRole("button", { name: "Run", exact: true })
+    .waitFor();
+  const run = p
+    .locator(".top .launch")
+    .getByRole("button", { name: "Run", exact: true });
+  await run.focus();
+  await feed.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await delay(250);
+  assert(await run.evaluate((el) => el === document.activeElement));
+  await label("Message").focus();
+  await p
+    .locator(".top .launch")
+    .getByText("Actions", { exact: true })
+    .waitFor();
   await snap("current-software");
+  await title("Run and build options");
+  await btn("Set up tests");
+  await btn("Enter a command");
+  await label("Action name").fill("Test project");
+  await label("Shell command").fill("git status --short");
+  await btn("Save shortcut");
+  await btn("Run current version");
+  await btn("Hide");
+  await btn("Test");
+  const inline = p.locator(".playCurrent");
+  await inline.getByText("Tests passed").waitFor();
+  await btn("Hide");
+  await inline.getByRole("button", { name: "Stop", exact: true }).waitFor();
   await title("Run and build options");
   await p
     .locator(".launchList:visible")
@@ -65,7 +108,11 @@ await desktop("current-version", async (app) => {
     .click();
   await btn("Enter a command");
   await label("Action name").fill("Release");
-  await label("Shell command").fill("echo shipped > ready.txt");
+  await label("Shell command").fill(
+    "echo shipped > ready.txt && echo Checking release assets && echo SAMPLE_TOKEN=sensitive-example && echo " +
+      " ".repeat(120) +
+      "DB_PASS=sensitive-example && echo SyntaxError: Unexpected token && echo Missing kitchen texture && exit 2",
+  );
   await btn("Save shortcut");
   assert(!existsSync(join(repo, "ready.txt")));
   await title("Run and build options");
@@ -74,12 +121,95 @@ await desktop("current-version", async (app) => {
     .getByText("Build app", { exact: false })
     .first()
     .click();
-  await p.locator(".playCurrent").getByText("Build output").waitFor();
+  await inline.getByText("Build failed").waitFor();
+  await btn("Hide");
+  await snap("test-and-build");
+  const before = await p.locator(".feed article").count();
+  await title("Review run report");
+  const summary = await label("Run report text").inputValue();
+  assert.match(summary, /Release[\s\S]*Branch: main[\s\S]*Exit code: 2/);
+  assert.equal(await p.getByLabel("Output to include").count(), 0);
+  await p.getByLabel("Include recent output").check();
+  await snap("run-report");
+  await btn("Cancel");
+  assert.equal(await p.locator(".composer .draftFile").count(), 0);
+  await inline.getByText("Build failed").click();
+  await p
+    .locator(".terminalPanel:visible")
+    .getByTitle("Review this run")
+    .click();
+  await p.getByLabel("Include recent output").check();
+  const output = label("Output to include");
+  assert.match(await output.inputValue(), /Missing kitchen texture/);
+  assert.match(await output.inputValue(), /SyntaxError: Unexpected token/);
+  assert.doesNotMatch(
+    await output.inputValue(),
+    /sensitive-example|SAMPLE_TOKEN|AppData/,
+  );
+  await output.fill("Missing kitchen texture");
+  await btn("Attach to chat");
+  const file = p.locator(".composer .draftFile").getByText(/run-report-.*txt/);
+  await file.waitFor();
+  assert.equal(await p.locator(".feed article").count(), before);
+  await file.click();
+  await p
+    .locator("dialog")
+    .getByText(/Missing kitchen texture/)
+    .first()
+    .waitFor();
+  assert.doesNotMatch(
+    await p.locator("dialog[open]").last().innerText(),
+    /Checking release assets/,
+  );
+  await p.keyboard.press("Escape");
+  await p
+    .locator(".composer .draftFile")
+    .getByTitle(/Remove run-report-/)
+    .click();
+  await btn("Hide");
+  await feed.evaluate((el) => (el.scrollTop = 0));
+  const stop = p
+    .locator(".top .launch")
+    .getByRole("button", { name: "Stop", exact: true });
+  await stop.hover();
+  await feed.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await delay(250);
+  await stop.click();
+  await p.mouse.move(1, 1);
+  await label("Message").focus();
+  await inline.getByText(/^Stopped/).waitFor();
+  await inline.getByText("Tests passed").click();
   assert.equal(readFileSync(join(repo, "ready.txt"), "utf8").trim(), "shipped");
+  await btn("Hide");
+  await title("Run and build options");
+  await btn("Review test command");
+  await label("Shell command").fill("ping -n 40 127.0.0.1");
+  await btn("Save shortcut");
+  await btn("Test");
+  await btn("Hide");
+  await title("Run and build options");
+  await btn("Review test command");
+  await label("Shell command").fill("exit 4");
+  await btn("Save shortcut");
+  await inline.getByText("Stop tests").waitFor();
+  await label("Message").fill("Inspect the kitchen again");
+  await title("Send");
+  await p.getByTitle("Send", { exact: true }).waitFor();
+  await inline.getByText("Stop tests").click();
+  await inline.getByText("Tests: stopped").waitFor();
+  await btn("Test");
+  await inline.getByText("Tests failed").waitFor();
   await btn("Hide");
   await title("Run and build options");
   await btn("Open in terminal");
   await p.locator(".terminalTabs:visible").getByText(/Shell/).waitFor();
+  assert.equal(
+    await p
+      .locator(".terminalPanel:visible")
+      .getByTitle("Review this run")
+      .count(),
+    0,
+  );
   console.log(
     "Newest reply only, explicit command approval, run, stop, build, workspace terminal passed",
   );
@@ -160,7 +290,7 @@ func _ready():
     true,
   );
   await btn("Stop");
-  await p.locator(".playCurrent").getByText("Stopped").waitFor();
+  await p.locator(".playCurrent").getByText("Build: stopped").waitFor();
   await btn("Hide");
   const project = join(repo, "project.godot");
   const config = readFileSync(project, "utf8");
@@ -180,13 +310,32 @@ func _ready():
   }
   assert.ok(pid > 1);
   await btn("Hide");
+  await p.locator(".workspaceShortcuts").getByTitle("Open in Godot").waitFor();
+  await p
+    .locator(".top .launch")
+    .getByText("Actions", { exact: true })
+    .waitFor();
+  assert.equal(
+    await p.getByRole("button", { name: "Stop playtest", exact: true }).count(),
+    1,
+  );
   await snap("current-game");
   await p
     .locator(".playCurrent")
     .getByRole("button", { name: "Stop playtest" })
     .click();
-  await p.locator(".playCurrent").getByText("Stopped").waitFor();
+  await p
+    .locator(".playCurrent")
+    .getByText(/^Stopped/)
+    .waitFor();
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  await title("Review run report");
+  assert.match(
+    await label("Run report text").inputValue(),
+    /Playtest[\s\S]*Stopped/,
+  );
+  await snap("game-report");
+  await btn("Cancel");
   await p.evaluate(() => {
     const key = Object.keys(localStorage).find((name) =>
       name.startsWith("shed.play."),

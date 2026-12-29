@@ -22,6 +22,7 @@ import {
   ProjectSetup,
   Hints,
   LaunchMenu,
+  WorkspaceTools,
   ShareGuide,
   isPreference,
 } from "./Preferences";
@@ -129,6 +130,8 @@ import {
   type Program,
 } from "./terminal";
 import { GitActions, GitPage } from "./Git";
+import { RunReport } from "./RunReport";
+import { describeRun, canReport } from "./run-report";
 import {
   useCurrentVersion,
   ChooseShortcut,
@@ -136,6 +139,7 @@ import {
 } from "./PlayCurrent";
 import {
   assignShortcut,
+  shortcutTitles,
   forgetShortcuts,
   replacements,
   type Shortcut,
@@ -1469,17 +1473,40 @@ function Workbench({
     };
   }, [modal, root]);
   const localTerms = terms.filter((t) => t.root === root);
+  const [reportId, selectReport] = useState("");
+  const reports =
+    page === "New workspace"
+      ? []
+      : localTerms
+          .filter((t) => canReport(t, chat))
+          .sort((a, b) => b.finished! - a.finished!);
+  function reviewRun(id: string) {
+    selectReport(id);
+    setModal("Review run report");
+  }
   const term =
     localTerms.find((t) => t.id === selectedTerms[root]) ?? localTerms.at(-1);
   function activate(id: string) {
     selectTerm((prev) => ({ ...prev, [root]: id }));
     setTermOpen(true);
   }
-  function terminal(cmd?: string, create = false, name?: string) {
+  function terminal(
+    cmd?: string,
+    create = false,
+    name?: string,
+    shortcut?: Shortcut,
+  ) {
     setModal("");
     if (cmd || !term || create) {
       const id = uuid();
-      terminals.start(ws, { id, root, cmd, name });
+      terminals.start(ws, {
+        id,
+        root,
+        cmd,
+        name,
+        shortcut,
+        report: cmd && name ? describeRun(repo, chat, !!checking) : undefined,
+      });
       activate(id);
       return id;
     }
@@ -1534,7 +1561,16 @@ function Workbench({
   }
   function program(name: string, program: Program) {
     const id = uuid();
-    terminals.start(ws, { id, root, name, program });
+    terminals.start(ws, {
+      id,
+      root,
+      name,
+      program,
+      report:
+        program.name === "play"
+          ? describeRun(repo, chat, !!checking)
+          : undefined,
+    });
     activate(id);
     setModal("");
   }
@@ -1811,17 +1847,12 @@ function Workbench({
     branch,
     items: entries,
     tabs: localTerms,
+    report: reports.length ? () => reviewRun(reports[0].id) : undefined,
     godot,
     ready: readyToPlay,
     setup: (slot) => {
       setChoice(slot);
-      setModal(
-        slot === "run"
-          ? "Set up run"
-          : slot === "prepare"
-            ? "Build before playing"
-            : "Set up build",
-      );
+      setModal(shortcutTitles[slot]);
     },
     review: (item) => actions(item.title, item.body, item),
     launch,
@@ -1941,7 +1972,20 @@ function Workbench({
   );
 
   const overlay =
-    modal === "Commands" ? (
+    modal === "Review run report" ? (
+      <RunReport
+        runs={reports}
+        initial={reportId}
+        chat={chat}
+        shared={!!p.config}
+        close={close}
+        attach={(file) => {
+          close();
+          setTermOpen(false);
+          attach(file);
+        }}
+      />
+    ) : modal === "Commands" ? (
       <Commands
         close={close}
         actions={[
@@ -2545,13 +2589,13 @@ function Workbench({
         </button>
         <button onClick={() => setModal("Team sync")}>Manage sync</button>
       </>
-    ) : ["Set up run", "Set up build", "Build before playing"].includes(
-        modal,
-      ) ? (
+    ) : Object.values(shortcutTitles).includes(modal) ? (
       <ChooseShortcut
         slot={choice}
         reset={
-          play.lapsed === choice
+          play.invalid ||
+          play.lapsed === choice ||
+          (play.stored[choice] && !play.saved[choice])
             ? () => {
                 try {
                   if (play.invalid) forgetShortcuts(ws.key, root);
@@ -2572,9 +2616,11 @@ function Workbench({
             "Find the right command to " +
               (choice === "run"
                 ? "run this app locally in development mode"
-                : choice === "build"
-                  ? "create a full release build"
-                  : "prepare the game before Godot starts, including any native code or asset imports") +
+                : choice === "test"
+                  ? "run the relevant automated tests locally, in non-interactive mode, without deploying or updating snapshots"
+                  : choice === "build"
+                    ? "create a full release build"
+                    : "prepare the game before Godot starts, including any native code or asset imports") +
               " in this workspace. Check the available tools and project instructions. Do not execute it. Suggest one line: SHED_ACTION: Title | command",
           )
         }
@@ -3381,6 +3427,13 @@ function Workbench({
                         data-tauri-drag-region=""
                         style={{ alignSelf: "stretch" }}
                       />
+                      <div
+                        className="workspaceShortcuts row"
+                        role="group"
+                        aria-label="Open workspace in"
+                      >
+                        <WorkspaceTools compact godot={godot} launch={launch} />
+                      </div>
                       {(repo.remote ||
                         repo.changes.length > 0 ||
                         repo.operation) && (
@@ -3408,10 +3461,11 @@ function Workbench({
                       ) : (
                         <GitActions {...gitProps} />
                       )}
-                      <div className="launch row">
-                        {play.button}
+                      <div className="launch row" {...play.header}>
+                        {!play.visible && play.button}
                         <LaunchMenu
-                          standalone={!play.button}
+                          quiet={play.visible || !play.button}
+                          standalone={play.visible || !play.button}
                           trusted={(item) =>
                             Object.values(play.saved).includes(item)
                           }
@@ -3640,6 +3694,7 @@ function Workbench({
                         <section className="conversation channel flexcol grow">
                           <Feed
                             currentVersion={play.inline}
+                            runningVersion={play.running}
                             suggestWorkspace={(prompt) =>
                               newWorkspace(undefined, [], prompt)
                             }
@@ -3823,6 +3878,14 @@ function Workbench({
                         <Plus />
                       </button>
                       <div className="grow" />
+                      {reports.includes(session) && (
+                        <button
+                          title="Review this run"
+                          onClick={() => reviewRun(session.id)}
+                        >
+                          Run report
+                        </button>
+                      )}
                       {(session.cmd || session.program) &&
                         session.exit == null && (
                           <button

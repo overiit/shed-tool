@@ -92,6 +92,8 @@ See the [installation guide](docs/install.md) for commands, checksums, unsigned 
 
 Use **Play current version** under the latest agent reply to launch files saved in this workspace, including uncommitted changes. This runs the current checkout even if the reply is older. For other apps, choose **Set up run** and review a development command first.
 
+After a local run, build, test or playtest ends, choose **Run report** by its results or in the terminal. Review the action name, last known Git state, time and outcome. Terminal output is optional. Check the filtered excerpt for sensitive data before attaching. **Attach to chat** adds a text file to your draft without sending it. Closing the terminal removes that run from the picker.
+
 The arrow beside the button opens the folder, editor, terminal or Godot. Use **Build before playing** for games that need a native build or asset import. Godot starts only after the command succeeds. Choose **Build full game** or **Build app** to configure a separate release build.
 
 When reviewing an action, choose a workspace shortcut and **Save shortcut** to approve one-click launches here. **Run once** runs without saving. Commands can sync with teammates but approvals stay local to this checkout. Only trust projects and commands you have reviewed. The same command can run different code as project files change.
