@@ -70,10 +70,14 @@ jobs:
         env:
           SHED_WORKER: src-tauri/target/debug/shed-agent${{ runner.os == 'Windows' && '.exe' || '' }}
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --bin shed
+      - name: Check repeat builds and LFS changes
+        if: runner.os != 'macOS'
+        run: bun tests/runner-performance.ts
       - name: Run browser scenarios
         if: runner.os == 'Linux'
         run: |
           bunx playwright install --with-deps chromium --only-shell
+          node tests/invitation.mjs
           node tests/editor.mjs
           node tests/board-browser.mjs
           node tests/updates.mjs

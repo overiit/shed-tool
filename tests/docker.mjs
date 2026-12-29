@@ -67,6 +67,9 @@ async function check(previous) {
       signal: AbortSignal.timeout(10000),
       ...options,
     });
+  const home = await fetch("http://" + address + "/");
+  assert.equal(home.status, 200);
+  assert.match(await home.text(), /Your server is running/);
   const version = await request("version");
   assert.equal(version.status, 200);
   const { release, protocol } = await version.json();
