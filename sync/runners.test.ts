@@ -1206,6 +1206,7 @@ test("build transfer retries a socket reset and rate limit, then cancels between
   }
 }, 10000);
 test("one slow probe switches the rest of the build to direct uploads", async () => {
+  const sizes: number[] = [];
   setup();
   const previous = globalThis.fetch;
   const data = new Uint8Array(8388609);
@@ -1222,6 +1223,7 @@ test("one slow probe switches the rest of the build to direct uploads", async ()
             { once: true },
           );
         });
+      sizes.push((init.body as ArrayBuffer).byteLength);
       return Response.json(
         { id: url.split("/").pop() },
         { headers: serverHeaders },
@@ -1240,6 +1242,7 @@ test("one slow probe switches the rest of the build to direct uploads", async ()
     );
     expect(result.parts.length).toBe(2);
     expect(calls).toEqual(["POST", "PUT", "PUT"]);
+    expect(sizes).toEqual([BUILD_CHUNK, 1]);
   } finally {
     globalThis.fetch = previous;
   }
