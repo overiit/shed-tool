@@ -1,5 +1,6 @@
 import { projectUrl, type Config } from "../sync/client";
 import type { Workspace } from "./session";
+import { leaf } from "./native";
 
 export type ProjectRef = {
   id: string;
@@ -25,6 +26,32 @@ export function projectLabel(ref: ProjectRef) {
     (url.pathname === "/" ? "" : url.pathname) +
     (ref.offline ? " (offline)" : "")
   );
+}
+export function projectName(ref: ProjectRef) {
+  return (ref.server && ref.title) || leaf(ref.path);
+}
+export function projectLocation(ref: ProjectRef) {
+  if (!ref.server) return projectLabel(ref);
+  return (
+    (ref.offline ? "Offline" : "Team") +
+    " / " +
+    projectLabel({ ...ref, offline: false })
+  );
+}
+export function visibleProfiles(projects: Workspace[], items = recent()) {
+  return items.map((ref) => {
+    const ws = projects.find((w) => w.id === ref.id);
+    if (!ws || !ref.server) return ref;
+    return {
+      ...ref,
+      title: ws.session?.project.name || ref.title,
+      offline:
+        ref.offline ||
+        ws.status.startsWith("Offline") ||
+        ws.status === "Disconnected" ||
+        ws.status === "Local",
+    };
+  });
 }
 
 export function profileFor(

@@ -3,14 +3,20 @@ import { Composer } from "./chat";
 import { newChat, lanes } from "./state";
 import { Blocks } from "./blocks";
 import { localFile } from "./files";
-import { projectLabel, type ProjectRef } from "./projects";
+import { projectName, projectLocation, type ProjectRef } from "./projects";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { EditorOpen } from "./code";
-import { X, FolderOpen, BookOpenText } from "lucide-react";
+import {
+  X,
+  FolderOpen,
+  BookOpenText,
+  LaptopMinimal,
+  Server,
+  Check,
+} from "lucide-react";
 import { AttachIcon } from "./chat-actions";
 import { open } from "@tauri-apps/plugin-dialog";
 import { type Attachment, draggableFile, PreviewImage } from "./media";
-import { leaf } from "./native";
 export function Modal({
   title,
   close,
@@ -249,7 +255,9 @@ export function Projects({
   remove,
   recent,
   choose,
+  active,
 }: {
+  active?: string;
   remove: (path: string) => Promise<void>;
   recent: ProjectRef[];
   choose: (
@@ -264,6 +272,7 @@ export function Projects({
     [op, O] = useState("open"),
     [busy, B] = useState(false),
     [error, E] = useState("");
+  const valid = !!path.trim() && (op !== "clone" || !!url.trim());
   async function submit(root: string, mode: string, resume = false) {
     B(true);
     E("");
@@ -277,6 +286,9 @@ export function Projects({
   }
   return (
     <div className="projectForm">
+      <h3 className="row">
+        <LaptopMinimal /> This computer
+      </h3>
       <div className="seg row">
         {["open", "init", "clone"].map((mode, i) => (
           <button key={mode} aria-pressed={mode === op} onClick={() => O(mode)}>
@@ -296,9 +308,15 @@ export function Projects({
         <input
           value={path}
           aria-label="Project folder"
-          placeholder="Local folder"
+          placeholder={
+            op === "init"
+              ? "Existing or new project folder"
+              : op === "clone"
+                ? "Destination folder"
+                : "Local folder"
+          }
           onKeyDown={(e) => {
-            if (e.key === "Enter" && path && !busy) void submit(path, op);
+            if (e.key === "Enter" && valid && !busy) void submit(path, op);
           }}
           onChange={(e) => P(e.target.value)}
         />
@@ -313,12 +331,15 @@ export function Projects({
         </button>
       </div>
       <small>
-        Open only projects you trust. Git hooks, project tools and local agents
-        can execute code on this machine.
+        {op === "init"
+          ? "Shed will initialize Git in this folder and create it if needed. "
+          : ""}
+        Chats and tasks stay local. Open only projects you trust. Git hooks,
+        project tools and local agents can execute code on this machine.
       </small>
       <button
         className="primary"
-        disabled={busy || !path.trim() || (op === "clone" && !url)}
+        disabled={busy || !valid}
         onClick={() => submit(path, op)}
       >
         {busy
@@ -338,16 +359,17 @@ export function Projects({
             className="choice"
             onClick={() => submit(ref.id, "profile", true)}
           >
-            <FolderOpen />
-            <span>
-              {leaf(ref.path)}{" "}
+            {ref.server ? <Server /> : <LaptopMinimal />}
+            <span className="grow">
+              {projectName(ref)}
               <small>
-                {projectLabel(ref)} / {ref.path}
+                {projectLocation(ref)} / {ref.path}
               </small>
             </span>
+            {active === ref.id && <Check aria-label="Current project" />}
           </button>
           <button
-            title={"Remove " + leaf(ref.path) + " from Shed"}
+            title={"Remove " + projectName(ref) + " from Shed"}
             disabled={busy}
             onClick={async () => {
               B(true);

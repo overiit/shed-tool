@@ -152,6 +152,8 @@ import {
   forgetProject,
   lastProject,
   projectLabel,
+  projectName,
+  visibleProfiles,
 } from "./projects";
 const branchOf = (r: Repo) => r.branch || "detached-" + r.head.slice(0, 8);
 const sections = ["Chat", "Changes", "Files", "Checkpoints"];
@@ -262,7 +264,7 @@ function App() {
       !(await confirmAction(
         "Remove " +
           (info
-            ? leaf(info.path) + " (" + projectLabel(info) + ")"
+            ? projectName(info) + " (" + projectLabel(info) + ")"
             : leaf(path)) +
           " from Shed? Your files, chat history and shared project will stay intact. You can reopen this folder later.",
       ))
@@ -477,7 +479,7 @@ function App() {
         <section className="welcome">
           <img src="/shed.svg" width="48" />
           <h1>Open a project</h1>
-          <p>Keep code, conversations and assets together on this device.</p>
+          <p>Work locally or join a shared project on a server.</p>
           <button className="outline" onClick={() => showDirectory(true)}>
             <Users />
             Server projects
@@ -487,6 +489,7 @@ function App() {
               <Servers
                 recent={recent()}
                 link={link}
+                local={() => showDirectory(false)}
                 openProject={async (id) => {
                   await choose(id, "profile", undefined, true);
                   showDirectory(false);
@@ -1372,6 +1375,15 @@ function Workbench({
       )
         return;
       if (e.defaultPrevented) return;
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        e.shiftKey &&
+        e.key.toLowerCase() === "o"
+      ) {
+        e.preventDefault();
+        openSwitcher();
+        return;
+      }
       if (e.key === "F1") {
         e.preventDefault();
         setModal("Commands");
@@ -1724,6 +1736,30 @@ function Workbench({
     setModal("");
   };
   const pages = ["Tasks", "Docs"];
+  const profiles = visibleProfiles(projects);
+  const currentProfile = profiles.find((ref) => ref.id === ws.id);
+  const projectTitle = currentProfile
+    ? projectName(currentProfile)
+    : leaf(ws.key);
+  function openSwitcher() {
+    const el = document.querySelector<HTMLButtonElement>(
+      ".desktop button.switcher",
+    );
+    el?.focus();
+    el?.click();
+  }
+  const switcher = (
+    <Switcher
+      project={ws.id}
+      projects={projects}
+      items={profiles}
+      compact={!nav}
+      servers={() => panel("Server projects")}
+      more={() => panel("Projects")}
+      local={() => choose(ws.key, "open", undefined, true).catch(fail)}
+      pick={(id) => choose(id, "profile", undefined, true).catch(fail)}
+    />
+  );
   const docsProps = {
     investigate,
     organize: () =>
@@ -1935,6 +1971,11 @@ function Workbench({
           { name: "Find in files", key: "Ctrl Shift F", run: editor.search },
           { name: "New workspace", run: () => newWorkspace() },
           { name: "New chat", run: () => startChat() },
+          {
+            name: "Switch project",
+            key: "Ctrl Shift O",
+            run: () => requestAnimationFrame(openSwitcher),
+          },
           { name: "Terminal", key: "Ctrl `", run: () => terminal() },
           { name: "Open workspace folder", run: () => launch("folder") },
           ...[...sections, ...pages, "Assets", "Branches"].map((name) => ({
@@ -1957,9 +1998,11 @@ function Workbench({
       <>
         <Projects
           remove={removeProject}
-          recent={recent()}
+          recent={profiles}
+          active={ws.id}
           choose={async (path, op, url, recent) => {
             const a = transfer.current;
+            if (!a && recent && path === ws.id) return close();
             const copy = a ? await snapshot(a) : undefined;
             await choose(
               path,
@@ -2035,7 +2078,7 @@ function Workbench({
             notify("Saved in Project actions. Nothing was run.");
           },
         }}
-        project={leaf(ws.key)}
+        project={projectTitle}
         skip={close}
         submit={(item) => {
           void newWorkspace(
@@ -2074,9 +2117,10 @@ function Workbench({
       <Servers
         recent={recent()}
         ws={ws}
+        local={() => panel("Projects")}
         link={link}
         openProject={async (id) => {
-          await choose(id, "profile", undefined, id !== ws.id);
+          if (id !== ws.id) await choose(id, "profile", undefined, true);
           close();
         }}
         invite={() => panel("Share project")}
@@ -2364,7 +2408,7 @@ function Workbench({
       />
     ) : modal === "Team sync" ? (
       <Team
-        projectName={home?.path.split(/[\\/]/).pop()}
+        projectName={projectTitle}
         revision={buildLabel}
         workspace={ws}
         client={ws.client}
@@ -2408,9 +2452,10 @@ function Workbench({
       <Servers
         recent={recent()}
         ws={ws}
+        local={() => panel("Projects")}
         link={link}
         openProject={async (id) => {
-          await choose(id, "profile", undefined, id !== ws.id);
+          if (id !== ws.id) await choose(id, "profile", undefined, true);
           close();
         }}
         invite={() => panel("Share project")}
@@ -2420,7 +2465,7 @@ function Workbench({
       <>
         <div className="teamLead row">
           <Users />
-          <strong className="grow">{leaf(ws.key)}</strong>
+          <strong className="grow">{projectTitle}</strong>
           <button className="primary" onClick={() => setModal("Share project")}>
             Share project
           </button>
@@ -2929,25 +2974,7 @@ function Workbench({
                         <PanelLeft />
                       </button>
                     </div>
-                    <Switcher
-                      project={ws.id}
-                      projects={projects}
-                      items={recent()}
-                      servers={() => panel("Server projects")}
-                      more={() => panel("Projects")}
-                      pick={async (path) => {
-                        try {
-                          await choose(
-                            path,
-                            "profile",
-                            undefined,
-                            path !== ws.id,
-                          );
-                        } catch (e) {
-                          fail(e);
-                        }
-                      }}
-                    />
+                    {switcher}
                     <div
                       className="navscroll grow"
                       onContextMenu={(e) =>
@@ -3312,7 +3339,7 @@ function Workbench({
                       </button>
                     )}
                     <div className="navFoot">
-                      <SyncStatus key={ws.key} ws={ws} panel={panel} go={go} />
+                      <SyncStatus key={ws.id} ws={ws} panel={panel} go={go} />
                       <div>
                         <button onClick={() => setModal("Settings")}>
                           <Settings />
@@ -3342,7 +3369,7 @@ function Workbench({
                 <header
                   className="top row"
                   aria-label={
-                    leaf(ws.key) +
+                    projectTitle +
                     " / " +
                     (pages.includes(page) ? page : branch)
                   }
@@ -3353,6 +3380,7 @@ function Workbench({
                       <PanelLeft />
                     </button>
                   )}
+                  {!nav && switcher}
                   <button
                     title="Back"
                     disabled={!history.current.past.length}
@@ -3369,7 +3397,11 @@ function Workbench({
                   </button>
                   {pages.includes(page) ? (
                     <>
-                      <strong>{leaf(ws.key)}</strong>
+                      {nav && (
+                        <strong className="projectHeading" title={projectTitle}>
+                          {projectTitle}
+                        </strong>
+                      )}
                       <div
                         className="grow"
                         data-tauri-drag-region=""

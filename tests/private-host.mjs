@@ -58,15 +58,16 @@ await desktop("private-host", async ({ p, label, btn, tmp, snap, restart }) => {
   await btn("Share project");
   const online = () =>
     p
-      .locator('button[title="Server projects"]')
+      .locator('button[title="Sync status"]')
       .filter({ hasText: "Connected" })
       .waitFor();
   await online();
   await btn("Settings");
   await btn("Runners");
   await btn("Set up");
-  await btn("Pair a device");
-  await btn("Hide code");
+  await btn("Another device");
+  await btn("Create pairing code");
+  await btn("Cancel code");
   await p.keyboard.press("Escape");
   await settings();
   await btn("Stop");

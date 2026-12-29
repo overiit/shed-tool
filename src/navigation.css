@@ -89,7 +89,7 @@
   gap: 9px;
   padding: 10px;
 }
-.projectMenu button:last-child {
+.projectMenu > button:first-of-type {
   border-top: 1px solid var(--line);
   margin-top: 5px;
 }
@@ -433,4 +433,56 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   overflow: hidden;
+}
+.projectMenu button strong,
+.projectHeading {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.profileRows {
+  max-height: min(46vh, 390px);
+  overflow: auto;
+}
+.profileRows p {
+  padding: 10px;
+  color: var(--muted);
+}
+.profileRows button[aria-current="true"] {
+  background: var(--hover);
+  color: var(--text);
+}
+.profileRows button[aria-current="true"] > svg:last-child {
+  color: var(--accent);
+}
+.profileRows button:focus-visible {
+  outline-offset: -2px;
+}
+.profileHeading {
+  padding: 12px 10px 7px;
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--muted);
+  font-weight: 550;
+  font-size: 12px;
+}
+.profileHeading small {
+  font-size: 12px;
+  font-weight: 400;
+}
+.desktop .top .switcher.compactProject {
+  height: 40px;
+  width: auto;
+  max-width: clamp(110px, 17vw, 205px);
+  padding: 4px;
+}
+.desktop .top .switcher.compactProject > svg {
+  flex: none;
+}
+@media (max-width: 930px) {
+  .desktop .top .switcher.compactProject .currentProject,
+  .desktop .top .switcher.compactProject > svg:last-child {
+    display: none;
+  }
 }
