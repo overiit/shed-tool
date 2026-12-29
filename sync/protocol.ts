@@ -242,3 +242,16 @@ export function desktopEvent(event: SyncEvent) {
     )
   );
 }
+export const runnerStages = [
+  "preparing",
+  "fetching",
+  "checking",
+  "running",
+  "collecting",
+  "packaging",
+  "uploading",
+  "finishing",
+] as const;
+export type RunnerStage = (typeof runnerStages)[number];
+export const validStage = (value: unknown): value is RunnerStage =>
+  runnerStages.some((s) => s === value);

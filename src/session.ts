@@ -16,6 +16,7 @@ import {
 } from "./runner-client";
 import { researchRequest, readProposals, inPool } from "./investigation";
 import { runnerCall, type Device } from "../sync/runner-api";
+import { allowed } from "../sync/runner-scope";
 import {
   SyncClient,
   linkIdentity,
@@ -920,6 +921,7 @@ export class Workspace {
         runnerOrigin: undefined,
         investigationRequest: undefined,
         usageSource: undefined,
+        remoteAction: undefined,
         checkpoint: undefined,
         sharedProject: undefined,
         localOnly: undefined,
@@ -1175,7 +1177,12 @@ export class Workspace {
   stop = async (root: string) => {
     const job = this.jobs.get(root);
     if (!job) return;
+    if (job.remote?.terminal) return job.complete;
     job.stop = true;
+    if (job.message.remoteAction) {
+      job.message.remoteAction.contact = "stopping";
+      this.render();
+    }
     job.preparation.abort();
     while (!job.remote && job.started && this.jobs.get(root) === job) {
       if (
@@ -1297,6 +1304,12 @@ export class Workspace {
     if (!client || !eligible()) return;
     if (cancel) {
       const result = await runnerCall(client.config, "cancel", { id: m.id });
+      if (!eligible()) return;
+      if (result.state === "cancelled") {
+        if (m.remoteAction) m.remoteAction.contact = "cancelled";
+        delete m.runnerOrigin;
+        this.save();
+      }
       this.notify(
         result.state === "cancelled"
           ? "Cancellation requested"
@@ -1304,9 +1317,19 @@ export class Workspace {
       );
       return;
     }
-    const saved = await recoverRunner(client.config, m.id);
+    const saved = await recoverRunner(client.config, m.id, m.remoteAction?.zip);
     if (!eligible()) return;
-    const wasFailed = m.state === "failed";
+    const wasFailed = !m.remoteAction && m.state === "failed";
+    if (m.remoteAction) {
+      m.remoteAction.contact = saved.cancelled
+        ? "cancelled"
+        : saved.expired
+          ? "expired"
+          : undefined;
+      m.remoteAction.ended = Date.now();
+      if (saved.artifact) m.remoteAction.artifact = m.runnerOrigin;
+    }
+    delete m.runnerOrigin;
     if (saved.text && saved.text !== m.text)
       m.text = wasFailed
         ? [m.text, saved.text].filter(Boolean).join("\n\n")
@@ -1346,7 +1369,12 @@ export class Workspace {
       AbortSignal.timeout(2500),
     );
     return devices.filter(
-      (d) => d.approved && d.online && !d.busy && d.actions.length,
+      (d) =>
+        d.approved &&
+        d.online &&
+        !d.busy &&
+        d.actions.length &&
+        allowed(d.scope ?? "both", "action"),
     );
   }
   async send(
@@ -1466,6 +1494,14 @@ export class Workspace {
         keyId: this.session.keyId,
       };
     if (privateChat) (this.p.privateRuns ??= {})[root] = m.id;
+    if (device && action)
+      m.remoteAction = {
+        name: action,
+        device: device.name,
+        platform: device.platform,
+        zip: !!device.builds?.includes(action),
+        stage: "local",
+      };
     this.p.messages.push(user, m);
     this.publish(user);
     this.publish(m);
@@ -1643,6 +1679,7 @@ export class Workspace {
             job.preparation.signal,
             event,
             () => this.flush(true),
+            this.render,
           )
         : await call("agent", root, "run", request);
       clearTimeout(tail);
@@ -1702,12 +1739,23 @@ export class Workspace {
     } catch (e) {
       if (job.stop) return;
       m.state = "failed";
-      m.text += "\n" + String(e);
+      m.text = [
+        m.text,
+        m.remoteAction && e instanceof Error ? e.message : String(e),
+      ]
+        .filter(Boolean)
+        .join("\n");
       this.notify(String(e));
     } finally {
       clearTimeout(tail);
       release?.();
       if (job.stop || m.state === "working") m.state = "interrupted";
+      if (m.remoteAction) {
+        if (m.remoteAction.stage === "local") delete m.runnerOrigin;
+        m.remoteAction.ended = Date.now();
+        if (m.remoteAction.contact === "stopping")
+          m.remoteAction.contact = m.runnerOrigin ? "unknown" : "unsent";
+      }
       this.changedRoots.add(root);
       this.jobs.delete(root);
       if (this.viewing !== m.thread) {

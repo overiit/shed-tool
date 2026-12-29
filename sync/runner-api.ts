@@ -37,6 +37,7 @@ export type RunnerJob = Snapshot & {
   kind: "agent" | "action";
   request?: Record<string, unknown>;
   action?: string;
+  expectsZip?: boolean;
 };
 export async function submitRunner(
   config: Pick<Config, "url" | "key">,
