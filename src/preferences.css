@@ -820,3 +820,35 @@
 .shortcutField small {
   line-height: 1.45;
 }
+.runReport,
+.runReport label:not(.row) {
+  display: grid;
+  min-width: 0;
+  gap: 9px;
+}
+.runReport textarea,
+.runReport select {
+  width: 100%;
+  min-width: 0;
+}
+.runReport textarea {
+  padding: 12px;
+  resize: vertical;
+  font:
+    12px/1.6 geist-mono,
+    monospace;
+  color: var(--text);
+  background: var(--side);
+}
+.runReport small,
+.runReport p {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.runReport p strong {
+  color: var(--text);
+}
+.dialogbody .runReport :is(label, p, select, textarea) {
+  margin: 0;
+}
