@@ -1099,3 +1099,93 @@
 .referenceImages small {
   color: var(--muted);
 }
+
+.ideaOptions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  gap: 14px;
+}
+.ideaOptions > section {
+  border: 1px solid var(--stroke);
+  padding: 12px;
+  min-width: 0;
+  border-radius: 10px;
+}
+.ideaOptions > section[data-chosen="true"] {
+  border-color: var(--accent);
+}
+.dialogbody .ideaOptions :is(button, input, select, label, p),
+.dialogbody .choiceSummary :is(label, p) {
+  margin: 0;
+}
+.ideaOptions .grow {
+  min-width: 0;
+  width: 0;
+  color: var(--text);
+  font-weight: 550;
+}
+.ideaOptions label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  cursor: pointer;
+}
+.ideaOptions input[type="radio"] {
+  accent-color: var(--accent);
+  width: 16px;
+  height: 16px;
+}
+.dialogbody .ideaOptions .choiceImage {
+  width: 100%;
+  aspect-ratio: 1.86;
+  max-height: 28vh;
+  padding: 0;
+  margin: 12px 0 6px;
+  background: var(--base);
+  border-radius: 6px;
+  overflow: hidden;
+  cursor: zoom-in;
+}
+.choiceImage img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.choiceImages {
+  overflow: auto;
+  gap: 4px;
+}
+.choiceImages button {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--hint);
+  font-size: 12px;
+}
+.choiceImages [aria-pressed="true"] {
+  color: var(--text);
+  background: var(--stroke);
+}
+.ideaOptions,
+.choiceSummary {
+  overflow-wrap: anywhere;
+}
+.dialogbody .ideaOptions p {
+  margin-top: 12px;
+  white-space: pre-wrap;
+  line-height: 1.55;
+}
+.choiceSummary {
+  display: grid;
+  gap: 6px;
+}
+.choiceSummary p,
+.ideaOptions small {
+  color: var(--hint);
+  font-size: 13px;
+}
+
+.surfaceDialog > .dialogbody:has(.ideaOptions) > footer:last-child {
+  position: static;
+}

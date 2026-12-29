@@ -222,3 +222,77 @@ export function assemble(
     stage: !keep && inPool(target) ? lanes[0] : target.stage,
   };
 }
+
+export function ideaOption(row: Entry) {
+  return {
+    row,
+    title: row.title,
+    body: row.body,
+    revision: row.revision,
+    updated: row.updated,
+    project: row.sharedProject,
+    images: row.attachments
+      .filter(visualFile)
+      .map(({ name, file, url }) => ({ name, file, url })),
+  };
+}
+function visualFile(item: Attachment): item is Attachment & { file: File } {
+  return (
+    !!item.file &&
+    publicItem(item) &&
+    !item.folder &&
+    !item.prompt &&
+    !item.task &&
+    /\.(png|jpe?g|webp|gif|avif)$/i.test(item.name) &&
+    (!item.file.type ||
+      /^image\/(png|jpeg|webp|gif|avif)$/i.test(item.file.type))
+  );
+}
+type Option = ReturnType<typeof ideaOption>;
+export function currentOption(p: Project, option: Option) {
+  const { row } = option;
+  return (
+    row.stage === proposed &&
+    row.title === option.title &&
+    row.body === option.body &&
+    option.project === row.sharedProject &&
+    option.revision === row.revision &&
+    option.updated === row.updated &&
+    available(p).includes(row) &&
+    option.images.every(({ name, file, url }) =>
+      row.attachments.some(
+        (item) =>
+          item.name === name &&
+          item.file === file &&
+          item.url === url &&
+          visualFile(item),
+      ),
+    )
+  );
+}
+export type IdeaDraft = { text: string; image?: File; valid: () => boolean };
+export function ideaDraft(
+  p: Project,
+  option: Option,
+  selected?: Attachment,
+): IdeaDraft | undefined {
+  const image = selected?.file;
+  const valid = () =>
+    currentOption(p, option) &&
+    (!selected ||
+      option.images.some((item) => item === selected && item.file === image));
+  if (!valid()) return;
+  return {
+    text: option.title + "\n\n" + option.body,
+    image:
+      image && selected
+        ? new File(
+            // Bun can retain the original filename for a single File part.
+            [image, ""],
+            "reference." + selected.name.split(".").at(-1)?.toLowerCase(),
+            { type: image.type },
+          )
+        : undefined,
+    valid,
+  };
+}

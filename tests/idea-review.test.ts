@@ -1,8 +1,11 @@
+import { profileFor } from "../src/projects";
 import { Workspace } from "../src/session";
 import { test, expect } from "bun:test";
 import { blank, entry, addChat } from "../src/state";
 import {
   assemble,
+  ideaOption,
+  ideaDraft,
   available,
   duplicate,
   likelyMatch,
@@ -229,4 +232,85 @@ test("a missing photo remains linked to its source and target after a partial me
   expect(ws.missingCount(target)).toBe(1);
   expect(ws.p.entries[1].ideaIds).toEqual([source.id]);
   expect(available(ws.p)).toEqual([target]);
+});
+
+test("an idea draft carries only selected text and the reviewed image", async () => {
+  const p = blank();
+  const source = addChat(p, "main");
+  source.investigation = { concepts: true };
+  const image = new File(["selected"], "concept-1.png", { type: "image/png" });
+  const files = [
+    {
+      name: image.name,
+      file: image,
+      url: "blob:first",
+      source: "internal/game.png",
+      mark: { x: 1, y: 1, label: "private-note", note: "hidden" },
+    },
+    {
+      name: "plan.txt",
+      file: new File(["secret"], "plan.txt"),
+      url: "blob:second",
+    },
+  ];
+  const row = {
+    ...entry("task", "Keep orders visible", "Try a smaller order slip."),
+    stage: proposed,
+    investigation: source.id,
+    attachments: files,
+  };
+  p.entries.push(row);
+  const option = ideaOption(row);
+  expect(option.images).toHaveLength(1);
+  const draft = ideaDraft(p, option, option.images[0])!;
+  expect(draft.text).toContain(row.title);
+  expect(draft.text).toContain(row.body);
+  expect(await draft.image!.text()).toBe("selected");
+  expect(draft.image!.name).toBe("reference.png");
+  expect(draft.image).not.toBe(image);
+  expect(ideaDraft(p, option, files[1])).toBeUndefined();
+  expect(ideaDraft(p, option)?.image).toBeUndefined();
+  source.privateChat = true;
+  expect(draft.valid()).toBe(false);
+  expect(ideaDraft(p, option)).toBeUndefined();
+  source.privateChat = false;
+  Object.assign(files[1], { privateChat: true });
+  expect(draft.valid()).toBe(false);
+  Object.assign(files[1], { privateChat: false });
+  expect(draft.valid()).toBe(true);
+  files[0].file = new File(["changed"], "concept-1.png");
+  expect(draft.valid()).toBe(false);
+  files[0].file = image;
+  expect(draft.valid()).toBe(true);
+  row.stage = "To do";
+  expect(draft.valid()).toBe(false);
+  row.stage = proposed;
+  Object.assign(row, { sharedProject: "other" });
+  expect(draft.valid()).toBe(false);
+});
+
+test("opening a shared checkout keeps earlier suggestions on its local profile", () => {
+  const path = "/studio";
+  const config = {
+    url: "https://studio.example.com",
+    key: "test",
+    nickname: "Sam",
+    projectId: "team",
+  };
+  const local = blank();
+  const idea = { ...entry("task", "Compare toolbar layouts"), stage: proposed };
+  local.entries.push(idea);
+  const localId = profileFor(path, undefined, []);
+  const teamId = profileFor(path, config, [{ path, id: localId }]);
+  expect(localId).not.toBe(teamId);
+  const option = ideaOption(idea);
+  expect(ideaDraft(local, option)).toBeDefined();
+  const team = { ...blank(), config, entries: [idea] };
+  expect(available(team)).toEqual([]);
+  expect(profileFor(path, config, [], config)).toBe(path);
+  const legacy = { ...local, config };
+  expect(available(legacy)).toEqual([]);
+  expect(ideaDraft(legacy, option)).toBeUndefined();
+  expect(ideaDraft(team, option)).toBeUndefined();
+  expect(available(local)).toEqual([idea]);
 });
