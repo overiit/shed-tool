@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { Pop } from "./controls";
 import { WorkspaceTools } from "./Preferences";
-import { approved, type Shortcut } from "./play-shortcuts";
+import { shortcuts, type Shortcut } from "./play-shortcuts";
 import type { Entry } from "./state";
 import type { TerminalTab } from "./terminal";
 
@@ -51,11 +51,13 @@ export function ShortcutField({
 
 export function ChooseShortcut({
   slot,
+  reset,
   items,
   choose,
   ask,
 }: {
   slot: Shortcut;
+  reset?: () => void;
   items: Entry[];
   choose: (item?: Entry) => void;
   ask: () => void;
@@ -63,6 +65,17 @@ export function ChooseShortcut({
   const actions = items.filter((e) => e.type === "action");
   return (
     <div className="actionLibrary">
+      {reset && (
+        <>
+          <p role="alert">
+            Your shortcut changed or is no longer available. Review a
+            replacement or remove the shortcut before playing.
+          </p>
+          <button className="choice" onClick={reset}>
+            Remove unavailable shortcut
+          </button>
+        </>
+      )}
       <p>
         {slot === "prepare"
           ? "Build first. Godot opens only when the build succeeds."
@@ -131,7 +144,7 @@ export function useCurrentVersion({
   stop: (t: TerminalTab) => void;
   more: () => void;
 }) {
-  const saved = approved(root, items, project);
+  const { saved, lapsed, stored, invalid } = shortcuts(root, items, project);
   const game = godot !== undefined;
   const primary = saved.run || (game ? saved.prepare : undefined);
   const playing = tabs.find(
@@ -150,7 +163,7 @@ export function useCurrentVersion({
   const run = (item: Entry) => {
     const running = active(item);
     if (running) return stop(running);
-    if (!Object.values(approved(root, items, project)).includes(item))
+    if (!Object.values(shortcuts(root, items, project).saved).includes(item))
       return review(item);
     if (blocked(item.body))
       return notify("Wait for the current build to finish.");
@@ -164,15 +177,18 @@ export function useCurrentVersion({
   }>();
   const canPlay = game && ready;
   const unavailable = !primary && !game;
-  const start = (retry = false) => {
+  const start = () => {
     if (job) return stop(job);
+    const expired = shortcuts(root, items, project).lapsed;
+    if (expired) return setup(expired);
     if (saved.run) return run(saved.run);
     if (!game) return setup("run");
-    if (!ready || (failedPlay && !retry)) return more();
+    if (!ready) return more();
     if (saved.prepare) {
       const prep = saved.prepare;
       if (builder) return notify("Wait for the current build to finish.");
-      if (approved(root, items, project).prepare !== prep) return review(prep);
+      if (shortcuts(root, items, project).saved.prepare !== prep)
+        return review(prep);
       const id = terminal(prep.body, false, prep.title);
       if (id) setPending({ root, branch, id, action: { ...prep } });
     } else launch("play", godot);
@@ -233,9 +249,11 @@ export function useCurrentVersion({
   function buttonLabel(inline: boolean) {
     if (job === playing && playing) return "Stop playtest";
     if (job) return job === currentBuild ? "Stop build" : "Stop";
+    if (lapsed) return "Review shortcut";
     if (saved.run) return inline ? "Run current version" : "Run";
     if (unavailable) return "Set up run";
-    if (!canPlay || failedPlay) return "Set up playtest";
+    if (!canPlay) return "Set up playtest";
+    if (failedPlay) return "Retry playtest";
     if (saved.prepare) return "Build and play";
     return inline ? "Play current version" : "Playtest";
   }
@@ -243,13 +261,15 @@ export function useCurrentVersion({
     if (tab.stopped) return tab.exit == null ? "Stopping..." : "Stopped";
     if (tab.exit == null) return "View output";
     if (tab.exit !== 0) return "View error";
-    return tab.cmd && tab.cmd === saved.build?.body ? "Built" : "View output";
+    return tab.cmd && tab.cmd === saved.build?.body
+      ? "Build output"
+      : "View output";
   }
   const control = (inline: boolean) => {
     const label = buttonLabel(inline);
     const Icon = job
       ? Square
-      : unavailable || (!saved.run && (!canPlay || failedPlay))
+      : lapsed || unavailable || (!saved.run && !canPlay)
         ? Settings2
         : Play;
     return (
@@ -263,7 +283,7 @@ export function useCurrentVersion({
               ? "Wait for the current build to finish"
               : primary?.body || label
         }
-        onClick={() => start()}
+        onClick={start}
       >
         <Icon />
         {label}
@@ -346,10 +366,12 @@ export function useCurrentVersion({
   );
   return {
     inline,
-    button: game || saved.run || job ? control(false) : null,
+    button: game || saved.run || lapsed || job ? control(false) : null,
     saved,
     blocked,
-    retry: () => start(true),
+    stored,
+    lapsed,
+    invalid,
     run,
   };
 }

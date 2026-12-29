@@ -127,6 +127,7 @@ import {
 import {
   assignShortcut,
   forgetShortcuts,
+  replacements,
   type Shortcut,
 } from "./play-shortcuts";
 import { useExplorerSize } from "./explorer-size";
@@ -1612,10 +1613,7 @@ function Workbench({
     (lastPlay.program?.engine === engine ||
       (!engine && lastPlay.program?.engine === detected?.path))
   );
-  const readyToPlay = !!(
-    playing ||
-    (!failedPlay && (engine || detected?.path))
-  );
+  const readyToPlay = !!(playing || engine || detected?.path);
   const peers = ws.peers.filter((x) => x.thread === chat.id);
   const collisions = ws.peers.flatMap((peer) =>
     repo.changes
@@ -1709,7 +1707,7 @@ function Workbench({
     items: entries,
     tabs: localTerms,
     godot,
-    ready: !!(engine || detected?.path),
+    ready: readyToPlay,
     setup: (slot) => {
       setChoice(slot);
       setModal(
@@ -2340,6 +2338,19 @@ function Workbench({
       ) ? (
       <ChooseShortcut
         slot={choice}
+        reset={
+          play.lapsed === choice
+            ? () => {
+                try {
+                  if (play.invalid) forgetShortcuts(ws.key, root);
+                  else assignShortcut(root, ws.key, play.stored[choice]!, "");
+                  close();
+                } catch (e) {
+                  fail(e);
+                }
+              }
+            : undefined
+        }
         items={entries}
         choose={(item) =>
           actions(item?.title || "", item?.body || "", item, choice)
@@ -2395,6 +2406,9 @@ function Workbench({
           value={shortcut}
           set={setShortcut}
         />
+        {replacements(play.stored, shortcut, editAction?.id).map((title, i) => (
+          <small key={i}>Saving replaces the shortcut for {title}.</small>
+        ))}
         {shortcutError && <p role="alert">{shortcutError}</p>}
         <p>
           Review this command. It runs locally in {root} with your permissions.
@@ -2423,7 +2437,7 @@ function Workbench({
               )
                 ws.edit(item);
               try {
-                assignShortcut(root, p.entries, item, shortcut, ws.key);
+                assignShortcut(root, ws.key, item, shortcut);
                 close();
               } catch {
                 setEditAction(item);
@@ -2466,19 +2480,6 @@ function Workbench({
             <>
               {readyToPlay || play.saved.run ? (
                 play.button
-              ) : failedPlay ? (
-                <button
-                  className="choice"
-                  disabled={
-                    !!(
-                      play.saved.prepare &&
-                      play.blocked(play.saved.prepare.body)
-                    )
-                  }
-                  onClick={play.retry}
-                >
-                  Retry Godot
-                </button>
               ) : (
                 <small>
                   Choose the Godot executable below to enable playtesting, or
@@ -2560,8 +2561,14 @@ function Workbench({
               <button
                 title="Remove action"
                 onClick={() => {
-                  assignShortcut(root, p.entries, e, "", ws.key);
                   ws.edit({ ...e, deleted: true });
+                  try {
+                    assignShortcut(root, ws.key, e, "");
+                  } catch {
+                    notify(
+                      "Action removed. Review its shortcut before playing.",
+                    );
+                  }
                 }}
               >
                 <X />

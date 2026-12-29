@@ -1,6 +1,7 @@
 import { test, expect } from "bun:test";
 import {
-  approved,
+  shortcuts,
+  replacements,
   assignShortcut,
   forgetShortcuts,
 } from "../src/play-shortcuts";
@@ -26,21 +27,38 @@ test("local approvals are bound to an exact command in one checkout", () => {
     },
   });
   try {
+    const approved = (key: string, items: typeof entries) =>
+      shortcuts(key, items).saved;
     expect(approved(root, entries)).toEqual({});
-    assignShortcut(root, entries, run, "run");
+    assignShortcut(root, root, run, "run");
     expect(approved("/b", entries)).toEqual({});
     expect(approved(root, [{ ...run, body: "other command" }])).toEqual({});
-    expect(approved(root, [{ ...run, revision: "2" }]).run?.id).toBe(run.id);
+    expect(shortcuts(root, [{ ...run, revision: "2" }]).saved.run?.id).toBe(
+      run.id,
+    );
     expect(approved(root, [{ ...run, deleted: true }])).toEqual({});
     expect(approved(root, [{ ...run, title: "Different" }])).toEqual({});
-    assignShortcut(root, entries, build, "build");
+    assignShortcut(root, root, build, "build");
     expect(approved(root, entries)).toEqual({ run, build });
-    assignShortcut(root, entries, before, "prepare");
+    assignShortcut(root, root, before, "prepare");
     expect(approved(root, entries)).toEqual({ prepare: before, build });
-    assignShortcut(root, entries, before, "");
+    const renamed = [run, build, { ...before, title: "Peer update" }];
+    expect(shortcuts(root, renamed).lapsed).toBe("prepare");
+    expect(shortcuts(root, [build]).lapsed).toBe("prepare");
+    assignShortcut(root, root, build, "build");
+    expect(shortcuts(root, [build]).lapsed).toBe("prepare");
+    expect(
+      replacements(shortcuts(root, entries).stored, "run", run.id),
+    ).toEqual(["Prepare"]);
+    assignShortcut(root, root, before, "");
     expect(approved(root, entries)).toEqual({ build });
     forgetShortcuts(root, root);
     expect(approved(root, entries)).toEqual({});
+    assignShortcut(root, root, run, "run");
+    const [key] = stored.keys();
+    stored.set(key!, "{");
+    expect(shortcuts(root, entries).invalid).toBe(true);
+    expect(shortcuts(root, entries).lapsed).toBe("run");
   } finally {
     if (snapshot) Object.defineProperty(globalThis, "localStorage", snapshot);
     else Reflect.deleteProperty(globalThis, "localStorage");

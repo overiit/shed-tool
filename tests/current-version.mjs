@@ -74,7 +74,7 @@ await desktop("current-version", async (app) => {
     .getByText("Build app", { exact: false })
     .first()
     .click();
-  await p.locator(".playCurrent").getByText("Built").waitFor();
+  await p.locator(".playCurrent").getByText("Build output").waitFor();
   assert.equal(readFileSync(join(repo, "ready.txt"), "utf8").trim(), "shipped");
   await btn("Hide");
   await title("Run and build options");
@@ -166,12 +166,12 @@ func _ready():
   const config = readFileSync(project, "utf8");
   writeFileSync(project, config.replace('"4.0"', '"99.8"'));
   await p.locator(".playCurrent").getByText("Build and play").click();
-  await p.locator(".playCurrent").getByText("Set up playtest").waitFor();
+  await p.locator(".playCurrent").getByText("Retry playtest").waitFor();
   rmSync(join(repo, "built.txt"));
   writeFileSync(project, config);
   await btn("Hide");
-  await p.locator(".playCurrent").getByText("Set up playtest").click();
-  await btn("Retry Godot");
+  await p.locator(".playCurrent").getByText("Retry playtest").click();
+
   const mark = join(repo, "played.txt");
   let pid = 0;
   for (let i = 0; i < 100 && pid <= 1; i++) {
@@ -187,6 +187,19 @@ func _ready():
     .click();
   await p.locator(".playCurrent").getByText("Stopped").waitFor();
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  await p.evaluate(() => {
+    const key = Object.keys(localStorage).find((name) =>
+      name.startsWith("shed.play."),
+    );
+    const saved = JSON.parse(localStorage.getItem(key));
+    saved.prepare.id = "removed-by-peer";
+    localStorage.setItem(key, JSON.stringify(saved));
+  });
+  await title("Refresh");
+  await p.locator(".playCurrent").getByText("Review shortcut").click();
+  await p.getByText("Your shortcut changed", { exact: false }).waitFor();
+  await btn("Remove unavailable shortcut");
+  await p.locator(".playCurrent").getByText("Play current version").waitFor();
   console.log(
     "Failed build blocks play, successful build before Godot, inline stop passed",
   );

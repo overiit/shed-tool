@@ -78,7 +78,7 @@ func _ready():
     .first()
     .waitFor();
   await p
-    .getByRole("button", { name: "Set up playtest", exact: true })
+    .getByRole("button", { name: "Retry playtest", exact: true })
     .first()
     .waitFor();
   await title("Project actions");
