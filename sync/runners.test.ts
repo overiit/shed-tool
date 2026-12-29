@@ -642,6 +642,20 @@ test.skipIf(!existsSync(worker))(
       "Start",
     );
     git(dir, "clone", local, remote);
+    const nested = join(remote, "nested");
+    mkdirSync(nested);
+    await expect(
+      runRunner([
+        "--server",
+        owner.url,
+        "--repo",
+        nested,
+        "--worker",
+        worker,
+        "--state-dir",
+        join(dir, "keys"),
+      ]),
+    ).rejects.toThrow("root folder");
     const alias = join(dir, "alias");
     symlinkSync(remote, alias, win ? "junction" : "dir");
     await expect(
