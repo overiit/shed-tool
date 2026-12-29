@@ -84,6 +84,9 @@ fn program(root: &Path, args: &Value) -> Result<CommandBuilder, String> {
         cmd.cwd(login.get_current_dir().ok_or("Missing sign-in directory")?);
         return Ok(cmd);
     }
+    if name == "preview" && args["preview"]["approved"] == true {
+        return engine::preview(root, args, params.first().ok_or("Missing project path")?);
+    }
     if name == "play" || name == "editor" {
         let project = params.first().ok_or("Missing project path")?;
         let engine = engine::select(root, project, service["engine"].as_str())?;
@@ -156,6 +159,13 @@ impl Terminals {
             return Ok(Value::Null);
         }
         if op == "start" {
+            let preview = if !args["preview"].is_null() {
+                Some(crate::repo::primary::prepare(root, &args["preview"])?)
+            } else {
+                None
+            };
+            let files = preview.as_ref().map(|t| t.path().join("files"));
+            let root = files.as_deref().unwrap_or(root);
             let mut cmd = program(root, &args)?;
             let mut sessions = self.0.lock().map_err(|e| e.to_string())?;
             if sessions.contains_key(&id) {
@@ -227,6 +237,7 @@ impl Terminals {
                     }
                 }
                 let _ = drained.recv_timeout(std::time::Duration::from_secs(2));
+                drop(preview);
                 let _ = app.emit("pty", json!({"id":id,"closed":true,"exit":exit}));
             });
             #[cfg(windows)]

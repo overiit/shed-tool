@@ -8,6 +8,8 @@ use std::process::{Command, Stdio};
 mod checkpoint;
 #[path = "repo/maintenance.rs"]
 mod maintenance;
+#[path = "repo/primary.rs"]
+pub(crate) mod primary;
 #[path = "repo/runner.rs"]
 mod runner;
 #[path = "repo/status.rs"]
@@ -260,7 +262,7 @@ fn workspace(root: &Path, args: &Value) -> Result<Value> {
     Ok(json!({"path":query(&dest,&["rev-parse","--show-toplevel"])?,"branch":name}))
 }
 
-fn local_lfs(root: &Path, pointer: &[u8]) -> Result<Option<Vec<u8>>> {
+fn lfs_pointer(pointer: &[u8]) -> Result<Option<(&str, u64)>> {
     if pointer.len() > 1024 || !pointer.starts_with(b"version https://git-lfs.github.com/spec/v1") {
         return Ok(None);
     }
@@ -275,6 +277,13 @@ fn local_lfs(root: &Path, pointer: &[u8]) -> Result<Option<Vec<u8>>> {
         .find_map(|l| l.strip_prefix("size "))
         .and_then(|n| n.parse::<u64>().ok())
         .ok_or("Missing LFS object size")?;
+    Ok(Some((oid, size)))
+}
+
+fn local_lfs(root: &Path, pointer: &[u8]) -> Result<Option<Vec<u8>>> {
+    let Some((oid, size)) = lfs_pointer(pointer)? else {
+        return Ok(None);
+    };
     if size > LIMIT as u64 {
         return Err("Open LFS files over 64 MiB externally".into());
     }
@@ -283,22 +292,25 @@ fn local_lfs(root: &Path, pointer: &[u8]) -> Result<Option<Vec<u8>>> {
         .lines()
         .find_map(|l| l.strip_prefix("LocalMediaDir="))
         .ok_or("Cannot find local Git LFS storage")?;
-    let path = Path::new(directory)
-        .join(&oid[..2])
-        .join(&oid[2..4])
-        .join(oid);
+    lfs_file(Path::new(directory), oid, size)?
+        .map(read)
+        .transpose()
+}
+
+fn lfs_file(directory: &Path, oid: &str, size: u64) -> Result<Option<std::fs::File>> {
+    let path = directory.join(&oid[..2]).join(&oid[2..4]).join(oid);
     if !path.try_exists().map_err(err)? {
         return Ok(None);
     }
     let actual = path.canonicalize().map_err(err)?;
-    if !actual.starts_with(Path::new(directory).canonicalize().map_err(err)?) {
+    if !actual.starts_with(directory.canonicalize().map_err(err)?) {
         return Err("Object outside Git LFS cache".into());
     }
     let object = std::fs::File::open(actual).map_err(err)?;
     if object.metadata().map_err(err)?.len() != size {
         return Err("Unexpected LFS object size".into());
     }
-    Ok(Some(read(object)?))
+    Ok(Some(object))
 }
 
 fn file(root: &Path, args: &Value) -> Result<Value> {
@@ -591,6 +603,7 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
     }
     let root = top.as_path();
     let value = match op {
+        "primaryInfo" | "primaryFetch" => return primary::info(root, &args, op == "primaryFetch"),
         "init" | "clone" | "status" | "open" => return status::info(root),
         "remoteUrl" => {
             let branch = query(root, &["branch", "--show-current"])?;

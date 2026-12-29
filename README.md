@@ -165,6 +165,12 @@ Sign in separately on each runner. The [runner guide](sync/RUNNERS.md) explains 
 
 ## Chat and playtesting
 
+Choose **Test primary version** from the Playtest or Actions menu to run the primary branch's last local commit in a temporary folder. **Check for updates** asks before fetching the tracked branch and lets you test the downloaded commit without merging. To update the actual checkout, open the primary workspace and review **Pull**. Use **Back** to return.
+
+Review the command or Godot executable before running. For Godot, expand **Build before playing** to add a preparation command. Use foreground commands only. Shed removes the temporary folder after the process stops. This is not a sandbox. Commands and games can access files outside the copy, use the network and change saved games. The copy excludes uncommitted changes, ignored files and Git metadata. It reads cached Git LFS assets from the default local store. Projects with submodules or symlinks need a regular workspace.
+
+**Back to workspace** hides the running preview. Use **Show primary test** in the same menu to return to its terminal and stop it. On Windows with Godot on PATH, run `node tests/primary-playtest.mjs` to check both launch modes with disposable repositories.
+
 Use **Queue** to send a follow-up when the current request finishes. Each message keeps its own files and model settings. **Steer** interrupts the active CLI and starts a new request with the conversation and new context. Partial local edits remain in the checkout. For a stopped remote job, inspect the retained runner checkout before continuing.
 
 The composer shows the active provider, elapsed time and latest activity. Expand the progress log to see intermediate messages and tool results. The final reply is separate.

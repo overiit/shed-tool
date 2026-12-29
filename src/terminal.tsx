@@ -8,9 +8,18 @@ import type { Workspace } from "./session";
 import { powerShellScript } from "../sync/action-shell";
 import { call } from "./native";
 export type Program = {
-  name: "runner" | "sync" | "play" | "editor" | "auth";
+  name: "runner" | "sync" | "play" | "editor" | "auth" | "preview";
   args: string[];
   engine?: string;
+};
+export type PrimaryRun = {
+  branch: string;
+  sha: string;
+  tracking?: string;
+  remote: boolean;
+  approved: true;
+  prepare?: string;
+  pin?: boolean;
 };
 export type TerminalTab = {
   project: Workspace;
@@ -19,6 +28,7 @@ export type TerminalTab = {
   root: string;
   cmd?: string;
   program?: Program;
+  preview?: PrimaryRun;
   name?: string;
   exit?: number;
   stopped?: boolean;
@@ -43,6 +53,7 @@ export function useTerminalPool() {
         root={t.root}
         command={t.cmd}
         program={t.program}
+        preview={t.preview}
         ended={(exit, launchFailed) => {
           t.project.changedRoots.add(t.root);
           update((prev) =>
@@ -80,12 +91,14 @@ export function Shell({
   root,
   command,
   program,
+  preview,
   ended,
 }: {
   id: string;
   root: string;
   command?: string;
   program?: Program;
+  preview?: PrimaryRun;
   ended: (code: number, launchFailed?: boolean) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -152,8 +165,9 @@ export function Shell({
       }
       const { initial } = await send("start", {
         program,
+        preview,
         command,
-        script: powerShellScript(command),
+        script: powerShellScript(preview?.prepare || command),
         cols: term.cols,
         rows: term.rows,
       });
@@ -195,6 +209,6 @@ export function Shell({
       term.dispose();
       void send("close").catch(() => {});
     };
-  }, [id, root, command, program]);
+  }, [id, root, command, program, preview]);
   return <div ref={host} className="pty" />;
 }

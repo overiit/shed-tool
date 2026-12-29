@@ -87,6 +87,71 @@ pub(super) fn select(root: &Path, path: &str, engine: Option<&str>) -> Result<Pa
     Ok(app)
 }
 
+pub(super) fn preview(
+    root: &Path,
+    args: &Value,
+    project: &str,
+) -> Result<portable_pty::CommandBuilder, String> {
+    use portable_pty::CommandBuilder;
+    let app = select(root, project, args["program"]["engine"].as_str())?;
+    let prepare = args["preview"]["prepare"].as_str().unwrap_or("");
+    #[cfg(windows)]
+    let mut cmd = {
+        if args["preview"]["pin"] == true {
+            let name = app
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or("Missing engine filename")?;
+            let console = name
+                .strip_suffix("_win64.exe")
+                .map(|prefix| format!("{prefix}_win64_console.exe"))
+                .ok_or("Select a Windows Godot executable.")?;
+            let target = root.join(".context/tools/engine");
+            fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+            for file in [name, &console] {
+                let src = app.with_file_name(file);
+                if target.join(file).exists() || !src.is_file() {
+                    return Err(format!(
+                        "Cannot stage {file}. Check your selected Godot installation."
+                    ));
+                }
+                fs::copy(src, target.join(file)).map_err(|e| e.to_string())?;
+            }
+        }
+        let system = std::env::var_os("SystemRoot").ok_or("Missing Windows system path")?;
+        let mut cmd = CommandBuilder::new(executable("pwsh").unwrap_or_else(|| {
+            Path::new(&system).join("System32/WindowsPowerShell/v1.0/powershell.exe")
+        }));
+        let before = args["script"].as_str().unwrap_or(prepare);
+        let script = format!(
+            r#"$ErrorActionPreference='Stop'
+{before}
+if (!$? -or $LASTEXITCODE) {{ exit 1 }}
+& $env:SHED_GODOT --headless --path $env:SHED_PROJECT --import | Out-Default
+if ($LASTEXITCODE) {{ exit $LASTEXITCODE }}
+& $env:SHED_GODOT --path $env:SHED_PROJECT | Out-Default
+exit $LASTEXITCODE"#
+        );
+        cmd.args(["-NoLogo", "-NoProfile", "-Command", &script]);
+        cmd
+    };
+    #[cfg(unix)]
+    let mut cmd = {
+        let mut cmd = CommandBuilder::new("/bin/sh");
+        let script = format!(
+            r#"set -e
+{prepare}
+"$SHED_GODOT" --headless --path "$SHED_PROJECT" --import
+exec "$SHED_GODOT" --path "$SHED_PROJECT""#
+        );
+        cmd.args(["-c", &script]);
+        cmd
+    };
+    cmd.env("SHED_GODOT", app);
+    cmd.env("SHED_PROJECT", project);
+    Ok(cmd)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

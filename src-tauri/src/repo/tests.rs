@@ -33,6 +33,62 @@ fn load(root: &Path, path: &str) -> String {
 }
 
 #[test]
+fn primary_preview_leaves_both_workspaces_untouched() {
+    let (_temp, root) = repo();
+    let mut args = json!({"branch":"main"});
+    assert!(run(&root, "primaryInfo", args.clone()).is_err());
+    save(&root, "version", "primary");
+    let tree = run(&root, "worktree", json!({"name":"experiment"})).unwrap();
+    let other = Path::new(tree["path"].as_str().unwrap());
+    save(other, "version", "experiment");
+    fs::write(root.join("version"), "staged").unwrap();
+    query(&root, &["add", "version"]).unwrap();
+    fs::write(root.join("version"), "draft").unwrap();
+    fs::write(other.join("version"), "another draft").unwrap();
+    let info = run(other, "primaryInfo", args.clone()).unwrap();
+    args["sha"] = info["local"]["sha"].clone();
+    assert!(primary::prepare(other, &args).is_err());
+    args["approved"] = json!(true);
+    let snapshot = primary::prepare(other, &args).unwrap();
+    let copy = snapshot.path().join("files");
+    assert_eq!(load(&copy, "version"), "primary");
+    assert!(!copy.join(".git").exists());
+    fs::write(copy.join("version"), "preview").unwrap();
+    drop(snapshot);
+    assert!(!copy.exists());
+    assert_eq!(load(other, "version"), "another draft");
+    assert_eq!(load(&root, "version"), "draft");
+    assert_eq!(query(&root, &["show", ":version"]).unwrap(), "staged");
+    save(&root, "version", "next");
+    assert!(primary::prepare(other, &args).is_err());
+}
+
+#[test]
+fn primary_fetch_only_updates_tracking() {
+    let (temp, root) = repo();
+    save(&root, "version", "local");
+    let origin = temp.path().join("peer");
+    bytes(git(&root).args(["clone", "--quiet", "."]).arg(&origin)).unwrap();
+    identity(&origin);
+    save(&origin, "version", "newer");
+    bytes(git(&root).args(["remote", "add", "origin"]).arg(&origin)).unwrap();
+    query(&root, &["config", "branch.main.remote", "origin"]).unwrap();
+    query(&root, &["config", "branch.main.merge", "refs/heads/main"]).unwrap();
+    let mut args = json!({"branch":"main","tracking":"refs/remotes/origin/main","sha":revision(&root,"HEAD").unwrap()});
+    assert!(run(&root, "primaryFetch", args.clone()).is_err());
+    args["approved"] = json!(true);
+    let data = run(&root, "primaryFetch", args.clone()).unwrap();
+    assert_eq!(data["local"]["sha"], args["sha"]);
+    assert_eq!(data["remote"]["title"], "newer");
+    args["remote"] = json!(true);
+    args["sha"] = data["remote"]["sha"].clone();
+    let temp = primary::prepare(&root, &args).unwrap();
+    assert_eq!(load(&temp.path().join("files"), "version"), "newer");
+    assert_eq!(load(&root, "version"), "local");
+    assert_eq!(revision(&root, "HEAD").unwrap(), data["local"]["sha"]);
+}
+
+#[test]
 fn remote_runner_patch_roundtrip() {
     let (_temp, root) = repo();
     save(&root, "map", "base");
@@ -579,6 +635,23 @@ fn local_lfs_preview() {
     )
     .unwrap();
     assert_eq!(data["data"], "AQIDBA==");
+    let args = json!({"sha":revision(&root,"HEAD").unwrap(),"branch":"main","approved":true});
+    let preview = primary::prepare(&root, &args).unwrap();
+    assert_eq!(
+        fs::read(preview.path().join("files/data.bin")).unwrap(),
+        [1, 2, 3, 4]
+    );
+    let raw = query(&root, &["show", "HEAD:data.bin"]).unwrap();
+    let (oid, _) = lfs_pointer(raw.as_bytes()).unwrap().unwrap();
+    let cache = root
+        .join(".git/lfs/objects")
+        .join(&oid[..2])
+        .join(&oid[2..4])
+        .join(oid);
+    fs::write(&cache, [0, 0, 0, 0]).unwrap();
+    assert!(primary::prepare(&root, &args).is_err());
+    fs::remove_file(cache).unwrap();
+    assert!(primary::prepare(&root, &args).is_err());
 }
 
 #[test]
