@@ -1,4 +1,10 @@
-import { get, getMany, createStore, promisifyRequest } from "idb-keyval";
+import {
+  get,
+  getMany,
+  createStore,
+  promisifyRequest,
+  update,
+} from "idb-keyval";
 import type { Attachment } from "./media";
 import type { Choice } from "./choices";
 import type { Config } from "../sync/client";
@@ -319,6 +325,22 @@ const blobKey = (key: string, id: string) => JSON.stringify(["file", key, id]);
 export async function storedConfig(key: string) {
   const record = await get<Index | Project>(projectKey(key), db);
   return record?.config || record?.previousLink;
+}
+export async function savedSignIn(key: string) {
+  return (await get<Index | Project>(projectKey(key), db))?.config;
+}
+export function updateSignIn(
+  key: string,
+  replace: (current: Config) => Config,
+) {
+  return update<Index | Project>(
+    projectKey(key),
+    (record) => {
+      if (!record?.config) throw Error("The project is no longer connected.");
+      return { ...record, config: replace(record.config) };
+    },
+    db,
+  );
 }
 export async function* messageBatches(
   key: string,

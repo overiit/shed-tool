@@ -227,7 +227,14 @@ export class Workspace {
     if (this.client) this.reconcile(this.client);
     this.save();
   }
-  connect = async (config: Config, requireOnline = false) => {
+  connect = async (
+    config: Config,
+    requireOnline = false,
+    checks?: {
+      account?: Session;
+      beforeSync?: (session: Session) => Promise<void>;
+    },
+  ) => {
     if (this.verifying || (requireOnline && this.opening))
       throw Error("Wait for the current sign-in to finish.");
     if (requireOnline && this.jobs.size)
@@ -240,6 +247,13 @@ export class Workspace {
     let activate!: () => void;
     const installed = new Promise<void>((ready) => (activate = ready));
     const client = new SyncClient(config, {
+      beforeSync: async (session) => {
+        await checks?.beforeSync?.(session);
+        if (this.jobs.size)
+          throw Error(
+            "Finish active jobs before changing the project sign-in.",
+          );
+      },
       onRejected: (eventId) => {
         if (client !== this.client) return;
         if (!eventId) this.media = new WeakMap();
@@ -251,6 +265,15 @@ export class Workspace {
       },
       onCaughtUp: () => {
         if (this.client !== client) return;
+        if (
+          this.p.config &&
+          !this.p.config.serverId &&
+          client.config.serverId
+        ) {
+          this.p.config.serverId = client.config.serverId;
+          this.p.previousLink = linkIdentity(client.config);
+          this.save();
+        }
         if (!activityFor(this.p)?.ready) {
           markSeen(this.p);
           this.save();
@@ -313,6 +336,7 @@ export class Workspace {
           : 0,
         cursorProject,
         requireOnline,
+        checks?.account,
       );
       if (this.opening !== client) return;
       this.client?.stop();

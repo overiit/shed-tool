@@ -146,6 +146,50 @@ async function request(
   if (!res.ok) throw Error(data.error);
   return data;
 }
+test("project sign-in checks database, process, membership and project before resuming uploads", async () => {
+  const first = init();
+  const kitchen = await request("projects", "POST", { name: "Kitchen" });
+  const bakery = await request("projects", "POST", { name: "Bakery" });
+  const member = await request("keys", "POST", { label: "Studio" });
+  const inspect = (
+    row: typeof kitchen,
+    options: Partial<import("./client").Config> = {},
+  ) =>
+    new SyncClient({
+      url: current.server.url.origin + row.path,
+      nickname: "Ana",
+      key: member.key,
+      deviceId: crypto.randomUUID(),
+      projectId: row.id,
+      serverId: first.project.id,
+      ...options,
+    });
+  const session = await inspect(kitchen).checkSignIn();
+  expect(session.serverId).toBe(first.project.id);
+  expect(session.instance).toBe((await request("instance")).instance);
+  expect((await inspect(bakery).checkSignIn(session)).keyId).toBe(member.id);
+  await expect(
+    inspect(bakery, { key: owner }).checkSignIn(session),
+  ).rejects.toThrow("identity");
+  await expect(
+    inspect(bakery, { projectId: kitchen.id }).checkSignIn(session),
+  ).rejects.toThrow("identity");
+  await expect(
+    inspect(bakery, { serverId: crypto.randomUUID() }).checkSignIn(),
+  ).rejects.toThrow("identity");
+  await servers.pop()!.close();
+  serve();
+  expect((await inspect(kitchen).checkSignIn()).serverId).toBe(
+    first.project.id,
+  );
+  await expect(inspect(bakery).checkSignIn(session)).rejects.toThrow(
+    "identity",
+  );
+  await request("keys/" + member.id, "DELETE");
+  await expect(inspect(bakery).checkSignIn()).rejects.toMatchObject({
+    code: 401,
+  });
+});
 test("a fresh owner can publish privately and recover without exposing or trusting the key file", async () => {
   const generated = { SHED_OWNER_KEY: "" };
   const first = init(generated);

@@ -43,6 +43,7 @@ export type Config = {
   url: string;
   key: string;
   projectId?: string;
+  serverId?: string;
   nickname: string;
   deviceId?: string;
   queueId?: string;
@@ -51,6 +52,7 @@ export type Config = {
   shareCursor?: boolean;
 };
 export type Handlers = {
+  beforeSync?: (session: Session) => Promise<void>;
   onRejected?: (eventId?: string) => void;
   onCaughtUp?: () => void;
   onRecovered?: () => void;
@@ -298,11 +300,11 @@ async function redeemInvitation(
 
 export type LinkIdentity = Pick<
   Config,
-  "url" | "projectId" | "deviceId" | "queueId"
+  "url" | "projectId" | "deviceId" | "queueId" | "serverId"
 >;
 export function linkIdentity(config: Config): LinkIdentity {
-  const { url, projectId, deviceId, queueId } = config;
-  return { url, projectId, deviceId, queueId };
+  const { url, projectId, deviceId, queueId, serverId } = config;
+  return { url, projectId, deviceId, queueId, ...(serverId && { serverId }) };
 }
 export async function queueIdentity(config: Config) {
   return (
@@ -519,6 +521,8 @@ export function pause(signal: AbortSignal, ms: number) {
   });
 }
 const offline = "Offline. Retrying sync.";
+const longPolls = new Map<string, number>();
+const maxLongPollsPerOrigin = 4;
 const unreachable = (error: unknown) =>
   !(error instanceof HttpError) ||
   error.code === 502 ||
@@ -751,8 +755,24 @@ export class SyncClient {
       this.session.version = serverVersion(res.headers);
     return res.json();
   }
-  private async authenticate() {
+  async checkSignIn(expected?: Session) {
     await checkServer(this.config.url, this.signal);
+    if (expected) {
+      const current = await request(
+        this.base + "instance",
+        {},
+        undefined,
+        this.signal,
+      );
+      if (
+        !isId(expected.instance) ||
+        (await current.json()).instance !== expected.instance
+      )
+        throw new HttpError(
+          409,
+          "Server identity changed. Reopen Server projects.",
+        );
+    }
     const state = await this.json<Session>("session");
     if (!state?.version || !compatible(state.version))
       throw new ProtocolError(
@@ -764,13 +784,26 @@ export class SyncClient {
       typeof state.project.repo !== "string" ||
       typeof state.owner !== "boolean" ||
       typeof state.storage !== "string" ||
+      (state.serverId !== undefined && !isId(state.serverId)) ||
+      (this.config.serverId && this.config.serverId !== state.serverId) ||
+      (expected &&
+        (!isId(expected.serverId) ||
+          !isId(expected.keyId) ||
+          expected.serverId !== state.serverId ||
+          expected.instance !== state.instance ||
+          expected.keyId !== state.keyId)) ||
       (this.config.projectId && state.project.id !== this.config.projectId)
     )
       throw new HttpError(
         409,
         "Server identity does not match the linked project.",
       );
+    return state;
+  }
+  private async authenticate(expected?: Session) {
+    const state = await this.checkSignIn(expected);
     this.config.projectId = state.project.id;
+    if (state.serverId) this.config.serverId = state.serverId;
     this.session = state;
     return state;
   }
@@ -784,33 +817,39 @@ export class SyncClient {
     after = 0,
     cursorProject?: string,
     requireOnline = false,
+    expected?: Session,
   ): Promise<Session> {
     if (!Number.isSafeInteger(after) || after < 0)
       return Promise.reject(Error("Invalid sync cursor."));
     if (this.signal.aborted) return Promise.reject(Error("Client stopped."));
-    this.startPromise ??= this.open(after, cursorProject, requireOnline).catch(
-      (error) => {
-        this.startPromise = undefined;
-        this.connection = failure(error);
-        this.report();
-        throw error;
-      },
-    );
+    this.startPromise ??= this.open(
+      after,
+      cursorProject,
+      requireOnline,
+      expected,
+    ).catch((error) => {
+      this.startPromise = undefined;
+      this.connection = failure(error);
+      this.report();
+      throw error;
+    });
     return this.startPromise;
   }
   private async open(
     after: number,
     cursorProject?: string,
     requireOnline = false,
+    expected?: Session,
   ) {
     this.report();
     let state: Session;
     try {
-      state = await this.authenticate();
+      state = await this.authenticate(expected);
     } catch (error) {
       const id = this.config.projectId;
       if (
         requireOnline ||
+        expected ||
         !id ||
         this.signal.aborted ||
         (error instanceof HttpError && error.code < 500 && error.code !== 426)
@@ -825,6 +864,8 @@ export class SyncClient {
       this.connection = failure(error);
       this.report();
     }
+    if (requireOnline) await this.hooks.beforeSync?.(state);
+    this.signal.throwIfAborted();
     const keyHash = await queueIdentity(this.config);
     this.config.queueId = keyHash;
     this.queue = new Outbox(
@@ -889,6 +930,30 @@ export class SyncClient {
     this.changed = false;
     this.lastPresence = "";
   }
+  private async eventFeed(cursor: number, revision: string) {
+    const url =
+      this.scope +
+      "events?after=" +
+      cursor +
+      "&revision=" +
+      encodeURIComponent(revision);
+    if (!revision) return this.json<Feed>(url);
+    const origin = new URL(this.base).origin;
+    const active = longPolls.get(origin) ?? 0;
+    if (active >= maxLongPollsPerOrigin) {
+      await pause(this.signal, 2000);
+      this.signal.throwIfAborted();
+      return this.json<Feed>(url);
+    }
+    longPolls.set(origin, active + 1);
+    try {
+      return await this.json<Feed>(url + "&wait=20", "GET", undefined, 35000);
+    } finally {
+      const count = longPolls.get(origin)! - 1;
+      if (count) longPolls.set(origin, count);
+      else longPolls.delete(origin);
+    }
+  }
   private async readLoop(cursor: number, state: Session) {
     let revision = "",
       recovering = false,
@@ -902,17 +967,7 @@ export class SyncClient {
           wake = this.wake.signal;
           this.flush();
         }
-        const data = await this.json<Feed>(
-          this.scope +
-            "events?after=" +
-            cursor +
-            "&revision=" +
-            encodeURIComponent(revision) +
-            "&wait=20",
-          "GET",
-          undefined,
-          35000,
-        );
+        const data = await this.eventFeed(cursor, revision);
         if (this.signal.aborted) return;
         if (!this.session) continue;
         const received = Date.now();
