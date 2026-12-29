@@ -45,6 +45,7 @@ export type EventLine = {
   status?: string;
 };
 export type Message = {
+  usageSource?: "local" | "runner" | "shared";
   sharedProject?: string;
   live?: {
     project: string;
@@ -222,6 +223,23 @@ const blobKey = (key: string, id: string) => JSON.stringify(["file", key, id]);
 export async function storedConfig(key: string) {
   const record = await get<Index | Project>(projectKey(key), db);
   return record?.config || record?.previousLink;
+}
+export async function* messageBatches(key: string) {
+  const data = await get<Index | Project>(projectKey(key), db);
+  if (!data) return;
+  if ("messages" in data) {
+    yield data.messages;
+    return;
+  }
+  for (let i = 0; i < data.messageIds.length; i += 100) {
+    const ids = data.messageIds.slice(i, i + 100);
+    const rows = await getMany<Message>(
+      ids.map((id) => messageKey(key, id)),
+      db,
+    );
+    if (rows.some((row) => !row)) throw Error("Incomplete project history.");
+    yield rows as Message[];
+  }
 }
 export async function load(key: string): Promise<Project> {
   const data = await get<Index | Project>(projectKey(key), db);

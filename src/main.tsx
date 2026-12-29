@@ -57,7 +57,6 @@ import {
   PanelLeft,
   Pin,
   Archive as ArchiveIcon,
-  Play,
   Plus,
   RefreshCw,
   Search,
@@ -122,6 +121,17 @@ import {
   type Program,
 } from "./terminal";
 import { GitActions, GitPage } from "./Git";
+import {
+  useCurrentVersion,
+  ChooseShortcut,
+  ShortcutField,
+} from "./PlayCurrent";
+import {
+  assignShortcut,
+  forgetShortcuts,
+  replacements,
+  type Shortcut,
+} from "./play-shortcuts";
 import { useExplorerSize } from "./explorer-size";
 
 import {
@@ -265,6 +275,7 @@ function App() {
       await project?.flush(true);
       ensureIdle();
       project?.stopSync();
+      forgetShortcuts(path);
       cache.current.delete(path);
       if (project)
         terminals.update((prev) => prev.filter((t) => t.project !== project));
@@ -542,6 +553,9 @@ function Workbench({
     [base, setBase] = useState(p.pending?.base || ""),
     [creating, setCreating] = useState(false),
     [named, setNamed] = useState(false),
+    [shortcut, setShortcut] = useState<Shortcut | "">(""),
+    [shortcutError, setShortcutError] = useState(""),
+    [choice, setChoice] = useState<Shortcut>("run"),
     [runCmd, setRunCmd] = useState(""),
     [actionName, setActionName] = useState("");
   const menu = useContext(RightClick),
@@ -644,6 +658,7 @@ function Workbench({
         ...new Set([...(p.closedBranches ?? []), tree.branch]),
       ];
     if (!suspended) {
+      forgetShortcuts(ws.key, tree.path);
       delete modes[tree.path];
       (p.closedPaths ??= {})["branch:" + tree.branch] = tree.path;
     }
@@ -1401,7 +1416,8 @@ function Workbench({
       });
   }
   useEffect(() => {
-    if (modal === "AI accounts") void refreshAccounts();
+    if (modal === "AI accounts" || modal === "Usage history")
+      void refreshAccounts();
     return () => {
       accountVersion.current++;
     };
@@ -1414,12 +1430,14 @@ function Workbench({
     setTermOpen(true);
   }
   function terminal(cmd?: string, create = false, name?: string) {
+    setModal("");
     if (cmd || !term || create) {
       const id = uuid();
       terminals.start(ws, { id, root, cmd, name });
       activate(id);
-    } else setTermOpen(!termOpen);
-    setModal("");
+      return id;
+    }
+    setTermOpen(!termOpen);
   }
   const playing = localTerms.find(
     (t) => t.program?.name === "play" && t.exit == null,
@@ -1501,7 +1519,21 @@ function Workbench({
     askClose(undefined);
     save();
   }
-  function actions(name: string, cmd: string, current?: Entry) {
+  function actions(
+    name: string,
+    cmd: string,
+    current?: Entry,
+    slot?: Shortcut,
+  ) {
+    setShortcutError("");
+    setShortcut(
+      slot ??
+        (current
+          ? (Object.keys(play.saved) as Shortcut[]).find(
+              (k) => play.saved[k]?.id === current.id,
+            ) || ""
+          : ""),
+    );
     setEditAction(current);
     setGroup(current?.actionGroup || "");
     setTags(current?.actionTags || "");
@@ -1562,6 +1594,7 @@ function Workbench({
   }, [root, godot, engine, modal === "Project actions"]);
   const launching = useRef(new Set<string>());
   const launch = async (mode: string, path = "") => {
+    if (mode === "terminal") return terminal(undefined, true);
     if (mode !== "play" && mode !== "godot")
       return call("assets", root, mode, { path }).catch(fail);
     if (mode === "play" && playing) return stop(playing);
@@ -1607,28 +1640,7 @@ function Workbench({
     (lastPlay.program?.engine === engine ||
       (!engine && lastPlay.program?.engine === detected?.path))
   );
-  const readyToPlay = !!(
-    playing ||
-    (!failedPlay && (engine || detected?.path))
-  );
-  const playButton = godot !== undefined && (
-    <button
-      className={playing ? "primary stopRun" : "primary"}
-      onClick={() => launch("play", godot)}
-    >
-      {playing ? (
-        <>
-          <Square />
-          Stop playtest
-        </>
-      ) : (
-        <>
-          <Play />
-          Playtest
-        </>
-      )}
-    </button>
-  );
+  const readyToPlay = !!(playing || engine || detected?.path);
   const peers = ws.peers.filter((x) => x.thread === chat.id);
   const collisions = ws.peers.flatMap((peer) =>
     repo.changes
@@ -1713,6 +1725,33 @@ function Workbench({
     setModal("Team work");
   }
   const entries = p.entries.filter((x) => !x.deleted);
+  const play = useCurrentVersion({
+    root,
+    project: ws.key,
+    notify,
+    failedPlay,
+    branch,
+    items: entries,
+    tabs: localTerms,
+    godot,
+    ready: readyToPlay,
+    setup: (slot) => {
+      setChoice(slot);
+      setModal(
+        slot === "run"
+          ? "Set up run"
+          : slot === "prepare"
+            ? "Build before playing"
+            : "Set up build",
+      );
+    },
+    review: (item) => actions(item.title, item.body, item),
+    launch,
+    terminal,
+    activate,
+    stop,
+    more: () => setModal("Project actions"),
+  });
   const isNew = page === "New workspace";
   const composer = (c: Chat, start = false) => (
     <Composer
@@ -2072,6 +2111,25 @@ function Workbench({
       <Archive ws={ws} />
     ) : modal === "Change license" ? (
       <License done={() => setModal("Settings")} />
+    ) : modal === "Usage history" ? (
+      <>
+        <UsageSummary
+          revision={ws.usageRevision}
+          messages={p.messages}
+          project={ws.key}
+          projects={recent()}
+        />
+        <div className="row wrap">
+          <button onClick={() => setModal("AI accounts")}>
+            Manage accounts
+          </button>
+          <small>
+            {[accounts?.codex?.version, accounts?.claude?.version]
+              .filter(Boolean)
+              .join(" / ")}
+          </small>
+        </div>
+      </>
     ) : modal === "AI accounts" ? (
       <>
         <Accounts root={root} refresh={refreshAccounts} />
@@ -2128,7 +2186,9 @@ function Workbench({
           are blocked. Review those commands and run them in the workspace
           terminal.
         </p>
-        <UsageSummary messages={p.messages} />
+        <button className="outline" onClick={() => setModal("Usage history")}>
+          View usage history
+        </button>
       </>
     ) : modal === "Extensions" ? (
       <Extensions
@@ -2349,6 +2409,40 @@ function Workbench({
         </button>
         <button onClick={() => setModal("Team sync")}>Manage sync</button>
       </>
+    ) : ["Set up run", "Set up build", "Build before playing"].includes(
+        modal,
+      ) ? (
+      <ChooseShortcut
+        slot={choice}
+        reset={
+          play.lapsed === choice
+            ? () => {
+                try {
+                  if (play.invalid) forgetShortcuts(ws.key, root);
+                  else assignShortcut(root, ws.key, play.stored[choice]!, "");
+                  close();
+                } catch (e) {
+                  fail(e);
+                }
+              }
+            : undefined
+        }
+        items={entries}
+        choose={(item) =>
+          actions(item?.title || "", item?.body || "", item, choice)
+        }
+        ask={() =>
+          draft(
+            "Find the right command to " +
+              (choice === "run"
+                ? "run this app locally in development mode"
+                : choice === "build"
+                  ? "create a full release build"
+                  : "prepare the game before Godot starts, including any native code or asset imports") +
+              " in this workspace. Check the available tools and project instructions. Do not execute it. Suggest one line: SHED_ACTION: Title | command",
+          )
+        }
+      />
     ) : modal === "Review action" ? (
       <>
         <input
@@ -2383,6 +2477,15 @@ function Workbench({
             />
           </label>
         </div>
+        <ShortcutField
+          game={godot !== undefined}
+          value={shortcut}
+          set={setShortcut}
+        />
+        {replacements(play.stored, shortcut, editAction?.id).map((title, i) => (
+          <small key={i}>Saving replaces the shortcut for {title}.</small>
+        ))}
+        {shortcutError && <p role="alert">{shortcutError}</p>}
         <p>
           Review this command. It runs locally in {root} with your permissions.
           {/Windows/i.test(navigator.userAgent) &&
@@ -2391,30 +2494,54 @@ function Workbench({
         </p>
         <footer className="row">
           <button
+            className={shortcut ? "primary" : ""}
             disabled={!actionName.trim() || !runCmd.trim()}
             onClick={() => {
-              ws.edit({
+              const item = {
                 ...(editAction || entry("action", actionName, runCmd)),
                 title: actionName.trim(),
                 body: runCmd,
                 actionGroup: group.trim(),
                 actionTags: tags.trim(),
-              });
-              close();
+              };
+              if (
+                !editAction ||
+                item.title !== editAction.title ||
+                item.body !== editAction.body ||
+                item.actionGroup !== (editAction.actionGroup || "") ||
+                item.actionTags !== (editAction.actionTags || "")
+              )
+                ws.edit(item);
+              try {
+                assignShortcut(root, ws.key, item, shortcut);
+                close();
+              } catch {
+                setEditAction(item);
+                setShortcutError(
+                  "Action saved. Could not store the shortcut on this computer. Free up storage and retry.",
+                );
+              }
             }}
           >
-            Save action
+            {shortcut ? "Save shortcut" : "Save action"}
           </button>
           <button
-            className="primary"
-            disabled={!runCmd.trim()}
+            className={shortcut ? "" : "primary"}
+            disabled={
+              !runCmd.trim() ||
+              (!runningCommand(runCmd) && play.blocked(runCmd))
+            }
             onClick={() => {
               const active = runningCommand(runCmd);
               if (active) stop(active);
               else terminal(runCmd, false, actionName);
             }}
           >
-            {runningCommand(runCmd) ? "Stop action" : "Run in terminal"}
+            {runningCommand(runCmd)
+              ? "Stop action"
+              : shortcut
+                ? "Run once"
+                : "Run in terminal"}
           </button>
         </footer>
       </>
@@ -2427,8 +2554,8 @@ function Workbench({
         <div className="actionGrid">
           {godot !== undefined && (
             <>
-              {readyToPlay || failedPlay ? (
-                playButton
+              {readyToPlay || play.saved.run ? (
+                play.button
               ) : (
                 <small>
                   Choose the Godot executable below to enable playtesting, or
@@ -2451,6 +2578,9 @@ function Workbench({
           </button>
           <button className="choice" onClick={() => launch("editor")}>
             Open in editor
+          </button>
+          <button className="choice" onClick={() => launch("terminal")}>
+            Open in terminal
           </button>
         </div>
         {godot !== undefined && (
@@ -2506,7 +2636,16 @@ function Workbench({
               </button>
               <button
                 title="Remove action"
-                onClick={() => ws.edit({ ...e, deleted: true })}
+                onClick={() => {
+                  ws.edit({ ...e, deleted: true });
+                  try {
+                    assignShortcut(root, ws.key, e, "");
+                  } catch {
+                    notify(
+                      "Action removed. Review its shortcut before playing.",
+                    );
+                  }
+                }}
               >
                 <X />
               </button>
@@ -3120,28 +3259,17 @@ function Workbench({
                         <GitActions {...gitProps} />
                       )}
                       <div className="launch row">
-                        {godot !== undefined && !readyToPlay ? (
-                          <button
-                            className="primary"
-                            onClick={() => setModal("Project actions")}
-                          >
-                            Set up playtest
-                          </button>
-                        ) : (
-                          playButton
-                        )}
+                        {play.button}
                         <LaunchMenu
-                          ready={readyToPlay}
-                          playing={!!playing}
+                          standalone={!play.button}
+                          trusted={(item) =>
+                            Object.values(play.saved).includes(item)
+                          }
                           running={(item) => !!runningCommand(item.body)}
                           godot={godot}
                           items={entries}
                           launch={launch}
-                          review={(e) => {
-                            const active = runningCommand(e.body);
-                            if (active) stop(active);
-                            else actions(e.title, e.body, e);
-                          }}
+                          review={play.run}
                           more={() => setModal("Project actions")}
                         />
                       </div>
@@ -3336,6 +3464,7 @@ function Workbench({
                       {page === "Chat" && shelf !== "page" && (
                         <section className="conversation channel flexcol grow">
                           <Feed
+                            currentVersion={play.inline}
                             suggestWorkspace={(prompt) =>
                               newWorkspace(undefined, [], prompt)
                             }
@@ -3553,7 +3682,7 @@ function Workbench({
                     )}
                   </button>
                   <div className="grow" />
-                  <button onClick={() => setModal("AI accounts")}>
+                  <button onClick={() => setModal("Usage history")}>
                     {providers[chat.agent]} / Usage
                   </button>
                   <button
