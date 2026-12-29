@@ -77,7 +77,7 @@ await browserFixture("join-browser", async (a, open, origin) =>
           await p.getByText(/Your local project keeps its chats/).waitFor();
           await p.getByText(/Matching project found/).waitFor();
           assert.equal(
-            await label("Local checkout").inputValue(),
+            await label("Local checkout").textContent(),
             "/studio/kitchen",
           );
           await snap("folder-link");
