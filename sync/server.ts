@@ -97,13 +97,18 @@ export function startSync(env: Env, sessionHash?: string) {
     );
   const release = lockData(root);
   try {
-    return serve(env, root, release);
+    return serve(env, root, release, sessionHash);
   } catch (e) {
     release();
     throw e;
   }
 }
-function serve(env: Env, root: string, release: () => void) {
+function serve(
+  env: Env,
+  root: string,
+  release: () => void,
+  sessionHash: string | undefined,
+) {
   const origins = env.SHED_ORIGINS?.split(",").map((s) => s.trim()) || defaults;
   Database.MAX_QUERY_CACHE_SIZE = Math.max(Database.MAX_QUERY_CACHE_SIZE, 128);
   const db = new Database(join(root, "shed.sqlite"), {
