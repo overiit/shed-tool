@@ -12,6 +12,8 @@ mod checkpoint;
 mod checks;
 #[path = "repo/download.rs"]
 pub(crate) mod download;
+#[path = "repo/inspect.rs"]
+mod inspect;
 #[path = "repo/maintenance.rs"]
 mod maintenance;
 #[path = "repo/primary.rs"]
@@ -38,6 +40,13 @@ fn remote_address(root: &Path, remote: &str) -> Value {
     } else {
         query(root, &["remote", "get-url", "--", remote]).unwrap_or_default()
     };
+    if remote.is_empty() {
+        return json!("");
+    }
+    safe_address(url)
+}
+
+fn safe_address(url: String) -> Value {
     let url = if let Some(https) = url.strip_prefix("https://") {
         let (authority, path) = https.split_once('/').unwrap_or_default();
         format!(
@@ -51,7 +60,7 @@ fn remote_address(root: &Path, remote: &str) -> Value {
         r"^((https://|ssh://git@)[a-zA-Z0-9.-]+(:[0-9]+)?/|git@[a-zA-Z0-9.-]+:)[a-zA-Z0-9_./-]+$",
     )
     .unwrap();
-    if remote.is_empty() || safe.is_match(&url) {
+    if safe.is_match(&url) {
         json!(url)
     } else {
         Value::Null
@@ -677,6 +686,7 @@ pub fn run_with_progress(
         }
         "cancelPreview" => return primary::cancel(field(&args, "id")?),
         "cancelClone" => return Ok(download::cancel(field(&args, "id")?)),
+        "remoteUrl" => return inspect::addresses(root),
         "cloneSpace" => return download::available(root),
         "bundleInstall" => return bundle::install(root, &args),
         _ => {}
@@ -693,14 +703,6 @@ pub fn run_with_progress(
             return primary::info_with_progress(root, &args, op, emit)
         }
         "init" | "clone" | "status" | "open" => return status::info(root),
-        "remoteUrl" => {
-            let branch = query(root, &["branch", "--show-current"])?;
-            let remote = status::remote(root, &branch)?;
-            if remote.is_empty() && !query(root, &["remote"])?.is_empty() {
-                return Ok(Value::Null);
-            }
-            return Ok(remote_address(root, &remote));
-        }
         "history" => return status::history(root, &args),
         "tracked" => {
             return Ok(json!(query(

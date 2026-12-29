@@ -83,7 +83,7 @@ export function AvailableProjects({
               scanned = true;
               scanCheckouts(
                 folders,
-                (path, url) => {
+                (path, { url }) => {
                   if (url === null) missingFolder(true);
                   found((prev) => ({ ...prev, [path]: url || "" }));
                 },
@@ -133,7 +133,8 @@ export function AvailableProjects({
           </div>
           {matches.slice(0, limits[server] || 8).map((row) => {
             const local = matchingFolders(row.repo, folders, remotes);
-            const folder = local.length === 1 ? local[0] : undefined;
+            const folder =
+              local.length === 1 && !checking ? local[0] : undefined;
             const pending = !!row.repo && checking && !local.length;
             const download = !pending && !!row.repo && !local.length;
             const action = pending

@@ -1,32 +1,68 @@
 import { repositoryId } from "../sync/repository";
 import { git } from "./native";
 
-type Result = { url: string; problem?: never } | { url: null; problem: string };
+export type Result =
+  | { url: string; problem?: never; choices?: never }
+  | { url: null; problem: string; choices?: string[] };
+export function accepts(result: Result, repo: string) {
+  if (result.url !== null)
+    return (
+      result.url === repo ||
+      (!!repo &&
+        !!repositoryId(repo) &&
+        repositoryId(result.url) === repositoryId(repo))
+    );
+  if (!result.choices) return false;
+  return repo
+    ? result.choices.some((item) => repositoryId(item) === repositoryId(repo))
+    : !result.choices.length;
+}
+
 const active = new Map<string, Promise<Result>>();
 const cache = new Map<string, Result>();
 function readRemote(path: string, fresh: boolean) {
   const running = active.get(path);
-  if (running) return running;
+  if (!fresh && running) return running;
   const saved = cache.get(path);
   if (!fresh && saved) return Promise.resolve(saved);
   cache.delete(path);
-  const scan = git<string | null>(path, "remoteUrl")
-    .then((value): Result =>
-      value === "" || (typeof value === "string" && repositoryId(value))
-        ? { url: value }
-        : {
-            url: null,
-            problem:
-              "Choose a default Git remote with an HTTPS or SSH address. Local paths are not shared.",
-          },
-    )
+  const scan = git<string | { choices: string[] } | null>(path, "remoteUrl")
+    .then((value): Result => {
+      if (value === "" || (typeof value === "string" && repositoryId(value)))
+        return { url: value };
+      if (
+        value &&
+        typeof value === "object" &&
+        Array.isArray(value.choices) &&
+        value.choices.every(
+          (item) => typeof item === "string" && repositoryId(item),
+        )
+      )
+        return {
+          url: null,
+          choices: value.choices,
+          problem: value.choices.length
+            ? "Choose which address teammates should use."
+            : "This Git address cannot be shared. You can still share tasks and chats.",
+        };
+      return {
+        url: null,
+        problem:
+          "Choose a default Git remote with an HTTPS or SSH address. Local paths are not shared.",
+      };
+    })
     .catch((): Result => ({
       url: null,
       problem:
         "Check that Git is installed and the project folder is accessible.",
     }));
   active.set(path, scan);
+  const expires = window.setTimeout(() => {
+    if (active.get(path) === scan) active.delete(path);
+  }, 6500);
   void scan.then((result) => {
+    window.clearTimeout(expires);
+    if (active.get(path) !== scan) return;
     active.delete(path);
     if (result.url !== null) {
       cache.set(path, result);
@@ -61,7 +97,7 @@ export async function checkRemote(path: string, fresh = false) {
 
 export function scanCheckouts(
   paths: string[],
-  found: (path: string, url: string | null, problem?: string) => void,
+  found: (path: string, result: Result) => void,
   signal: AbortSignal,
 ) {
   const remaining = Array.from(new Set(paths.filter(Boolean)));
@@ -69,7 +105,7 @@ export function scanCheckouts(
     while (!signal.aborted && remaining.length) {
       const path = remaining.shift()!;
       const remote = await checkRemote(path);
-      if (!signal.aborted) found(path, remote.url, remote.problem);
+      if (!signal.aborted) found(path, remote);
     }
   }
   for (let i = 0; i < 4; i++) void scan();

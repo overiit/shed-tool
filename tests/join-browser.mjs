@@ -68,12 +68,30 @@ await browserFixture("join-browser", async (a, open, origin) =>
           await btn("Share with server");
           await p.getByText(/No Git remote. Files stay here/).waitFor();
           await p.evaluate(() => {
-            delete window.queryRemote;
+            window.queryRemote = () => ({ choices: [] });
+          });
+          await btn("Share project");
+          const choice = label("Git address for teammates");
+          await choice.selectOption({ label: "Share without a Git address" });
+          await btn("Share with server");
+          await p.evaluate(() => {
+            window.queryRemote = () => ({
+              choices: [
+                "https://example.org/studio/kitchen.git",
+                "https://example.org/tools.git",
+              ],
+            });
           });
           await btn("Share project");
           await p.getByText(/Git address changed/).waitFor();
           await p.getByText("Share with server", { exact: true }).waitFor();
-          await snap("empty-directory");
+          assert(
+            await p
+              .getByRole("button", { name: "Share with server", exact: true })
+              .isDisabled(),
+          );
+          await choice.selectOption("https://example.org/studio/kitchen.git");
+          await snap("remote-choice");
           await btn("Share with server");
           await label("Project name").fill("Kitchen Studio");
           await p
