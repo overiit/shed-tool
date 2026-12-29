@@ -130,11 +130,12 @@ function SharingOptions({
             change({ ...value, shareFilenames: e.target.checked })
           }
         />
-        Share changed filenames for collision warnings
+        Share changed filenames with teammates
       </label>
       <small>
-        Private chats hide typing and cursor. After a private run, filenames
-        stay hidden until this workspace is clean.
+        Shows project-relative paths of changed files, including new files,
+        while online. Private chats hide paths, typing and cursor. After a
+        private run, filenames stay hidden until this workspace is clean.
       </small>
     </div>
   );

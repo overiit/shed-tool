@@ -1,6 +1,8 @@
 import {
   MAX_EVENT,
   MAX_FILE,
+  PRESENCE_TTL,
+  presencePath,
   isId,
   isFileId,
   isText,
@@ -234,6 +236,7 @@ export class SyncClient {
   private startPromise?: Promise<Session>;
   private current?: PresenceInput;
   private lastPresence = "";
+  private expiry?: ReturnType<typeof setTimeout>;
   private changed = false;
   private queue?: Outbox;
   private sending = false;
@@ -404,8 +407,27 @@ export class SyncClient {
     if (this.signal.aborted) return;
     this.lifetime.abort();
     this.leave();
-    this.hooks.onPeers?.([]);
+    this.showPeers([]);
     this.hooks.onStatus?.("Disconnected");
+  }
+  private showPeers(peers: Presence[], serverTime = Date.now()) {
+    clearTimeout(this.expiry);
+    const now = Date.now();
+    const current = peers.map((p) => ({
+      ...p,
+      seen: now - Math.max(0, serverTime - p.seen),
+    }));
+    const refresh = () => {
+      const time = Date.now();
+      const live = current.filter((p) => p.seen + PRESENCE_TTL > time);
+      this.hooks.onPeers?.(live);
+      if (live.length && !this.signal.aborted)
+        this.expiry = setTimeout(
+          refresh,
+          Math.min(...live.map((p) => p.seen + PRESENCE_TTL - time)),
+        );
+    };
+    refresh();
   }
   leave() {
     if (this.current && this.session) {
@@ -443,6 +465,7 @@ export class SyncClient {
         );
         if (this.signal.aborted) return;
         if (!this.session) continue;
+        const received = Date.now();
         if (
           !Array.isArray(data.events) ||
           data.events.some(
@@ -458,7 +481,7 @@ export class SyncClient {
         }
         if (this.signal.aborted) return;
         if (Array.isArray(data.peers))
-          this.hooks.onPeers?.(
+          this.showPeers(
             data.peers.filter(
               (p) =>
                 validPresence(p) &&
@@ -468,6 +491,9 @@ export class SyncClient {
                 (p.deviceId !== this.profile.deviceId ||
                   p.keyId !== state.keyId),
             ),
+            Number.isFinite(data.serverTime)
+              ? data.serverTime! + Math.max(0, Date.now() - received)
+              : undefined,
           );
         revision = data.more ? "" : data.revision;
         if (!data.more) this.hooks.onCaughtUp?.();
@@ -483,7 +509,7 @@ export class SyncClient {
           state.version = error.server;
           this.pendingError = "";
         }
-        this.hooks.onPeers?.([]);
+        this.showPeers([]);
         this.connection = failure(error);
         this.report();
         await pause(this.signal, delay(attempt++));
@@ -504,7 +530,7 @@ export class SyncClient {
       typing: this.config.shareTyping ? data.typing?.slice(0, 2048) : undefined,
       files: !this.config.shareFilenames
         ? undefined
-        : data.files?.filter((f) => isText(f, 1024)).slice(0, 128),
+        : data.files?.filter(presencePath).slice(0, 128),
     };
     if (!validPresence({ ...data, ...this.profile }))
       throw Error("Invalid presence data.");

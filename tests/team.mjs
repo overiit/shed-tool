@@ -89,7 +89,72 @@ try {
     await label("Member label").fill("Playtester");
     await btn("Create invitation");
     invitation = await p.locator("dialog code:visible").last().innerText();
+    await p
+      .getByRole("button", { name: "Copy code", exact: true })
+      .locator("..")
+      .getByText("Done")
+      .click();
+    await label("Member label").fill("Observer");
+    await btn("Create invitation");
+    await p.getByRole("button", { name: "Copy code", exact: true }).waitFor();
+    const observer = await p.locator("dialog code:visible").last().innerText();
     await p.keyboard.press("Escape");
+    await desktop("observer", async (b) => {
+      const peer = b.p;
+      const presence = [];
+      p.on("request", (r) => {
+        if (r.url().endsWith("/presence") && r.postData())
+          presence.push(r.postData());
+      });
+      await connect(b, "Robin", observer);
+      await peer.keyboard.press("Escape");
+      writeFileSync(join(a.repo, "dish.png"), Buffer.from("Replaced"));
+      writeFileSync(join(a.repo, "card-asd.gd"), "var speed = 16\n");
+      writeFileSync(join(a.repo, ".env"), "test");
+      await title("Refresh");
+      await b.btn("Assets");
+      await peer
+        .locator('.shelfTile[title="dish.png"] .filePeer')
+        .getByText("Alice")
+        .waitFor();
+      await peer.locator('.shelfTile[title="dish.png"]').click();
+      const info = peer.locator(".inspectAsset .fileNotice");
+      await info.locator("summary").click();
+      await info.getByText(/Git usually cannot combine/).waitFor();
+      await peer
+        .getByText(/Team sync shares workspace names/)
+        .waitFor({ state: "hidden" });
+      await b.snap("asset-presence");
+      await b.title("Close assets");
+      await b.btn("Review my changes");
+      await peer.getByTitle("Refresh comparison").waitFor();
+      await peer.keyboard.press("Escape");
+      await b.btn("Files");
+      await peer.locator('.treeLabel[title="card-asd.gd"]').click();
+      await peer.locator(".fileEditor .fileNotice summary").click();
+      await peer.getByTitle("Copy question for your team").waitFor();
+      await b.snap("editor-presence");
+      assert(presence.some((raw) => raw.includes("dish.png")));
+      assert(
+        !presence.some((raw) => raw.includes(".env") || raw.includes("Users")),
+      );
+      await btn("New private chat");
+      await peer
+        .locator(".fileEditor .fileNotice")
+        .waitFor({ state: "hidden" });
+      await p
+        .locator(".tabPair")
+        .last()
+        .locator("button[aria-pressed]")
+        .click();
+      await peer.locator(".fileEditor .fileNotice").waitFor();
+      git("restore", "--", "dish.png", "card-asd.gd");
+      rmSync(join(a.repo, ".env"));
+      await title("Refresh");
+      await peer
+        .locator(".fileEditor .fileNotice")
+        .waitFor({ state: "hidden" });
+    });
     const sent = [];
     p.on("request", (r) => {
       if (r.url().startsWith(url) && r.postDataBuffer())

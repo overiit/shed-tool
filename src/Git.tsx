@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
+import { FileActivity } from "./FileActivity";
 import {
   Archive,
   ArrowDownToLine,
@@ -942,6 +943,7 @@ function Changes({ repo: r, review, begin, version }: ViewProps) {
                 title={c.path}
               >
                 <span className="grow">{c.path}</span>
+                <FileActivity compact path={c.path} />
                 <small>{label}</small>
               </button>
             </div>
@@ -980,6 +982,7 @@ function Changes({ repo: r, review, begin, version }: ViewProps) {
               </button>
             </div>
             {current.oldPath && <small>Previously {current.oldPath}</small>}
+            <FileActivity path={current.path} key={current.path} />
             {conflict(current) ? (
               <>
                 <p>

@@ -564,6 +564,7 @@ export function startSync(env: Env) {
             }
             return out({
               events,
+              serverTime: Date.now(),
               more,
               revision,
               peers:

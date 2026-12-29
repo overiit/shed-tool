@@ -27,6 +27,7 @@ export type WriteEvent = Profile &
   };
 export type SyncEvent = Sender & WriteEvent & { seq: number; created: number };
 export type Feed = {
+  serverTime?: number;
   events: SyncEvent[];
   peers?: Presence[];
   revision: string;
@@ -49,6 +50,19 @@ export const isText = (value: unknown, limit: number): value is string =>
 export const isId = (value: unknown): value is string =>
   typeof value === "string" && /^[a-zA-Z0-9._:-]{1,128}$/.test(value);
 export const isFileId = (value: string) => /^[a-f0-9]{64}$/.test(value);
+export const presencePath = (value: unknown): value is string =>
+  isText(value, 1024) &&
+  !/[\\:\u202a-\u202e\u2066-\u2069]/.test(value) &&
+  !value
+    .split("/")
+    .some(
+      (part) =>
+        !part ||
+        /^[. ]+$/.test(part) ||
+        /^(?:\.git|\.ssh|\.env(?:\..*)?|\.aws|credentials(?:\..*)?|auth\.json|id_(?:rsa|ed25519)|.*\.(?:pem|key|pfx))$/i.test(
+          part,
+        ),
+    );
 const isProfile = (input: Profile & Location) =>
   input &&
   isId(input.deviceId) &&
@@ -114,7 +128,7 @@ export const validPresence = (input: PresenceInput & Profile) =>
   (input.files === undefined ||
     (Array.isArray(input.files) &&
       input.files.length <= 128 &&
-      input.files.every((file) => isText(file, 1024)))) &&
+      input.files.every(presencePath))) &&
   [input.x, input.y].every(
     (v) => v === undefined || (Number.isFinite(v) && v >= 0 && v <= 1),
   );
