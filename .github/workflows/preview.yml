@@ -161,4 +161,5 @@ jobs:
           node tests/send-revision.mjs
           node tests/resume-revision.mjs
           node tests/runner-results.mjs
+          node tests/runner-recovery.mjs
           node sync/browser.mjs

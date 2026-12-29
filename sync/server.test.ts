@@ -20,7 +20,7 @@ import { setupOwner } from "./owner";
 import { invitationAddress, localAddress } from "../src/hosts";
 import { VERSION, compatible, serverHeaders } from "./version";
 import { ProtocolError, SyncClient, checkServer, directory } from "./client";
-import { submitRunner } from "./runner-api";
+import { runnerCall, submitRunner } from "./runner-api";
 import { MessageStream } from "./stream";
 import { localS3, digest } from "./local-s3";
 import { bucketSecrets } from "./storage-secrets";
@@ -1710,6 +1710,72 @@ test("older duplicate repositories retain all project IDs during migration", asy
   ).toBe(409);
 });
 
+test("restart rejects expired runner updates before and after a client checks the job", async () => {
+  init();
+  const id = crypto.randomUUID();
+  const config = { url: current.server.url.origin, key: owner };
+  const { code } = await runnerCall(config, "pair", { scope: "actions" });
+  const device = await runnerCall({ ...config, key: "" }, "redeem", {
+    code,
+    limit: "actions",
+    name: "Studio",
+    platform: "linux",
+    actions: ["Check"],
+  });
+  const runner = (action: string, data: object) =>
+    runnerCall(
+      { url: current.server.url.origin, key: device.key },
+      action,
+      data,
+    );
+  await runnerCall(config, "approve", { id: device.id });
+  await runner("next", {});
+  await submitRunner(config, {
+    id,
+    device: device.id,
+    head: "0".repeat(40),
+    tree: "1".repeat(40),
+    patch: "",
+    kind: "action",
+    action: "Check",
+  });
+  await runner("next", {});
+  expect(
+    (await runner("ack", { id, claim: crypto.randomUUID() })).accepted,
+  ).toBe(true);
+  await servers.pop()!.close();
+  const db = new Database(join(root, "shed.sqlite"));
+  try {
+    db.query("UPDATE runner_jobs SET updated=? WHERE id=?").run(
+      Date.now() - 62000,
+      id,
+    );
+  } finally {
+    db.close();
+  }
+  serve();
+  expect(
+    (await runner("progress", { id, batch: crypto.randomUUID(), events: [] }))
+      .cancel,
+  ).toBe(true);
+  const member = await request("keys", "POST", { label: "Neighbor" });
+  const summary = { id, summary: true };
+  for (const action of ["cancel", "status"]) {
+    expect(
+      (await call("runners/" + action, "POST", summary, member.key)).status,
+    ).toBe(404);
+    expect(await request("runners/" + action, "POST", summary)).toEqual({
+      state: "failed",
+      expired: true,
+    });
+  }
+  expect((await request("runners/status", "POST", { id })).result.expired).toBe(
+    true,
+  );
+  expect(
+    (await runner("finish", { id, result: { text: "Too late" } })).cancel,
+  ).toBe(true);
+});
 test("archive refuses old queued and running jobs until explicitly settled", async () => {
   init();
   const data = {

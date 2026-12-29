@@ -151,7 +151,7 @@ export class RunnerRoutes {
         .get(id);
     const device = (id: string) =>
       db.query<Device, [string]>("SELECT * FROM runners WHERE id=?").get(id);
-    const now = Date.now();
+    let now = Date.now();
     const policy = (id: string) =>
       db
         .query<{ ceiling: RunnerScope; scope: RunnerScope }, [string]>(
@@ -167,6 +167,7 @@ export class RunnerRoutes {
         builds = [],
         limit = "both",
       } = await body(req, 32768);
+      now = Date.now();
       if (
         !isText(code, 128) ||
         !isText(name, 64) ||
@@ -298,6 +299,7 @@ export class RunnerRoutes {
           401,
         );
       const data = await body(req, action === "finish" ? maxBody : 262144);
+      now = Date.now();
       const d = runner();
       if (!d)
         return error(
@@ -577,6 +579,7 @@ export class RunnerRoutes {
     if (!post) return error("Unknown runner route.", 404);
     if (action === "submit") {
       const data = await body(req, maxBody);
+      now = Date.now();
       const sender = authorized();
       const d = isId(data.device) && device(data.device);
       if (!d || !d.approved || !canUse(d, sender))
@@ -668,6 +671,7 @@ export class RunnerRoutes {
       return out({ id: data.id });
     }
     const data = await body(req, 4096);
+    now = Date.now();
     const sender = authorized();
     if (
       action === "link" ||
@@ -723,7 +727,6 @@ export class RunnerRoutes {
       if (!task || (task.sender !== sender.id && !sender.owner))
         return error("Unknown runner job.", 404);
       if (
-        action === "status" &&
         (task.state === "queued" || task.state === "running") &&
         now - task.updated > 60000
       )
@@ -733,22 +736,34 @@ export class RunnerRoutes {
           "UPDATE runner_jobs SET state='cancelled',payload='',result='{}',updated=? WHERE id=? AND state IN ('queued','running')",
         ).run(now, task.id);
       }
-      const rows = db
-        .query<{ seq: number; events: string }, [string, number]>(
-          "SELECT seq,events FROM runner_log WHERE job=? AND seq>? ORDER BY seq LIMIT 8",
-        )
-        .all(task.id, Number.isSafeInteger(data.after) ? data.after : 0);
       const final = job(task.id);
       if (!final) return error("This job has expired.", 404);
       const running =
         final.state === "running" ? JSON.parse(final.result) : undefined;
-      return out({
+      const summary = {
         state: final.state,
         stage: running?.stage,
         percent: running?.percent,
         heartbeatMs: running
           ? Math.max(0, Date.now() - final.updated)
           : undefined,
+      };
+      if (data.summary === true)
+        return out({
+          ...summary,
+          expired:
+            final.state === "failed" &&
+            JSON.parse(final.result).expired === true
+              ? true
+              : undefined,
+        });
+      const rows = db
+        .query<{ seq: number; events: string }, [string, number]>(
+          "SELECT seq,events FROM runner_log WHERE job=? AND seq>? ORDER BY seq LIMIT 8",
+        )
+        .all(task.id, Number.isSafeInteger(data.after) ? data.after : 0);
+      return out({
+        ...summary,
         result:
           rows.length < 8 && ["done", "failed"].includes(final.state)
             ? JSON.parse(final.result)

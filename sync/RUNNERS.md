@@ -255,10 +255,15 @@ Changed local files block application. Review the attached patch instead.
 Keep large assets in Git or LFS. Each patch is limited to 24 MiB encoded,
 previews and uploads to 12 MiB each, and a request to 48 MiB. Progress logs
 are bounded to about 4 MiB per job. Missing heartbeats expire a job after one
-minute. Work is never automatically repeated. If delivery fails, check the
+minute, including time spent restarting the server. A runner that cannot
+reach sync for 45 seconds stops the job. The server rejects late results
+even if nobody checked the job during the outage. Work is never automatically
+repeated. If delivery fails, check the
 runner terminal for a retained worktree before retrying.
 
-If the desktop exits during a job, reconnect to the same server and open the interrupted message. Choose **Cancel runner job** to stop a job still running, or **Retrieve runner result** to collect a completed reply, previews and patch for review. This does not apply the patch automatically.
+If the desktop exits during a build or agent job, reconnect to the original project and account and open the interrupted message. **Watch progress** follows the existing job through short disconnects. **Stop watching** leaves it running. **Retrieve runner result** collects the completed reply, previews and patch for review without applying edits.
+
+**Cancel runner job** retries a lost reply up to twice. If cancellation stays unconfirmed, check the original job before starting another build. A disconnected runner can take time to stop even after the server records the cancellation.
 
 Previous tool summaries accompany remote chats. Raw earlier command output stays on the client. If a stopped job left edits, the runner prints its retained checkout path. Inspect it using `git worktree list` and commit or copy any needed changes before removing the checkout with `git worktree remove PATH`.
 
@@ -275,6 +280,8 @@ output. It restarts the desktop mid-export and retrieves the original result.
 On any platform run `bun test tests/runner-client.test.ts` to simulate
 sleep, lost access, older servers, late cancellation, local conflicts and
 missing output during recovery without requiring a desktop or provider.
+
+With the UI built and Playwright installed, run `node tests/runner-recovery.mjs` to check a real local sync restart, stale heartbeat, ZIP upload, lost cancellation reply and account change using a simulated runner.
 
 Build the debug worker with `cargo build --manifest-path src-tauri/Cargo.toml --bin shed-agent`.
 Run `bun test sync/runners.test.ts` for enrollment, access, cancellation, log
