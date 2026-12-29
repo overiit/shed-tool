@@ -1,8 +1,12 @@
 # Running work on another computer
 
-Start with two checkouts of the same project. Git and the relevant tools (Codex,
-Claude Code, Godot, a compiler) must be installed on the runner. Sign in to the
-agent CLI on that computer. Keep the runner and agent executables together.
+Start with two checkouts of the same project. Install Shed, Git and any tools
+your commands need on the runner. Keep the bundled `shed-agent` helper beside
+`shed-runner`. Shed uses the helper for local changes and returned patches.
+
+- **Builds and tests** needs no Codex or Claude installation, account or API key. Only the commands saved on the runner can be requested. To check the connection, choose **Add Git check**. After pairing, review and run **Check** from Devices. It reports Git status without building the project.
+- **Agent work** needs Codex or Claude Code installed and signed in on the runner. Check login mappings before sharing access. "Agent work allowed" describes permissions and does not verify the login.
+- **Agents, builds and tests** allows both independently. A command does not start an AI session unless the command itself calls an agent.
 
 1. Connect the desktop app to your sync server. In **Runners > Set up**, choose **This computer** or **Another device**. Choose what this device may run. For local setup, enter an optional name, add any commands, then choose **Pair this computer** and skip to step 3.
 2. On a remote runner, open a terminal in the checkout. Use the displayed command. Replace the sample server URL below with the HTTPS address of your project, including its project path. A loopback address works only on the same machine. Choose **Create pairing code**, then **Copy code**. Paste it into the hidden prompt. Keep the terminal open.
@@ -15,6 +19,8 @@ agent CLI on that computer. Keep the runner and agent executables together.
 4. Choose **Use runner** for agent requests from this workspace. To run just
    one build or test, click its name on a ready device. Your chat stays on
    the original computer. Follow progress and stop work from chat.
+   The command count includes ZIP builds. Use **Build a ZIP** to see downloads
+   or **Commands without ZIP** to see commands that return only logs and changes.
 5. Check the returned files in Changes and playtest locally. Select This computer
    to go back to local execution. Disconnecting resets device selections.
 

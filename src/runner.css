@@ -12,6 +12,15 @@
   gap: 2px;
   flex-wrap: wrap;
 }
+.runnerPanel .scopeNote {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink);
+}
+.runnerAbilities small:first-child {
+  color: var(--ink);
+  margin-top: 0;
+}
 .runnerFilters select {
   min-width: 120px;
 }
