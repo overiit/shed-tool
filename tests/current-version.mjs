@@ -74,7 +74,14 @@ await desktop("current-version", async (app) => {
     .locator(".top .launch")
     .getByRole("button", { name: "Run", exact: true })
     .waitFor();
+  const run = p
+    .locator(".top .launch")
+    .getByRole("button", { name: "Run", exact: true });
+  await run.focus();
   await feed.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await delay(250);
+  assert(await run.evaluate((el) => el === document.activeElement));
+  await label("Message").focus();
   await p
     .locator(".top .launch")
     .getByText("Actions", { exact: true })
@@ -115,7 +122,16 @@ await desktop("current-version", async (app) => {
   await snap("test-and-build");
   await inline.getByText("Build failed").click();
   await btn("Hide");
-  await inline.getByRole("button", { name: "Stop", exact: true }).click();
+  await feed.evaluate((el) => (el.scrollTop = 0));
+  const stop = p
+    .locator(".top .launch")
+    .getByRole("button", { name: "Stop", exact: true });
+  await stop.hover();
+  await feed.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await delay(250);
+  await stop.click();
+  await p.mouse.move(1, 1);
+  await label("Message").focus();
   await inline.getByText(/^Stopped/).waitFor();
   await inline.getByText("Tests passed").click();
   assert.equal(readFileSync(join(repo, "ready.txt"), "utf8").trim(), "shipped");

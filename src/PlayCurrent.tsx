@@ -320,7 +320,23 @@ export function useCurrentVersion({
       </button>
     );
   };
-  const [visible, show] = useState(false);
+  const [inView, show] = useState(false);
+  const [hold, holdHeader] = useState<boolean>();
+  const visible = hold ?? inView;
+  const header = {
+    onPointerEnter: () => holdHeader(visible),
+    onPointerLeave: (e: React.PointerEvent) => {
+      if (!e.currentTarget.matches(":focus-within")) holdHeader(undefined);
+    },
+    onFocus: () => holdHeader(visible),
+    onBlur: (e: React.FocusEvent) => {
+      if (
+        !e.currentTarget.matches(":hover") &&
+        !e.currentTarget.contains(e.relatedTarget)
+      )
+        holdHeader(undefined);
+    },
+  };
   const observeRun = useCallback((element: HTMLDivElement | null) => {
     if (!element) return;
     const observer = new IntersectionObserver(
@@ -456,6 +472,7 @@ export function useCurrentVersion({
   return {
     inline,
     visible,
+    header,
     running: !!(job || builder || testing),
     button: game || saved.run || lapsed || job ? control(false) : null,
     saved,
