@@ -1,5 +1,6 @@
 import { remotePattern, repositoryId } from "./repository";
 import { Database } from "bun:sqlite";
+import { backupCommand, lockData } from "./backup";
 import {
   VERSION,
   APP_VERSION,
@@ -114,7 +115,21 @@ export function startSync(
     throw Error(
       "SHED_OWNER_KEY must have 24 to 256 printable ASCII characters without spaces.",
     );
-  mkdirSync(root, { recursive: true });
+  const release = lockData(root);
+  try {
+    return serve(env, root, release, uploadTimeout, sessionHash);
+  } catch (e) {
+    release();
+    throw e;
+  }
+}
+function serve(
+  env: Env,
+  root: string,
+  release: () => void,
+  uploadTimeout: number,
+  sessionHash?: string,
+) {
   const origins = env.SHED_ORIGINS?.split(",").map((s) => s.trim()) || defaults;
   Database.MAX_QUERY_CACHE_SIZE = Math.max(Database.MAX_QUERY_CACHE_SIZE, 128);
   const db = new Database(join(root, "shed.sqlite"), {
@@ -971,9 +986,16 @@ export function startSync(
       await server.stop(true);
       await sweeping;
       for (const scoped of scopes.values()) scoped.close();
-      await files.close();
-      db.clearQueryCache();
-      db.close();
+      try {
+        await files.close();
+      } finally {
+        try {
+          db.clearQueryCache();
+          db.close();
+        } finally {
+          release();
+        }
+      }
     },
   };
 }
@@ -1059,6 +1081,22 @@ if (import.meta.main && process.argv.slice(2).includes("--managed")) {
 } else if (import.meta.main) {
   if (process.argv.slice(2).includes("--version")) {
     console.log("Shed sync " + APP_VERSION + " / protocol " + PROTOCOL);
+    process.exit(0);
+  }
+  if (process.argv.length > 2) {
+    try {
+      backupCommand(
+        process.argv.slice(2),
+        process.env.SHED_DATA || ".shed-sync",
+      );
+    } catch (e) {
+      console.error(
+        e instanceof Error && e.constructor === Error
+          ? e.message
+          : "Backup operation failed. Check paths, permissions, free space and database integrity.",
+      );
+      process.exit(1);
+    }
     process.exit(0);
   }
   const { server } = startSync(process.env);
