@@ -17,6 +17,9 @@ config/features=PackedStringArray("4.5", "GL Compatibility")
 run/main_scene="res://timer.tscn"
 run/max_fps=30
 
+[audio]
+driver/driver="Dummy"
+
 [display]
 window/size/viewport_width=400
 window/size/viewport_height=240
@@ -36,6 +39,7 @@ script = ExtResource("1")
 const script = `extends Label
 
 var frames := 0
+var replay := FileAccess.file_exists("res://.frame-20")
 
 func _process(_delta):
     frames += 1
@@ -44,6 +48,9 @@ func _process(_delta):
         var marker = FileAccess.open("res://.frame-%d" % frames, FileAccess.WRITE)
         marker.store_string(str(OS.get_process_id()))
         marker.close()
+    if replay and frames == 20:
+        print("Timer replay finished")
+        get_tree().quit(0)
     if Time.get_ticks_msec() > 60000:
         get_tree().quit(1)
 `;
@@ -123,7 +130,35 @@ await linuxTest(async (home) => {
   await canPlay();
   assert.equal(git("rev-parse", "HEAD"), head);
   assert.equal(git("status", "--porcelain"), "");
+  const output = (expected, excluded) =>
+    execute(
+      (messages, without) =>
+        Array.from(document.querySelectorAll(".xterm-rows")).some((el) => {
+          const text = el.textContent.replace(/\s+/g, " ");
+          return (
+            el.offsetWidth &&
+            messages.every((message) => text.includes(message)) &&
+            !text.includes(without)
+          );
+        }),
+      expected,
+      excluded,
+    );
+  await wait("stopped by user", () =>
+    output(["Stopped by you."], "Process exited with code"),
+  );
   await snap("godot-stopped");
+  await clickButton(launch, "Playtest");
+  await wait("new Godot run", () => frame(20) > 1 && frame(20) !== pid, 25000);
+  await canPlay();
+  await wait("normal completion", () =>
+    output(
+      ["Timer replay finished", "Process exited with code 0"],
+      "Stopped by you.",
+    ),
+  );
+  assert.equal(git("status", "--porcelain"), "");
+  await snap("godot-replay");
   console.log(
     "Verified Godot version, playtest frames, process exit and tracked game files",
   );

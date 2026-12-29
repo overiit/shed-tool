@@ -4,7 +4,10 @@ use std::{
     collections::{HashMap, HashSet},
     io::{Read, Write},
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
 };
 use tauri::{AppHandle, Emitter};
 mod engine;
@@ -15,6 +18,7 @@ struct Session {
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     killer: Option<Box<dyn ChildKiller + Send + Sync>>,
     pid: Option<u32>,
+    stopped: Arc<AtomicBool>,
     origins: Arc<Mutex<Vec<String>>>,
 }
 impl Drop for Session {
@@ -234,6 +238,9 @@ impl Terminals {
         if matches!(op, "close" | "stop") {
             self.pending.lock().map_err(|e| e.to_string())?.remove(&id);
             let old = self.sessions.lock().map_err(|e| e.to_string())?.remove(&id);
+            if let Some(session) = old.as_ref().filter(|_| op == "stop") {
+                session.stopped.store(true, Ordering::Release);
+            }
             drop(old);
             return Ok(Value::Null);
         }
@@ -287,6 +294,7 @@ impl Terminals {
             let token = Arc::downgrade(&writer);
             let origins = Arc::new(Mutex::new(Vec::new()));
             let mut detector = args["program"].is_null().then(services::Detector::default);
+            let stopped = Arc::new(AtomicBool::new(false));
             sessions.insert(
                 id.clone(),
                 Session {
@@ -294,6 +302,7 @@ impl Terminals {
                     writer,
                     killer: Some(child.clone_killer()),
                     pid: child.process_id(),
+                    stopped: stopped.clone(),
                     origins: origins.clone(),
                 },
             );
@@ -359,7 +368,7 @@ impl Terminals {
                 drop(active);
                 let _ = app.emit(
                     "pty",
-                    json!({"id":id,"closed":true,"exit":exit,"warning":warning}),
+                    json!({"id":id,"closed":true,"exit":exit,"warning":warning, "stopped":stopped.load(Ordering::Acquire)}),
                 );
             });
             #[cfg(windows)]

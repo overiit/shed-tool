@@ -151,6 +151,7 @@ type Launch = {
   parent: string;
   text: string;
   exit?: number;
+  stopped?: boolean;
   reply?: Message;
 };
 const launches = new WeakMap<
@@ -210,9 +211,12 @@ export function prepareReview(ws: Workspace, run: PrimaryRun) {
       for (const [request, launch] of pending) records.set(request, launch);
       ws.render();
     },
-    exited(code: number) {
+    exited(code: number, stopped = false) {
       if (ws.client !== client) return;
-      for (const launch of pending.values()) launch.exit = code;
+      for (const launch of pending.values()) {
+        launch.exit = code;
+        launch.stopped = stopped;
+      }
       ws.render();
     },
   };
