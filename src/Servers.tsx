@@ -326,10 +326,12 @@ export function Servers({
     row: DirectoryProject,
     local: string,
     checkout = "",
-    created = false,
+    intent: "create" | "link" | "reconnect" = "link",
     checked?: RemoteCheck,
   ) {
     const target = projectUrl(host!.url, row.path);
+    if (intent === "reconnect" && !ws?.id)
+      throw Error("Open the saved project before reconnecting.");
     if (
       checkout &&
       !repositoryOptions(row.repo).some((option) => option.url === checkout)
@@ -352,17 +354,35 @@ export function Servers({
         throw error;
       }
       folder(local);
-    } else {
+    } else if (intent !== "reconnect") {
       const result = checked ?? (await checkRemote(local, true));
       const problem = result.problem;
-      if (created && !accepts(result, row.repo))
+      if (
+        intent === "link" &&
+        row.repo &&
+        result.choices &&
+        accepts(result, row.repo) &&
+        !(await confirmAction(
+          "This folder has several Git addresses. Link " +
+            local +
+            " to " +
+            row.name +
+            " on " +
+            host!.url +
+            " using " +
+            row.repo +
+            "?",
+        ))
+      )
+        return;
+      if (intent === "create" && !accepts(result, row.repo))
         throw Error(
           "Project shared. " +
             (problem || "The Git address changed.") +
             " Retry to link this folder.",
         );
       if (
-        !created &&
+        intent === "link" &&
         (!row.repo || !accepts(result, row.repo)) &&
         !(await confirmAction(
           (problem ? problem + " " : "The Git remote cannot be matched. ") +
@@ -380,7 +400,10 @@ export function Servers({
         local,
         "",
         { ...host!, url: target, projectId: row.id },
-        !config && include && (created || (!checkout && current === local)),
+        !config &&
+          include &&
+          (intent === "create" || (!checkout && current === local)),
+        intent === "reconnect" ? ws?.id : undefined,
       );
     } catch (e) {
       if (checkout) {
@@ -668,7 +691,7 @@ export function Servers({
                 disabled={busy || !name.trim()}
                 onClick={() =>
                   run(async () => {
-                    if (pending) return connect(pending, current, "", true);
+                    if (pending) return connect(pending, current, "", "create");
                     const { projects: fresh, archived: old } = await directory(
                       host!.url,
                       host!.key,
@@ -720,7 +743,7 @@ export function Servers({
                     });
                     list([row, ...fresh]);
                     createdRow(row);
-                    await connect(row, current, "", true, check);
+                    await connect(row, current, "", "create", check);
                   })
                 }
               >
@@ -927,7 +950,7 @@ export function Servers({
                     disabled={busy}
                     className="primary"
                     onClick={() =>
-                      run(() => connect(reconnect, current, "", true))
+                      run(() => connect(reconnect, current, "", "reconnect"))
                     }
                   >
                     Reconnect project
