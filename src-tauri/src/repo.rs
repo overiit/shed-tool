@@ -4,12 +4,22 @@ use std::io::{self, Read, Seek, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
+#[path = "repo/bundle.rs"]
+mod bundle;
 #[path = "repo/checkpoint.rs"]
 mod checkpoint;
+#[path = "repo/checks.rs"]
+mod checks;
+#[path = "repo/download.rs"]
+pub(crate) mod download;
 #[path = "repo/maintenance.rs"]
 mod maintenance;
+#[path = "repo/primary.rs"]
+pub(crate) mod primary;
 #[path = "repo/runner.rs"]
 mod runner;
+#[path = "repo/shared.rs"]
+mod shared;
 #[path = "repo/status.rs"]
 mod status;
 #[path = "repo/storage.rs"]
@@ -21,6 +31,32 @@ mod tests;
 
 type Result<T> = std::result::Result<T, String>;
 const LIMIT: usize = 64 * 1024 * 1024;
+
+fn remote_address(root: &Path, remote: &str) -> Value {
+    let url = if remote.is_empty() {
+        String::new()
+    } else {
+        query(root, &["remote", "get-url", "--", remote]).unwrap_or_default()
+    };
+    let url = if let Some(https) = url.strip_prefix("https://") {
+        let (authority, path) = https.split_once('/').unwrap_or_default();
+        format!(
+            "https://{}/{path}",
+            authority.rsplit('@').next().unwrap_or_default()
+        )
+    } else {
+        url
+    };
+    let safe = regex::Regex::new(
+        r"^((https://|ssh://git@)[a-zA-Z0-9.-]+(:[0-9]+)?/|git@[a-zA-Z0-9.-]+:)[a-zA-Z0-9_./-]+$",
+    )
+    .unwrap();
+    if remote.is_empty() || safe.is_match(&url) {
+        json!(url)
+    } else {
+        Value::Null
+    }
+}
 
 fn err(e: io::Error) -> String {
     e.to_string()
@@ -191,22 +227,39 @@ fn revision(root: &Path, rev: &str) -> Result<String> {
     )
 }
 
-fn clone_repo(root: &Path, url: &str) -> Result<()> {
-    if url.starts_with('-') || url.contains(['\n', '\r']) || url.contains("::") {
-        return Err("Invalid clone URL".into());
-    }
-    let parent = root.parent().ok_or("Select a destination directory")?;
-    let name = root.file_name().ok_or("Select a destination directory")?;
-    bytes(git(parent).args(["clone", "--", url]).arg(name))?;
-    Ok(())
-}
-
 pub(crate) fn main_checkout(root: &Path) -> Result<PathBuf> {
     let first = PathBuf::from(query(
         root,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )?);
     Ok(first.parent().ok_or("Missing main checkout")?.to_owned())
+}
+
+fn creation_base(root: &Path, args: &Value) -> Result<Option<String>> {
+    if let Some(from) = args["base"].as_str().filter(|s| !s.is_empty()) {
+        if revision(root, "HEAD").is_err()
+            && (from == "HEAD" || from == query(root, &["symbolic-ref", "--short", "HEAD"])?)
+        {
+            return Ok(None);
+        }
+        return revision(root, from).map(Some);
+    }
+    let trees = status::trees(root)?;
+    if trees.first().is_some_and(|tree| tree["bare"] == true) {
+        return Err("Choose a base branch for this bare repository".into());
+    }
+    if let Some(branch) = status::branches(root)?
+        .iter()
+        .find(|row| row["primary"] == true)
+    {
+        return Ok(Some(field(branch, "head")?.to_owned()));
+    }
+    let primary = trees
+        .into_iter()
+        .find(|tree| tree["bare"] != true && tree["prunable"] != true)
+        .ok_or("Primary workspace unavailable")?;
+    let head = field(&primary, "head")?;
+    Ok((!head.bytes().all(|b| b == b'0')).then(|| head.to_owned()))
 }
 
 fn workspace(root: &Path, args: &Value) -> Result<Value> {
@@ -232,17 +285,27 @@ fn workspace(root: &Path, args: &Value) -> Result<Value> {
     let mut cmd = git(root);
     cmd.args(["worktree", "add"]);
     if existing {
-        revision(root, &format!("refs/heads/{name}"))?;
+        let head = revision(root, &format!("refs/heads/{name}"))?;
+        if args["expected"].as_str().is_some_and(|id| id != head) {
+            return Err("The branch changed. Check the version again.".into());
+        }
         cmd.arg("--").arg(&dest).arg(name);
-    } else if revision(root, "HEAD").is_err()
-        && (matches!(args["base"].as_str(), None | Some("HEAD"))
-            || args["base"].as_str()
-                == Some(query(root, &["symbolic-ref", "--short", "HEAD"])?.as_str()))
-    {
-        cmd.args(["--orphan", "-b", name, "--"]).arg(&dest);
-    } else {
-        let from = args["base"].as_str().unwrap_or("HEAD");
-        let base = revision(root, from)?;
+    } else if let Some(base) = creation_base(root, args)? {
+        let from = args["base"].as_str().unwrap_or_default();
+        if let Some(expected) = args["expected"].as_str() {
+            let remote = status::remote(root, name)?;
+            if expected != base
+                || remote.is_empty()
+                || from != format!("{remote}/{name}")
+                || shared::remote_head(root, &remote, name)
+                    .ok()
+                    .flatten()
+                    .as_deref()
+                    != Some(expected)
+            {
+                return Err("The branch changed or is offline. Check the version again.".into());
+            }
+        }
         let remote_ref = format!("refs/remotes/{from}");
         let tracking = from
             .split_once('/')
@@ -255,12 +318,17 @@ fn workspace(root: &Path, args: &Value) -> Result<Value> {
         cmd.arg("--")
             .arg(&dest)
             .arg(if tracking { remote_ref } else { base });
+    } else {
+        if args["expected"].is_string() {
+            return Err("The branch changed. Check the version again.".into());
+        }
+        cmd.args(["--orphan", "-b", name, "--"]).arg(&dest);
     }
     bytes(&mut cmd)?;
     Ok(json!({"path":query(&dest,&["rev-parse","--show-toplevel"])?,"branch":name}))
 }
 
-fn local_lfs(root: &Path, pointer: &[u8]) -> Result<Option<Vec<u8>>> {
+fn lfs_pointer(pointer: &[u8]) -> Result<Option<(&str, u64)>> {
     if pointer.len() > 1024 || !pointer.starts_with(b"version https://git-lfs.github.com/spec/v1") {
         return Ok(None);
     }
@@ -275,6 +343,13 @@ fn local_lfs(root: &Path, pointer: &[u8]) -> Result<Option<Vec<u8>>> {
         .find_map(|l| l.strip_prefix("size "))
         .and_then(|n| n.parse::<u64>().ok())
         .ok_or("Missing LFS object size")?;
+    Ok(Some((oid, size)))
+}
+
+fn local_lfs(root: &Path, pointer: &[u8]) -> Result<Option<Vec<u8>>> {
+    let Some((oid, size)) = lfs_pointer(pointer)? else {
+        return Ok(None);
+    };
     if size > LIMIT as u64 {
         return Err("Open LFS files over 64 MiB externally".into());
     }
@@ -283,22 +358,25 @@ fn local_lfs(root: &Path, pointer: &[u8]) -> Result<Option<Vec<u8>>> {
         .lines()
         .find_map(|l| l.strip_prefix("LocalMediaDir="))
         .ok_or("Cannot find local Git LFS storage")?;
-    let path = Path::new(directory)
-        .join(&oid[..2])
-        .join(&oid[2..4])
-        .join(oid);
+    lfs_file(Path::new(directory), oid, size)?
+        .map(read)
+        .transpose()
+}
+
+fn lfs_file(directory: &Path, oid: &str, size: u64) -> Result<Option<std::fs::File>> {
+    let path = directory.join(&oid[..2]).join(&oid[2..4]).join(oid);
     if !path.try_exists().map_err(err)? {
         return Ok(None);
     }
     let actual = path.canonicalize().map_err(err)?;
-    if !actual.starts_with(Path::new(directory).canonicalize().map_err(err)?) {
+    if !actual.starts_with(directory.canonicalize().map_err(err)?) {
         return Err("Object outside Git LFS cache".into());
     }
     let object = std::fs::File::open(actual).map_err(err)?;
     if object.metadata().map_err(err)?.len() != size {
         return Err("Unexpected LFS object size".into());
     }
-    Ok(Some(read(object)?))
+    Ok(Some(object))
 }
 
 fn file(root: &Path, args: &Value) -> Result<Value> {
@@ -574,6 +652,15 @@ fn pull_request(root: &Path, op: &str, args: &Value) -> Result<Value> {
 }
 
 pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
+    run_with_progress(root, op, args, &|_, _| {})
+}
+
+pub fn run_with_progress(
+    root: &Path,
+    op: &str,
+    args: Value,
+    emit: &dyn Fn(&str, Option<u8>),
+) -> Result<Value> {
     if op == "cancelUsage" {
         return storage::cancel(field(&args, "id")?);
     }
@@ -582,7 +669,16 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
             std::fs::create_dir_all(root).map_err(err)?;
             query(root, &["init", "-b", "main"])?;
         }
-        "clone" => clone_repo(root, field(&args, "url")?)?,
+        "clone" => {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let id = format!("local-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+            download::start(root, field(&args, "url")?, &id, |_, _| {})?;
+        }
+        "cancelPreview" => return primary::cancel(field(&args, "id")?),
+        "cancelClone" => return Ok(download::cancel(field(&args, "id")?)),
+        "cloneSpace" => return download::available(root),
+        "bundleInstall" => return bundle::install(root, &args),
         _ => {}
     }
     let top = PathBuf::from(query(root, &["rev-parse", "--show-toplevel"])?);
@@ -591,39 +687,16 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
     }
     let root = top.as_path();
     let value = match op {
+        "bundlePreview" | "bundleExport" => return bundle::prepare(root, op, &args),
+        "checkState" => return checks::state(root),
+        "primaryInfo" | "primaryFetch" | "primaryAssets" | "sharedPreview" => {
+            return primary::info_with_progress(root, &args, op, emit)
+        }
         "init" | "clone" | "status" | "open" => return status::info(root),
         "remoteUrl" => {
             let branch = query(root, &["branch", "--show-current"])?;
             let remote = status::remote(root, &branch)?;
-            let url = if remote.is_empty() {
-                String::new()
-            } else {
-                query(root, &["remote", "get-url", "--", &remote]).unwrap_or_default()
-            };
-            let url = if let Some(https) = url.strip_prefix("https://") {
-                let (authority, path) = https.split_once('/').unwrap_or_default();
-                format!(
-                    "https://{}/{path}",
-                    authority.rsplit('@').next().unwrap_or_default()
-                )
-            } else if let Some(ssh) = url.strip_prefix("ssh://git@") {
-                let (host, path) = ssh.split_once('/').unwrap_or_default();
-                if host.contains(':') {
-                    return Ok(Value::Null);
-                }
-                format!("git@{host}:{path}")
-            } else {
-                url
-            };
-            let safe = regex::Regex::new(
-                r"^(https://[a-zA-Z0-9.-]+(:[0-9]+)?/|git@[a-zA-Z0-9.-]+:)[a-zA-Z0-9_./-]+$",
-            )
-            .unwrap();
-            return Ok(if remote.is_empty() || safe.is_match(&url) {
-                json!(url)
-            } else {
-                Value::Null
-            });
+            return Ok(remote_address(root, &remote));
         }
         "history" => return status::history(root, &args),
         "tracked" => {
@@ -653,6 +726,7 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
         "changedPaths" => return changed_paths(root, &args),
         "diff" => return diff(root, &args),
         "worktree" => return workspace(root, &args),
+        "sharedRevision" | "advanceShared" => return shared::run(root, op, &args),
         "runnerSnapshot" | "runnerApply" => return runner::run(root, op, &args),
         "workspaceUsage" => return storage::usage(root, args["id"].as_str()),
         "recycleCache" => return storage::recycle(root, &args),
@@ -692,7 +766,9 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
                 &[
                     "branch",
                     name,
-                    &revision(root, args["base"].as_str().unwrap_or("HEAD"))?,
+                    &creation_base(root, &args)?.ok_or(
+                        "Commit the first change in the primary workspace before creating a branch",
+                    )?,
                 ],
             )?
         }

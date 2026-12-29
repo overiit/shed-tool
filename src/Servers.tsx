@@ -1,197 +1,388 @@
+import { scanCheckouts, type Destination } from "./AvailableProjects";
+import { useDownload, downloadFolder } from "./Download";
+import type { ProjectRef } from "./projects";
 import { useEffect, useState } from "react";
-import { get, update } from "idb-keyval";
+import { savedHosts, forgetHost, remember, base, type Host } from "./hosts";
+import {
+  ProjectLocations,
+  ServerHeading,
+  ServerIdentity,
+} from "./ProjectLocations";
+import { saveServerName, useServerNames } from "./server-labels";
+import { LocalHost } from "./LocalHost";
+import type { Invitation } from "./ProjectStart";
+import { ConnectServer } from "./ConnectServer";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
-  Plus,
+  CircleCheck,
+  UserPlus,
+  ArrowLeft,
+  LaptopMinimal,
   RefreshCw,
   FolderOpen,
-  Server,
+  Settings2,
   GitBranch,
   CloudUpload,
   ArrowRight,
+  Archive,
+  MoreHorizontal,
 } from "lucide-react";
 import {
+  SyncClient,
+  directory,
+  updateProject,
+  HttpError,
+  sharedLinks,
+  type SharedLink,
   projects,
   projectUrl,
   type Config,
   type DirectoryProject,
 } from "../sync/client";
-import { git, leaf } from "./native";
-import { connectionError } from "./Team";
+import {
+  matchingFolders,
+  repositoryOptions,
+  repositoryId as identity,
+} from "../sync/repository";
+import { git, leaf, slug } from "./native";
+import { description, installCopy, publishedCopy } from "./ProjectCopy";
+import type { ProjectCopy } from "../sync/protocol";
+import { OwnerTools } from "./Team";
+import { connectionError } from "./ConnectionCheck";
 import type { Workspace } from "./session";
 import { confirmAction } from "./confirm";
 
-type Host = Pick<Config, "key" | "nickname" | "url">;
-const store = "shed.hosts.v1";
-const remotePattern =
-  /^(https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?\/|git@[a-zA-Z0-9.-]+:)[a-zA-Z0-9_./-]+$/;
-const identity = (s: string) =>
-  s
-    .replace(/^https:\/\//, "")
-    .replace(/^git@([^:]+):/, "$1/")
-    .replace(/^[^/]+/, (host) => host.toLowerCase())
-    .replace(/^github\.com\/.+/, (path) => path.toLowerCase())
-    .replace(/\.git\/?$/, "")
-    .replace(/\/$/, "");
-const base = (url: string) => projectUrl(url, "");
-export async function remember(config: Config, replace = false) {
-  const host = {
-    url: base(config.url),
-    nickname: config.nickname,
-    key: config.key,
-  };
-  await update<Host[]>(store, (previous = []) =>
-    !replace && previous.some((h) => h.url === host.url)
-      ? previous
-      : [host, ...previous.filter((h) => h.url !== host.url)],
-  );
-}
 export type LinkProject = (
   path: string,
   clone: string,
   config: Config,
   include: boolean,
+  profileId?: string,
 ) => Promise<void>;
 export function Servers({
+  destination,
+  lockInvite,
+  invitation,
   ws,
   recent,
   link,
   manage,
+  invite,
+  openProject,
+  local,
 }: {
+  lockInvite?: (busy: boolean) => void;
+  destination?: Destination;
+  invitation?: Invitation;
+  local: () => void;
   ws?: Workspace;
-  recent: string[];
+  recent: ProjectRef[];
   link: LinkProject;
   manage?: () => void;
+  invite?: () => void;
+  openProject: (id: string) => Promise<void>;
 }) {
+  useServerNames();
   const [hosts, setHosts] = useState<Host[]>([]),
     [host, select] = useState<Host>(),
+    [incoming, offer] = useState(invitation),
+    [issuing, setIssuing] = useState(false),
+    [grant, inviteTo] = useState<{ target: DirectoryProject; host: string }>(),
+    [localMode, localOnly] = useState(false),
     [form, show] = useState(false),
     [busy, wait] = useState(false),
     [error, fail] = useState(""),
+    [owner, isOwner] = useState(false),
+    [emptyRoot, hideRoot] = useState<string>(),
     [loaded, ready] = useState(false),
+    [archived, archiveList] = useState<DirectoryProject[]>(),
+    [hasArchives, showArchives] = useState(false),
+    [links, showLinks] = useState<{ id: string; links: SharedLink[] }>(),
+    [edit, manageRow] = useState<string>(),
+    [title, setTitle] = useState(""),
     [pending, createdRow] = useState<DirectoryProject>(),
     [rows, list] = useState<DirectoryProject[]>([]),
     [url, address] = useState(""),
-    [secret, key] = useState(""),
-    [nick, nickname] = useState(ws?.p.config?.nickname || ""),
     [selected, pick] = useState<DirectoryProject>(),
+    [localRow, chooseLocal] = useState<string>(),
     [path, folder] = useState(""),
     [clone, copy] = useState(false),
+    [transport, selectTransport] = useState(""),
     [remotes, found] = useState<Record<string, string>>({}),
     [filter, search] = useState(""),
     [include, share] = useState(false),
     [creating, create] = useState(false),
     [name, rename] = useState(ws ? leaf(ws.key) : "");
+  const transfer = useDownload(path, !!selected && clone);
   const config = ws?.p.config;
   const current = ws?.key || "";
+  const [available, setAvailable] = useState<ProjectCopy | null>();
+  const [problem, setProblem] = useState("");
+  const [bundle, setTransfer] = useState<{
+    label: string;
+    controller?: AbortController;
+  }>();
+  const active = bundle?.controller;
+  useEffect(() => () => active?.abort(), [active]);
+  useEffect(() => {
+    setAvailable(undefined);
+    setProblem("");
+    if (!host || !selected || selected.repo) return;
+    const controller = new AbortController();
+    publishedCopy(host, selected.id, controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted) setAvailable(result);
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) {
+          setProblem(
+            e instanceof HttpError && e.code === 404
+              ? "Update the server to download copies, or ask the owner for a trusted checkout."
+              : "Could not check for a download. Reopen this project to retry or ask the owner for a trusted copy.",
+          );
+        }
+      });
+    return () => controller.abort();
+  }, [selected, host]);
   const skipped =
     ws?.p.entries.filter(
-      (e) =>
-        !e.deleted &&
-        e.sharedProject &&
-        ["task", "doc", "action"].includes(e.type),
+      (e) => !e.deleted && e.sharedProject && ["task", "doc"].includes(e.type),
     ).length || 0;
   const origin = remotes[current] || "";
   const matching = (repo: string) =>
-    repo
-      ? Object.keys(remotes).find(
-          (k) => identity(remotes[k] || "") === identity(repo),
-        )
-      : undefined;
-  const match = rows.find(
-    (p) => origin && identity(p.repo) === identity(origin),
-  );
-  async function run(fn: () => Promise<void>) {
+    matchingFolders(repo, [current, ...recent.map((ref) => ref.path)], remotes);
+  const options = repositoryOptions(selected?.repo || "");
+  const source = options.find((item) => item.url === transport) || options[0];
+  const candidates = matching(selected?.repo || "");
+  const sameRepo = (p: DirectoryProject) =>
+    !!identity(origin) && identity(p.repo) === identity(origin);
+  const match = rows.find(sameRepo);
+  const savedMatch = !match && archived?.find(sameRepo);
+  async function change(
+    row: DirectoryProject,
+    update: { name: string } | { archived: boolean },
+  ) {
+    if (!host || busy) return;
+    if (
+      "archived" in update &&
+      !(await confirmAction(
+        update.archived
+          ? "Archive " +
+              row.name +
+              " on " +
+              host.url +
+              " for everyone? This pauses sync, invitations and shared downloads. Git files and history stay intact. Queued changes will sync when you restore the project."
+          : "Restore " +
+              row.name +
+              " on " +
+              host.url +
+              " for everyone? Queued changes from linked devices will sync, and unexpired invitations and downloads will work again.",
+      ))
+    )
+      return;
+    await run(async () => {
+      try {
+        await updateProject(
+          host.url,
+          host.key,
+          row,
+          archived?.some((p) => p.id === row.id) ?? false,
+          update,
+        );
+      } catch (error) {
+        if (error instanceof HttpError && error.code === 409) await load(host);
+        throw error;
+      }
+      await load(host);
+    });
+  }
+  function reviewLinks(row: DirectoryProject, remove?: SharedLink) {
+    if (!host || busy) return;
+    if (!remove && links?.id === row.id) return showLinks(undefined);
+    void run(async () => {
+      if (
+        remove &&
+        !(await confirmAction(
+          "Revoke the " +
+            (remove.type === "invites" ? "invitation for " : "download for ") +
+            remove.name +
+            " on " +
+            host.url +
+            "? The link will stop working permanently.",
+        ))
+      )
+        return;
+      showLinks({
+        id: row.id,
+        links: await sharedLinks(
+          projectUrl(host.url, row.path),
+          host.key,
+          remove,
+        ),
+      });
+    });
+  }
+  async function run(fn: () => Promise<unknown>) {
     wait(true);
     fail("");
     try {
       await fn();
     } catch (e) {
-      fail(await connectionError(e));
+      if (!(e instanceof DOMException && e.name === "AbortError"))
+        fail(await connectionError(e));
     } finally {
       wait(false);
     }
   }
   async function load(h: Host, save = false) {
+    chooseLocal(undefined);
     ready(false);
-    const data = await projects(h.url, h.key);
+    manageRow(undefined);
+    archiveList(undefined);
+    showLinks(undefined);
+    showArchives(false);
+    const {
+      projects: data,
+      owner,
+      emptyRoot,
+      archived,
+      archivedCount,
+    } = await directory(h.url, h.key);
+    showArchives(!!archivedCount);
+    archiveList(owner ? archived : undefined);
+    isOwner(owner);
+    hideRoot(emptyRoot);
     if (save) {
       await remember(h, true);
-      setHosts((await get(store)) || []);
+      setHosts(await savedHosts());
     }
     ready(true);
     createdRow(undefined);
     list(data);
     select(h);
     show(false);
-    key("");
     pick(undefined);
     create(false);
     search("");
+    return data;
   }
   useEffect(() => {
     void run(async () => {
-      const previous = await get<Host[]>(store);
-      let saved = previous || [];
-      if (config && !previous) {
+      let saved = await savedHosts();
+      if (config && !saved.length) {
         await remember(config);
-        saved = (await get(store)) || [];
+        saved = await savedHosts();
       }
       setHosts(saved);
+      const location = config || ws?.p.previousLink;
+      const requested = sessionStorage.getItem("openHost");
+      sessionStorage.removeItem("openHost");
+      if (destination) {
+        const server = saved.find((h) => h.url === destination.server);
+        if (!server) {
+          show(true);
+          throw Error(
+            "Server removed. Connect it again to see available projects.",
+          );
+        }
+        select(server);
+        const rows = await load(server);
+        const row = rows.find((p) => p.id === destination.projectId);
+        if (!row || row.repo !== destination.repo)
+          throw Error(
+            "The shared project changed. Choose a project from the updated list.",
+          );
+        if (
+          recent.some(
+            (ref) => ref.server === server.url && ref.projectId === row.id,
+          )
+        )
+          throw Error(
+            "This project is already linked. Open its saved folder below.",
+          );
+        pick(row);
+        folder(destination.folder || "");
+        copy(destination.download);
+        return;
+      }
       const first =
-        saved.find((h) => config && h.url === base(config.url)) || saved[0];
-      if (!first) {
+        saved.find((h) => h.url === requested) ||
+        saved.find((h) => location && h.url === base(location.url)) ||
+        saved[0];
+      if (incoming || !first) {
         show(true);
         return;
       }
       select(first);
       await load(first);
     });
-    const paths = Array.from(new Set([current, ...recent])).filter(Boolean);
-    void Promise.all(
-      paths.map(async (p) => [
-        p,
-        await git<string>(p, "remoteUrl").catch(() => ""),
-      ]),
-    ).then((a) => found(Object.fromEntries(a)));
+    const scan = new AbortController();
+    scanCheckouts(
+      [current, ...recent.map((p) => p.path)],
+      (path, remote) => found((prev) => ({ ...prev, [path]: remote || "" })),
+      scan.signal,
+    );
+    return () => scan.abort();
   }, []);
   async function connect(
     row: DirectoryProject,
     local: string,
     checkout = "",
     created = false,
+    download?: ProjectCopy,
   ) {
     const target = projectUrl(host!.url, row.path);
-    if (checkout && !remotePattern.test(checkout))
+    if (
+      checkout &&
+      !repositoryOptions(row.repo).some((option) => option.url === checkout)
+    )
       throw Error("Unsupported Git remote. Open a local checkout instead.");
-    if (!checkout) {
+    if (download) {
+      try {
+        if (
+          !(await installCopy(
+            { ...host!, url: target },
+            row,
+            download,
+            local,
+            setTransfer,
+          ))
+        )
+          return;
+      } finally {
+        setTransfer(undefined);
+      }
+    } else if (!checkout) {
       const remote = await git<string | null>(local, "remoteUrl");
       if (
         !created &&
         (remote === null ||
           !row.repo ||
-          !remote ||
+          !identity(remote) ||
           identity(remote) !== identity(row.repo)) &&
         !(await confirmAction(
           "The Git remote cannot be matched. Link this folder to " +
             row.name +
+            " on " +
+            host!.url +
             " anyway?",
         ))
       )
         return;
     }
+    if (checkout) await transfer.download(local, checkout);
     try {
       await link(
         local,
-        checkout,
+        "",
         { ...host!, url: target, projectId: row.id },
-        created && include,
+        !download &&
+          !config &&
+          include &&
+          (created || (!checkout && current === local)),
       );
     } catch (e) {
-      if (
-        checkout &&
-        (await git<string>(local, "remoteUrl").catch(() => null)) === checkout
-      ) {
+      if (checkout || download) {
         copy(false);
         folder(local);
       }
@@ -199,393 +390,995 @@ export function Servers({
     }
   }
   const add = () => {
+    localOnly(false);
     show(true);
     pick(undefined);
     create(false);
     address("");
-    key("");
-    nickname(host?.nickname || "");
     fail("");
   };
-  const visible = rows.filter((p) =>
-    (p.name + " " + p.repo).toLowerCase().includes(filter.toLowerCase()),
+  const localProjects = recent.filter((p) => !p.server);
+  const copyChoice = (
+    <label className="row">
+      <input
+        type="checkbox"
+        checked={include}
+        onChange={(e) => share(e.target.checked)}
+      />
+      Review local tasks and docs after linking
+    </label>
   );
+  const reconnect =
+    loaded &&
+    host &&
+    config &&
+    base(config.url) === host.url &&
+    config.key !== host.key &&
+    rows.find((row) => row.id === config.projectId);
+  const matchesFilter = (p: DirectoryProject) =>
+    (p.name + " " + p.repo).toLowerCase().includes(filter.toLowerCase());
+  const hiddenRows = archived?.filter(matchesFilter) || [];
+  const connection = manage && (
+    <button className="outline" onClick={manage}>
+      {config ? "Manage project sync" : "Advanced connection"}
+    </button>
+  );
+  const availableRows = rows.filter(
+    (p) => p.id !== emptyRoot || config?.projectId === p.id || p === match,
+  );
+  const visible = availableRows.filter(matchesFilter);
+  const canShare = ws && !config && loaded && owner && !match && !savedMatch;
   return (
-    <section className="serverDirectory">
-      {hosts.length > 0 && (
-        <div className="row">
-          <Server />
-          <select
-            aria-label="Saved server"
-            disabled={busy}
-            className="grow"
-            value={host?.url || ""}
-            onChange={(e) => {
-              const h = hosts.find((x) => x.url === e.target.value)!;
+    <section
+      className={incoming ? "projectBrowser acceptingTeam" : "projectBrowser"}
+    >
+      {!incoming && (
+        <ProjectLocations
+          hosts={hosts}
+          active={localMode ? "" : form ? undefined : host?.url}
+          busy={busy || issuing}
+          add={() => {
+            inviteTo(undefined);
+            offer(undefined);
+            add();
+          }}
+          select={(h) => {
+            inviteTo(undefined);
+            offer(undefined);
+            localOnly(!h);
+            pick(undefined);
+            create(false);
+            show(false);
+            fail("");
+            search("");
+            if (h) {
               select(h);
               list([]);
-              pick(undefined);
-              create(false);
-              show(false);
               void run(() => load(h));
-            }}
-          >
-            {hosts.map((h) => (
-              <option key={h.url} value={h.url}>
-                {h.url}
-              </option>
-            ))}
-          </select>
-          <button
-            title="Refresh projects"
-            disabled={busy || !host}
-            onClick={() => run(() => load(host!))}
-          >
-            <RefreshCw />
-          </button>
-          <button disabled={busy} onClick={add}>
-            <Plus /> Add server
-          </button>
-        </div>
-      )}
-      {error && <p role="alert">{error}</p>}
-      {busy && <small role="status">Connecting...</small>}
-      {form ? (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void run(() =>
-              load(
-                { url: base(url), key: secret.trim(), nickname: nick.trim() },
-                true,
-              ),
-            );
+            }
           }}
-        >
-          <h3>Add a sync server</h3>
-          <p>
-            Save a connection on this device. Choose which projects to link
-            afterwards.
-          </p>
-          <label>
-            Server address
-            <input
-              required
-              type="url"
-              placeholder="https://sync.example.org"
-              value={url}
-              onChange={(e) => address(e.target.value)}
-            />
-          </label>
-          <div className="row">
-            <label className="grow">
-              API key
-              <input
-                required
-                autoComplete="off"
-                type="password"
-                value={secret}
-                onChange={(e) => key(e.target.value)}
-              />
-            </label>
-            <label>
-              Nickname
-              <input
-                maxLength={64}
-                required
-                value={nick}
-                onChange={(e) => nickname(e.target.value)}
-              />
-            </label>
-          </div>
-          <div className="row">
-            <button
-              className="primary"
-              disabled={busy || !secret.trim() || !nick.trim()}
-            >
-              Connect server
-            </button>
-            {host && (
-              <button type="button" onClick={() => show(false)}>
-                Cancel
+        />
+      )}
+      <section className="serverDirectory">
+        {error && <p role="alert">{error}</p>}
+        {busy && !transfer.active && (
+          <small className="progressNotice" role="status">
+            {bundle?.label || "Connecting..."}
+            {active && (
+              <button type="button" onClick={() => active.abort()}>
+                Cancel download
               </button>
             )}
-          </div>
-        </form>
-      ) : creating ? (
-        <>
-          <h3>Share with server</h3>
-          <label>
-            Project name
-            <input
-              disabled={busy || !!pending}
-              value={name}
-              onChange={(e) => rename(e.target.value)}
-              maxLength={96}
-            />
-          </label>
-          <small>
-            {origin || "No shareable remote. Teammates need a local copy."}
           </small>
-          <label className="row">
-            <input
-              type="checkbox"
-              checked={include}
-              onChange={(e) => share(e.target.checked)}
-            />
-            Include existing tasks, docs and actions with their files
-          </label>
-          {skipped > 0 && (
-            <small>
-              {skipped} previously shared items stay with their original project
-              and will not be copied.
-            </small>
-          )}
-          <p>
-            Server members see workspace names, future messages, files and
-            project updates. Push code with Git. Uncommitted files stay local.
-          </p>
-          <div className="row">
-            <button
-              className="primary"
-              disabled={busy || !name.trim()}
-              onClick={() =>
-                run(async () => {
-                  if (pending) return connect(pending, current, "", true);
-                  const fresh = await projects(host!.url, host!.key);
-                  list(fresh);
-                  const existing = fresh.find(
-                    (p) => origin && identity(p.repo) === identity(origin),
-                  );
-                  if (existing) {
-                    create(false);
-                    pick(existing);
-                    folder(current);
-                    copy(false);
-                    fail(
-                      "This repository is already shared. Link the existing project.",
-                    );
-                    return;
-                  }
-                  const [row] = await projects(host!.url, host!.key, {
-                    name: name.trim(),
-                    repo: origin,
-                  });
-                  list([row, ...fresh]);
-                  createdRow(row);
-                  await connect(row, current, "", true);
-                })
-              }
-            >
-              {pending ? "Retry link" : "Share project"}
-            </button>
-            <button
-              disabled={busy}
-              onClick={() => {
-                createdRow(undefined);
-                create(false);
-              }}
-            >
-              Cancel
-            </button>
-          </div>
-        </>
-      ) : selected ? (
-        <>
-          <h3>{selected.name}</h3>
-          <small>
-            {selected.repo || "No remote. Choose a local copy of this project."}
-          </small>
-          <div className="seg row">
-            <button
-              aria-pressed={!clone}
-              onClick={() => {
-                copy(false);
-                folder(matching(selected.repo) || current);
-              }}
-            >
-              Use local folder
-            </button>
-            {selected.repo && (
-              <button
-                aria-pressed={clone}
-                onClick={() => {
-                  copy(true);
-                  folder("");
-                }}
-              >
-                Clone repository
-              </button>
-            )}
-          </div>
-          <label>
-            {clone ? "New checkout path" : "Repository folder"}
-            <div className="row">
-              <input
-                className="grow"
-                aria-label="Local checkout"
-                value={path}
-                onChange={(e) => folder(e.target.value)}
-              />
-              <button
-                title="Choose local folder"
-                onClick={async () => {
-                  const dir = await open({ directory: true });
-                  if (dir)
-                    folder(
-                      clone
-                        ? dir +
-                            "/" +
-                            (leaf(selected.repo)
-                              .replace(/\.git$/, "")
-                              .replace(/^\.+$/, "") || "checkout")
-                        : dir,
-                    );
-                }}
-              >
-                <FolderOpen />
-              </button>
-            </div>
-          </label>
-          <p>
-            Linking shares workspace names, new chats, attachments and project
-            updates with all server members. Code travels through Git.
-          </p>
-          <div className="row">
-            <button
-              className="primary"
-              disabled={busy || !path.trim()}
-              onClick={() =>
-                run(() =>
-                  connect(selected, path.trim(), clone ? selected.repo : ""),
-                )
-              }
-            >
-              {clone ? "Clone and link" : "Link and open"}
-            </button>
-            <button disabled={busy} onClick={() => pick(undefined)}>
-              Back
-            </button>
-          </div>
-        </>
-      ) : (
-        host && (
+        )}
+        {!incoming &&
+        grant &&
+        owner &&
+        host &&
+        host.url === grant.host &&
+        loaded ? (
+          <DirectoryInvite
+            key={grant.host + grant.target.id}
+            busy={issuing}
+            lock={(pending) => {
+              setIssuing(pending);
+              lockInvite?.(pending);
+            }}
+            host={host}
+            project={grant.target}
+            back={() => inviteTo(undefined)}
+          />
+        ) : localMode ? (
           <>
-            {ws && !config && (
-              <div className="serverShare row">
-                <CloudUpload />
-                <div className="grow">
-                  <strong>{leaf(current)}</strong>
-                  <small>
-                    {match
-                      ? "Matching repository on server"
-                      : origin || "Local repository"}
-                  </small>
-                </div>
-                <button
-                  className="primary"
-                  disabled={busy || !loaded || !(current in remotes)}
-                  onClick={() =>
-                    match
-                      ? (pick(match), folder(current), copy(false))
-                      : create(true)
-                  }
-                >
-                  {match ? "Link project" : "Share with server"}
-                </button>
-              </div>
-            )}
-            <div className="row">
-              <h3 className="grow">Server projects</h3>
-              <input
-                type="search"
-                placeholder="Find a project"
-                value={filter}
-                onChange={(e) => search(e.target.value)}
-              />
-            </div>
-            {!visible.length && !busy && (
-              <p>
-                {filter
-                  ? "No matching projects."
-                  : "No projects yet. Open a repository to share it here."}
-              </p>
-            )}
-            {visible.map((row) => {
-              const local = matching(row.repo);
-              const linked =
-                config?.projectId === row.id && base(config.url) === host.url;
-              return (
-                <button
-                  key={row.id}
-                  disabled={busy}
-                  className="serverProject"
-                  onClick={() => {
-                    if (linked && manage) return manage();
-                    pick(row);
-                    folder(local || "");
-                    copy(!local && !!row.repo);
-                    fail("");
-                  }}
-                >
-                  <GitBranch />
-                  <span className="grow">
-                    <strong>{row.name}</strong>
-                    <small>{row.repo || "Local copies only"}</small>
-                  </span>
-                  <small>
-                    {linked ? "Linked" : local ? "Local match" : "Add locally"}
-                  </small>
-                  <ArrowRight />
-                </button>
-              );
-            })}
-            <div className="row wrap">
-              <small className="grow">
-                {error ? "Saved server" : "Connected as " + host.nickname}
-              </small>
+            <h3>This computer</h3>
+            <p>
+              Local chats and tasks stay on this device. Choose a server to
+              share the open project.
+            </p>
+            {localProjects.map((p) => (
               <button
-                onClick={() => {
-                  add();
-                  address(host.url);
-                }}
+                className="serverProject"
+                disabled={busy}
+                key={p.id}
+                onClick={() => run(() => openProject(p.id))}
               >
-                Edit connection
+                <LaptopMinimal />
+                <span className="grow">
+                  <strong>{leaf(p.path)}</strong>
+                  <small>{p.path}</small>
+                </span>
+                <small>{ws?.id === p.id ? "Current" : "Open"}</small>
+                <ArrowRight />
               </button>
+            ))}
+            <button className="outline" disabled={busy} onClick={local}>
+              <FolderOpen /> Open or create a local project
+            </button>
+          </>
+        ) : form ? (
+          <>
+            <ConnectServer
+              key={incoming ? "invite" : url}
+              initial={{
+                url,
+                invitation: incoming,
+                nickname:
+                  hosts.find((h) => incoming && h.url === base(incoming.url))
+                    ?.nickname ||
+                  host?.nickname ||
+                  config?.nickname ||
+                  "",
+              }}
+              hosts={hosts}
+              busy={busy}
+              clearError={() => fail("")}
+              saved={(h) => {
+                offer(undefined);
+                select(h);
+                show(false);
+                list([]);
+                void run(() => load(h));
+              }}
+              cancel={host ? () => show(false) : undefined}
+              submit={(connect, invited) => {
+                if (invited) lockInvite?.(true);
+                void run(async () => {
+                  const config = await connect();
+                  const h = {
+                    url: base(config.url),
+                    nickname: config.nickname,
+                    key: config.key,
+                  };
+                  if (invited) {
+                    setHosts(await savedHosts());
+                  }
+                  const rows = await load(h, !invited);
+                  if (invited) offer(undefined);
+                  const target =
+                    invited &&
+                    rows.find(
+                      (row) =>
+                        row.id === config.projectId &&
+                        projectUrl(h.url, row.path) === config.url,
+                    );
+                  if (invited && config.projectId && !target)
+                    throw Error(
+                      "Your sign-in is saved. The invited project is unavailable. Ask the owner to check whether it was archived.",
+                    );
+                  if (target) {
+                    const local = matching(target.repo)[0];
+                    share(false);
+                    selectTransport("");
+                    pick(target);
+                    folder(local || "");
+                    copy(!local && !!target.repo);
+                  }
+                }).finally(() => {
+                  if (invited) lockInvite?.(false);
+                });
+              }}
+            />
+            {!url && !incoming && (
+              <details className="localHostSetup">
+                <summary>Host on this computer</summary>
+                <LocalHost
+                  compact
+                  disabled={busy}
+                  connect={async (h) => {
+                    await load(
+                      { ...h, nickname: config?.nickname || "You" },
+                      true,
+                    );
+                  }}
+                />
+              </details>
+            )}
+          </>
+        ) : creating ? (
+          <>
+            <h3>Share with server</h3>
+            <ServerIdentity url={host!.url} />
+            <label>
+              Project name
+              <input
+                disabled={busy || !!pending}
+                value={name}
+                onChange={(e) => rename(e.target.value)}
+                maxLength={96}
+              />
+            </label>
+            <small>
+              {origin ||
+                "No Git remote. Files stay here. After sharing, you can publish a committed copy in Settings > Team sync."}
+            </small>
+            {copyChoice}
+            {skipped > 0 && (
+              <small>
+                {skipped} previously shared items stay with their original
+                project and will not be copied.
+              </small>
+            )}
+            <SharingScope local remote={!!origin} />
+            <div className="row">
               <button
+                className="primary"
+                disabled={busy || !name.trim()}
                 onClick={() =>
                   run(async () => {
-                    if (
-                      !(await confirmAction(
-                        "Forget this saved connection? Linked projects keep their own connection until disconnected.",
-                      ))
-                    )
-                      return;
-                    await update<Host[]>(store, (prev = []) =>
-                      prev.filter((h) => h.url !== host.url),
+                    if (pending) return connect(pending, current, "", true);
+                    const { projects: fresh, archived: old } = await directory(
+                      host!.url,
+                      host!.key,
                     );
-                    const next = hosts.filter((h) => h.url !== host.url);
-                    setHosts(next);
-                    select(next[0]);
-                    list([]);
-                    if (next.length) await load(next[0]);
-                    else show(true);
+                    archiveList(old);
+                    list(fresh);
+                    const existing = fresh.find(
+                      (p) =>
+                        identity(origin) &&
+                        identity(p.repo) === identity(origin),
+                    );
+                    if (existing) {
+                      create(false);
+                      pick(existing);
+                      folder(current);
+                      copy(false);
+                      fail(
+                        "This repository is already shared. Link the existing project.",
+                      );
+                      return;
+                    }
+                    if (old?.some(sameRepo)) {
+                      create(false);
+                      search("");
+                      fail(
+                        "This repository is archived. Restore the existing project below.",
+                      );
+                      return;
+                    }
+                    const [row] = await projects(host!.url, host!.key, {
+                      name: name.trim(),
+                      repo: origin,
+                    });
+                    list([row, ...fresh]);
+                    createdRow(row);
+                    await connect(row, current, "", true);
                   })
                 }
               >
-                Forget server
+                {pending ? "Retry link" : "Share project"}
+              </button>
+              <button
+                disabled={busy}
+                onClick={() => {
+                  createdRow(undefined);
+                  create(false);
+                }}
+              >
+                Cancel
               </button>
             </div>
           </>
-        )
-      )}
-      {manage && (
-        <button className="outline" onClick={manage}>
-          {config
-            ? "Manage project sync"
-            : "Invitation code or advanced connection"}
-        </button>
-      )}
+        ) : selected ? (
+          <>
+            <h3>{selected.name}</h3>
+            {destination?.incomplete &&
+              selected.id === destination.projectId &&
+              clone && (
+                <small role="status">
+                  Some recent folders could not be checked. If you already have
+                  this project, choose I have the folder.
+                </small>
+              )}
+            <ServerIdentity url={host!.url} />
+            {selected.repo ? (
+              <small>
+                {clone && options.length > 1
+                  ? "Use the same Git account you use for this repository."
+                  : selected.repo}
+              </small>
+            ) : available ? (
+              <div className="copyPanel">
+                <strong>Copy from the owner</strong>
+                <code>{description(available)}</code>
+                <small>
+                  Published {new Date(available.published).toLocaleString()}.
+                  Includes the full branch history. Files do not update
+                  automatically.
+                </small>
+              </div>
+            ) : (
+              <small>
+                {problem ||
+                  (available === null
+                    ? "No download yet. Ask the owner to publish a copy in Team sync or send you the project with its Git history."
+                    : "Checking for a project copy...")}
+              </small>
+            )}
+            <div className="seg row">
+              <button
+                aria-pressed={!clone}
+                disabled={busy}
+                onClick={() => {
+                  copy(false);
+                  folder(candidates[0] || current);
+                }}
+              >
+                I have the folder
+              </button>
+              {(selected.repo || available) && (
+                <button
+                  aria-pressed={clone}
+                  disabled={busy}
+                  onClick={() => {
+                    copy(true);
+                    folder("");
+                  }}
+                >
+                  Download a copy
+                </button>
+              )}
+            </div>
+            {clone && selected.repo && !source && (
+              <p role="alert">
+                This address cannot be downloaded here. Get a local copy with
+                Git and choose I have the folder.
+              </p>
+            )}
+            {clone && options.length > 1 && (
+              <label>
+                Download using
+                <select
+                  aria-label="Download using"
+                  value={source.url}
+                  onChange={(e) => selectTransport(e.target.value)}
+                >
+                  {options.map((o) => (
+                    <option key={o.url} value={o.url}>
+                      {o.label} /{" "}
+                      {o.label === "HTTPS" ? "Git sign-in" : "SSH key"}
+                    </option>
+                  ))}
+                </select>
+                <small>{source.url}</small>
+              </label>
+            )}
+            {!clone && candidates.length > 1 && (
+              <div className="folderMatches">
+                <strong>Matching folders</strong>
+                {candidates.map((dir) => (
+                  <button
+                    type="button"
+                    className="serverProject"
+                    key={dir}
+                    aria-pressed={path === dir}
+                    onClick={() => folder(dir)}
+                  >
+                    <FolderOpen />
+                    <span className="grow">
+                      <strong>{leaf(dir)}</strong>
+                      <small>{dir}</small>
+                    </span>
+                    {dir === current && <small>Open now</small>}
+                  </button>
+                ))}
+              </div>
+            )}
+            <label>
+              {clone ? "Save to a new folder" : "Project folder"}
+              <div className="row">
+                <input
+                  className="grow"
+                  aria-label="Local checkout"
+                  disabled={busy}
+                  value={path}
+                  onChange={(e) => folder(e.target.value)}
+                />
+                <button
+                  title="Choose local folder"
+                  disabled={busy}
+                  onClick={async () => {
+                    const dir = await open({ directory: true });
+                    if (dir)
+                      folder(
+                        clone
+                          ? downloadFolder(
+                              dir,
+                              selected.repo || slug(selected.name, []),
+                            )
+                          : dir,
+                      );
+                  }}
+                >
+                  <FolderOpen />
+                </button>
+              </div>
+            </label>
+            {!clone && candidates.includes(path) && (
+              <div className="matchedFolder">
+                <CircleCheck size={16} />{" "}
+                <span>Matching project found. No download needed.</span>
+              </div>
+            )}
+            {transfer.indicator}
+            {current && !config && !clone && current === path && copyChoice}
+            <SharingScope
+              local={
+                !clone && recent.some((ref) => ref.path === path && !ref.server)
+              }
+              remote={!!selected.repo}
+            />
+            {!transfer.active && (
+              <div className="row">
+                <button
+                  className="primary"
+                  disabled={
+                    busy ||
+                    !path.trim() ||
+                    (clone && (selected.repo ? !source : !available))
+                  }
+                  onClick={() =>
+                    run(() =>
+                      connect(
+                        selected,
+                        path.trim(),
+                        clone && selected.repo ? source?.url : "",
+                        false,
+                        clone && !selected.repo
+                          ? (available ?? undefined)
+                          : undefined,
+                      ),
+                    )
+                  }
+                >
+                  {clone ? "Download and open" : "Link and open"}
+                </button>
+                <button disabled={busy} onClick={() => pick(undefined)}>
+                  Back
+                </button>
+              </div>
+            )}
+          </>
+        ) : (
+          host && (
+            <>
+              <ServerHeading
+                key={"heading:" + host.url}
+                url={host.url}
+                busy={busy}
+                status={
+                  loaded
+                    ? host.nickname + " / " + (owner ? "Owner" : "Member")
+                    : "Saved server"
+                }
+              >
+                <button
+                  title="Refresh projects"
+                  disabled={busy}
+                  onClick={() => run(() => load(host))}
+                >
+                  <RefreshCw />
+                </button>
+                <button
+                  title="Edit connection"
+                  disabled={busy}
+                  onClick={() => {
+                    add();
+                    address(host.url);
+                  }}
+                >
+                  <Settings2 />
+                </button>
+              </ServerHeading>
+              {reconnect && (
+                <div className="serverShare row">
+                  <div className="grow">
+                    <strong>New sign-in available</strong>
+                    <small>{reconnect.name} still uses the previous key.</small>
+                  </div>
+                  <button
+                    disabled={busy}
+                    className="primary"
+                    onClick={() =>
+                      run(() => connect(reconnect, current, "", true))
+                    }
+                  >
+                    Reconnect project
+                  </button>
+                </div>
+              )}
+              {canShare && (
+                <div className="serverShare row">
+                  <CloudUpload />
+                  <div className="grow">
+                    <strong>{leaf(current)}</strong>
+                    <small>{origin || "Local repository"}</small>
+                  </div>
+                  <button
+                    className="primary"
+                    disabled={busy || !loaded || !(current in remotes)}
+                    onClick={() => {
+                      share(false);
+                      create(true);
+                    }}
+                  >
+                    Share with server
+                  </button>
+                </div>
+              )}
+              {(availableRows.length > 0 || !!archived?.length || filter) && (
+                <div className="row">
+                  <strong className="grow">Projects</strong>
+                  <input
+                    aria-label="Find a server project"
+                    type="search"
+                    placeholder="Find a project"
+                    value={filter}
+                    onChange={(e) => search(e.target.value)}
+                  />
+                </div>
+              )}
+              {!visible.length && !hiddenRows.length && !busy && loaded && (
+                <p>
+                  {filter
+                    ? "No matching projects."
+                    : owner
+                      ? canShare
+                        ? "Share the open project first. Then invite teammates to join."
+                        : savedMatch
+                          ? "Restore the archived project to resume sharing."
+                          : "Open a repository to share it here."
+                      : "No projects yet. Ask the owner to share one."}
+                </p>
+              )}
+              {visible.map((row) => {
+                const profiles = recent.filter(
+                  (ref) => ref.server === host.url && ref.projectId === row.id,
+                );
+                const saved =
+                  profiles.find((ref) => ref.id === ws?.id) ||
+                  profiles.find((ref) => !ref.offline) ||
+                  profiles[0];
+                const local = matching(row.repo)[0];
+                const linked =
+                  config?.projectId === row.id && base(config.url) === host.url;
+                const different = linked && config.key !== host.key;
+                const chooseAnother = () => {
+                  share(false);
+                  selectTransport("");
+                  pick(row);
+                  folder(local || "");
+                  copy(!local && !!row.repo);
+                  fail("");
+                };
+                const openSaved = (existing: Pick<ProjectRef, "path" | "id">) =>
+                  void run(async () => {
+                    try {
+                      await link(
+                        existing.path,
+                        "",
+                        {
+                          ...host,
+                          url: projectUrl(host.url, row.path),
+                          projectId: row.id,
+                        },
+                        false,
+                        existing.id,
+                      );
+                    } catch (e) {
+                      if (!(
+                        e instanceof DOMException && e.name === "AbortError"
+                      ))
+                        chooseLocal(row.id);
+                      throw e;
+                    }
+                  });
+                const multiple = profiles.length > 1;
+                return (
+                  <div key={row.id}>
+                    <div className="row directoryItem">
+                      <button
+                        disabled={busy}
+                        className="serverProject"
+                        onClick={() => {
+                          if (multiple || saved?.offline)
+                            return chooseLocal(
+                              localRow === row.id ? undefined : row.id,
+                            );
+                          if (linked && !different && manage) return manage();
+                          const existing =
+                            linked && ws ? { path: ws.key, id: ws.id } : saved;
+                          if (existing) return openSaved(existing);
+                          chooseAnother();
+                        }}
+                      >
+                        <GitBranch />
+                        <span className="grow">
+                          <strong>{row.name}</strong>
+                          <small>
+                            {multiple
+                              ? profiles.length + " folders"
+                              : saved?.path || row.repo || "No Git remote"}
+                          </small>
+                        </span>
+                        <small>
+                          {multiple || saved?.offline
+                            ? "Choose folder"
+                            : different
+                              ? "Choose sign-in"
+                              : linked
+                                ? "Linked"
+                                : saved
+                                  ? "Open"
+                                  : local
+                                    ? "Link project"
+                                    : row.repo
+                                      ? "Download"
+                                      : "Add folder"}
+                        </small>
+                        <ArrowRight />
+                      </button>
+                      {loaded && owner && !linked && (
+                        <button
+                          title={"Invite to " + row.name}
+                          disabled={busy}
+                          onClick={() => {
+                            fail("");
+                            inviteTo({ target: row, host: host.url });
+                          }}
+                        >
+                          <UserPlus />
+                        </button>
+                      )}
+                      {loaded && archived && (
+                        <button
+                          title={"Manage " + row.name}
+                          aria-expanded={edit === row.id}
+                          disabled={busy}
+                          onClick={() => {
+                            manageRow(edit === row.id ? undefined : row.id);
+                            setTitle(row.name);
+                          }}
+                        >
+                          <MoreHorizontal />
+                        </button>
+                      )}
+                    </div>
+                    {localRow === row.id && (
+                      <div className="folderMatches">
+                        {profiles.map((ref) => (
+                          <button
+                            key={ref.id}
+                            className="serverProject"
+                            disabled={busy}
+                            onClick={() => openSaved(ref)}
+                          >
+                            <FolderOpen />
+                            <span className="grow">
+                              <small>{ref.path}</small>
+                            </span>
+                            {ref.offline ? "Reconnect" : "Open"}
+                          </button>
+                        ))}
+                        <button disabled={busy} onClick={chooseAnother}>
+                          Choose another folder
+                        </button>
+                      </div>
+                    )}
+                    {edit === row.id && loaded && (
+                      <form
+                        className="directoryEdit"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          if (title.trim() && title.trim() !== row.name)
+                            void change(row, { name: title.trim() });
+                        }}
+                      >
+                        <label>
+                          Server project name
+                          <input
+                            autoFocus
+                            disabled={busy}
+                            maxLength={96}
+                            value={title}
+                            onChange={(e) => setTitle(e.target.value)}
+                          />
+                        </label>
+                        <div className="row wrap">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => change(row, { archived: true })}
+                          >
+                            <Archive />
+                            Archive project
+                          </button>
+                          <span className="grow" />
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => manageRow(undefined)}
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            className="primary"
+                            disabled={
+                              busy || !title.trim() || title.trim() === row.name
+                            }
+                          >
+                            Save name
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                );
+              })}
+              {loaded && !owner && hasArchives && (
+                <small>
+                  Archived projects are hidden. Ask the owner to restore a
+                  missing project.
+                </small>
+              )}
+              {loaded && hiddenRows.length > 0 && (
+                <details
+                  className="sharedSpace"
+                  open={
+                    !!savedMatch ||
+                    !!filter ||
+                    !visible.length ||
+                    hiddenRows.some((row) => row.id === config?.projectId)
+                  }
+                >
+                  <summary>Archived ({hiddenRows.length})</summary>
+                  {hiddenRows.map((row) => (
+                    <div key={row.id}>
+                      <div className="row wrap archivedProject">
+                        <Archive />
+                        <div className="grow">
+                          <strong>{row.name}</strong>
+                          <small>{row.repo || "Local copies only"}</small>
+                          {row === savedMatch && (
+                            <small>
+                              This repository is already here. Restore it to
+                              resume sharing.
+                            </small>
+                          )}
+                        </div>
+                        <button
+                          disabled={busy}
+                          aria-expanded={links?.id === row.id}
+                          onClick={() => reviewLinks(row)}
+                        >
+                          Review links
+                        </button>
+                        <button
+                          title={"Restore " + row.name}
+                          disabled={busy}
+                          onClick={() => change(row, { archived: false })}
+                        >
+                          Restore
+                        </button>
+                      </div>
+                      {links?.id === row.id && (
+                        <div className="directoryEdit">
+                          {!links.links.length && (
+                            <small>
+                              No pending invitations or shared downloads.
+                            </small>
+                          )}
+                          {links.links.map((link) => (
+                            <div key={link.id} className="row">
+                              <span className="grow">
+                                {link.type === "invites" ? "Invite" : "Build"} /{" "}
+                                {link.name}
+                                <small>
+                                  Expires{" "}
+                                  {new Date(link.expires).toLocaleString()}
+                                </small>
+                              </span>
+                              <button
+                                disabled={busy}
+                                onClick={() => reviewLinks(row, link)}
+                              >
+                                Revoke
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </details>
+              )}
+              {!reconnect &&
+                ws?.session?.owner &&
+                !archived?.some((row) => row.id === config?.projectId) &&
+                config &&
+                base(config.url) === host.url &&
+                invite && (
+                  <button className="primary" onClick={invite}>
+                    Invite a teammate
+                  </button>
+                )}
+              <div className="row wrap directoryFoot">
+                <small className="grow">
+                  {owner
+                    ? "Only you can add projects here."
+                    : "Ask the server owner to share more projects."}
+                </small>
+              </div>
+              <details className="serverOptions" key={host.url}>
+                <summary>Connection options</summary>
+                {loaded && connection}
+                <button
+                  disabled={busy}
+                  onClick={() =>
+                    run(async () => {
+                      if (
+                        !(await confirmAction(
+                          "Forget " +
+                            host.url +
+                            " and its name on this device? Linked projects keep their own connection until disconnected.",
+                        ))
+                      )
+                        return;
+                      await forgetHost(host.url);
+                      try {
+                        saveServerName(host.url, "");
+                      } catch {
+                        fail(
+                          "The server was forgotten, but Shed could not clear its name on this device.",
+                        );
+                      }
+                      const next = hosts.filter((h) => h.url !== host.url);
+                      setHosts(next);
+                      select(next[0]);
+                      list([]);
+                      if (next.length) await load(next[0]);
+                      else show(true);
+                    })
+                  }
+                >
+                  Forget server
+                </button>
+              </details>
+            </>
+          )
+        )}
+        {!localMode &&
+          !creating &&
+          !selected &&
+          !busy &&
+          error &&
+          (!loaded || form) &&
+          connection}
+      </section>
     </section>
+  );
+}
+
+function SharingScope({ local, remote }: { local: boolean; remote: boolean }) {
+  return (
+    <div className="sharingScope">
+      {local && (
+        <p>
+          <b>This computer</b>
+          <span>
+            Your local project keeps its chats and tasks. Both projects use the
+            same files and have separate chats. Copied items are independent.
+          </span>
+        </p>
+      )}
+      <p>
+        <b>Team</b>
+        <span>
+          Members see new team chats, attachments, tasks, docs, workspace names,
+          branch names and commit IDs, even before you push.
+        </span>
+      </p>
+      <p>
+        <b>Files</b>
+        <span>
+          {remote
+            ? "Push changes with Git to share updated files."
+            : "Use a shared Git remote for ongoing code changes."}
+        </span>
+      </p>
+    </div>
+  );
+}
+
+function DirectoryInvite({
+  host,
+  project,
+  back,
+  lock,
+  busy,
+}: {
+  lock: (pending: boolean) => void;
+  busy: boolean;
+  host: Host;
+  project: DirectoryProject;
+  back: () => void;
+}) {
+  const [verified, ready] = useState<{ client: SyncClient; name: string }>();
+  const [error, fail] = useState("");
+  const [notice, notify] = useState("");
+  const [attempt, retry] = useState(0);
+  useEffect(() => {
+    ready(undefined);
+    fail("");
+    notify("");
+    const client = new SyncClient({
+      nickname: host.nickname,
+      key: host.key,
+      url: projectUrl(host.url, project.path),
+      projectId: project.id,
+    });
+    let active = true;
+    client
+      .verifyOwner()
+      .then(({ name }) => {
+        if (active) ready({ client, name });
+      })
+      .catch(async (e) => {
+        const message = await connectionError(e);
+        if (active) fail(message);
+      });
+    return () => {
+      active = false;
+      client.stop();
+    };
+  }, [host.url, host.key, host.nickname, project.id, project.path, attempt]);
+  return (
+    <>
+      <button className="backToProjects" disabled={busy} onClick={back}>
+        <ArrowLeft /> Server projects
+      </button>
+      {error ? (
+        <>
+          <p role="alert">{error}</p>
+          <button onClick={() => retry(attempt + 1)}>Retry verification</button>
+        </>
+      ) : verified ? (
+        <>
+          <div className="inviteDestination">
+            <strong>{verified.name}</strong>
+            <ServerIdentity url={host.url} />
+          </div>
+          <OwnerTools
+            compact
+            holdUntilDone
+            client={verified.client}
+            lockInvite={lock}
+            notify={notify}
+          />
+          {notice && <small role="status">{notice}</small>}
+        </>
+      ) : (
+        <p role="status">Checking owner access...</p>
+      )}
+    </>
   );
 }

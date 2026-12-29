@@ -73,7 +73,54 @@ export function playtests(
   const find = db.query<{ size: number }, [string, string]>(
     "SELECT size FROM build_parts JOIN files USING(id) WHERE project=? AND id=?",
   );
+  function downloadBuild(
+    build: Pick<Build, "name" | "parts" | "bytes"> & { id?: string },
+    headers: Record<string, string>,
+  ) {
+    const parts = JSON.parse(build.parts) as string[];
+    db.query(
+      "UPDATE build_parts SET touched=? WHERE project=? AND id IN (SELECT value FROM json_each(?))",
+    ).run(Date.now(), project, build.parts);
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    const body = new ReadableStream<Uint8Array>({
+      async pull(c) {
+        for (;;) {
+          if (!reader) {
+            const next = parts.shift();
+            if (!next) {
+              c.close();
+              if (build.id)
+                db.query(
+                  "UPDATE playtests SET downloads=downloads+1 WHERE id=?",
+                ).run(build.id);
+              return;
+            }
+            reader = storage.read(next).stream().getReader();
+          }
+          const result = await reader.read();
+          if (result.done) {
+            reader = undefined;
+            continue;
+          }
+          c.enqueue(result.value);
+          return;
+        }
+      },
+      async cancel() {
+        await reader?.cancel();
+      },
+    });
+    return new Response(body, {
+      headers: {
+        ...headers,
+        "Content-Type": "application/zip",
+        "Content-Length": String(build.bytes),
+        "Content-Disposition": 'attachment; filename="' + build.name + '"',
+      },
+    });
+  }
   return {
+    downloadBuild,
     list() {
       return db
         .query(
@@ -163,46 +210,7 @@ export function playtests(
           },
         );
       }
-      const parts = JSON.parse(build.parts) as string[];
-      db.query(
-        "UPDATE build_parts SET touched=? WHERE project=? AND id IN (SELECT value FROM json_each(?))",
-      ).run(Date.now(), project, build.parts);
-      let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-      const body = new ReadableStream<Uint8Array>({
-        async pull(c) {
-          for (;;) {
-            if (!reader) {
-              const next = parts.shift();
-              if (!next) {
-                c.close();
-                db.query(
-                  "UPDATE playtests SET downloads=downloads+1 WHERE id=?",
-                ).run(build.id);
-                return;
-              }
-              reader = storage.read(next).stream().getReader();
-            }
-            const result = await reader.read();
-            if (result.done) {
-              reader = undefined;
-              continue;
-            }
-            c.enqueue(result.value);
-            return;
-          }
-        },
-        async cancel() {
-          await reader?.cancel();
-        },
-      });
-      return new Response(body, {
-        headers: {
-          ...headers,
-          "Content-Type": "application/zip",
-          "Content-Length": String(build.bytes),
-          "Content-Disposition": 'attachment; filename="' + build.name + '"',
-        },
-      });
+      return downloadBuild(build, headers);
     },
   };
 }

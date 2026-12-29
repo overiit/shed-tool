@@ -5,20 +5,49 @@ Use one Compose service and one local data volume for the whole team. The server
 ## Coolify
 
 1. Create a Docker Compose application from `overiit/shed-tool` on `main`. Set the base directory to `/` and Compose location to `/compose.yaml`. Use only that file. Keep the existing resource and its data volume if redeploying.
-2. Run `openssl rand -hex 32` locally. Save the result in a password manager and set it as the private runtime variable `SHED_OWNER_KEY` in Coolify. Disable build-time injection. Use the same key on subsequent deploys. Do not paste it in Git, logs or support tickets. Container administrators can inspect runtime variables.
-3. Keep `/data` on its named volume. A single server hosts multiple projects. In Team sync, use any server key to choose or create a project. All keys can access all projects.
-4. Point your DNS record at the host. Under Domains, route the `sync` service to internal HTTP port `4320`, for example `https://sync.example.org:4320`. Coolify terminates TLS. Leave host port mappings empty. See [Coolify Compose domains](https://coolify.io/docs/applications/builds/docker-compose).
-5. Deploy and check `curl -i https://sync.example.org/v1/version`. Expect HTTP 200 and JSON with a release and protocol. Use `https://sync.example.org` in Shed under Team sync with the owner key. Issue separate keys or invitations for teammates.
+2. Keep the named volume mounted at `/data`. On a fresh service you can leave `SHED_OWNER_KEY` blank. Shed creates a private owner key in the volume. If you already have a runtime owner key, keep using it. Never set secrets as build arguments.
+3. Point DNS to the host. Under Domains, route the `sync` service to internal HTTP port `4320`, for example `https://sync.example.org:4320`. Coolify terminates TLS. Leave host port mappings empty. See [Coolify Compose domains](https://coolify.io/docs/applications/builds/docker-compose).
+4. Deploy and visit `https://sync.example.org`. The page explains how to connect. It never accepts or displays a key. For an automated check, `curl -fsS https://sync.example.org/v1/version` should return a release and protocol.
+5. For a generated key, open the authenticated [Coolify Terminal](https://coolify.io/docs/core/infrastructure/servers/web-terminal) for the running `sync` container. Use a private, unrecorded shell. This command displays the key to you. Save it in a password manager and close the session. Keep it out of deployment logs, screenshots and support tickets.
+
+```sh
+cat /data/owner.key; echo
+```
+
+If Terminal access is disabled or recorded, use a secret from your password manager as the private runtime variable `SHED_OWNER_KEY` and redeploy. Use a new random 64-character hexadecimal string. Container administrators can inspect runtime variables. Setting a different key rotates owner access. An older `owner.key` then holds a retired key. Keep the new one separately.
+
+After an interrupted setup, restart with the same volume. Shed finishes installing a staged key only if the database already holds its matching hash. If startup reports an existing key without a matching server, check the volume before proceeding. Never delete the database to reset access. When the filesystem does not support hard links, set `SHED_OWNER_KEY` privately instead of generating a key on the volume.
+
+### Connect as owner
+
+If you use Cloudflare, verify [origin encryption](#cloudflare-and-coolify) before entering any key or invitation. Shed cannot see how a public proxy reaches your server.
+
+Open your local project in Shed. Choose **Server projects**, then **Add server** if another one is already saved. Paste the HTTPS address without `:4320` and choose **Check connection**. This checks the public version endpoint without using a key or consuming an invitation. Once compatible, enter your nickname and select **API key**. Paste your private key in Shed and choose **Connect server**.
+
+Choose **Share with server**, review the name and items to include, then choose **Share project**. Only the owner can create a server project. Use a Git remote to share pushed changes or publish a committed copy under **Settings > Team sync**. Invite each teammate separately. Members have access to every project on this server.
 
 ### Cloudflare and Coolify
 
-Use a valid certificate on the Coolify proxy and **Full (strict)** for this hostname in Cloudflare. The proxy handles HTTPS on port 443 and forwards HTTP to the container on port 4320. The internal port belongs in the [Coolify domain](https://coolify.io/docs/knowledge-base/domains), not the address entered in Shed.
+After each change, retry **Check connection**. For a linked project use **Settings > Team sync > Check compatibility**. A successful public check does not verify your account.
+
+| Result | Next step |
+| --- | --- |
+| Redirect loop | Check Cloudflare encryption mode and HTTPS redirects as described below. |
+| Login page, HTTP 401 or 403 during the public check | Verify the domain reaches Shed. The public `/v1/version` route must work without credentials. Keep authentication on protected routes. |
+| Missing version headers | Preserve `X-Shed-Version`, `X-Shed-Protocol`, `X-Shed-Min-Protocol` and `Access-Control-Expose-Headers`. Disable caching on the API. |
+| HTTP 502 or 504 | Check the container health and internal port 4320. |
+| HTTP 525 or 526 | Check HTTPS between Cloudflare and Coolify, including the origin certificate and hostname. |
+| Protocol mismatch | Update the client or server named in the message, then check again. |
+
+Use a valid certificate on the Coolify proxy. It handles HTTPS on port 443 and forwards HTTP to the container on the same host's private network on port 4320. Keep that internal port off the public Internet. Use TLS for any upstream connection across an untrusted network.
+
+You can keep the encryption settings for other sites in the zone. In Cloudflare, create a [Configuration Rule](https://developers.cloudflare.com/rules/configuration-rules/create-dashboard/) matching only the sync hostname, for example `http.host eq "sync.example.org"`. Set [SSL](https://developers.cloudflare.com/rules/configuration-rules/settings/#ssl) to **Full (strict)**. Alternatively, route this hostname through a [Cloudflare Tunnel with a verified HTTPS origin](https://developers.cloudflare.com/tunnel/troubleshooting/https-origins/). Verify the origin connection before sending keys. A successful public version check alone cannot confirm origin encryption.
 
 If `Location` points back to the same URL, check for [Cloudflare redirect loops](https://developers.cloudflare.com/ssl/troubleshooting/too-many-redirects/). Flexible mode sends HTTP to Coolify, which may redirect it to HTTPS indefinitely. If you already use Full (strict), inspect redirect and origin rules and any additional proxy in front of Coolify.
 
 Check preflight with `curl -i -X OPTIONS -H "Origin: http://tauri.localhost" -H "Access-Control-Request-Method: GET" https://sync.example.org/v1/version`. Expect a successful response with a matching `Access-Control-Allow-Origin`. Keep browser challenges, login redirects and caching off the API routes. Shed checks compatibility without credentials and refuses redirects.
 
-If a deployment still asks for `.shed-sync/docker/owner`, verify the deployed commit and reload the Compose definition from Git. Remove any saved owner file mount. The base file requires no local bind mounts. Plain `docker compose up` for a standalone Linux host [automatically merges](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/) `compose.override.yaml`, which provides the local key file and loopback port below. Explicit `-f compose.yaml` selects the runtime variable setup.
+If a deployment still asks for `.shed-sync/docker/owner`, verify the deployed commit and reload the Compose definition from Git. Remove any saved owner file mount. The base file requires no local bind mounts. Plain `docker compose up` for a standalone Linux host [automatically merges](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/) `compose.override.yaml`, which provides the local key file and loopback port below. Explicit `-f compose.yaml` uses the named data volume and optional runtime key.
 
 ## Standalone Linux host
 
@@ -65,22 +94,13 @@ sync.example.org {
 
 For another proxy, pass both `/v1/` and `/p/` unchanged, preserve `Authorization`, `Origin` and `X-Shed-*` headers, allow 64 MiB uploads and use read timeouts of at least 60 seconds. Disable caching. Keep secrets and playtest URLs out of access logs. Allow downloads as large as your exported builds.
 
-Check `curl -fsS https://sync.example.org/v1/version`. In **Team sync**, enter `https://sync.example.org`, your nickname and the owner key. Select **Choose project**, create or select a project and run **Server diagnostics**. Issue individual invites for teammates. All members can read every project's history.
+Check `curl -fsS https://sync.example.org/v1/version`. [Connect as owner](#connect-as-owner) with the key saved when creating the Compose secret.
 
 ## Back up and upgrade
 
 The Compose volume `data` at `/data` holds SQLite, attachments and storage keys. Keep the Compose project name stable across upgrades. Never run two writers on one volume or use `docker compose down -v` on a live installation.
 
-```sh
-umask 077
-backup="$HOME/shed-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
-docker compose stop sync
-docker compose run --rm --no-deps -T --entrypoint tar sync -C /data -czf - . > "$backup"
-tar -tzf "$backup" | grep '^./shed.sqlite$'
-docker compose start sync
-```
-
-Check that the archive succeeded, encrypt it and store a copy off the host. Back up the owner key separately. For [hosted S3 or R2](../sync/README.md#optional-private-r2-or-s3-storage), also back up the bucket. The archive only includes local files.
+See [Backups and recovery](backups.md) for the offline procedure, including the [first upgrade from an older image](backups.md#first-upgrade-from-an-older-image), named volumes, Coolify and hosted S3. Check that the snapshot verifies, encrypt an off-host copy and keep the owner key separately before changing versions.
 
 To upgrade after a backup, fetch and switch to the new release. Keep your existing owner file and Compose project directory.
 
@@ -93,4 +113,4 @@ docker compose up -d --build --wait
 curl -fsS http://127.0.0.1:4320/v1/version
 ```
 
-Compare the returned release with `$SHED_VERSION` and open a shared file. For recovery, use the matching code and owner key with a fresh, empty volume. Build with `docker compose build sync`, restore with `docker compose run --rm --no-deps -T --entrypoint tar sync -C /data -xzf - < "$backup"`, then start with `docker compose up -d --wait`. Verify project identity and attachments before reconnecting teammates.
+Compare the returned release with `$SHED_VERSION` and open a shared file. For recovery use the matching code and a fresh volume. Keep the original volume offline until you have verified project identity and attachments.

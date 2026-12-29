@@ -1,0 +1,254 @@
+.runnerPanel,
+.runnerSettings,
+.runnerList,
+.runnerCard:not(.row),
+.runnerActions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.runnerPanel .runnerTabs {
+  gap: 2px;
+  flex-wrap: wrap;
+}
+.runnerPanel .scopeNote {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink);
+}
+.runnerAbilities small:first-child {
+  color: var(--ink);
+  margin-top: 0;
+}
+.runnerFilters select {
+  min-width: 120px;
+}
+.runnerPanel .runnerFilters select.runnerCommand {
+  flex-basis: 100%;
+}
+.runnerReview {
+  display: grid;
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+.runnerReview p {
+  margin: 0;
+  line-height: 1.55;
+}
+.runnerReview small,
+.runnerReview code {
+  display: block;
+  font-size: 12px;
+  color: var(--hint);
+  margin-top: 4px;
+}
+.runnerReview ul {
+  list-style: none;
+  max-height: 26vh;
+  overflow: auto;
+  background: var(--side);
+  padding: 6px 12px;
+  margin: 8px 0;
+  border-radius: var(--radius);
+}
+.runnerReview li {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  align-items: baseline;
+  padding: 4px 0;
+}
+.runnerReview bdi,
+.runnerReview code {
+  user-select: text;
+}
+.runnerProgress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  border-left: 2px solid var(--stroke);
+  padding: 10px 0 10px 14px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.runnerProgress > button {
+  justify-self: start;
+}
+.runnerProgress .buildGuidance {
+  display: grid;
+  gap: 7px;
+  padding: 12px;
+  background: var(--side);
+  border: 1px solid var(--stroke);
+  border-radius: var(--curve);
+}
+.runnerProgress .buildGuidance p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.55;
+  user-select: text;
+}
+.runnerSettings fieldset small[data-invalid="true"] {
+  color: var(--error, #ee9388);
+}
+.runnerProgress ol {
+  display: flex;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.runnerProgress li {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 3px;
+  border-top: 3px solid var(--stroke);
+  padding-top: 5px;
+  color: var(--hint);
+  font-size: 11px;
+}
+.runnerProgress li[data-step="current"] {
+  color: var(--ink);
+  border-color: var(--accent);
+}
+.runnerProgress li[data-step="done"] {
+  border-color: color-mix(in srgb, var(--accent), var(--stroke) 60%);
+}
+.runnerProgress li svg {
+  width: 12px;
+  height: 12px;
+}
+.runnerProgress small {
+  color: var(--hint);
+  overflow-wrap: anywhere;
+}
+.runnerChoice button[aria-pressed="true"],
+.runnerPanel > header button[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--stroke);
+}
+.runnerCard,
+.runnerSettings {
+  border: 1px solid var(--stroke);
+  border-radius: var(--curve);
+  padding: 12px;
+}
+.runnerCard[data-current="true"] {
+  border-color: color-mix(in srgb, var(--accent), var(--stroke) 45%);
+}
+.runnerCard small {
+  display: block;
+  margin-top: 3px;
+  overflow-wrap: anywhere;
+  color: var(--hint);
+}
+.runnerPanel strong,
+.runnerActions span {
+  overflow-wrap: anywhere;
+}
+.runnerPanel .grow {
+  min-width: 0;
+}
+.runnerPanel summary {
+  color: var(--hint);
+  cursor: pointer;
+}
+.runnerPanel details[open] > * {
+  margin-bottom: 8px;
+}
+.runnerPanel details[open] > summary {
+  color: var(--ink);
+}
+.runnerState {
+  font-size: 12px;
+  color: var(--hint);
+}
+.runnerState[data-ready="true"] {
+  color: #add0ad;
+}
+.runnerState::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  border-radius: 50%;
+  margin: 0 6px 1px 0;
+}
+.runnerActions {
+  gap: 1px;
+  padding-top: 6px;
+  border-top: 1px solid var(--stroke);
+}
+.runnerActions button {
+  white-space: normal;
+  text-align: left;
+}
+.runnerActions button:not(:disabled) svg,
+.runnerCard button[aria-pressed="true"] {
+  color: var(--accent);
+  opacity: 1;
+}
+.runnerSettings fieldset {
+  padding: 10px 0;
+  border: none;
+  border-top: 1px solid var(--stroke);
+  margin: 0;
+  min-width: 0;
+}
+.runnerSettings select,
+.runnerSettings input {
+  max-width: 100%;
+}
+.runnerPanel button {
+  white-space: normal;
+}
+.runnerPanel .row > svg {
+  flex: none;
+}
+.runnerPanel .scopeField {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.runnerPanel .runnerSettings code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.runnerPanel p {
+  margin: 0;
+}
+.runnerPanel select {
+  max-width: 100%;
+}
+.runnerPanel [role="alert"] {
+  color: var(--error, #ee9388);
+}
+.runnerChoice button {
+  flex: 1;
+}
+.runnerPanel > header {
+  gap: 0;
+}
+@media (max-width: 460px) {
+  .runnerPanel .runnerTabs button {
+    padding-inline: 6px;
+    font-size: 12px;
+  }
+  .runnerCard .row > .grow {
+    flex-basis: 60%;
+  }
+}
+.runnerPanel .runnerCard details select,
+.runnerPanel .scopeField select {
+  width: auto;
+  min-width: 140px;
+  flex: 1;
+}
+.runnerPanel .scopeField span {
+  min-width: 135px;
+}

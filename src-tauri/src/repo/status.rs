@@ -13,7 +13,7 @@ fn porcelain(root: &Path) -> Result<String> {
     )
 }
 
-fn parse_changes(raw: &str) -> Result<Vec<Value>> {
+pub(super) fn parse_changes(raw: &str) -> Result<Vec<Value>> {
     let mut files = vec![];
     let mut records = raw.split_terminator('\0');
     while let Some(record) = records.next() {
@@ -94,7 +94,7 @@ pub(super) fn trees(root: &Path) -> Result<Vec<Value>> {
     Ok(result)
 }
 
-fn branches(root: &Path) -> Result<Vec<Value>> {
+pub(super) fn branches(root: &Path) -> Result<Vec<Value>> {
     let raw = query(
         root,
         &[
@@ -104,13 +104,18 @@ fn branches(root: &Path) -> Result<Vec<Value>> {
             "refs/remotes",
         ],
     )?;
-    Ok(raw
+    let mut origin = None;
+    let mut rows: Vec<_> = raw
         .lines()
         .filter_map(|s| {
             let mut fields = s.split('\0');
             let full = fields.next()?;
             let id = fields.next()?;
-            if !fields.next()?.is_empty() {
+            let target = fields.next()?;
+            if full == "refs/remotes/origin/HEAD" {
+                origin = target.strip_prefix("refs/remotes/origin/");
+            }
+            if !target.is_empty() {
                 return None;
             }
             let name = full
@@ -118,7 +123,17 @@ fn branches(root: &Path) -> Result<Vec<Value>> {
                 .or_else(|| full.strip_prefix("refs/remotes/"))?;
             Some(json!({"name":name,"head":id,"remote":full.starts_with("refs/remotes/")}))
         })
-        .collect())
+        .collect();
+    for candidate in origin.into_iter().chain(["main", "master"]) {
+        if let Some(row) = rows
+            .iter_mut()
+            .find(|row| row["remote"] == false && row["name"] == candidate)
+        {
+            row["primary"] = json!(true);
+            break;
+        }
+    }
+    Ok(rows)
 }
 
 fn stashes(root: &Path) -> Result<Vec<Value>> {

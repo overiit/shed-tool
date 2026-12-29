@@ -89,7 +89,7 @@
   gap: 9px;
   padding: 10px;
 }
-.projectMenu button:last-child {
+.projectMenu > button:first-of-type {
   border-top: 1px solid var(--line);
   margin-top: 5px;
 }
@@ -97,9 +97,12 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  direction: rtl;
   text-align: left;
   display: block;
+}
+.profileRows button span small {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .shedPop.contextActions {
   inset: auto;
@@ -283,7 +286,7 @@
   border-top: 1px solid var(--line);
   margin-top: auto;
 }
-.navFoot div {
+.navFoot > div:not(.shedPop) {
   display: flex;
   align-items: center;
 }
@@ -303,7 +306,7 @@
   font-weight: 400;
   font-size: 11px;
 }
-.navFoot div button:last-child {
+.navFoot > div:not(.shedPop) button:last-child {
   width: auto;
   padding: 2px 6px;
   font: 11px monospace;
@@ -314,6 +317,60 @@
   width: 16px;
   height: 16px;
   opacity: 0.8;
+}
+.navFoot .syncButton > svg:last-child {
+  margin-left: auto;
+}
+.syncButton [data-warning="true"],
+.syncSummary [role="alert"] {
+  color: var(--accent);
+}
+.navFoot .shedPop:has(.syncSummary) {
+  width: min(340px, calc(100vw - 20px));
+  padding: 12px;
+}
+.syncSummary {
+  max-height: min(74vh, 590px);
+  overflow: auto;
+  display: grid;
+  gap: 8px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.syncSummary p,
+.syncSummary small {
+  color: var(--hint);
+  margin: 0;
+  font-size: 12px;
+}
+.syncSummary .queueDetails {
+  display: grid;
+  gap: 3px;
+  padding: 10px;
+  background: var(--side);
+  border-radius: 6px;
+}
+.syncSummary button:not(.seg button) {
+  white-space: normal;
+  justify-content: space-between;
+  text-align: left;
+  min-width: 0;
+  padding: 6px;
+}
+.syncSummary button span {
+  min-width: 0;
+}
+.syncSummary .syncLinks button {
+  color: var(--text);
+  font-size: 13px;
+}
+.syncSummary button b {
+  color: var(--accent);
+  font-weight: 500;
+}
+.syncLinks {
+  padding-top: 6px;
+  border-top: 1px solid var(--stroke);
 }
 .frame #agentSlot > .agentTrigger {
   width: auto;
@@ -329,7 +386,7 @@
   color: var(--accent);
 }
 #agentSlot .shedPop {
-  width: min(380px, 92vw);
+  width: min(405px, 92vw);
 }
 .agentMenu > .row {
   padding: 6px 10px 8px;
@@ -342,7 +399,7 @@
   font-size: 12px;
   color: var(--muted);
 }
-#agentSlot .agentMenu > button {
+#agentSlot .agentGroup > button {
   height: auto;
   text-align: left;
   gap: 12px;
@@ -360,4 +417,125 @@
 }
 .agentMenu small {
   color: var(--muted);
+}
+.desktop .switcher:has(.currentProject) {
+  height: 48px;
+  gap: 8px;
+  align-items: center;
+}
+.switcher .currentProject {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  flex: 1;
+  text-align: left;
+}
+.switcher .currentProject small {
+  font-size: 11px;
+  font-weight: 450;
+  color: var(--hint);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.projectMenu button strong,
+.projectHeading {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.profileRows {
+  max-height: min(46vh, 390px);
+  overflow: auto;
+}
+.availableProjects {
+  border-top: 1px solid var(--line);
+  margin-top: 5px;
+}
+.availableProjects .profileHeading {
+  overflow-wrap: anywhere;
+}
+.availableProjects button > small {
+  color: var(--accent);
+  white-space: nowrap;
+}
+.profileRows .availableProjects button span small {
+  white-space: nowrap;
+}
+.profileRows p {
+  padding: 10px;
+  color: var(--muted);
+}
+.profileRows button[aria-current="true"] {
+  background: var(--hover);
+  color: var(--text);
+}
+.profileRows button[aria-current="true"] > svg:last-child {
+  color: var(--accent);
+}
+.profileRows button:focus-visible {
+  outline-offset: -2px;
+}
+.profileHeading {
+  padding: 12px 10px 7px;
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--muted);
+  font-weight: 550;
+  font-size: 12px;
+}
+.profileHeading small {
+  font-size: 12px;
+  font-weight: 400;
+}
+.desktop .top .switcher.compactProject {
+  height: 40px;
+  width: auto;
+  max-width: clamp(110px, 17vw, 205px);
+  padding: 4px;
+}
+.desktop .top .switcher.compactProject > svg {
+  flex: none;
+}
+@media (max-width: 930px) {
+  .desktop .top .switcher.compactProject {
+    min-width: 88px;
+  }
+  .desktop .top .switcher.compactProject > svg:last-child {
+    display: none;
+  }
+}
+.agentGroupName {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 12px 10px 6px;
+}
+.agentGroupName > * {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agentGroup + .agentGroup {
+  border-top: 1px solid var(--line);
+  margin-top: 5px;
+}
+#agentSlot .agentGroup button[aria-current="true"] {
+  background: var(--hover);
+}
+#agentSlot .agentGroup button:focus {
+  outline: 1px solid var(--accent);
+  outline-offset: -2px;
+}
+.agentGroup .activityState {
+  text-align: right;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.agentGroup .attention {
+  color: var(--error);
 }

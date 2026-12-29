@@ -1,3 +1,5 @@
+import type { ModelPart } from "./model-part";
+import { timecode, type NoteView } from "./pins";
 import { Pop } from "./controls";
 import { CodePreview, EditorOpen } from "./code";
 import { GitBranch, MessageSquare, FolderPlus } from "lucide-react";
@@ -15,7 +17,8 @@ import {
   X,
 } from "lucide-react";
 import { AttachIcon } from "./chat-actions";
-import { Model, ModelTile } from "./model";
+import { ChatModel, Model, ModelTile } from "./model";
+import { Blender, isBlend } from "./Blender";
 import { readAttachment } from "./native";
 import { usePreview } from "./media-version";
 export type Mark = {
@@ -24,9 +27,11 @@ export type Mark = {
   y?: number;
   time?: number;
   part?: string;
+  object?: ModelPart;
   note?: string;
 };
 export type Attachment = {
+  privateChat?: boolean;
   task?: { id: string; title: string; body: string; creator?: string };
   prompt?: import("./prompts").SavedPrompt;
   folder?: boolean;
@@ -42,7 +47,9 @@ export function draggableFile(a: Attachment, group: Attachment[] = [a]) {
   return {
     draggable: true,
     onDragStart: (e: React.DragEvent) => {
-      dragging = group;
+      dragging = (e.currentTarget as HTMLElement).closest("[data-private-chat]")
+        ? group.map((item) => ({ ...item, privateChat: true }))
+        : group;
       e.dataTransfer.setData("application/x-shed-file", a.name);
       e.dataTransfer.effectAllowed = "copy";
     },
@@ -142,7 +149,7 @@ export function Destination({
 }
 export function kind(a: Attachment) {
   const type = a.file?.type || "";
-  if (/\.(glb|gltf|obj|stl)$/i.test(a.name)) return "Model";
+  if (isBlend(a) || /\.(glb|gltf|obj|stl)$/i.test(a.name)) return "Model";
   if (
     type.startsWith("audio/") ||
     /\.(mp3|wav|flac|m4a|opus|oga|aac|ogg|weba)$/i.test(a.name)
@@ -175,24 +182,43 @@ export function PreviewImage({ item }: { item: Attachment }) {
   const preview = usePreview(item);
   if (preview && kind(item) === "Image")
     return <img draggable={false} src={preview.url} loading="lazy" alt="" />;
+  if (preview && isBlend(item))
+    return <Blender key={preview.url} item={preview} tile />;
   if (preview && kind(item) === "Model")
     return <ModelTile key={preview.url} item={preview} />;
   return <FileIcon item={item} />;
 }
-function Waveform({
+export function Waveform({
   item,
   audio,
+  jump,
+  progress,
+  label = "Seek waveform",
 }: {
   item: Attachment;
   audio: HTMLAudioElement | null;
+  jump?: (time: number) => void;
+  progress?: number;
+  label?: string;
 }) {
   const [peaks, set] = useState<number[]>([]),
-    [time, seek] = useState(0);
+    [position, seek] = useState(0);
+  const time = progress ?? position;
+  const linked = progress !== undefined;
   useEffect(() => {
     let closed = false;
     async function read() {
       if ((item.file?.size ?? 0) > 16 * 1024 * 1024) return;
-      const data = await (item.file ?? (await fetch(item.url))).arrayBuffer();
+      const source =
+        item.file ?? (await fetch(item.url, { signal: abort.signal }));
+      if (
+        source instanceof Response &&
+        (!source.ok ||
+          Number(source.headers.get("content-length")) > 16 * 1024 * 1024)
+      )
+        return;
+      const data = await source.arrayBuffer();
+      if (data.byteLength > 16 * 1024 * 1024) return;
       if (closed) return;
       const ctx = new OfflineAudioContext(1, 1, 16000);
       const buffer = await ctx.decodeAudioData(data);
@@ -212,17 +238,29 @@ function Waveform({
       const max = Math.max(...bars, 0.0001);
       set(bars.map((x) => Math.max(3, Math.sqrt(x / max) * 98)));
     }
-    read().catch(() => {});
+    if (!audio) return;
+    const abort = new AbortController();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        observer.disconnect();
+        read().catch(() => {});
+      },
+      { rootMargin: "200px" },
+    );
+    observer.observe(audio.controls ? audio : (audio.parentElement ?? audio));
     return () => {
       closed = true;
+      abort.abort();
+      observer.disconnect();
     };
-  }, [item]);
+  }, [audio, item.url, item.file]);
   useEffect(() => {
-    if (!audio) return;
+    if (!audio || linked) return;
     const update = () => seek((100 * audio.currentTime) / audio.duration || 0);
     audio.addEventListener("timeupdate", update);
     return () => audio.removeEventListener("timeupdate", update);
-  }, [audio]);
+  }, [audio, linked]);
   return peaks.length ? (
     <div className="peaks row">
       <b style={{ left: time + "%" }} />
@@ -236,7 +274,7 @@ function Waveform({
         />
       ))}
       <input
-        aria-label="Seek waveform"
+        aria-label={label}
         type="range"
         min="0"
         max="100"
@@ -244,8 +282,10 @@ function Waveform({
         value={time}
         onChange={(e) => {
           if (audio && Number.isFinite(audio.duration)) {
-            seek(+e.target.value);
-            audio.currentTime = (+e.target.value / 100) * audio.duration;
+            if (!linked) seek(+e.target.value);
+            const target = (+e.target.value / 100) * audio.duration;
+            if (jump) jump(target);
+            else audio.currentTime = target;
           }
         }}
       />
@@ -256,10 +296,12 @@ function Player({
   item,
   preview,
   attach,
+  notes,
 }: {
   item: Attachment;
   preview: Attachment;
   attach?: (item: Attachment) => void;
+  notes?: MediaNotes;
 }) {
   const [mark, setMark] = useState<Mark | undefined>(item.mark),
     [note, setNote] = useState(""),
@@ -318,6 +360,53 @@ function Player({
     document.querySelectorAll<HTMLMediaElement>("audio,video").forEach((el) => {
       if (el !== e.currentTarget) el.pause();
     });
+  const [metadata, ready] = useState("");
+  const selectedTime = notes?.seek?.time;
+  const loaded = (el: HTMLMediaElement) => {
+    ready(preview.url);
+    const time = selectedTime ?? item.mark?.time;
+    if (time !== undefined && Number.isFinite(time)) {
+      el.pause();
+      el.currentTime = Math.max(
+        0,
+        Math.min(time, Number.isFinite(el.duration) ? el.duration : time),
+      );
+    }
+  };
+  useEffect(() => {
+    const player = video.current ?? audio;
+    if (player && player.readyState >= 1 && selectedTime !== undefined)
+      loaded(player);
+  }, [notes?.seek?.view, audio, selectedTime]);
+  const timestamps = (attach || notes) && !editing && (
+    <div className="row timeTools">
+      <button
+        type="button"
+        className="timestamp"
+        disabled={!metadata || metadata !== preview.url}
+        onClick={() => {
+          const el = video.current ?? audio;
+          if (!el || el.readyState < 1) return;
+          el.pause();
+          const time = el.currentTime;
+          if (notes) notes.placeTime(time);
+          else pick({ time, label: timecode(time) });
+        }}
+      >
+        {metadata !== preview.url ? (
+          "Loading media..."
+        ) : notes ? (
+          <>
+            <MessageSquare />
+            Note at playhead
+          </>
+        ) : (
+          "Attach current timestamp"
+        )}
+      </button>
+      {notes?.timeline}
+    </div>
+  );
   if (error && error === preview.url)
     return (
       <p role="status">
@@ -336,9 +425,8 @@ function Player({
         <>
           <video
             ref={video}
-            onLoadedMetadata={(e) => {
-              if (item.mark?.time) e.currentTarget.currentTime = item.mark.time;
-            }}
+            onEmptied={() => ready("")}
+            onLoadedMetadata={(e) => loaded(e.currentTarget)}
             aria-label={item.name}
             controls
             playsInline
@@ -347,61 +435,83 @@ function Player({
             onError={onError}
             onPlay={solo}
           />
-          {attach && !editing && (
-            <button
-              className="timestamp"
-              onClick={() => {
-                const v = video.current!;
-                v.pause();
-                const time = v.currentTime;
-                pick({
-                  time,
-                  label:
-                    Math.floor(time / 60) +
-                    ":" +
-                    (time % 60).toFixed(2).padStart(5, "0"),
-                });
-              }}
-            >
-              Attach current timestamp
-            </button>
-          )}
+          {timestamps}
           {form}
           {saved}
         </>
       );
     case "Audio":
       return (
-        <div className="sound">
-          <Waveform key={preview.url} item={preview} audio={audio} />
-          <audio
-            aria-label={item.name}
-            controls
-            preload="metadata"
-            src={preview.url}
-            ref={setAudio}
-            onError={onError}
-            onPlay={solo}
-          />
-        </div>
+        <>
+          <div className="sound">
+            <Waveform key={preview.url} item={preview} audio={audio} />
+            <audio
+              aria-label={item.name}
+              controls
+              preload="metadata"
+              src={preview.url}
+              ref={setAudio}
+              onEmptied={() => ready("")}
+              onLoadedMetadata={(e) => loaded(e.currentTarget)}
+              onError={onError}
+              onPlay={solo}
+            />
+          </div>
+          {timestamps}
+          {form}
+          {saved}
+        </>
       );
-    case "Model":
+    case "Model": {
+      if (isBlend(item))
+        return (
+          <>
+            <Blender
+              key={preview.url}
+              item={preview}
+              pick={
+                attach
+                  ? (part) => pick({ part, label: "Object: " + part })
+                  : undefined
+              }
+            />
+            {form}
+            {saved}
+          </>
+        );
+      const Viewer = notes ? ChatModel : Model;
       return (
         <>
-          <Model
+          <Viewer
             key={preview.url}
             item={preview}
-            pick={attach ? (part) => pick({ part, label: part }) : undefined}
+            focus={notes?.focus}
+            pick={
+              attach || notes
+                ? (part, object) =>
+                    object && notes
+                      ? notes.placeObject(object)
+                      : attach && pick({ part, label: part, object })
+                : undefined
+            }
           />
-          {attach && !editing && (
-            <small className="hint">
-              Click a part to comment / Drag to rotate
-            </small>
+          {(attach || notes) && !editing && (
+            <div className="row timeTools">
+              <small className="hint">
+                {/\.gl(?:b|tf)$/i.test(item.name)
+                  ? notes
+                    ? "Click an object to leave a note"
+                    : "Click an object to comment"
+                  : "Export a self-contained GLB for object discussions."}
+              </small>
+              {notes?.objects}
+            </div>
           )}
           {form}
           {saved}
         </>
       );
+    }
     case "Image":
       return (
         <>
@@ -413,10 +523,11 @@ function Player({
               src={preview.url}
               onError={onError}
               onClick={(e) => {
-                if (!attach) return;
+                if (!attach && !notes) return;
                 const r = e.currentTarget.getBoundingClientRect(),
                   x = (e.clientX - r.left) / r.width,
                   y = (e.clientY - r.top) / r.height;
+                if (notes) return notes.place(x, y);
                 pick({
                   x,
                   y,
@@ -430,11 +541,20 @@ function Player({
                 style={{ left: mark.x * 100 + "%", top: mark.y! * 100 + "%" }}
               />
             )}
+            {notes?.markers}
           </div>
-          {attach && !editing && (
-            <small className="hint">
-              Click anywhere on the image to comment
-            </small>
+          {notes ? (
+            <button className="pinHint" onClick={() => notes.place(0.5, 0.5)}>
+              <MessageSquare />
+              Click a spot to leave a note
+            </button>
+          ) : (
+            attach &&
+            !editing && (
+              <small className="hint">
+                Click anywhere on the image to comment
+              </small>
+            )
           )}
           {form}
           {saved}
@@ -455,14 +575,26 @@ function Player({
         return <TextPreview item={preview} />;
       return (
         <p>
-          {/\.blend$/i.test(item.name)
-            ? "Open this source in Blender. Export a GLB to rotate it here."
-            : "No inline preview for this file. Download the original to open it locally."}
+          No inline preview for this file. Download the original to open it
+          locally.
         </p>
       );
   }
 }
+type MediaNotes = {
+  placeObject: (object: ModelPart) => void;
+  focus?: { object: ModelPart; view: NoteView };
+  objects: React.ReactNode;
+  placeTime: (time: number) => void;
+  seek?: { time: number; view: NoteView };
+  timeline: React.ReactNode;
+  markers: React.ReactNode;
+  place: (x: number, y: number) => void;
+  active: boolean;
+  close: () => void;
+};
 type Props = {
+  notes?: ((item: Attachment) => MediaNotes) & { selected?: Attachment };
   items: Attachment[];
   attach?: (item: Attachment) => void;
   open?: (item: Attachment) => void;
@@ -507,13 +639,20 @@ function DownloadFile({ item }: { item: Attachment }) {
   );
 }
 
-export function Gallery({ items, attach, open }: Props) {
+export const reviewable = (item: Attachment) =>
+  ["Image", "Audio", "Video", "Model"].includes(kind(item));
+export function Gallery({ items, attach, open, notes }: Props) {
   const openFile = useContext(EditorOpen);
   const [index, select] = useState(0);
-  const item = items[index] ?? items[0];
+  const focus = notes?.selected ? items.indexOf(notes.selected) : -1;
+  useEffect(() => {
+    if (focus >= 0) select(focus);
+  }, [focus]);
+  const item = items[focus >= 0 ? focus : index] ?? items[0];
   const preview = usePreview(item);
+  const mediaNotes = reviewable(item) ? notes?.(item) : undefined;
   return (
-    <figure className="gallery">
+    <figure className={"gallery" + (mediaNotes?.active ? " pinFocus" : "")}>
       {items.length > 1 && (
         <div className="row mediaTabs">
           {items.map((a, i) => (
@@ -524,6 +663,7 @@ export function Gallery({ items, attach, open }: Props) {
               aria-pressed={i === index}
               onClick={(e) => {
                 const panel = e.currentTarget.closest("figure");
+                if (i !== index && mediaNotes?.active) mediaNotes.close();
                 select(i);
                 requestAnimationFrame(() =>
                   panel?.scrollIntoView({ block: "nearest" }),
@@ -545,6 +685,7 @@ export function Gallery({ items, attach, open }: Props) {
           item={item}
           preview={preview}
           attach={attach}
+          notes={mediaNotes}
         />
       )}
       <figcaption {...draggableFile(item)} className="row">
@@ -598,7 +739,9 @@ export function Preview({
   item,
   close,
   attach,
+  before,
 }: {
+  before?: React.ReactNode;
   attach?: (item: Attachment) => void;
   item: Attachment;
   close: () => void;
@@ -633,6 +776,7 @@ export function Preview({
           <X />
         </button>
       </div>
+      {before}
       <Gallery items={[item]} attach={attach} />
     </dialog>
   );

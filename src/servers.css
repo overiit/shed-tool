@@ -1,4 +1,5 @@
 .serverDirectory,
+.sharedRevision,
 .serverDirectory form,
 .sharedSpaces {
   display: flex;
@@ -37,7 +38,43 @@
   line-height: 1.55;
 }
 .serverDirectory [role="alert"],
+.sharedRevision [role="alert"],
 .sharedSpaces [role="alert"] {
+  color: var(--error, #ee9388);
+}
+.versionCheck small {
+  min-width: min(185px, 100%);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.versionCheck small[data-result="issue"] {
+  color: var(--error, #ee9388);
+}
+.versionCheck small[data-result="success"] {
+  color: var(--text);
+}
+.copyPanel {
+  display: grid;
+  gap: 9px;
+  align-content: start;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.copyPanel p,
+.copyPanel small,
+.copyPanel label {
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 0;
+}
+.copyPanel code {
+  color: var(--accent);
+  font-size: 13px;
+}
+.copyPanel [role="alert"] {
   color: var(--error, #ee9388);
 }
 .serverShare,
@@ -45,6 +82,45 @@
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 14px;
+}
+.sharedRevision {
+  overflow-wrap: anywhere;
+}
+.sharedRevision .row {
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.sharedRevision .grow {
+  min-width: 90px;
+}
+.sharedRevision p {
+  margin: 0;
+}
+.sharedRevision small {
+  color: var(--muted);
+}
+.revisionCompare {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 1px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--line);
+  overflow: hidden;
+}
+.revisionCompare > div {
+  display: flex;
+  flex-direction: column;
+  padding: 15px;
+  background: var(--side);
+  gap: 6px;
+}
+.revisionCompare strong {
+  font-family: monospace;
+  font-size: 16px;
+}
+.revisionCompare span {
+  font-size: 13px;
 }
 .serverShare {
   background: var(--hover);
@@ -91,6 +167,22 @@
   overflow: auto;
   white-space: pre-wrap;
   padding: 10px 0;
+  overflow-wrap: anywhere;
+}
+.teamPreview > div + div {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.teamPreview > div > p {
+  margin: 6px 0;
+}
+.teamPreview > div > small {
+  color: var(--hint);
+}
+.teamPreview > div > strong + small {
+  display: inline;
+  margin-left: 8px;
 }
 .workspaceAdvanced {
   width: 100%;
@@ -138,4 +230,853 @@
   .serverDirectory select {
     width: 60%;
   }
+}
+
+.surfaceDialog:has(.projectBrowser) {
+  width: min(840px, 96vw);
+}
+.surfaceDialog:has(.projectBrowser) > .dialogbody {
+  gap: 0;
+}
+.inviteMember .localWarning {
+  color: var(--accent);
+}
+.inviteMember form {
+  display: grid;
+  gap: 14px;
+}
+.inviteMember form button {
+  justify-self: start;
+}
+.projectBrowser {
+  display: grid;
+  grid-template-columns: minmax(155px, 26%) minmax(0, 1fr);
+  min-height: min(380px, 62vh);
+  text-align: left;
+}
+.projectLocations {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  padding: 18px 14px 0 0;
+  border-right: 1px solid var(--line);
+}
+.projectLocations > small {
+  margin: 18px 10px 6px;
+  color: var(--muted);
+}
+.projectLocations input {
+  min-width: 0;
+  min-height: 36px;
+  padding-inline: 8px;
+  width: 100%;
+  margin-bottom: 4px;
+}
+.projectLocations [role="status"] {
+  color: var(--muted);
+  font-size: 13px;
+  padding: 8px;
+}
+.projectLocations button {
+  justify-content: flex-start;
+  padding-inline: 10px;
+  min-height: 36px;
+  height: auto;
+  padding-block: 7px;
+  gap: 10px;
+}
+.projectLocations button span {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+  text-align: left;
+}
+.projectLocations span small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.projectLocations span > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.projectLocations [aria-current="true"] {
+  background: var(--hover);
+  color: var(--accent);
+}
+.projectBrowser .serverDirectory {
+  padding: 18px 0 0 24px;
+}
+.serverDirectory .serverProject > small {
+  color: var(--accent);
+}
+.directoryFoot {
+  margin-top: auto;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.directoryFoot button {
+  color: var(--muted);
+}
+.directoryHead h3 {
+  overflow-wrap: anywhere;
+}
+.directoryHead .grow .row {
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+.directoryHead .grow button {
+  color: var(--muted);
+  height: 26px;
+  padding: 4px;
+}
+.directoryHead .grow button svg {
+  width: 14px;
+}
+.serverDirectory .serverLabelForm {
+  gap: 8px;
+  padding-block: 6px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.serverDirectory .progressNotice {
+  color: var(--accent);
+}
+@media (max-width: 690px) {
+  .projectBrowser {
+    display: block;
+  }
+  .projectLocations {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    max-height: min(250px, 42vh);
+    overflow-y: auto;
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+    padding: 8px 0;
+  }
+  .projectLocations button {
+    white-space: normal;
+    padding-inline: 6px;
+    gap: 6px;
+  }
+  .projectLocations > small {
+    display: none;
+  }
+  .projectLocations input {
+    margin: 0;
+  }
+  .projectLocations [role="status"] {
+    grid-column: 1 / -1;
+  }
+  .projectBrowser .serverDirectory {
+    padding: 14px 0 0;
+  }
+  .serverDirectory .serverShare {
+    flex-wrap: wrap;
+  }
+}
+.localHostSetup summary {
+  cursor: pointer;
+  color: var(--muted);
+  padding-block: 8px;
+}
+.privateHost {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  background: var(--side);
+  border: 1px solid var(--stroke);
+  padding: 18px;
+  border-radius: var(--curve);
+}
+.privateHost > .row > svg {
+  color: var(--accent);
+}
+.privateHost .grow {
+  min-width: 130px;
+}
+.privateHost small {
+  display: block;
+  color: var(--hint);
+  overflow-wrap: anywhere;
+  margin-top: 4px;
+}
+.privateHost label.prefLine {
+  padding-top: 0;
+}
+.privateHost details[open] > *,
+.manualHost[open] > * {
+  margin-top: 12px;
+}
+.privateHost summary,
+.manualHost summary {
+  cursor: pointer;
+}
+.privateHost details label,
+.manualHost label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.privateHost input[type="number"],
+.manualHost input[type="number"] {
+  min-height: 32px;
+  max-width: 110px;
+  padding: 7px 10px;
+}
+.dialogbody .privateHost code {
+  display: inline;
+  padding: 0 3px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.manualHost {
+  padding: 6px 0;
+  color: var(--hint);
+}
+
+.downloadPanel {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.downloadPanel progress {
+  width: 100%;
+  height: 7px;
+  accent-color: var(--accent);
+}
+.downloadPanel small {
+  color: var(--hint);
+}
+.downloadPanel strong {
+  white-space: normal;
+}
+
+.folderMatches {
+  display: grid;
+  gap: 4px;
+  max-height: 200px;
+  overflow: auto;
+}
+.folderMatches .serverProject[aria-pressed="true"] {
+  background: var(--hover);
+  box-shadow: inset 2px 0 var(--accent);
+}
+
+.directoryItem .serverProject {
+  flex: 1;
+  min-width: 0;
+}
+.directoryEdit {
+  background: var(--hover);
+  padding: 14px;
+  margin-top: 8px;
+  border-radius: 8px;
+}
+.archivedProject {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.catchUp {
+  border-block: 1px solid var(--line);
+  padding-block: 10px;
+}
+.catchUp summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.catchUp summary span,
+.freshCount {
+  color: var(--accent);
+  margin-left: 8px;
+}
+.catchUp > .row {
+  margin-block: 8px;
+}
+.catchList {
+  max-height: 28vh;
+  overflow: auto;
+}
+.catchList button {
+  width: 100%;
+  height: auto;
+  padding: 8px 6px;
+  text-align: left;
+}
+.catchList button > small {
+  width: 72px;
+}
+.catchList time {
+  font-size: 11px;
+  color: var(--muted);
+}
+.catchList span > * {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sharedSpace[data-team-branch]:focus,
+.sharedSpace summary:focus {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.teamView {
+  container: team / inline-size;
+  background: var(--canvas);
+}
+.teamView header {
+  padding: 18px 24px 0;
+  border-bottom: 1px solid var(--line);
+}
+.teamView h2,
+.teamView h3 {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.teamView h2 {
+  font-size: 19px;
+}
+.teamConnection {
+  margin: 2px 0 12px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.teamConnection [data-connected="true"]::before {
+  content: "";
+  display: inline-block;
+  background: #99c69c;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+}
+.teamView nav button {
+  border-radius: 0;
+  color: var(--muted);
+  height: 37px;
+  border-bottom: 2px solid transparent;
+}
+.teamView nav button[aria-pressed="true"] {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+}
+.teamView nav small {
+  color: var(--accent);
+}
+.teamSplit {
+  display: grid;
+  grid-template-columns: clamp(245px, 34%, 375px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.teamBranches {
+  padding: 16px 10px 0;
+  border-right: 1px solid var(--line);
+  background: var(--side);
+}
+.teamBranches input:not([type]) {
+  width: calc(100% - 12px);
+  background: var(--bg);
+  min-width: 0;
+  margin: 0 6px 12px;
+  height: 34px;
+}
+.teamResults,
+.teamActivity,
+.teamRevisions {
+  overflow: auto;
+}
+.teamView .sharedSpace {
+  width: 100%;
+  text-align: left;
+  height: auto;
+  gap: 9px;
+  padding: 11px 9px;
+  border: none;
+  border-radius: 5px;
+}
+.sharedSpace[aria-pressed="true"] {
+  background: var(--selected);
+}
+.teamView .sharedSpace strong,
+.teamView .sharedSpace small {
+  display: block;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.teamView .sharedSpace strong {
+  font-weight: 550;
+}
+.teamView .sharedSpace .online {
+  color: #b4d7b4;
+}
+.teamView small,
+.teamView time {
+  font-size: 12px;
+  color: var(--muted);
+}
+.teamView .teamTopic {
+  padding: 18px 22px 12px;
+  border-bottom: 1px solid var(--line);
+  max-height: 40%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.teamTopic small {
+  display: block;
+  line-height: 1.55;
+}
+.teamTopic select {
+  margin-top: 10px;
+  max-width: 100%;
+}
+.teamChatName {
+  margin-top: 12px;
+  font-size: 13px;
+}
+.teamView .teamPreview {
+  flex: 1;
+  max-height: none;
+  padding: 20px 22px;
+}
+.teamView .teamPreview p {
+  color: var(--text);
+  line-height: 1.65;
+}
+.teamView .teamPreview time {
+  margin-left: 10px;
+}
+.teamView .teamPreview time + small {
+  display: inline;
+  margin-left: 12px;
+}
+.teamView .teamFile {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  height: auto;
+  padding: 6px;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+}
+.teamReply {
+  font-size: 12px;
+  color: var(--muted);
+  gap: 5px;
+  padding: 3px 6px;
+  margin-top: 6px;
+}
+.teamReply {
+  max-width: 100%;
+  white-space: nowrap;
+}
+.teamCompose {
+  max-width: 46%;
+  min-width: 0;
+}
+.teamCompose span,
+.lastComment {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.teamCompose span:first-of-type {
+  flex-shrink: 0;
+  max-width: 65%;
+}
+.replyExcerpt {
+  color: var(--muted);
+  font-weight: 400;
+}
+.lastComment {
+  margin-left: 6px;
+  min-width: 0;
+}
+.lastComment strong {
+  color: var(--text);
+  margin-right: 4px;
+}
+.teamPost {
+  padding-left: 40px;
+}
+.teamInitial {
+  float: left;
+  display: grid;
+  place-items: center;
+  margin-left: -40px;
+  background: var(--line);
+  border-radius: 50%;
+  width: 29px;
+  height: 29px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.teamView .teamPreview .teamDay {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 18px -40px;
+}
+.teamDay:after {
+  content: "";
+  flex: 1;
+  background: var(--line);
+  height: 1px;
+}
+.teamReply svg {
+  width: 14px;
+  height: 14px;
+}
+.teamPreview figure {
+  margin: 10px 0;
+  max-width: 100%;
+}
+@media (max-width: 760px) {
+  .desktop .work:has(.discussionPane) .teamView {
+    display: none;
+  }
+}
+.teamPreview .answer pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.teamPreview .answer {
+  overflow-wrap: anywhere;
+}
+.teamFile span {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.teamView .teamDetail footer {
+  padding: 14px 22px;
+  border-top: 1px solid var(--line);
+}
+.teamView .teamActivity,
+.teamRevisions {
+  padding: 18px 24px;
+}
+.teamActivity .catchUp {
+  border: none;
+  margin-bottom: 12px;
+}
+.teamActivity .catchList {
+  max-height: none;
+}
+.teamRevisions small {
+  display: block;
+  margin: 10px 0;
+}
+.teamRevisions section {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.teamRevisions .choice {
+  max-width: 100%;
+  height: auto;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: left;
+}
+.teamRevisions .oldRevisions > button {
+  margin-right: 8px;
+}
+.teamEmpty {
+  text-align: center;
+  margin: auto;
+  padding: 32px;
+  max-width: 360px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+.teamEmpty svg {
+  margin-bottom: 8px;
+}
+.teamReturn {
+  display: none;
+}
+@container team (max-width:675px) {
+  .teamSplit {
+    grid-template-columns: 100%;
+  }
+  .teamView header {
+    padding: 10px 12px 0;
+  }
+  .teamView nav {
+    gap: 0;
+  }
+  .teamView nav button {
+    padding: 0 8px;
+  }
+  .teamView .teamTopic,
+  .teamView .teamPreview,
+  .teamView .teamDetail footer {
+    padding: 12px;
+  }
+  .teamReturn {
+    display: inline-flex;
+    color: var(--accent);
+    padding-left: 0;
+  }
+  .teamSplit.viewing .teamBranches,
+  .teamSplit:not(.viewing) .teamDetail {
+    display: none;
+  }
+  .teamView header .row,
+  .teamView .teamDetail footer {
+    flex-wrap: wrap;
+  }
+  .teamView header h2 {
+    font-size: 16px;
+  }
+  .teamView .teamDetail footer small {
+    display: none;
+  }
+}
+.localCopies {
+  display: grid;
+  gap: 12px;
+  line-height: 1.55;
+  min-width: 0;
+}
+.localCopies small,
+.localCopies + footer small {
+  color: var(--muted);
+}
+.localCopies .copyItems {
+  border-block: 1px solid var(--line);
+  overflow: auto;
+  max-height: 42vh;
+}
+.localCopies .copyItem {
+  padding: 12px 8px;
+}
+.localCopies .copyItem:has(:checked) {
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+.localCopies input[type="search"] {
+  height: 34px;
+  padding: 4px 10px;
+}
+.localCopies > p,
+.localCopies .copyItem label {
+  margin: 0;
+}
+.localCopies .copyItem + .copyItem {
+  border-top: 1px solid var(--line);
+}
+.localCopies .copyItem label {
+  cursor: pointer;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.localCopies .copyItem input {
+  height: 16px;
+  width: 16px;
+  flex-shrink: 0;
+}
+.localCopies .copyItem details {
+  margin-left: 53px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.localCopies .copyItem pre {
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: inherit;
+  padding: 5px 0;
+}
+.localCopies .copyItem button {
+  margin-left: 45px;
+  font-size: 12px;
+  color: var(--accent);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.surfaceDialog:has(.acceptingTeam) {
+  width: min(440px, 96vw);
+}
+.projectBrowser.acceptingTeam {
+  display: block;
+  min-height: 0;
+}
+.acceptingTeam .serverDirectory {
+  padding: 18px 0 0;
+}
+.joinTarget {
+  display: grid;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.joinTarget strong {
+  font-size: 16px;
+}
+
+.teamQuestions {
+  margin: 0 20px 10px;
+  overflow: auto;
+  max-height: 24%;
+  border-block: 1px solid var(--line);
+  flex-shrink: 0;
+}
+.teamQuestions button {
+  width: 100%;
+  height: auto;
+  align-items: flex-start;
+  text-align: left;
+  justify-content: flex-start;
+  padding: 10px 0;
+}
+.teamQuestions svg {
+  margin-top: 3px;
+}
+.teamQuestions span {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.teamQuestions strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.teamQuestions small,
+.feedbackRequest small,
+.teamView .sharedSpace .requestLabel,
+.requestFilter[aria-pressed="true"] {
+  color: var(--accent);
+}
+.requestFilter {
+  gap: 7px;
+  justify-content: flex-start;
+  margin: 0 6px 6px;
+}
+.requestFilter[aria-pressed="true"] {
+  background: var(--hover);
+}
+.requestToggle {
+  font-size: 12px;
+  gap: 6px;
+  cursor: pointer;
+  margin-top: 8px;
+}
+.requestToggle input {
+  accent-color: var(--accent);
+}
+.feedbackRequest {
+  margin: 6px 0;
+  padding-left: 9px;
+  border-left: 2px solid var(--accent);
+}
+
+.serverOptions summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13px;
+  width: fit-content;
+}
+.serverOptions button {
+  margin: 10px 8px 0 0;
+}
+.matchedFolder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--accent);
+  font-size: 13px;
+}
+.sharingScope {
+  display: grid;
+  gap: 9px;
+  padding-block: 12px;
+  border-block: 1px solid var(--line);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.sharingScope p {
+  display: grid;
+  grid-template-columns: 104px 1fr;
+  gap: 12px;
+}
+.sharingScope span {
+  color: var(--muted);
+}
+@media (max-width: 520px) {
+  .sharingScope p {
+    grid-template-columns: 1fr;
+    gap: 1px;
+  }
+}
+
+.serverDirectory .backToProjects {
+  align-self: flex-start;
+  color: var(--muted);
+}
+.inviteDestination {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+.serverDirectory .inviteMember {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.serverDirectory .inviteMember code {
+  display: block;
+  overflow-wrap: anywhere;
+  padding-block: 10px;
+}
+
+.teamTestRow {
+  margin-bottom: 6px;
+  gap: 6px;
+}
+.teamTestRow h3 {
+  min-width: 100px;
+  overflow-wrap: anywhere;
+}
+.primaryTest .differentRevision {
+  border-left: 2px solid var(--accent);
+  padding-left: 12px;
+  overflow-wrap: anywhere;
+}
+
+.teamTestRow button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  height: auto;
+  min-height: 32px;
+}
+
+.feedbackRequest .testResult {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0;
+}
+.feedbackRequest .testResult small,
+.teamQuestions .lastResult {
+  color: var(--hint);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.testResult code {
+  color: var(--text);
+  padding: 0;
+}
+.threadMsg p {
+  overflow-wrap: anywhere;
 }

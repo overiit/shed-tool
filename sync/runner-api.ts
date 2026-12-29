@@ -5,6 +5,7 @@ import {
   HttpError,
   type Config,
 } from "./client";
+import type { RunnerScope } from "./runner-scope";
 export type Device = {
   id: string;
   name: string;
@@ -13,10 +14,21 @@ export type Device = {
   approved: boolean;
   seen: number;
   actions: string[];
+  busy?: boolean;
+  builds?: string[];
   access: string;
   release?: string;
   protocol?: number;
   compatible?: boolean;
+  limit?: RunnerScope;
+  scope?: RunnerScope;
+};
+export type RunnerBuild = {
+  id: string;
+  name: string;
+  revision: string;
+  bytes: number;
+  expires: number;
 };
 export type Snapshot = { head: string; tree: string; patch: string };
 export type RunnerJob = Snapshot & {
@@ -25,6 +37,7 @@ export type RunnerJob = Snapshot & {
   kind: "agent" | "action";
   request?: Record<string, unknown>;
   action?: string;
+  expectsZip?: boolean;
 };
 export async function submitRunner(
   config: Pick<Config, "url" | "key">,
@@ -60,4 +73,43 @@ export async function runnerCall<T = any>(
       : 10000,
   );
   return response.json();
+}
+
+export function portablePath(input: string) {
+  const parts = input.split(/[\\/]/);
+  if (
+    input.length > 1024 ||
+    parts.some(
+      (part) =>
+        !part ||
+        part.trim() !== part ||
+        /[<>:"|?*\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(part) ||
+        part.endsWith(".") ||
+        part.length > 255 ||
+        /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(part),
+    )
+  )
+    throw Error("Use a relative build path, such as build/windows.");
+  return parts.join("/");
+}
+export function outputPath(input: string) {
+  const path = portablePath(input);
+  if (
+    path
+      .split("/")
+      .some(
+        (part) =>
+          part.startsWith(".") ||
+          /^(?:credentials?|secrets?)(?:$|\.(?:json|txt|env|ya?ml|ini|toml|xml|cfg|conf|properties|csv)$)|^(?:id_(?:rsa|dsa|ecdsa|ed25519)|service[-_]?account|private[-_]?key)(?:$|[._-])/i.test(
+            part,
+          ) ||
+          /\.(?:pem|key|p12|pfx|jks|keystore|mobileprovision|ppk|kdbx)$/i.test(
+            part,
+          ),
+      )
+  )
+    throw Error(
+      "Remove hidden files, hidden folders and credentials from the build.",
+    );
+  return path;
 }

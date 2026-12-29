@@ -1,6 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { PublishCopy } from "./ProjectCopy";
 import { confirmAction } from "./confirm";
-import { call } from "./native";
+import { connectionError, VersionCheck } from "./ConnectionCheck";
+import {
+  base,
+  invitationAddress,
+  privateAddress,
+  localAddress,
+  inviteLink,
+} from "./hosts";
 import { Storage } from "./Storage";
 import { Diagnostics, Playtests } from "./ServerTools";
 import { describeVersion, compatible } from "../sync/version";
@@ -9,9 +17,8 @@ import type { FailedItem } from "../sync/outbox";
 import { Clipboard, KeyRound, Link2, RefreshCw, Users } from "lucide-react";
 import {
   SyncClient,
-  checkServer,
-  VersionUnavailable,
   projects,
+  directory as readDirectory,
   projectUrl,
   HttpError,
   type DirectoryProject,
@@ -38,64 +45,22 @@ type Props = {
 type Grant = {
   kind: "Invitation" | "API key";
   value: string;
+  address?: string;
   expires?: number;
 };
 const muted = { color: "var(--muted)", fontSize: 12, lineHeight: 1.55 };
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
-export async function connectionError(error: unknown) {
-  if (!(error instanceof VersionUnavailable)) return errorText(error);
-  const result = await call<{ status: number; same: boolean }>(
-    "sync",
-    ".",
-    "diagnose",
-    { url: error.url },
-  ).catch(() => null);
-  if (!result) return error.message;
-  const { status, same } = result;
-  if (status >= 300 && status < 400) {
-    return same
-      ? `Redirect loop (HTTP ${status}). The version URL redirects to itself. Check proxy HTTPS rules. With Cloudflare, use Full (strict) with a valid origin certificate.`
-      : `The server redirected the version check (HTTP ${status}). Enter the final server address and check proxy login rules.`;
-  }
-  if (status === 200)
-    return "The host responds, but Shed cannot read the version. Check CORS, allowed origins and proxy access rules.";
-  return `Version check returned HTTP ${status}. Check the proxy and sync service port.`;
-}
-function VersionCheck({ address }: { address: string }) {
-  const [result, setResult] = useState("");
-  const [busy, setBusy] = useState(false);
-  return (
-    <div className="row wrap">
-      <small className="grow" style={muted} aria-live="polite">
-        {result || describeVersion()}
-      </small>
-      <button
-        type="button"
-        className="outline"
-        disabled={busy || !address.trim()}
-        onClick={async () => {
-          setBusy(true);
-          try {
-            setResult(describeVersion(await checkServer(address)));
-          } catch (error) {
-            setResult(await connectionError(error));
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        {busy ? "Checking..." : "Check compatibility"}
-      </button>
-    </div>
-  );
-}
+type PresenceOptions = Pick<
+  Config,
+  "shareTyping" | "shareCursor" | "shareFilenames"
+>;
 function SharingOptions({
   value,
   change,
 }: {
-  value: Pick<Config, "shareTyping" | "shareCursor">;
-  change: (options: Pick<Config, "shareTyping" | "shareCursor">) => void;
+  value: PresenceOptions;
+  change: (options: PresenceOptions) => void;
 }) {
   return (
     <div>
@@ -117,14 +82,37 @@ function SharingOptions({
         />
         Show teammates my unsent text while typing
       </label>
+      <label className="row">
+        <input
+          type="checkbox"
+          style={{ width: 15 }}
+          checked={!!value.shareFilenames}
+          onChange={(e) =>
+            change({ ...value, shareFilenames: e.target.checked })
+          }
+        />
+        Share changed filenames with teammates
+      </label>
+      <small>
+        Shows up to 80 changed project-relative paths, including new files. Some
+        sensitive names are excluded. This applies while online. Private chats
+        hide paths, typing and cursor. After a private run, filenames stay
+        hidden until this workspace is clean.
+      </small>
     </div>
   );
 }
 
-function OwnerTools({
+export function OwnerTools({
   client,
   notify,
+  compact = false,
+  lockInvite,
+  holdUntilDone = false,
 }: {
+  holdUntilDone?: boolean;
+  compact?: boolean;
+  lockInvite?: (pending: boolean) => void;
   client: SyncClient;
   notify: Props["notify"];
 }) {
@@ -132,30 +120,52 @@ function OwnerTools({
   const [label, setLabel] = useState("");
   const [mode, setMode] = useState<Grant["kind"]>("Invitation");
   const [custom, setCustom] = useState("");
+  const local = localAddress(client.config.url);
+  const [domain, setDomain] = useState("");
+  const check = useRef<AbortController>(undefined);
   const [issued, setIssued] = useState<Grant>();
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const refresh = async () => setKeys(await client.keys());
+  const refresh = async () => {
+    if (!compact) setKeys(await client.keys());
+  };
   useEffect(() => {
     void refresh().catch((e) => setError(errorText(e)));
-  }, [client]);
+    return () => check.current?.abort();
+  }, [client, compact]);
   async function run(action: () => Promise<void>) {
     setError("");
     setBusy(true);
+    lockInvite?.(true);
     try {
       await action();
-      await refresh();
     } catch (e) {
       setError(errorText(e));
+      lockInvite?.(false);
+      setBusy(false);
+      return;
+    }
+    if (!holdUntilDone) lockInvite?.(false);
+    try {
+      await refresh();
+    } catch (e) {
+      setError("Saved, but the list could not be refreshed. " + errorText(e));
     } finally {
       setBusy(false);
     }
   }
   async function issue() {
     if (mode === "Invitation") {
+      const controller = (check.current = new AbortController());
+      const address = await invitationAddress(
+        client.config.url,
+        domain,
+        controller.signal,
+      );
+      controller.signal.throwIfAborted();
       const { code, expires } = await client.invite(label.trim());
-      setIssued({ kind: mode, value: code, expires });
+      setIssued({ kind: mode, value: code, expires, address });
     } else {
       const { key } = await client.createKey(label.trim(), custom || undefined);
       setIssued({ kind: mode, value: key });
@@ -163,26 +173,47 @@ function OwnerTools({
     setLabel("");
     setCustom("");
   }
+  const [manualLink, showLink] = useState(false);
+  const link = issued?.expires
+    ? inviteLink(issued.address || client.config.url, issued.value)
+    : "";
   const copy = async (
     value: string,
     message = "Copied. Share it privately.",
   ) => {
     try {
       await navigator.clipboard.writeText(value);
+      setError("");
+      showLink(false);
       notify(message);
     } catch {
-      setError("Clipboard unavailable. Select the code and copy it manually.");
+      if (value === link) showLink(true);
+      setError("Clipboard unavailable. Select the text and copy it manually.");
     }
   };
   return (
-    <section style={{ borderTop: "1px solid var(--line)", paddingTop: 16 }}>
+    <section
+      className="inviteMember"
+      style={
+        compact
+          ? undefined
+          : { borderTop: "1px solid var(--line)", paddingTop: 16 }
+      }
+    >
       <h3 className="row">
         <Users />
         Invite a teammate
       </h3>
       <p style={muted}>
-        Members can view, create and update all projects on this server.
+        Members can view and update every project on this server. Only the owner
+        can add a project.
       </p>
+      {local && !issued && (
+        <p className="localWarning">
+          This address works only on this computer. To invite someone elsewhere,
+          use a server with a public HTTPS address.
+        </p>
+      )}
       {issued ? (
         <div>
           <p>
@@ -192,20 +223,65 @@ function OwnerTools({
               : ""}
           </p>
           <code style={{ userSelect: "all" }}>{issued.value}</code>
+          {manualLink && (
+            <label>
+              Invitation link
+              <input
+                readOnly
+                value={link}
+                onFocus={(e) => e.currentTarget.select()}
+              />
+            </label>
+          )}
+          {issued.address && (
+            <div className={localAddress(issued.address) ? "localWarning" : ""}>
+              {localAddress(issued.address)
+                ? "This link works only on this computer."
+                : "Invitation for " + base(issued.address)}
+            </div>
+          )}
           <p style={muted}>
-            Send the server address and this {issued.kind.toLowerCase()}{" "}
-            privately. Save it before leaving this screen.
+            {issued.address && privateAddress(issued.address)
+              ? "This link may require your network or VPN. Share it privately."
+              : issued.address && localAddress(issued.address)
+                ? "To invite another computer, first set up an HTTPS address."
+                : issued.expires
+                  ? "Send the link privately. Paste it in Server projects on the receiving device."
+                  : "Save the key and server address privately before leaving this screen."}
           </p>
-          <div className="row">
-            <button className="outline" onClick={() => copy(client.config.url)}>
-              <Clipboard />
-              Address
-            </button>
-            <button className="primary" onClick={() => copy(issued.value)}>
+          <div className="row wrap">
+            {!compact && (
+              <button
+                className="outline"
+                onClick={() => copy(issued.address || client.config.url)}
+              >
+                <Clipboard />
+                Address
+              </button>
+            )}
+            {issued.expires && (
+              <button className="primary" onClick={() => copy(link)}>
+                <Link2 /> Copy invitation link
+              </button>
+            )}
+            <button
+              className={issued.expires ? "" : "primary"}
+              onClick={() => copy(issued.value)}
+            >
               <Clipboard />
               Copy {issued.expires ? "code" : "key"}
             </button>
-            <button onClick={() => setIssued(undefined)}>Done</button>
+            <button
+              onClick={() => {
+                setDomain("");
+                setIssued(undefined);
+                showLink(false);
+                if (holdUntilDone) lockInvite?.(false);
+                setError("");
+              }}
+            >
+              Done
+            </button>
           </div>
         </div>
       ) : (
@@ -222,21 +298,24 @@ function OwnerTools({
               maxLength={64}
               placeholder="Playtest reviewer"
               value={label}
+              disabled={busy}
               onChange={(e) => setLabel(e.target.value)}
             />
           </label>
-          <label>
-            Access method
-            <select
-              value={mode}
-              onChange={(e) => setMode(e.target.value as Grant["kind"])}
-            >
-              <option value="Invitation">
-                Single-use code, valid for 24 hours
-              </option>
-              <option value="API key">Member API key</option>
-            </select>
-          </label>
+          {!compact && (
+            <label>
+              Access method
+              <select
+                value={mode}
+                onChange={(e) => setMode(e.target.value as Grant["kind"])}
+              >
+                <option value="Invitation">
+                  Single-use code, valid for 24 hours
+                </option>
+                <option value="API key">Member API key</option>
+              </select>
+            </label>
+          )}
           {mode === "API key" && (
             <label>
               Custom key (optional)
@@ -251,57 +330,95 @@ function OwnerTools({
               />
             </label>
           )}
+          {mode === "Invitation" && (
+            <details
+              onToggle={(e) => {
+                if (!e.currentTarget.open && !busy) {
+                  setDomain("");
+                  setError("");
+                }
+              }}
+            >
+              <summary>Use an existing HTTPS address</summary>
+              <label>
+                Public server address
+                <input
+                  type="url"
+                  disabled={busy}
+                  value={domain}
+                  onChange={(e) => {
+                    setError("");
+                    setDomain(e.target.value);
+                  }}
+                  placeholder="https://sync.example.com"
+                />
+              </label>
+              <small>
+                For a domain you already set up. Shed checks that it reaches
+                this server from your computer without sending the owner key.
+                Teammates still need network access.
+              </small>
+            </details>
+          )}
           <button className="primary" disabled={busy || !label.trim()}>
             <KeyRound />
-            Create {mode === "Invitation" ? "invitation" : "API key"}
+            {busy
+              ? "Please wait..."
+              : mode === "Invitation"
+                ? "Create invitation"
+                : "Create API key"}
           </button>
         </form>
       )}
-      <div className="row" style={{ marginTop: 16 }}>
-        <strong className="grow">Member keys ({keys.length})</strong>
-        <button
-          title="Refresh keys"
-          disabled={busy}
-          onClick={() => run(async () => {})}
-        >
-          <RefreshCw />
-        </button>
-      </div>
-      {keys.map((k) => (
-        <div key={k.id} className="row">
-          <span className="grow" style={{ overflowWrap: "anywhere" }}>
-            {k.label} <small style={muted}>{k.id.slice(0, 8)}</small>
-          </span>
-          <button
-            title={"Copy member ID for " + k.label}
-            onClick={() => void copy(k.id, "Member ID copied")}
-          >
-            <Clipboard />
-          </button>
-          {confirm === k.id ? (
-            <>
-              <button onClick={() => setConfirm("")}>Cancel</button>
-              <button
-                className="outline"
-                disabled={busy}
-                onClick={() =>
-                  run(async () => {
-                    await client.revoke(k.id);
-                    setConfirm("");
-                    notify("Member key revoked");
-                  })
-                }
-              >
-                Confirm revoke
-              </button>
-            </>
-          ) : (
-            <button disabled={busy} onClick={() => setConfirm(k.id)}>
-              Revoke
+      {!compact && (
+        <>
+          <div className="row" style={{ marginTop: 16 }}>
+            <strong className="grow">Member keys ({keys.length})</strong>
+            <button
+              title="Refresh keys"
+              disabled={busy}
+              onClick={() => run(async () => {})}
+            >
+              <RefreshCw />
             </button>
-          )}
-        </div>
-      ))}
+          </div>
+          {keys.map((k) => (
+            <div key={k.id} className="row">
+              <span className="grow" style={{ overflowWrap: "anywhere" }}>
+                {k.label} <small style={muted}>{k.id.slice(0, 8)}</small>
+              </span>
+              <button
+                title={"Copy member ID for " + k.label}
+                onClick={() => void copy(k.id, "Member ID copied")}
+              >
+                <Clipboard />
+              </button>
+              {confirm === k.id ? (
+                <>
+                  <button onClick={() => setConfirm("")}>Cancel</button>
+                  <button
+                    className="outline"
+                    disabled={busy}
+                    onClick={() =>
+                      run(async () => {
+                        await client.revoke(k.id);
+                        setConfirm("");
+                        notify("Member key revoked");
+                      })
+                    }
+                  >
+                    Confirm revoke
+                  </button>
+                </>
+              ) : (
+                <button disabled={busy} onClick={() => setConfirm(k.id)}>
+                  Revoke
+                </button>
+              )}
+            </div>
+          ))}
+        </>
+      )}
       {error && <p role="alert">{error}</p>}
     </section>
   );
@@ -324,11 +441,14 @@ export function Team({
     config?.url || "http://127.0.0.1:4320",
   );
   const [nickname, setNickname] = useState(config?.nickname || "");
-  const [options, setOptions] = useState<
-    Pick<Config, "shareTyping" | "shareCursor">
-  >({ shareTyping: config?.shareTyping, shareCursor: config?.shareCursor });
+  const [options, setOptions] = useState<PresenceOptions>({
+    shareTyping: config?.shareTyping,
+    shareCursor: config?.shareCursor,
+    shareFilenames: config?.shareFilenames,
+  });
   const [auth, setAuth] = useState<"key" | "code">("key");
   const [secret, setSecret] = useState("");
+  const [owner, isOwner] = useState(false);
   const [directory, list] = useState<DirectoryProject[]>();
   const [target, choose] = useState("");
   const [name, rename] = useState(projectName || "");
@@ -399,12 +519,17 @@ export function Team({
         } else {
           if (!directory) {
             try {
-              const rows = await projects(address, secret.trim());
+              const {
+                projects: all,
+                owner,
+                emptyRoot,
+              } = await readDirectory(address, secret.trim());
+              const rows = all.filter((p) => p.id !== emptyRoot);
+              isOwner(owner);
               list(rows);
               choose(
                 rows.find((p) => p.path && address.endsWith(p.path))?.id ||
-                  rows.find((p) => p.name === name)?.id ||
-                  "new",
+                  (owner ? "new" : ""),
               );
               return;
             } catch (e) {
@@ -438,7 +563,8 @@ export function Team({
       setAccepted(false);
       notify("Sync settings saved");
     } catch (e) {
-      setError(await connectionError(e));
+      if (!(e instanceof DOMException && e.name === "AbortError"))
+        setError(await connectionError(e));
     } finally {
       setBusy(false);
     }
@@ -541,6 +667,14 @@ export function Team({
               {pending} pending uploads or messages
               {receiving > 0 ? " / " + receiving + " downloading" : ""}
             </p>
+            {session?.owner && !session.project.repo && workspace && (
+              <PublishCopy
+                key={session.project.id}
+                root={workspace.key}
+                config={config}
+                project={session.project}
+              />
+            )}
             <Diagnostics
               config={config}
               pending={pending}
@@ -671,7 +805,8 @@ export function Team({
             <div>
               <p>
                 Disconnect from sync? Shared copies remain on the server.
-                Pending uploads need the same key to resume.
+                Pending uploads stay on this device. Reconnect this project and
+                confirm the sign-in to resume them.
               </p>
               <div className="row">
                 <button onClick={() => setLeaving(false)}>Cancel</button>
@@ -773,7 +908,14 @@ export function Team({
                   value={target}
                   onChange={(e) => choose(e.target.value)}
                 >
-                  <option value="new">Create a new project</option>
+                  {!owner && (
+                    <option value="" disabled>
+                      {directory.length
+                        ? "Select a project"
+                        : "Ask the owner to share a project"}
+                    </option>
+                  )}
+                  {owner && <option value="new">Create a new project</option>}
                   {directory.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name}
@@ -810,13 +952,17 @@ export function Team({
             </>
           )}
           <p style={muted}>
-            Share new messages, agent activity, attached files, tasks, actions,
-            docs, handoffs, asset license notes, preferences and presence with
-            this server. Sharing a revision also sends the selected conversation
-            and its attachments, including earlier messages. Shared history is
+            This advanced connection converts the current profile to a shared
+            project. To keep a separate personal profile, use Server projects
+            instead. Share new team messages, agent activity, attached files,
+            tasks, actions, docs, handoffs, asset license notes, preferences,
+            workspace titles, branch names, commit IDs and presence with this
+            server. Sharing a revision also sends the selected conversation and
+            its attachments, including earlier messages. Shared history is
             visible to everyone with a server key. Messages and command output
             can include local paths and personal information. Your API key is
-            stored on this device in IndexedDB to reconnect.
+            stored on this device in IndexedDB to reconnect. Use New private
+            chat to keep a conversation out of team sync.
           </p>
           <label className="row">
             <input

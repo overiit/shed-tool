@@ -1,17 +1,57 @@
+import {
+  noReview,
+  rememberText,
+  forgetText,
+  reviewFlags,
+  clearPending,
+} from "./edit-review";
+import { readFeedback } from "./feedback";
+import { rememberName } from "./projects";
+import {
+  activityFor,
+  beginActivity,
+  markSeen,
+  noteUpdate,
+  activityScope,
+} from "./catchup";
 import { inventory } from "./SharedWorkspaces";
 import { listen } from "@tauri-apps/api/event";
-import { recoverRunner, runRemote, type Target } from "./runner-client";
+import {
+  recoverRunner,
+  runRemote,
+  resultFiles,
+  type Target,
+} from "./runner-client";
+import {
+  requestedLimit,
+  conceptSlots,
+  conceptSlot,
+  visible,
+  investigationHistory,
+  researchRequest,
+  readProposals,
+  inPool,
+} from "./investigation";
 import { runnerCall, type Device } from "../sync/runner-api";
+import { allowed } from "../sync/runner-scope";
 import {
   SyncClient,
+  linkIdentity,
+  sameLink,
   type Config,
   type Session,
   type SyncEvent,
   type Presence,
 } from "../sync/client";
 import { MessageStream } from "../sync/stream";
-import { desktopEvent, MAX_FILE, isText, validEvent } from "../sync/protocol";
-import { asset, call, git, AgentFiles, readAttachment } from "./native";
+import {
+  contentKind,
+  desktopEvent,
+  MAX_FILE,
+  isText,
+  validEvent,
+} from "../sync/protocol";
+import { asset, call, git, AgentFiles, readAttachment, leaf } from "./native";
 import {
   type Project,
   type Message,
@@ -29,6 +69,7 @@ import {
 import type { Attachment } from "./media";
 import { localFile } from "./files";
 import { withPrompts } from "./prompts";
+import { readPin, legacyTime, localNote } from "./pins";
 
 type Job = {
   remote?: Target;
@@ -39,6 +80,7 @@ type Job = {
   started: boolean;
 };
 type Upload = {
+  position?: number;
   name: string;
   source?: string;
   hash?: string;
@@ -55,7 +97,7 @@ type RemoteRow = {
     skipped?: boolean;
   };
 };
-type Downloaded = Attachment & { sharedIndex?: number };
+type Downloaded = Attachment & { sharedIndex?: number; originalSlot?: number };
 const sharedPosition = (a: Downloaded) =>
   a.sharedIndex ?? Number.MAX_SAFE_INTEGER;
 const pendingFiles = ({ incoming }: RemoteRow) =>
@@ -66,15 +108,54 @@ type SharedMessage = Message &
 const collaborative = (row: Entry) =>
   row.type === "task" || row.type === "doc" || row.type === "license";
 export class Workspace {
+  usageRevision = 0;
+  private rememberEdit(row: Entry) {
+    if (!this.restricted(row)) rememberText(this.p, row);
+  }
+  private reviewing(
+    project: string | undefined,
+    id: string,
+    revision?: string,
+  ) {
+    return project && revision
+      ? this.p.entries.filter(
+          (copy) =>
+            copy.reviewSource === id &&
+            copy.reviewPending === revision &&
+            (copy.reviewProject ?? copy.sharedProject) === project,
+        )
+      : [];
+  }
   targets = new Map<string, Device>();
   client?: SyncClient;
   session?: Session;
+  private caughtUp?: SyncClient;
+  get readyToCopy() {
+    return (
+      !!this.client &&
+      this.caughtUp === this.client &&
+      this.status === "Connected"
+    );
+  }
   peers: Presence[] = [];
   status = "Local";
   jobs = new Map<string, Job>();
   results = new Map<string, { root: string; message: Message }>();
   viewing?: string;
   generatingNotes = new Set<string>();
+  isPrivate(thread?: string) {
+    return (
+      !!thread && this.p.chats.some((c) => c.id === thread && c.privateChat)
+    );
+  }
+  private restricted(row: Entry | SharedMessage) {
+    return (
+      ("role" in row &&
+        (row.privateChat || !this.p.chats.some((c) => c.id === row.thread))) ||
+      this.isPrivate(row.thread) ||
+      row.attachments.some((a) => a.privateChat)
+    );
+  }
   changedRoots = new Set<string>();
   private pending = Promise.resolve();
   private writeTimer = 0;
@@ -83,6 +164,8 @@ export class Workspace {
     public p: Project,
     public render: () => void,
     public notify: (s: string) => void,
+    public readonly id = key,
+    private occupied: (root: string) => boolean = () => false,
   ) {}
   save = () => {
     this.render();
@@ -92,11 +175,16 @@ export class Workspace {
   flush = (strict = false) => {
     clearTimeout(this.writeTimer);
     this.writeTimer = 0;
-    const pending = store(this.key, this.p);
+    const pending = store(this.id, this.p);
     if (strict) return pending;
     return pending.catch((e) => this.notify("Unable to save workspace: " + e));
   };
   private opening?: SyncClient;
+  verifying = false;
+  connectionSettled = Promise.resolve();
+  get connecting() {
+    return !!this.opening;
+  }
   private media = new WeakMap<File, string>();
   private failedMedia = new Set<RemoteRow>();
   private queuedMessages = new Map<string, string>();
@@ -107,13 +195,14 @@ export class Workspace {
     if (
       old &&
       next &&
-      old.key === next.key &&
-      old.url === next.url &&
-      old.projectId === next.projectId &&
+      (old.key === next.key ||
+        (!!old.queueId && old.queueId === next.queueId)) &&
+      sameLink(old, next) &&
       old.deviceId === next.deviceId
     )
       return;
     for (const row of this.p.entries) {
+      if (row.reviewPending) clearPending(row);
       const saved = this.p.deferredEntries?.["id:" + row.id];
       if (saved?.baseline && (row.localOnly || row.awaitingEcho))
         row.baseRevision = saved.revision;
@@ -124,6 +213,11 @@ export class Workspace {
     }
   }
   private rejectEntry(eventId: string) {
+    for (const copy of this.p.entries)
+      if (copy.reviewEvent === eventId) {
+        clearPending(copy);
+        this.save();
+      }
     const row = this.p.entries.find((e) => e.pendingEvent === eventId);
     if (!row) return;
     row.localOnly = true;
@@ -132,8 +226,18 @@ export class Workspace {
     if (this.client) this.reconcile(this.client);
     this.save();
   }
-  connect = async (config: Config) => {
+  connect = async (config: Config, requireOnline = false) => {
+    if (this.verifying || (requireOnline && this.opening))
+      throw Error("Wait for the current sign-in to finish.");
+    if (requireOnline && this.jobs.size)
+      throw Error(
+        this.p.config
+          ? "Finish active jobs before changing the project sign-in."
+          : "Finish active jobs before linking this project so local work stays private.",
+      );
     let status = "Connecting";
+    let activate!: () => void;
+    const installed = new Promise<void>((ready) => (activate = ready));
     const client = new SyncClient(config, {
       onRejected: (eventId) => {
         if (client !== this.client) return;
@@ -145,6 +249,15 @@ export class Workspace {
         }
       },
       onCaughtUp: () => {
+        if (this.client !== client) return;
+        if (!activityFor(this.p)?.ready) {
+          markSeen(this.p);
+          this.save();
+        }
+        if (this.caughtUp !== client && this.client === client) {
+          this.caughtUp = client;
+          this.render();
+        }
         this.reconcile(client);
         this.reportInterruptions(client);
       },
@@ -154,16 +267,29 @@ export class Workspace {
         this.failedMedia.clear();
         for (const row of failed) this.restoreMedia(client, row);
       },
-      onEvents: (events) => this.receive(client, events),
+      onEvents: async (events) => {
+        await installed;
+        await this.receive(client, events);
+      },
       onPeers: (peers) => {
         if (this.client === client) {
           this.peers = peers;
           this.render();
         }
       },
+      onProjectName: (name) => {
+        if (this.client !== client) return;
+        try {
+          rememberName(client.config, name);
+        } catch {
+          this.notify("Unable to update recent project names.");
+        }
+        this.render();
+      },
       onStatus: (s) => {
         status = s;
         if (this.client === client) {
+          if (!client.connected) this.caughtUp = undefined;
           this.status = s;
           this.render();
         }
@@ -171,11 +297,21 @@ export class Workspace {
     });
     this.opening?.stop();
     this.opening = client;
+    this.verifying = requireOnline;
+    this.connectionSettled = installed;
     try {
-      const cursorProject = this.p.cursorProject || this.p.config?.projectId;
+      const priorLink = this.p.config || this.p.previousLink;
+      const previousScope = activityScope(priorLink);
+      const cursorProject =
+        previousScope && previousScope === activityScope(client.config)
+          ? this.p.cursorProject || this.p.config?.projectId
+          : undefined;
       const session = await client.start(
-        cursorProject ? this.p.lastSeq : 0,
+        cursorProject
+          ? Math.min(this.p.lastSeq, this.p.investigationCursor ?? 0)
+          : 0,
         cursorProject,
+        requireOnline,
       );
       if (this.opening !== client) return;
       this.client?.stop();
@@ -194,12 +330,15 @@ export class Workspace {
       this.status = status;
       if (!this.p.lastSeq || session.project.id !== cursorProject) {
         this.p.lastSeq = 0;
+        this.p.investigationCursor = 0;
         this.p.teamTrees = [];
         this.p.entryHeads = {};
         this.p.deferredEntries = {};
       }
       this.p.cursorProject = session.project.id;
       this.p.config = { ...client.config };
+      beginActivity(this.p);
+      this.p.previousLink = linkIdentity(client.config);
       this.session = session;
       for (const row of [...this.p.messages, ...this.p.entries])
         this.restoreMedia(client, row);
@@ -214,12 +353,18 @@ export class Workspace {
         throw e;
       }
     } finally {
-      if (this.opening === client) this.opening = undefined;
+      activate();
+      if (this.opening === client) {
+        this.opening = undefined;
+        this.verifying = false;
+        this.render();
+      }
     }
   };
   stopSync = () => {
     this.opening?.stop();
     this.opening = undefined;
+    this.verifying = false;
     this.client?.stop();
     this.client = undefined;
   };
@@ -227,6 +372,8 @@ export class Workspace {
     this.recoverQueue();
     this.targets.clear();
     this.stopSync();
+    const c = this.p.config;
+    if (c) this.p.previousLink = linkIdentity(c);
     this.p.config = undefined;
     this.peers = [];
     this.session = undefined;
@@ -236,8 +383,22 @@ export class Workspace {
   private async receive(client: SyncClient, events: SyncEvent[]) {
     for (const e of events) {
       if (this.client !== client) return;
-      if (e.seq <= this.p.lastSeq) continue;
-      if (e.kind === "workspaces" && inventory(e.payload)) {
+      if (e.seq <= this.p.lastSeq) {
+        if (e.seq <= (this.p.investigationCursor ?? 0)) continue;
+        if (
+          (e.kind === "proposal" || e.kind === "investigation") &&
+          desktopEvent(e)
+        )
+          this.applyEvent(client, { ...e, kind: contentKind(e.kind) });
+        this.p.investigationCursor = e.seq;
+        this.save();
+        continue;
+      }
+      let applied: string | undefined;
+      let previous: import("./SharedWorkspaces").SharedTree[] | undefined;
+      if (e.kind === "workspaces" && validEvent(e) && inventory(e.payload)) {
+        previous =
+          this.p.teamTrees?.find((i) => i.device === e.deviceId)?.trees ?? [];
         this.p.teamTrees = [
           ...(this.p.teamTrees || []).filter((i) => i.device !== e.deviceId),
           {
@@ -263,12 +424,40 @@ export class Workspace {
           if (m.state === "working") m.state = "interrupted";
           delete m.live;
         }
-      } else if (e.kind === "message" || e.kind === "entry") {
-        if (desktopEvent(e)) this.applyEvent(client, e);
-        else this.notify("Skipped invalid sync update " + e.seq);
+      } else if (["message", "entry"].includes(contentKind(e.kind))) {
+        if (desktopEvent(e)) {
+          applied = this.applyEvent(client, {
+            ...e,
+            kind: contentKind(e.kind),
+          });
+        } else this.notify("Skipped invalid sync update " + e.seq);
       }
       if (this.client !== client) return;
       this.p.lastSeq = e.seq;
+      this.p.investigationCursor = e.seq;
+      if (applied || previous) {
+        try {
+          const others = previous?.length
+            ? this.p.teamTrees?.flatMap((i) =>
+                i.device === e.deviceId || i.device === client.profile.deviceId
+                  ? []
+                  : i.trees,
+              )
+            : undefined;
+          noteUpdate(
+            this.p.activity,
+            e,
+            client.profile.deviceId,
+            applied,
+            previous,
+            others,
+          );
+        } catch {
+          this.notify(
+            "Skipped a team activity preview. The shared update was saved.",
+          );
+        }
+      }
       this.save();
     }
   }
@@ -278,6 +467,7 @@ export class Workspace {
       this.interrupted.delete(m);
       const live = m.live;
       if (
+        this.restricted(m) ||
         !live?.local ||
         m.state !== "interrupted" ||
         live.id !== m.id ||
@@ -304,16 +494,18 @@ export class Workspace {
   }
   private applyEvent(client: SyncClient, e: SyncEvent) {
     const v = e.payload;
+    if (this.isPrivate(e.thread) || this.isPrivate(v.thread)) return;
     const mine =
       e.deviceId === client.profile.deviceId && e.keyId === this.session?.keyId;
-    const descriptors: Upload[] = v.files.filter(
-      (file: { unavailable?: boolean }) => !file.unavailable,
+    const descriptors: Upload[] = v.files.flatMap(
+      (file: Upload & { unavailable?: boolean }, position: number) =>
+        file.unavailable ? [] : [{ ...file, position }],
     );
     const unavailable = v.files.length !== descriptors.length;
     const incoming = descriptors.length
       ? { projectId: client.config.projectId, files: descriptors }
       : undefined;
-    let target: RemoteRow;
+    let target: RemoteRow & { id: string };
     if (e.kind === "message" && e.thread) {
       const prior: SharedMessage | undefined = this.p.messages.find(
         (m) => m.id === v.id,
@@ -369,6 +561,8 @@ export class Workspace {
         if (v.append) {
           prior.text += v.text;
           prior.events = prior.events.concat(v.events);
+          if (v.events.some((event: EventLine) => event.type === "usage"))
+            this.usageRevision++;
           prior.state = v.state;
           return;
         }
@@ -378,17 +572,34 @@ export class Workspace {
           ...newChat(e.branch),
           id: e.thread,
           title: v.title,
+          ...(v.investigating === true && {
+            investigation: { concepts: false },
+            readonly: true,
+          }),
         });
+      const pin = v.role === "comment" && v.parent ? readPin(v.pin) : undefined;
       const row: SharedMessage = {
+        usageSource: "shared",
         live,
         id: v.id,
         thread: e.thread,
         branch: e.branch,
         role: v.role,
         continuation: v.continuation === true,
-        text: v.text + (unavailable ? "\n\n[Attachment unavailable]" : ""),
+        text:
+          localNote(v.text, pin) +
+          (unavailable ? "\n\n[Attachment unavailable]" : ""),
         author: v.role === "assistant" ? v.author || "Agent" : e.nickname,
         parent: v.parent,
+        pin,
+        feedback:
+          v.role === "comment" && v.parent
+            ? readFeedback(v.feedback)
+            : undefined,
+        resolved:
+          v.role === "comment" && v.parent && typeof v.resolved === "boolean"
+            ? v.resolved
+            : undefined,
         state: v.state,
         at: v.at ?? e.created,
         events: v.events,
@@ -403,6 +614,7 @@ export class Workspace {
         : this.p.messages.findIndex(
             (m) => m.thread === e.thread && m.at > row.at,
           );
+      this.usageRevision++;
       if (next < 0) upsert(this.p.messages, row);
       else this.p.messages.splice(next, 0, row);
       target = prior || row;
@@ -411,13 +623,46 @@ export class Workspace {
       let conflict = false;
       const tracked = collaborative(v);
       const revision = v.revision || e.id;
+      const current = this.p.entries.find((r) => r.id === id);
+      const pending = this.p.deferredEntries?.["id:" + id];
+      const accepted = (row?: Entry) => row?.type === "task" && !inPool(row);
+      const late = inPool(v) && (accepted(current) || accepted(pending));
+      const diverged = (row: Entry & RemoteRow) =>
+        row.title !== v.title ||
+        row.body !== v.body ||
+        !!row.attachments.length ||
+        !!row.incoming ||
+        !!incoming;
+      if (
+        late &&
+        (!current ||
+          current.baseRevision === revision ||
+          pending?.revision === revision ||
+          !diverged(current))
+      )
+        return;
+      const conflictId = (rev: string) =>
+        "conflict-" + client.config.projectId + "-" + rev;
+      if (late && this.p.entries.some((row) => row.id === conflictId(revision)))
+        return;
+      const promotion =
+        v.investigation && accepted(v) && !accepted(pending ?? current);
       if (tracked) {
         const heads = (this.p.entryHeads ??= {});
         const head = heads["id:" + id];
-        if (head === revision) return;
-        if (head && v.revision && v.baseRevision !== head) {
+        const reviews = mine
+          ? this.reviewing(client.config.projectId, id, revision)
+          : [];
+        if (head === revision) {
+          for (const copy of reviews) clearPending(copy, true);
+          return;
+        }
+        if (
+          late ||
+          (!promotion && head && v.revision && v.baseRevision !== head)
+        ) {
           const deferred = this.p.deferredEntries?.["id:" + id];
-          if (deferred) {
+          if (deferred && !late) {
             const local = this.p.entries.find((r) => r.id === id);
             if (local && local.revision === revision) {
               delete deferred.baseline;
@@ -432,9 +677,10 @@ export class Workspace {
             return;
           }
           conflict = true;
-          id = "conflict-" + client.config.projectId + "-" + e.seq;
+          id = late ? conflictId(revision) : conflictId(String(e.seq));
           this.notify("Kept a conflict copy of " + v.title);
         }
+        for (const copy of reviews) clearPending(copy, !conflict);
         heads["id:" + id] = revision;
       }
       const prior = this.p.entries.find((x) => x.id === id);
@@ -480,6 +726,10 @@ export class Workspace {
         updated: v.updated,
         deleted: !conflict && !!v.deleted,
         stage: v.stage,
+        investigation: v.investigation,
+        ideaIds: v.ideaIds ?? prior?.ideaIds,
+        evidenceIds: v.evidenceIds ?? prior?.evidenceIds,
+        parentSuggestion: v.parentSuggestion,
         creator:
           v.type === "task"
             ? prior?.creator && prior.creator !== "You"
@@ -497,18 +747,72 @@ export class Workspace {
         attachments: [],
         incoming,
       };
-      if (tracked && (prior?.localOnly || prior?.awaitingEcho)) {
+      Object.assign(
+        row,
+        reviewFlags(
+          this.p,
+          row,
+          prior,
+          conflict
+            ? {
+                id: v.id,
+                project: client.config.projectId,
+                base: v.baseRevision,
+                revision: this.p.entryHeads?.["id:" + v.id],
+              }
+            : undefined,
+        ),
+      );
+      if (promotion && prior && inPool(prior)) {
+        if (
+          prior.revision &&
+          prior.revision !== v.baseRevision &&
+          !prior.deleted &&
+          diverged(prior)
+        ) {
+          const copy = {
+            ...this.entryDraft(prior),
+            id: conflictId(prior.revision),
+            title: prior.title + " (conflict copy)",
+            pendingEvent: undefined,
+            awaitingEcho: false,
+            localOnly: prior.localOnly || prior.awaitingEcho,
+            sharedProject:
+              prior.localOnly || prior.awaitingEcho
+                ? undefined
+                : prior.sharedProject,
+          };
+          if (!this.p.entries.some((e) => e.id === copy.id)) {
+            Object.assign(
+              copy,
+              reviewFlags(this.p, copy, undefined, {
+                id: prior.id,
+                project: client.config.projectId,
+                base: prior.baseRevision,
+                revision,
+              }),
+            );
+            this.p.entries.push(copy);
+            this.restoreMedia(client, copy);
+            this.notify("Kept a conflict copy of " + prior.title);
+          }
+        }
+        delete this.p.deferredEntries?.["id:" + id];
+      } else if (tracked && (prior?.localOnly || prior?.awaitingEcho)) {
         const deferred = (this.p.deferredEntries ??= {});
         deferred["id:" + id] = {
           ...row,
           baseline: mine || prior.baseRevision === revision,
         };
-        return;
+        return prior.baseRevision === revision ? undefined : id;
       }
+      if (row.deleted) forgetText(this.p, row.id, prior?.sharedProject);
+      else if (prior) this.rememberEdit(prior);
       upsert(this.p.entries, row);
       target = prior || row;
     }
     this.restoreMedia(client, target);
+    return target.id;
   }
   private reconcile(client: SyncClient) {
     if (client !== this.client || !this.p.deferredEntries) return;
@@ -531,18 +835,29 @@ export class Workspace {
       if (!local?.localOnly) continue;
       delete remote.baseline;
       if (!local.deleted) {
-        this.p.entries.push({
+        const copy = {
           ...local,
           id: uuid(),
           title: local.title + " (local copy)",
           revision: uuid(),
           baseRevision: undefined,
           sharedProject: undefined,
-        });
+        };
+        Object.assign(
+          copy,
+          reviewFlags(this.p, copy, undefined, {
+            id: local.id,
+            project: remote.sharedProject,
+            base: local.baseRevision,
+            revision: remote.revision,
+          }),
+        );
+        this.p.entries.push(copy);
         this.notify("Kept a local copy of " + local.title);
       } else if (!remote.deleted) {
         this.notify("Kept the newer shared version of " + remote.title);
       }
+      if (remote.deleted) forgetText(this.p, local.id, remote.sharedProject);
       Object.assign(local, remote);
       this.restoreMedia(client, local);
     }
@@ -637,6 +952,7 @@ export class Workspace {
         };
       if (!current()) return;
       attachment.sharedIndex = index;
+      attachment.originalSlot = f.position;
       row.attachments = [...row.attachments, attachment].sort(
         (a, b) => sharedPosition(a) - sharedPosition(b),
       );
@@ -679,6 +995,7 @@ export class Workspace {
     );
   }
   private publish(row: Entry | SharedMessage) {
+    if (this.restricted(row)) return;
     const client = this.publishingClient();
     if (!client) return;
     const revision = "type" in row ? row.revision : undefined;
@@ -700,9 +1017,17 @@ export class Workspace {
       const delta = "role" in item ? this.stream.capture(item) : undefined;
       const copy = structuredClone({
         ...item,
+        ...noReview,
         ...delta?.payload,
+        ...("role" in item &&
+          this.p.chats.find((c) => c.id === item.thread)?.investigation && {
+            investigating: true,
+          }),
         attachments: undefined,
         runnerOrigin: undefined,
+        investigationRequest: undefined,
+        usageSource: undefined,
+        remoteAction: undefined,
         checkpoint: undefined,
         sharedProject: undefined,
         localOnly: undefined,
@@ -713,6 +1038,8 @@ export class Workspace {
         live: undefined,
         incoming: undefined,
       });
+      if ("role" in copy && copy.role === "comment")
+        copy.text = legacyTime(copy.pin) + copy.text;
       const attachments: ({ local: Attachment } | { remote: Upload })[] =
         item.attachments.map((local) => ({ local }));
       const batch = (item as RemoteRow).incoming;
@@ -724,6 +1051,14 @@ export class Workspace {
       }
       for (const file of delta?.extra || [])
         attachments.push({ local: { name: file.name, file, url: "" } });
+      const kind =
+        "role" in item
+          ? copy.investigating
+            ? "investigation"
+            : "message"
+          : inPool(item)
+            ? "proposal"
+            : "entry";
       return async (historical = false) => {
         if (this.client !== client)
           throw Error("Server changed before sync finished.");
@@ -747,13 +1082,18 @@ export class Workspace {
         if (files.some((f) => "unavailable" in f))
           this.notify("Sharing without unavailable or oversized attachments.");
         const eventId = await client.publish(
-          "role" in copy ? "message" : "entry",
+          kind,
           { ...copy, title, files },
           {
             branch: copy.branch || "project",
             thread: copy.thread || undefined,
           },
         );
+        if (client === this.client && revision)
+          for (const copy of this.reviewing(project, item.id, revision)) {
+            copy.reviewEvent = eventId;
+            this.save();
+          }
         const current = "type" in item && currentEntry();
         if (current && current.awaitingEcho && this.client === client) {
           current.pendingEvent = eventId;
@@ -767,7 +1107,9 @@ export class Workspace {
     };
     const history =
       "type" in row && row.type === "handoff" && row.thread
-        ? this.p.messages.filter((m) => m.thread === row.thread).map(share)
+        ? this.p.messages
+            .filter((m) => m.thread === row.thread && !this.restricted(m))
+            .map(share)
         : [];
     const send = share(row);
     this.pending = this.pending
@@ -778,6 +1120,10 @@ export class Workspace {
       })
       .catch((e) => {
         if ("type" in row) {
+          for (const copy of this.reviewing(project, row.id, revision)) {
+            clearPending(copy);
+            this.save();
+          }
           const current = currentEntry();
           if (current) {
             current.localOnly = true;
@@ -793,6 +1139,8 @@ export class Workspace {
     this.p.entries.filter(
       (e) =>
         e.type !== "handoff" &&
+        !this.restricted(e) &&
+        (!e.reviewProject || e.reviewProject === this.p.config?.projectId) &&
         (!e.deleted || !!e.sharedProject) &&
         (!e.sharedProject ||
           (e.localOnly && e.sharedProject === this.p.config?.projectId)),
@@ -801,14 +1149,29 @@ export class Workspace {
     if (!this.client) throw Error("Connect to a project first.");
     const selected = new Set(ids);
     const rows = this.localEntries().filter((e) => selected.has(e.id));
-    for (const row of rows) this.edit({ ...row });
+    for (const row of rows)
+      this.edit({ ...row, privateAction: undefined }, undefined, true);
     return rows.length;
   };
-  edit = (row: Entry & RemoteRow, removed?: ReadonlySet<Attachment>) => {
+  edit = (
+    row: Entry & RemoteRow,
+    removed?: ReadonlySet<Attachment>,
+    shareCopy = false,
+  ) => {
+    if (this.restricted(row)) {
+      this.notify("Private chat content cannot be shared with the project.");
+      return false;
+    }
     let copy = false;
     const prior: (Entry & RemoteRow) | undefined = this.p.entries.find(
       (e) => e.id === row.id,
     );
+    if (row.type === "action" && row.privateAction && !row.sharedProject) {
+      row.updated = Date.now();
+      upsert(this.p.entries, row);
+      this.save();
+      return;
+    }
     if (collaborative(row)) {
       if (
         prior &&
@@ -817,6 +1180,15 @@ export class Workspace {
         copy = true;
         row.id = uuid();
         row.title += " (conflict copy)";
+        Object.assign(
+          row,
+          reviewFlags(this.p, row, undefined, {
+            id: prior.id,
+            project: prior.sharedProject,
+            base: row.revision,
+            revision: prior.revision,
+          }),
+        );
         row.deleted = false;
         row.baseRevision = undefined;
         this.notify("A newer version exists. Saved your changes as a copy.");
@@ -845,14 +1217,27 @@ export class Workspace {
             : prior.baseRevision
           : prior?.revision;
       }
+      if (!copy) {
+        if (row.deleted) forgetText(this.p, row.id, prior?.sharedProject);
+        else if (prior) this.rememberEdit(prior);
+        Object.assign(row, reviewFlags(this.p, row, prior));
+      }
       row.revision = uuid();
     }
-    row.sharedProject =
-      this.client?.config.projectId ??
-      this.p.config?.projectId ??
-      prior?.sharedProject ??
-      row.sharedProject;
-    row.awaitingEcho = !!this.publishingClient();
+    const holdCopy =
+      copy ||
+      (!shareCopy &&
+        !!prior?.reviewSource &&
+        (!prior.sharedProject || !!prior.localOnly));
+    row.sharedProject = copy
+      ? undefined
+      : holdCopy
+        ? prior?.sharedProject
+        : (this.client?.config.projectId ??
+          this.p.config?.projectId ??
+          prior?.sharedProject ??
+          row.sharedProject);
+    row.awaitingEcho = !holdCopy && !!this.publishingClient();
     row.localOnly = !row.awaitingEcho;
     row.pendingEvent = undefined;
     if (row.type === "task") {
@@ -867,18 +1252,64 @@ export class Workspace {
     upsert(this.p.entries, row);
     if (copy && this.client && row.incoming)
       this.restoreMedia(this.client, row);
-    this.publish(row);
+    if (!holdCopy) this.publish(row);
     this.save();
+    return true;
   };
   comment = (
     chat: Chat,
     parent: string,
     text: string,
     attachments: Attachment[] = [],
+  ) => !!this.postComment(chat, parent, text, attachments);
+
+  postComment = (
+    chat: Chat,
+    parent: string,
+    text: string,
+    attachments: Attachment[] = [],
+    note?: Pick<Message, "pin" | "resolved" | "feedback">,
   ) => {
+    const source = this.p.messages.find((m) => m.id === parent);
+    if (
+      !source ||
+      source.thread !== chat.id ||
+      !this.p.chats.some((c) => c.id === chat.id)
+    ) {
+      this.notify(
+        "This message is no longer in this chat. Copy your draft before leaving.",
+      );
+      return false;
+    }
+    if (
+      note?.feedback &&
+      (source.role === "comment" ||
+        source.branch !== chat.branch ||
+        !this.client ||
+        chat.privateChat ||
+        !source.sharedProject ||
+        source.sharedProject !== this.client.config.projectId ||
+        !!note.pin)
+    ) {
+      this.notify(
+        "Connect and select a shared message before requesting feedback.",
+      );
+      return false;
+    }
+    if (
+      !chat.privateChat &&
+      (this.restricted(source) || attachments.some((a) => a.privateChat))
+    ) {
+      this.notify("Private content cannot be posted in a team thread.");
+      return false;
+    }
     const m: Message = {
+      privateChat: chat.privateChat,
       id: uuid(),
       role: "comment",
+      pin: note?.pin,
+      feedback: note?.feedback,
+      resolved: note?.resolved,
       branch: chat.branch,
       thread: chat.id,
       parent,
@@ -886,16 +1317,24 @@ export class Workspace {
       at: Date.now(),
       author: this.client?.profile.nickname || "You",
       events: [],
-      attachments,
+      attachments: chat.privateChat
+        ? attachments.map((a) => ({ ...a, privateChat: true }))
+        : attachments,
     };
     this.p.messages.push(m);
     this.publish(m);
     this.save();
+    return m;
   };
   stop = async (root: string) => {
     const job = this.jobs.get(root);
     if (!job) return;
+    if (job.remote?.terminal) return job.complete;
     job.stop = true;
+    if (job.message.remoteAction) {
+      job.message.remoteAction.contact = "stopping";
+      this.render();
+    }
     job.preparation.abort();
     while (!job.remote && job.started && this.jobs.get(root) === job) {
       if (
@@ -909,12 +1348,34 @@ export class Workspace {
     }
     await job.complete;
   };
+  private investigationImages(
+    chat: Chat,
+    agent: number,
+    enabled?: boolean,
+    target?: Device,
+  ) {
+    if (!chat.investigation || !enabled) return false;
+    if (chat.privateChat || this.isPrivate(chat.id))
+      throw Error(
+        "Concept requests are unavailable in private chats. Turn off concept images or start a project investigation.",
+      );
+    if (target || agent !== 0)
+      throw Error(
+        "Concept requests need local Codex. Switch back to this computer or turn off concept images.",
+      );
+    return true;
+  }
   enqueue(root: string, chat: Chat) {
     if (this.jobs.get(root)?.message.thread !== chat.id)
       throw Error("Open the running chat to queue a follow-up.");
     if (!chat.draft.trim() && !chat.attachments.length)
       throw Error("Write a message or attach a file first.");
+    const target =
+      chat.privateChat || this.isPrivate(chat.id)
+        ? undefined
+        : this.targets.get(root);
     const item: QueuedPrompt = {
+      privateChat: chat.privateChat,
       id: uuid(),
       root,
       draft: chat.draft,
@@ -922,14 +1383,24 @@ export class Workspace {
       attachments: chat.attachments,
       agent: chat.agent,
       choices: structuredClone(chat.choices),
-      delegate: chat.delegate,
-      readonly: chat.readonly,
-      target: this.targets.get(root)?.id,
+      delegate: !chat.investigation && chat.delegate,
+      readonly: !!chat.investigation || chat.readonly,
+      concepts: this.investigationImages(
+        chat,
+        chat.agent,
+        chat.investigation?.concepts,
+        target,
+      ),
+      conceptLimit: chat.investigation
+        ? requestedLimit(chat.investigation.limit)
+        : undefined,
+      target: target?.id,
       server: this.client?.config.url,
       project: this.client?.config.projectId,
       member: this.session?.keyId,
     };
     (chat.queue ??= []).push(item);
+    if (chat.investigation) chat.investigation = { concepts: false };
     chat.draft = "";
     chat.attachments = [];
     this.save();
@@ -938,9 +1409,11 @@ export class Workspace {
   private checkTarget(root: string, chat: Chat, item: QueuedPrompt) {
     if (
       item.root !== root ||
+      (item.privateChat && !chat.privateChat) ||
       item.branch !== chat.branch ||
-      item.target !== this.targets.get(root)?.id ||
-      (item.target != null &&
+      item.target !==
+        (chat.privateChat ? undefined : this.targets.get(root)?.id) ||
+      ((item.target != null || !!chat.investigation) &&
         (item.server !== this.client?.config.url ||
           item.project !== this.client?.config.projectId ||
           item.member !== this.session?.keyId))
@@ -974,6 +1447,87 @@ export class Workspace {
       !m.events.some((e) => e.type === "recovered")
     );
   }
+  private finishInvestigation(
+    m: Message,
+    result: Parameters<typeof resultFiles>[0]["media"],
+  ) {
+    const request = m.investigationRequest;
+    if (!request || m.state !== "done") return;
+    const user = this.p.messages.find(
+      (row) =>
+        row.id === request.id &&
+        row.thread === m.thread &&
+        row.branch === m.branch &&
+        row.role === "user",
+    );
+    if (
+      this.restricted(m) ||
+      !user ||
+      !visible(user) ||
+      !user.attachments.every(visible) ||
+      !this.p.chats.some(
+        (c) =>
+          c.id === m.thread &&
+          c.branch === m.branch &&
+          c.investigation &&
+          visible(c),
+      )
+    ) {
+      this.notify(
+        request.concepts
+          ? "The investigation changed. Concept previews were withheld. Your provider may still charge for generation."
+          : "The investigation changed. Suggestions were not added.",
+      );
+      delete m.investigationRequest;
+      return;
+    }
+    const images: Attachment[] = [];
+    const limit = requestedLimit(request.limit);
+    if (request.concepts && Array.isArray(result)) {
+      const slots = conceptSlots(result, limit);
+      for (let index = 1; index <= limit; index++) {
+        const file = slots.get(index);
+        if (typeof file?.data !== "string" || !file.data) continue;
+        try {
+          images.push(...resultFiles({ media: [file] }));
+        } catch {
+          continue;
+        }
+      }
+    }
+    const { ideas, answer } = readProposals(
+      m.text,
+      m.thread,
+      this.p.entries,
+      user.attachments,
+      images,
+      m.id,
+    );
+    m.attachments.push(...images);
+    m.text = answer;
+    if (
+      request.concepts &&
+      (images.length !== limit ||
+        (Array.isArray(result) && result.length > images.length))
+    ) {
+      m.text +=
+        "\n\n" +
+        images.length +
+        " of " +
+        limit +
+        " requested previews attached. Extra, ambiguous or unavailable previews are omitted. Provider usage may differ.";
+    }
+    for (const idea of ideas) {
+      if (!this.p.entries.some((row) => row.id === idea.id)) this.edit(idea);
+    }
+    delete m.investigationRequest;
+    if (ideas.length)
+      this.notify(
+        ideas.length === 1
+          ? "Added one suggestion"
+          : "Added " + ideas.length + " suggestions",
+      );
+  }
   async recoverJob(m: Message, cancel = false) {
     const client = this.client;
     const eligible = () =>
@@ -983,6 +1537,12 @@ export class Workspace {
     if (!client || !eligible()) return;
     if (cancel) {
       const result = await runnerCall(client.config, "cancel", { id: m.id });
+      if (!eligible()) return;
+      if (result.state === "cancelled") {
+        if (m.remoteAction) m.remoteAction.contact = "cancelled";
+        delete m.runnerOrigin;
+        this.save();
+      }
       this.notify(
         result.state === "cancelled"
           ? "Cancellation requested"
@@ -990,9 +1550,19 @@ export class Workspace {
       );
       return;
     }
-    const saved = await recoverRunner(client.config, m.id);
+    const saved = await recoverRunner(client.config, m.id, m.remoteAction?.zip);
     if (!eligible()) return;
-    const wasFailed = m.state === "failed";
+    const wasFailed = !m.remoteAction && m.state === "failed";
+    if (m.remoteAction) {
+      m.remoteAction.contact = saved.cancelled
+        ? "cancelled"
+        : saved.expired
+          ? "expired"
+          : undefined;
+      m.remoteAction.ended = Date.now();
+      if (saved.artifact) m.remoteAction.artifact = m.runnerOrigin;
+    }
+    delete m.runnerOrigin;
     if (saved.text && saved.text !== m.text)
       m.text = wasFailed
         ? [m.text, saved.text].filter(Boolean).join("\n\n")
@@ -1014,7 +1584,12 @@ export class Workspace {
       type: "recovered",
       text: "Recovered result. No changes applied.",
     });
-    m.state = wasFailed || saved.failed ? "failed" : "done";
+    m.state = saved.cancelled
+      ? "interrupted"
+      : saved.failed || (wasFailed && !m.investigationRequest)
+        ? "failed"
+        : "done";
+    this.finishInvestigation(m, saved.concepts);
     this.publish(m);
     this.save();
   }
@@ -1026,26 +1601,57 @@ export class Workspace {
       undefined,
       AbortSignal.timeout(2500),
     );
-    return devices.filter((d) => d.approved && d.online && d.actions.length);
+    return devices.filter(
+      (d) =>
+        d.approved &&
+        d.online &&
+        !d.busy &&
+        d.actions.length &&
+        allowed(d.scope ?? "both", "action"),
+    );
   }
   async send(
     root: string,
     c: Chat & { onResult?: (message: Message) => void },
     continuing = false,
     action?: string,
-    once?: Device,
+    once?: Device & { review?: Target["review"] },
     queued?: QueuedPrompt,
   ) {
+    if (this.verifying)
+      throw Error("Wait for the new sign-in to finish before starting a job.");
     if (queued) this.checkTarget(root, c, queued);
     const input = queued ?? c;
-    const device = once ?? this.targets.get(root);
+    const privateChat = c.privateChat || this.isPrivate(c.id);
+    if (privateChat && (action || once))
+      throw Error("Private chats run only on this device.");
+    if (!privateChat && input.attachments.some((a) => a.privateChat))
+      throw Error("Remove private attachments before sending a team message.");
+    const device = privateChat ? undefined : (once ?? this.targets.get(root));
+    if (action && c.investigation)
+      throw Error("Runner actions cannot run in an investigation.");
+    const conceptLimit = requestedLimit(
+      queued ? queued.conceptLimit : c.investigation?.limit,
+    );
+    const concepts = this.investigationImages(
+      c,
+      input.agent,
+      !continuing && (queued ? queued.concepts : c.investigation?.concepts),
+      device,
+    );
     if (action && !device?.actions.includes(action))
       throw Error("Select an approved runner action.");
+    if (action && !once?.review)
+      throw Error("Review this workspace in Runners before sending a command.");
     if (device && !this.client)
       throw Error("Connect to your runner server first.");
-    if (this.waitingForMedia(c.id))
+    if (!c.investigation && this.waitingForMedia(c.id))
       throw Error(
         "Open Team sync to retry the download or continue without the file.",
+      );
+    if (this.occupied(root))
+      throw Error(
+        "An agent is already working in this folder in another project. Switch to its chat or choose a separate workspace.",
       );
     if (this.jobs.has(root))
       throw Error("An agent is already using this workspace");
@@ -1056,15 +1662,20 @@ export class Workspace {
       !input.attachments.length
     )
       return;
-    const prior = this.p.messages.filter(
-      (m) => m.thread === c.id && m.role !== "comment",
-    );
+    if (c.investigation && !input.attachments.every(visible))
+      throw Error("Remove private files before sending this investigation.");
+    const prior = c.investigation
+      ? investigationHistory(this.p, c.id)
+      : this.p.messages.filter(
+          (m) => m.thread === c.id && m.role !== "comment",
+        );
     const at = Date.now(),
       thread = c.id,
       branch = c.branch,
       agent = input.agent,
       choice = input.choices[agent];
     const user: Message = {
+      privateChat,
       id: uuid(),
       thread,
       branch,
@@ -1075,14 +1686,21 @@ export class Workspace {
         : continuing
           ? "Continue the interrupted work from the latest state. Inspect current changes before editing."
           : input.draft.trim() ||
-            (input.attachments.some((a) => a.task)
-              ? "Work on the attached task."
-              : input.attachments.some((a) => a.prompt)
-                ? "Use the attached prompts."
-                : "Review the attachments."),
+            (c.investigation
+              ? "Investigate the attached references."
+              : input.attachments.some((a) => a.task)
+                ? "Work on the attached task."
+                : input.attachments.some((a) => a.prompt)
+                  ? "Use the attached prompts."
+                  : "Review the attachments."),
       at,
       author: this.client?.profile.nickname || "You",
-      attachments: action || continuing ? [] : input.attachments,
+      attachments:
+        action || continuing
+          ? []
+          : privateChat
+            ? input.attachments.map((a) => ({ ...a, privateChat: true }))
+            : input.attachments,
       events: [],
     };
     if (queued) {
@@ -1092,14 +1710,24 @@ export class Workspace {
       c.draft = "";
       c.attachments = [];
     }
-    if (!c.manualTitle && /^New chat(?: \d+)?$/.test(c.title))
+    if (!queued && !continuing && c.investigation)
+      c.investigation = { concepts: false };
+    if (
+      !c.manualTitle &&
+      (/^New chat(?: \d+)?$/.test(c.title) ||
+        (c.investigation && !prior.length))
+    )
       nameChat(this.p, c, user.text.slice(0, 55));
     const m: Message = {
       ...user,
+      ...(c.investigation && {
+        investigationRequest: { id: user.id, concepts, limit: conceptLimit },
+      }),
       id: uuid(),
       role: "assistant",
       at: at + 1,
       author: action ? device!.name : providers[agent],
+      usageSource: device ? "runner" : "local",
       attachments: [],
       text: "",
       state: "working",
@@ -1111,12 +1739,21 @@ export class Workspace {
         project: this.client.config.projectId,
         keyId: this.session.keyId,
       };
+    if (privateChat) (this.p.privateRuns ??= {})[root] = m.id;
+    if (device && action)
+      m.remoteAction = {
+        name: action,
+        device: device.name,
+        platform: device.platform,
+        zip: !!device.builds?.includes(action),
+        stage: "local",
+      };
     this.p.messages.push(user, m);
     this.publish(user);
     this.publish(m);
     const job: Job = {
       remote: device
-        ? { device, config: this.client!.config, action }
+        ? { device, config: this.client!.config, action, review: once?.review }
         : undefined,
       preparation: new AbortController(),
       message: m,
@@ -1130,9 +1767,12 @@ export class Workspace {
     job.complete = this.run(root, job, user, action ? [] : prior, {
       provider: agent ? "claude" : "codex",
       ...choice,
-      specialist: input.choices[1 - agent],
-      subagents: input.delegate,
-      readOnly: action ? false : input.readonly,
+      specialist: c.investigation ? undefined : input.choices[1 - agent],
+      subagents: !c.investigation && input.delegate,
+      investigation: !!c.investigation,
+      concepts,
+      conceptLimit,
+      readOnly: !!c.investigation || (!action && input.readonly),
     });
     await job.complete;
     c.onResult?.(m);
@@ -1158,6 +1798,9 @@ export class Workspace {
     prior: Message[],
     options: {
       readOnly: boolean;
+      investigation: boolean;
+      concepts: boolean;
+      conceptLimit: number;
       provider: string;
       model?: string;
       effort?: string;
@@ -1178,16 +1821,25 @@ export class Workspace {
         history.push({
           role: row.role,
           author: row.author,
-          text: withPrompts(row.text, row.attachments),
+          text: options.investigation
+            ? row.text
+            : withPrompts(row.text, row.attachments),
           continuation: row.role === "user" && !!row.continuation,
           state: row.state,
           tools: row.events,
-          attachments: await files.prepare(row.attachments),
+          attachments: options.investigation
+            ? []
+            : await files.prepare(row.attachments),
         });
         if (job.stop) return;
       }
       history.reverse();
-      if (this.client && !job.remote?.action && !options.readOnly) {
+      if (
+        this.client &&
+        !this.restricted(m) &&
+        !job.remote?.action &&
+        !options.readOnly
+      ) {
         const devices = (await this.devices().catch(() => [])).map(
           ({ name, platform, actions }) => ({ name, platform, actions }),
         );
@@ -1204,9 +1856,10 @@ export class Workspace {
             attachments: [],
           });
       }
-      const docs = job.remote?.action
-        ? []
-        : this.p.entries.filter((e) => e.type === "doc" && !e.deleted);
+      const docs =
+        options.investigation || job.remote?.action
+          ? []
+          : this.p.entries.filter((e) => e.type === "doc" && !e.deleted);
       if (docs.length)
         history.unshift({
           role: "user",
@@ -1236,9 +1889,10 @@ export class Workspace {
       const event = (e: EventLine) => {
         if (e.id !== m.id) return;
         if (e.type === "usage" && e.usage && typeof e.usage === "object") {
+          this.usageRevision++;
           const delegated = /^(Codex|Claude Code) usage$/i.test(e.text);
           const model = delegated ? options.specialist?.model : options.model;
-          if (model) e.usage = { ...e.usage, model };
+          if (model && !("model" in e.usage)) e.usage = { ...e.usage, model };
         }
         if (e.type === "text") m.text += e.text;
         else {
@@ -1257,11 +1911,16 @@ export class Workspace {
         );
       if (job.stop) return;
       job.started = true;
+      const question = withPrompts(user.text, user.attachments);
+      const { investigation, concepts, conceptLimit, ...settings } = options;
       const request = {
-        ...options,
+        ...settings,
+        ...(concepts ? { concepts: true } : {}),
         id: m.id,
         history,
-        prompt: withPrompts(user.text, user.attachments),
+        prompt: investigation
+          ? researchRequest(question, concepts, [], conceptLimit)
+          : question,
         attachments,
       };
       const result = job.remote
@@ -1272,6 +1931,8 @@ export class Workspace {
             request,
             job.preparation.signal,
             event,
+            () => this.flush(true),
+            this.render,
           )
         : await call("agent", root, "run", request);
       clearTimeout(tail);
@@ -1298,17 +1959,22 @@ export class Workspace {
         m.text = m.text.replace(title[0], "").trim();
       }
       for (const file of result.media ?? []) {
+        if (investigation && conceptSlot(leaf(file))) continue;
         try {
           const path = await call<string>("assets", root, "media", {
             path: file,
           });
-          m.attachments.push(asset(root, path));
+          m.attachments.push({
+            ...asset(root, path),
+            privateChat: m.privateChat || this.isPrivate(m.thread),
+          });
         } catch (e) {
           m.events.push({ id: m.id, type: "error", text: String(e) });
         }
       }
       if (result.error) throw Error(String(result.error));
-      m.state = result.cancelled ? "interrupted" : "done";
+      m.state = job.stop || result.cancelled ? "interrupted" : "done";
+      if (!job.stop) this.finishInvestigation(m, result.concepts);
       const handoff = m.text.match(/^SHED_HANDOFF:[ \t]*([^\r\n]{1,4000})$/m);
       if (
         handoff &&
@@ -1327,12 +1993,23 @@ export class Workspace {
     } catch (e) {
       if (job.stop) return;
       m.state = "failed";
-      m.text += "\n" + String(e);
+      m.text = [
+        m.text,
+        m.remoteAction && e instanceof Error ? e.message : String(e),
+      ]
+        .filter(Boolean)
+        .join("\n");
       this.notify(String(e));
     } finally {
       clearTimeout(tail);
       release?.();
       if (job.stop || m.state === "working") m.state = "interrupted";
+      if (m.remoteAction) {
+        if (m.remoteAction.stage === "local") delete m.runnerOrigin;
+        m.remoteAction.ended = Date.now();
+        if (m.remoteAction.contact === "stopping")
+          m.remoteAction.contact = m.runnerOrigin ? "unknown" : "unsent";
+      }
       this.changedRoots.add(root);
       this.jobs.delete(root);
       if (this.viewing !== m.thread) {

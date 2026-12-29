@@ -258,12 +258,18 @@ function Stories({
           <div className="row wrap">
             <Switcher
               project="demo/kitchen"
-              items={["demo/kitchen", "demo/studio"]}
+              items={[
+                { id: "demo/kitchen", path: "demo/kitchen" },
+                {
+                  id: "studio",
+                  path: "demo/studio",
+                  server: "https://studio.example.com",
+                },
+              ]}
               pick={N}
               more={() => N("Project picker")}
             />
             <LaunchMenu
-              playing={false}
               running={() => false}
               items={[
                 {

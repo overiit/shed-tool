@@ -1,4 +1,7 @@
+import { welcome } from "./welcome";
+import { remotePattern, repositoryId } from "./repository";
 import { Database } from "bun:sqlite";
+import { backupCommand, lockData } from "./backup";
 import {
   VERSION,
   APP_VERSION,
@@ -11,8 +14,18 @@ import {
 import { RunnerRoutes } from "./runners";
 import { playtests, buildStore } from "./playtests";
 import { createStorage } from "./storage";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { hkdfSync, randomBytes, randomUUID } from "node:crypto";
+import { hash, setupOwner, stageOwner } from "./owner";
+import {
+  mkdirSync,
+  lstatSync,
+  readFileSync,
+  chmodSync,
+  linkSync,
+  unlinkSync,
+  existsSync,
+} from "node:fs";
+import { createInterface } from "node:readline";
 import { join, resolve } from "node:path";
 import {
   MAX_EVENT,
@@ -22,7 +35,10 @@ import {
   isId,
   isText,
   validEvent,
+  contentKind,
+  MAX_BUNDLE,
   validPresence,
+  presencePath,
   type Presence,
   type Project,
   type WriteEvent,
@@ -30,8 +46,6 @@ import {
 
 type Env = Record<string, string | undefined>;
 type Member = { id: string; label: string; owner: number };
-const hash = (bytes: string | Uint8Array) =>
-  createHash("sha256").update(bytes).digest("hex");
 const issue = () => "shed_" + randomBytes(32).toString("base64url");
 const defaults = [
   "http://tauri.localhost",
@@ -51,36 +65,69 @@ class Failure extends Error {
   }
 }
 
-async function body(req: Request, limit = MAX_EVENT) {
+async function bytesFrom(req: Request, limit: number, timeout: number) {
   const reader = req.body?.getReader();
-  if (!reader) throw new Failure(400, "Expected a JSON body.");
+  if (!reader) return Buffer.alloc(0);
   const chunks: Uint8Array[] = [];
   let bytes = 0;
-  while (true) {
-    const part = await reader.read();
-    if (part.done) break;
-    bytes += part.value.byteLength;
-    if (bytes > limit) {
-      await reader.cancel();
-      throw new Failure(413, "Request too large.");
-    }
-    chunks.push(part.value);
-  }
+  let expired = false;
+  const timer = setTimeout(() => {
+    expired = true;
+    void reader.cancel().catch(() => {});
+  }, timeout);
   try {
-    const parsed = JSON.parse(Buffer.concat(chunks).toString());
+    while (true) {
+      const part = await reader.read();
+      if (expired)
+        throw new Failure(408, "Transfer timed out. Retry the upload.");
+      if (part.done) break;
+      bytes += part.value.byteLength;
+      if (bytes > limit) {
+        await reader.cancel();
+        throw new Failure(413, "Request too large.");
+      }
+      chunks.push(part.value);
+    }
+    return Buffer.concat(chunks);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function body(req: Request, limit = MAX_EVENT) {
+  const payload = await bytesFrom(req, limit, 30000);
+  try {
+    const parsed = JSON.parse(payload.toString());
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
       return parsed;
   } catch {}
   throw new Failure(400, "Expected a JSON object.");
 }
 
-export function startSync(env: Env) {
+export function startSync(
+  env: Env,
+  uploadTimeout = 180000,
+  sessionHash?: string,
+) {
   const root = resolve(env.SHED_DATA || ".shed-sync");
   if (env.SHED_OWNER_KEY && !/^[\x21-\x7e]{24,256}$/.test(env.SHED_OWNER_KEY))
     throw Error(
       "SHED_OWNER_KEY must have 24 to 256 printable ASCII characters without spaces.",
     );
-  mkdirSync(root, { recursive: true });
+  const release = lockData(root);
+  try {
+    return serve(env, root, release, uploadTimeout, sessionHash);
+  } catch (e) {
+    release();
+    throw e;
+  }
+}
+function serve(
+  env: Env,
+  root: string,
+  release: () => void,
+  uploadTimeout: number,
+  sessionHash?: string,
+) {
   const origins = env.SHED_ORIGINS?.split(",").map((s) => s.trim()) || defaults;
   Database.MAX_QUERY_CACHE_SIZE = Math.max(Database.MAX_QUERY_CACHE_SIZE, 128);
   const db = new Database(join(root, "shed.sqlite"), {
@@ -94,6 +141,7 @@ export function startSync(env: Env) {
     CREATE TABLE IF NOT EXISTS project (id TEXT PRIMARY KEY, name TEXT NOT NULL, repo TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS keys (id TEXT PRIMARY KEY, label TEXT NOT NULL, digest TEXT UNIQUE NOT NULL, owner INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS invites (digest TEXT PRIMARY KEY, label TEXT NOT NULL, expires INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS join_receipts (digest TEXT PRIMARY KEY, salt TEXT NOT NULL, key_id TEXT NOT NULL, project_id TEXT NOT NULL, expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, created INTEGER NOT NULL, raw TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, size INTEGER NOT NULL);
   `);
@@ -103,14 +151,20 @@ export function startSync(env: Env) {
   const keyLookup = db.query<Member, [string]>(
     "SELECT id,label,owner FROM keys WHERE digest=?",
   );
-  const owner = db.query("SELECT id FROM keys WHERE owner=1").get();
-  if (!owner || env.SHED_OWNER_KEY) {
-    const token = env.SHED_OWNER_KEY || issue();
-    db.query(
-      "INSERT INTO keys VALUES('owner','Owner',?,1) ON CONFLICT(id) DO UPDATE SET digest=excluded.digest",
-    ).run(hash(token));
-    if (!env.SHED_OWNER_KEY)
-      console.log("Save this first-boot owner key privately: " + token);
+  if (
+    sessionHash &&
+    db.query("SELECT id FROM keys WHERE owner=1").get() &&
+    !keyLookup.get(hash(env.SHED_OWNER_KEY || ""))?.owner
+  ) {
+    db.close();
+    throw new HostFailure("credential");
+  }
+  let generatedOwner;
+  try {
+    generatedOwner = setupOwner(db, root, env.SHED_OWNER_KEY);
+  } catch (e) {
+    db.close();
+    throw e;
   }
   const grant = (label: string, key = issue()) => {
     const id = randomUUID();
@@ -118,21 +172,37 @@ export function startSync(env: Env) {
     keyInsert.run(id, label, hash(key));
     return { id, key };
   };
-  const redeem = db.transaction((digest: string) => {
-    const invite = db
-      .query<{ label: string }, [string, number]>(
-        "SELECT label FROM invites WHERE digest=? AND expires>?",
+  db.transaction(() => {
+    const columns = db.query("PRAGMA table_info(project)").all() as {
+      name: string;
+    }[];
+    if (!columns.some((c) => c.name === "archived"))
+      db.exec(
+        "ALTER TABLE project ADD COLUMN archived INTEGER NOT NULL DEFAULT 0",
+      );
+    if (!columns.some((c) => c.name === "repo_identity"))
+      db.exec("ALTER TABLE project ADD COLUMN repo_identity TEXT");
+    db.exec(
+      "CREATE UNIQUE INDEX IF NOT EXISTS unique_repository ON project(repo_identity) WHERE repo_identity IS NOT NULL",
+    );
+    const rows = db
+      .query<Project, []>(
+        "SELECT id,name,repo FROM project WHERE repo<>'' ORDER BY rowid",
       )
-      .get(digest, Date.now());
-    if (!invite) throw new Failure(403, "Invitation is invalid or expired.");
-    db.query("DELETE FROM invites WHERE digest=?").run(digest);
-    return grant(invite.label);
-  });
+      .all();
+    db.exec(
+      "UPDATE project SET repo_identity=NULL WHERE repo_identity IS NOT NULL",
+    );
+    const index = db.query(
+      "UPDATE OR IGNORE project SET repo_identity=? WHERE id=?",
+    );
+    for (const row of rows) index.run(repositoryId(row.repo) || null, row.id);
+  }).immediate();
   const readProject = db.query<Project, []>(
     "SELECT id,name,repo FROM project ORDER BY rowid LIMIT 1",
   );
   if (!readProject.get())
-    db.query("INSERT INTO project VALUES(?,?,?)").run(
+    db.query("INSERT INTO project(id,name,repo) VALUES(?,?,?)").run(
       randomUUID(),
       "Default",
       "",
@@ -141,13 +211,112 @@ export function startSync(env: Env) {
   const files = createStorage(db, root, project.id, env);
 
   const registry = db;
+  const copyTable =
+    "CREATE TABLE IF NOT EXISTS project_copy(slot INTEGER PRIMARY KEY CHECK(slot=1),sha TEXT NOT NULL,branch TEXT NOT NULL,head TEXT NOT NULL,published INTEGER NOT NULL,data BLOB NOT NULL)";
+  registry.exec(copyTable);
   const byId = db.query<Project, [string]>(
     "SELECT id,name,repo FROM project WHERE id=?",
   );
   const directory = db.query<Project, []>(
     "SELECT id,name,repo FROM project ORDER BY rowid",
   );
+  const archived = db.query("SELECT 1 FROM project WHERE id=? AND archived=1");
+  const paused =
+    "Project archived. Ask the owner to restore it in Server projects. Queued changes will sync after restore.";
+  const checkedName = (value: unknown, except?: string) => {
+    if (!isText(value, 96) || !value.trim() || /[\x00-\x1f]/.test(value))
+      throw new Failure(400, "Choose a project name.");
+    const name = value.trim();
+    if (
+      directory
+        .all()
+        .some(
+          (p) => p.id !== except && p.name.toLowerCase() === name.toLowerCase(),
+        )
+    )
+      throw new Failure(409, "That project name is already in use.");
+    return name;
+  };
+  const createProject = registry.transaction((name: string, repo: string) => {
+    const identity = repositoryId(repo);
+    const match =
+      identity &&
+      registry
+        .query<{ archived: number }, [string]>(
+          "SELECT archived FROM project WHERE repo_identity=?",
+        )
+        .get(identity);
+    if (match)
+      throw new Failure(
+        409,
+        match.archived
+          ? "This repository is archived. Restore it in Server projects."
+          : "This repository is already shared. Refresh projects and link the existing one.",
+      );
+    const created = { id: randomUUID(), name: checkedName(name), repo };
+    registry
+      .query("INSERT INTO project(id,name,repo,repo_identity) VALUES(?,?,?,?)")
+      .run(created.id, created.name, repo, identity || null);
+    return created;
+  });
   const location = (p: Project) => (p.id === project.id ? "" : "/p/" + p.id);
+  const unavailable = "Invitation unavailable. Ask the owner for a new link.";
+  const redeem = db.transaction(
+    (code: string, scope: string, claim?: string) => {
+      const now = Date.now();
+      const digest = hash(code);
+      const receipt = claim && hash(JSON.stringify([scope, digest, claim]));
+      const prior = receipt
+        ? db
+            .query<
+              { salt: string; key_id: string; project_id: string },
+              [string, number]
+            >(
+              "SELECT salt,key_id,project_id FROM join_receipts WHERE digest=? AND expires>?",
+            )
+            .get(receipt, now)
+        : null;
+      const invite = prior
+        ? null
+        : db
+            .query<
+              { label: string; project_id: string | null },
+              [string, number]
+            >(
+              "SELECT label,project_id FROM invites WHERE digest=? AND expires>?",
+            )
+            .get(digest, now);
+      if (!prior && !invite) throw new Failure(403, unavailable);
+      const joined = byId.get(
+        prior?.project_id ?? invite?.project_id ?? project.id,
+      );
+      if (!joined || (scope && scope !== joined.id))
+        throw new Failure(403, unavailable);
+      const salt = prior?.salt ?? randomBytes(32).toString("hex");
+      const key = claim
+        ? "shed_" +
+          Buffer.from(
+            hkdfSync("sha256", claim, salt, "shed.join.v1", 32),
+          ).toString("base64url")
+        : issue();
+      if (prior && keyLookup.get(hash(key))?.id !== prior.key_id)
+        throw new Failure(403, unavailable);
+      if (archived.get(joined.id)) throw new Failure(503, paused);
+      const target = { project: joined, path: location(joined) };
+      if (prior) return { ...target, key, id: prior.key_id };
+      const member = grant(invite!.label, key);
+      db.query("DELETE FROM invites WHERE digest=?").run(digest);
+      if (receipt)
+        db.query("INSERT INTO join_receipts VALUES(?,?,?,?,?)").run(
+          receipt,
+          salt,
+          member.id,
+          joined.id,
+          now + 600000,
+        );
+      return { ...target, ...member };
+    },
+  );
   const entry = (p: Project) => ({ ...p, path: location(p) });
   if (
     !db
@@ -168,13 +337,14 @@ export function startSync(env: Env) {
         project.id,
       );
     })();
-  let uploading = 0;
+  let uploading = 0,
+    checking = 0;
   const store = buildStore(registry, files);
   let sweeping: Promise<void> | undefined;
   function collect() {
-    if (!sweeping && !uploading && !files.busy)
+    if (!sweeping && !uploading && !checking && !files.busy)
       sweeping = store
-        .sweep(() => !uploading)
+        .sweep(() => !uploading && !checking)
         .catch(() =>
           console.warn(
             "Playtest cleanup will retry. Check storage permissions.",
@@ -187,6 +357,17 @@ export function startSync(env: Env) {
   }
   const collector = setInterval(collect, 60000);
   const scopes = new Map<string, ReturnType<typeof openProject>>();
+  function projectOperation(path: string, id: string) {
+    return (
+      path !== "projects/" + id + "/settings" &&
+      (path === "session" ||
+        path === "invites" ||
+        path.startsWith("invites/") ||
+        path.startsWith("projects/") ||
+        path.startsWith("runners") ||
+        path.startsWith("playtests"))
+    );
+  }
   function openProject(project: Project) {
     const db = location(project)
       ? new Database(join(root, project.id + ".sqlite"), {
@@ -201,6 +382,10 @@ export function startSync(env: Env) {
       db.query("ATTACH DATABASE ? AS directory").run(join(root, "shed.sqlite"));
     }
     const runners = new RunnerRoutes(db);
+    if (db !== registry) db.exec(copyTable);
+    const copyInfo = db.query<{ sha: string }, []>(
+      "SELECT sha,branch,head,published,length(data) AS size FROM project_copy WHERE slot=1",
+    );
     const addEvent = db.query(
       "INSERT INTO events(id,created,raw) VALUES(?,?,?)",
     );
@@ -253,6 +438,7 @@ export function startSync(env: Env) {
 
     return {
       active: 0,
+      writes: 0,
       lastUsed: Date.now(),
       prune,
       notify,
@@ -276,6 +462,14 @@ export function startSync(env: Env) {
         const error = (message: string, status = 400) =>
           out({ error: message }, status);
 
+        const settings = path === "projects/" + project.id + "/settings";
+        const blocked = () =>
+          projectOperation(path, project.id) && archived.get(project.id);
+        const linkAdmin =
+          (method === "GET" && ["invites", "playtests"].includes(path)) ||
+          (method === "DELETE" &&
+            /^(invites|playtests)\/[a-zA-Z0-9-]+$/.test(path));
+        if (!linkAdmin && blocked()) return error(paused, 503);
         if (
           method === "GET" &&
           /^playtests\/[\w-]{43}(\/download)?$/.test(path)
@@ -285,9 +479,10 @@ export function startSync(env: Env) {
         const clientVersion = req.headers.get("X-Shed-Version");
         const runner =
           path.startsWith("runners/") &&
-          ["redeem", "next", "ack", "progress", "finish"].includes(
-            path.slice(8),
-          );
+          (path.startsWith("runners/parts/") ||
+            ["redeem", "next", "ack", "progress", "finish"].includes(
+              path.slice(8),
+            ));
         if (runner && (!offered || !validRelease(clientVersion)))
           return error(
             "Update this runner to a versioned release of Shed.",
@@ -300,44 +495,149 @@ export function startSync(env: Env) {
           return error(incompatibility(VERSION, protocol), 426);
         try {
           if (method === "POST" && path === "join") {
-            const { code } = await body(req, 4096);
-            if (!isText(code, 128)) return error("Enter an invitation code.");
-            const digest = hash(code);
-            const target = registry
-              .query<{ project_id: string | null }, [string]>(
-                "SELECT project_id FROM invites WHERE digest=?",
-              )
-              .get(digest);
-            const joined = target?.project_id
-              ? byId.get(target.project_id)
-              : readProject.get();
-            if (!joined) return error("Unknown project.", 404);
-            return out({
-              ...redeem.immediate(digest),
-              project: joined,
-              path: location(joined),
-            });
+            const { code, claim } = await body(req, 4096);
+            if (
+              !isText(code, 128) ||
+              (claim !== undefined &&
+                (typeof claim !== "string" || !isFileId(claim)))
+            )
+              return error(unavailable, 403);
+            const scope =
+              /^\/p\/([a-f0-9-]{36})\/v1\/join$/.exec(url.pathname)?.[1] || "";
+            return out(redeem.immediate(code, scope, claim));
           }
           const token = req.headers.get("authorization") || "";
           const digest = hash(token.slice(7));
           const authorized = () => {
             const key = token.startsWith("Bearer ")
-              ? keyLookup.get(digest)
+              ? keyLookup.get(
+                  sessionHash === digest ? hash(env.SHED_OWNER_KEY!) : digest,
+                )
               : null;
             if (!key) throw new Failure(401, "Invalid or revoked key.");
+            if (blocked() && !(linkAdmin && key.owner))
+              throw new Failure(503, paused);
             return key;
+          };
+          const upload = async (
+            id: string,
+            part: boolean,
+            valid: () => unknown,
+            done?: (size: number) => void,
+          ) => {
+            if (uploading >= 4 || files.busy || store.busy(id))
+              return error("Storage is busy. Retry shortly.", 429);
+            uploading++;
+            try {
+              const bytes = await bytesFrom(
+                req,
+                part ? 8388608 : MAX_FILE,
+                uploadTimeout,
+              );
+              if (!valid()) return error("Upload authorization expired.", 403);
+              if (bytes.byteLength > (part ? 8388608 : MAX_FILE))
+                return error("File too large.", 413);
+              if (hash(bytes) !== id)
+                return error("File checksum mismatch.", 422);
+              if (
+                part ||
+                !registry.query("SELECT 1 FROM files WHERE id=?").get(id)
+              )
+                await files.write(id, bytes);
+              if (part) store.record(project.id, id, bytes.byteLength);
+              else {
+                if (!valid())
+                  return error("Upload authorization expired.", 403);
+                addFile(id, bytes.byteLength);
+              }
+              if (!valid()) return error("Upload authorization expired.", 403);
+              done?.(bytes.byteLength);
+              return out({ id, size: bytes.byteLength }, 201);
+            } finally {
+              uploading--;
+            }
           };
           if (path === "runners" || path.startsWith("runners/"))
             return await runners.handle({
+              uploadPart: (id, valid, done) => upload(id, true, valid, done),
+              reusePart: async (id, size, valid, done) => {
+                if (checking >= 2 || files.busy || store.busy(id))
+                  return out({ reused: false, stop: true });
+                checking++;
+                try {
+                  if (!(await files.matches(id, size)))
+                    return out({ reused: false, stop: true });
+                  if (!valid()) return error("Build upload not active.", 403);
+                  store.record(project.id, id, size);
+                  done(size);
+                  return out({ id, reused: true });
+                } finally {
+                  checking--;
+                }
+              },
+              createLink: builds.create,
+              download: (build) => builds.downloadBuild(build, headers),
               path,
               req,
               authorized,
               body,
               out,
               error,
-              project,
+              project: byId.get(project.id)!,
             });
           const key = authorized();
+          if (settings && method === "POST") {
+            if (!key.owner) return error("Owner access required.", 403);
+            const update = await body(req, 4096);
+            if (!authorized().owner)
+              return error("Owner access required.", 403);
+            const previous = byId.get(project.id)!;
+            const hidden = !!archived.get(project.id);
+            if (
+              update.previousName !== previous.name ||
+              update.previousArchived !== hidden
+            )
+              return error(
+                "Project changed. Refresh projects and try again.",
+                409,
+              );
+            if (
+              typeof update.archived === "boolean" &&
+              update.name === undefined
+            ) {
+              if (update.archived) {
+                if (
+                  scopes.get(project.id)?.writes ||
+                  db
+                    .query(
+                      "SELECT 1 FROM runner_jobs WHERE state IN ('queued','running') LIMIT 1",
+                    )
+                    .get()
+                )
+                  return error(
+                    "Finish active transfers and finish or cancel runner jobs before archiving.",
+                    409,
+                  );
+                peers.clear();
+              }
+              registry
+                .query("UPDATE project SET archived=? WHERE id=?")
+                .run(Number(update.archived), project.id);
+            } else if (
+              update.name !== undefined &&
+              update.archived === undefined
+            ) {
+              const name = checkedName(update.name, project.id);
+              registry
+                .query("UPDATE project SET name=? WHERE id=?")
+                .run(name, project.id);
+            } else return error("Choose a name or an archive action.");
+            notify(true);
+            return out({
+              ...entry(byId.get(project.id)!),
+              archived: !!archived.get(project.id),
+            });
+          }
           if (method === "POST" && path === "diagnostics") {
             if (files.busy)
               return error("Storage is busy. Retry after migration.", 409);
@@ -364,34 +664,51 @@ export function startSync(env: Env) {
               ? out({ removed: true })
               : error("Unknown link.", 404);
           if (path === "projects") {
-            if (method === "GET") return out(directory.all().map(entry));
+            if (method === "GET") {
+              const rows = directory.all().map(entry);
+              const hidden = new Set(
+                registry
+                  .query<{ id: string }, []>(
+                    "SELECT id FROM project WHERE archived=1",
+                  )
+                  .all()
+                  .map((row) => row.id),
+              );
+              const projects = rows.filter((row) => !hidden.has(row.id));
+              if (url.searchParams.get("view") !== "directory")
+                return out(projects);
+              const rootProject = rows[0];
+              const unused =
+                rootProject.name === "Default" &&
+                !rootProject.repo &&
+                !registry.query("SELECT 1 FROM project_copy LIMIT 1").get() &&
+                !registry.query("SELECT 1 FROM events LIMIT 1").get();
+              return out({
+                owner: !!key.owner,
+                projects,
+                archivedCount: hidden.size,
+                archived: key.owner
+                  ? rows.filter((row) => hidden.has(row.id))
+                  : undefined,
+                emptyRoot: unused ? rootProject.id : undefined,
+              });
+            }
             if (method === "POST") {
+              if (!key.owner)
+                return error(
+                  "Only the server owner can share a new project.",
+                  403,
+                );
               const { name, repo = "" } = await body(req, 4096);
-              authorized();
-              if (!isText(name, 96) || !name.trim() || /[\x00-\x1f]/.test(name))
-                return error("Choose a project name.");
+              if (!authorized().owner)
+                return error("Owner access required.", 403);
               if (
                 typeof repo !== "string" ||
                 repo.length > 1024 ||
-                (repo &&
-                  !/^(https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?\/|git@[a-zA-Z0-9.-]+:)[a-zA-Z0-9_./-]+$/.test(
-                    repo,
-                  ))
+                (repo && (!remotePattern.test(repo) || !repositoryId(repo)))
               )
                 return error("Use a Git remote without credentials.");
-              if (
-                directory
-                  .all()
-                  .some(
-                    (p) => p.name.toLowerCase() === name.trim().toLowerCase(),
-                  )
-              )
-                return error("That project name is already in use.", 409);
-              const created = { id: randomUUID(), name: name.trim(), repo };
-              registry
-                .query("INSERT INTO project VALUES(?,?,?)")
-                .run(created.id, created.name, created.repo);
-              return out(entry(created), 201);
+              return out(entry(createProject.immediate(name, repo)), 201);
             }
           }
           if (path === "storage" || path.startsWith("storage/")) {
@@ -404,7 +721,7 @@ export function startSync(env: Env) {
             }
             const input = method === "DELETE" ? {} : await body(req, 4096);
             authorized();
-            if (uploading || files.busy || sweeping)
+            if (uploading || checking || files.busy || sweeping)
               return error(
                 "Wait for active uploads or storage operations to finish.",
                 409,
@@ -436,7 +753,7 @@ export function startSync(env: Env) {
           if (method === "GET" && path === "session")
             return out({
               version: VERSION,
-              project,
+              project: byId.get(project.id)!,
               owner: !!key.owner,
               storage: files.name,
               ...sender,
@@ -444,9 +761,28 @@ export function startSync(env: Env) {
           if (
             path === "keys" ||
             path.startsWith("keys/") ||
-            path === "invites"
+            path === "invites" ||
+            path.startsWith("invites/")
           ) {
             if (!key.owner) return error("Owner access required.", 403);
+            if (method === "GET" && path === "invites")
+              return out(
+                registry
+                  .query(
+                    "SELECT digest AS id,label,expires FROM invites WHERE coalesce(project_id,?)=? AND expires>? ORDER BY expires",
+                  )
+                  .all(readProject.get()!.id, project.id, Date.now()),
+              );
+            if (method === "DELETE" && path.startsWith("invites/")) {
+              const removed = registry
+                .query(
+                  "DELETE FROM invites WHERE digest=? AND coalesce(project_id,?)=?",
+                )
+                .run(path.slice(8), readProject.get()!.id, project.id);
+              return removed.changes
+                ? out({ removed: true })
+                : error("Unknown invitation.", 404);
+            }
             if (method === "GET" && path === "keys")
               return out(
                 registry
@@ -463,6 +799,9 @@ export function startSync(env: Env) {
                   .run(id).changes
               )
                 return error("Unknown member.", 404);
+              registry
+                .query("DELETE FROM join_receipts WHERE key_id=?")
+                .run(id);
               for (const scope of scopes.values()) {
                 for (const [device, p] of scope.peers)
                   if (p.keyId === id) scope.peers.delete(device);
@@ -489,6 +828,9 @@ export function startSync(env: Env) {
                 .query("DELETE FROM invites WHERE expires<=?")
                 .run(Date.now());
               registry
+                .query("DELETE FROM join_receipts WHERE expires<=?")
+                .run(Date.now());
+              registry
                 .query("INSERT INTO invites VALUES(?,?,?,?)")
                 .run(hash(code), label.trim(), expires, project.id);
               return out({ code, expires }, 201);
@@ -497,11 +839,82 @@ export function startSync(env: Env) {
           if (!path.startsWith("projects/" + project.id + "/"))
             return error("Unknown project.", 404);
           const resource = path.slice(("projects/" + project.id + "/").length);
+          if (resource === "bundle" || resource.startsWith("bundle/")) {
+            if (project.repo && method !== "DELETE")
+              return error("Use the configured Git remote instead.", 409);
+            if (method === "GET" && resource === "bundle")
+              return out({ copy: copyInfo.get() });
+            const sha = resource.slice(7);
+            if (!isFileId(sha)) return error("Choose a valid project copy.");
+            const changed = () =>
+              error(
+                "This project copy changed. Reopen the project and review it again.",
+                409,
+              );
+            if (method === "GET") {
+              const row = db
+                .query<{ data: Uint8Array }, [string]>(
+                  "SELECT data FROM project_copy WHERE slot=1 AND sha=?",
+                )
+                .get(sha);
+              if (!row) return changed();
+              if (row.data.length > MAX_BUNDLE || hash(row.data) !== sha)
+                return error(
+                  "The stored copy is damaged. Ask the owner to publish it again.",
+                  422,
+                );
+              return new Response(new Uint8Array(row.data), {
+                headers: {
+                  ...headers,
+                  "Content-Type": "application/octet-stream",
+                },
+              });
+            }
+            if (!key.owner)
+              return error(
+                "Only the owner can publish or remove a project copy.",
+                403,
+              );
+            if (method === "DELETE") {
+              if (
+                !db
+                  .query("DELETE FROM project_copy WHERE slot=1 AND sha=?")
+                  .run(sha).changes
+              )
+                return changed();
+              return out({ removed: true });
+            }
+            if (method === "PUT") {
+              const bytes = await bytesFrom(req, MAX_BUNDLE, uploadTimeout);
+              if (!authorized().owner)
+                return error("Owner access required.", 403);
+              const header =
+                /^# v2 git bundle\n([a-f0-9]{40}) refs\/heads\/(main|master)\n\nPACK\x00\x00\x00\x02/.exec(
+                  bytes.subarray(0, 100).toString("latin1"),
+                );
+              if (
+                !header ||
+                bytes.length < header[0].length + 24 ||
+                hash(bytes) !== sha
+              )
+                return error("Invalid project copy.", 422);
+              if (
+                (copyInfo.get()?.sha ?? "") !==
+                (url.searchParams.get("previous") ?? "")
+              )
+                return changed();
+              db.query(
+                "INSERT OR REPLACE INTO project_copy VALUES(1,?,?,?,?,?)",
+              ).run(sha, header[2], header[1], Date.now(), bytes);
+              return out({ copy: copyInfo.get() }, 201);
+            }
+            return error("Unsupported method.", 405);
+          }
           if (method === "POST" && resource === "events") {
             const event: WriteEvent = await body(req);
             authorized();
             if (!validEvent(event)) return error("Invalid event.");
-            if (event.kind === "message" || event.kind === "entry") {
+            if (["message", "entry"].includes(contentKind(event.kind))) {
               for (const file of event.payload.files) {
                 if (file.hash && !findFile(file.hash))
                   return error("Upload the referenced file first.", 409);
@@ -510,7 +923,8 @@ export function startSync(env: Env) {
             const raw = JSON.stringify({ ...event, ...sender });
             const prior = findEvent.get(event.id);
             if (prior) {
-              if (prior.raw !== raw)
+              const { keyId, label } = JSON.parse(prior.raw);
+              if (prior.raw !== JSON.stringify({ ...event, keyId, label }))
                 return error(
                   "An event with that ID has different contents.",
                   409,
@@ -564,8 +978,11 @@ export function startSync(env: Env) {
             }
             return out({
               events,
+              serverTime: Date.now(),
               more,
               revision,
+              projectName:
+                cursor === revision ? undefined : byId.get(project.id)!.name,
               peers:
                 cursor === revision
                   ? undefined
@@ -576,6 +993,7 @@ export function startSync(env: Env) {
             const data = await body(req, 32768);
             authorized();
             if (!validPresence(data)) return error("Invalid presence.");
+            if (data.files) data.files = data.files.filter(presencePath);
             const scoped = key.id + "/" + data.deviceId;
             if (peers.size >= 100 && !peers.has(scoped))
               return error("Too many active devices.", 429);
@@ -614,28 +1032,7 @@ export function startSync(env: Env) {
             }
             if (method === "PUT") {
               if (!part && found) return out({ id, size: found.size });
-              if (uploading >= 4 || files.busy || store.busy(id))
-                return error("Storage is busy. Retry shortly.", 429);
-              uploading++;
-              try {
-                const bytes = new Uint8Array(await req.arrayBuffer());
-                authorized();
-                if (bytes.byteLength > (part ? 8388608 : MAX_FILE))
-                  return error("File too large.", 413);
-                if (hash(bytes) !== id)
-                  return error("File checksum mismatch.", 422);
-                if (!registry.query("SELECT 1 FROM files WHERE id=?").get(id))
-                  await files.write(id, bytes);
-                if (part) store.record(project.id, id, bytes.byteLength);
-                else {
-                  authorized();
-                  addFile(id, bytes.byteLength);
-                }
-                authorized();
-                return out({ id, size: bytes.byteLength }, 201);
-              } finally {
-                uploading--;
-              }
+              return await upload(id, part, authorized);
             }
           }
           return error("Unknown endpoint.", 404);
@@ -659,6 +1056,7 @@ export function startSync(env: Env) {
       }
     }
   }, 5000);
+  const instance = randomUUID();
   const server = Bun.serve({
     hostname: env.SHED_HOST || "127.0.0.1",
     port: Number(env.SHED_PORT || 4320),
@@ -687,6 +1085,11 @@ export function startSync(env: Env) {
       if (method === "OPTIONS")
         return new Response(null, { status: 204, headers });
       const url = new URL(req.url);
+      if (
+        (method === "GET" || method === "HEAD") &&
+        /^\/(?:p\/[a-f0-9-]{36}\/?)?$/.test(url.pathname)
+      )
+        return welcome(method, headers);
       const prefix = /^\/p\/([a-f0-9-]{36})(?=\/v1\/)/.exec(url.pathname);
       const route = url.pathname.slice(prefix?.[0].length ?? 0);
       if (!route.startsWith(base)) return error("Unknown endpoint.", 404);
@@ -697,16 +1100,23 @@ export function startSync(env: Env) {
       const selected = byId.get(id);
       if (!selected) return error("Unknown project.", 404);
       if (method === "GET" && path === "version") return out(VERSION);
+      if (method === "GET" && path === "instance") return out({ instance });
       try {
         let scoped = scopes.get(id);
         if (!scoped) {
           scoped = openProject(selected);
           scopes.set(id, scoped);
         }
+        const write =
+          method !== "GET" &&
+          projectOperation(path, id) &&
+          !path.startsWith("projects/" + id + "/presence");
+        if (write) scoped.writes++;
         scoped.active++;
         try {
           return await scoped.handle(req, path, url, headers);
         } finally {
+          if (write) scoped.writes--;
           scoped.active--;
           scoped.lastUsed = Date.now();
         }
@@ -717,6 +1127,7 @@ export function startSync(env: Env) {
   });
   return {
     server,
+    generatedOwner,
     project,
     collect,
     async close() {
@@ -726,17 +1137,130 @@ export function startSync(env: Env) {
       await server.stop(true);
       await sweeping;
       for (const scoped of scopes.values()) scoped.close();
-      await files.close();
-      db.clearQueryCache();
-      db.close();
+      try {
+        await files.close();
+      } finally {
+        try {
+          db.clearQueryCache();
+          db.close();
+        } finally {
+          release();
+        }
+      }
     },
   };
 }
-if (import.meta.main) {
-  if (process.argv.slice(2).includes("--version")) {
+class HostFailure extends Error {}
+
+function createOwnerKey(path: string) {
+  const pending = path + ".tmp";
+  if (existsSync(pending) && lstatSync(pending).isFile()) unlinkSync(pending);
+  stageOwner(pending);
+  try {
+    linkSync(pending, path);
+  } finally {
+    try {
+      unlinkSync(pending);
+    } catch {}
+  }
+}
+async function managedServer() {
+  const input = createInterface({ input: process.stdin });
+  const lines = input[Symbol.asyncIterator]();
+  const first = await lines.next();
+  const login = /^start ([a-f0-9]{64})$/.exec(first.value ?? "");
+  if (!login) throw Error();
+  const folder = process.env.SHED_DATA;
+  const port = Number(process.env.SHED_PORT);
+  if (!folder || !Number.isInteger(port) || port < 1024 || port > 65535)
+    throw Error();
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const path = join(folder, "owner.key");
+  if (!existsSync(path)) {
+    if (existsSync(join(folder, "shed.sqlite")))
+      throw new HostFailure("credential");
+    createOwnerKey(path);
+  }
+  let info = lstatSync(path);
+  if (info.nlink === 2 && existsSync(path + ".tmp")) {
+    const pending = lstatSync(path + ".tmp");
+    if (
+      pending.isFile() &&
+      pending.ino === info.ino &&
+      pending.dev === info.dev
+    ) {
+      unlinkSync(path + ".tmp");
+      info = lstatSync(path);
+    }
+  }
+  if (!info.isFile() || info.nlink !== 1) throw new HostFailure("permissions");
+  if (info.size !== 64) throw new HostFailure("credential");
+  if (process.platform !== "win32" && info.mode & 0o077) {
+    chmodSync(path, 0o600);
+    if (lstatSync(path).mode & 0o077) throw new HostFailure("permissions");
+  }
+  const key = readFileSync(path, "utf8");
+  if (!/^[a-f0-9]{64}$/.test(key)) throw new HostFailure("credential");
+  const service = startSync(
+    {
+      SHED_DATA: folder,
+      SHED_HOST: "127.0.0.1",
+      SHED_PORT: String(port),
+      SHED_OWNER_KEY: key,
+    },
+    undefined,
+    hash(login[1]),
+  );
+  console.log("ready " + service.server.port + " " + hash(key));
+  await lines.next();
+  await service.close();
+}
+if (import.meta.main && process.argv[2] === "--managed") {
+  managedServer()
+    .then(() => process.exit(0))
+    .catch((e) => {
+      console.log(
+        e instanceof HostFailure
+          ? e.message
+          : e?.code === "EADDRINUSE"
+            ? "busy"
+            : "failed",
+      );
+      process.exit(1);
+    });
+} else if (import.meta.main) {
+  if (process.argv[2] === "--version") {
     console.log("Shed sync " + APP_VERSION + " / protocol " + PROTOCOL);
     process.exit(0);
   }
-  const { server } = startSync(process.env);
+  if (process.argv.length > 2) {
+    try {
+      await backupCommand(
+        process.argv.slice(2),
+        process.env.SHED_DATA || ".shed-sync",
+      );
+    } catch (e) {
+      console.error(
+        e instanceof Error && e.constructor === Error
+          ? e.message
+          : "Backup operation failed. Check paths, permissions, free space and database integrity.",
+      );
+      process.exit(1);
+    }
+    process.exit(0);
+  }
+  const { server, generatedOwner } = startSync(process.env);
   console.log("Shed sync at " + server.url);
+  if (generatedOwner) {
+    console.log(
+      "Private owner key saved to " +
+        resolve(process.env.SHED_DATA || ".shed-sync", "owner.key").replace(
+          /[\x00-\x1f\x7f-\x9f]/g,
+          "?",
+        ),
+    );
+    console.log(
+      "Open the server address for setup instructions. Save the key privately. Never send it to teammates.",
+    );
+  }
 }

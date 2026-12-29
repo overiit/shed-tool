@@ -1,6 +1,19 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { JsonTree } from "./JsonTree";
-import type { Message } from "./state";
+import { messageBatches, type Message, type Chat } from "./state";
+import { leaf } from "./native";
+import {
+  conversations,
+  chatLookup,
+  buckets,
+  dateKey,
+  deduplicate,
+  localDate,
+  previousDay,
+  reports,
+  savedReports,
+  type Report,
+} from "./usage-history";
 
 export function totals(records: unknown[]) {
   const count = (key: string) =>
@@ -62,7 +75,13 @@ export function cost(value: unknown, rate?: Rate) {
   for (const key of Object.keys(used) as (keyof Rate)[]) {
     if (!used[key]) continue;
     const unit = rate?.[key];
-    if (!unit?.trim() || !Number.isFinite(+unit) || +unit < 0)
+    if (
+      typeof unit !== "string" ||
+      !unit.trim() ||
+      !Number.isFinite(+unit) ||
+      +unit < 0 ||
+      !Number.isFinite(used[key] * Number(unit))
+    )
       return { reported: 0, estimated: 0, missing: 1 };
     estimate += (used[key] * Number(unit)) / 1000000;
   }
@@ -79,170 +98,712 @@ function loadRates(): Record<string, Rate> {
     return {};
   }
 }
-export function UsageSummary({ messages }: { messages: Message[] }) {
-  const [days, range] = useState(30);
-  const [branch, scope] = useState("");
-  const [selected, select] = useState("");
-  const [rates, save] = useState(loadRates);
-  const reports = messages
-    .filter((m) => m.role === "assistant")
-    .flatMap((m) =>
-      m.events.flatMap((e) => {
-        if (!e.usage) return [];
-        const provider =
-          /^(Codex|Claude Code) usage$/i.exec(e.text)?.[1] || m.author;
-        const model = (e.usage as { model?: unknown }).model;
-        const key =
-          provider + " / " + (typeof model === "string" ? model : "Default");
-        return [{ key, branch: m.branch, at: m.at, usage: e.usage }];
-      }),
-    );
-  const models = [...new Set(reports.map((r) => r.key))];
-  const branches = [...new Set(reports.map((r) => r.branch))];
-  const from = new Date();
-  from.setHours(0, 0, 0, 0);
-  from.setDate(from.getDate() - days + 1);
-  const rows = reports.filter(
-    (r) =>
-      (!days || r.at >= +from) &&
-      (!branch || r.branch === branch) &&
-      (!selected || r.key === selected),
-  );
-  const counts = totals(rows.map((r) => r.usage));
-  const byModel = new Map<string, typeof reports>();
+type Rates = Record<string, Rate>;
+type Metric = "Tokens" | "Reports" | "Cost";
+function summarize(rows: Report[], rates: Rates) {
+  const values = rows.map((r) => r.usage);
+  const tokens = totals(values);
   let actual = 0,
     estimate = 0,
+    reportedCount = 0,
     missing = 0;
-  for (const r of rows) {
-    const fee = cost(r.usage, rates[r.key]);
+  for (const row of rows) {
+    const fee = cost(
+      row.usage,
+      row.key.endsWith(" / Unknown model") ? undefined : rates[row.key],
+    );
     actual += fee.reported;
+    if (reported(row.usage) !== undefined) reportedCount++;
     estimate += fee.estimated;
     missing += fee.missing;
-    if (!byModel.has(r.key)) byModel.set(r.key, []);
-    byModel.get(r.key)!.push(r);
   }
+  return {
+    ...tokens,
+    total: tokens.input + tokens.output,
+    actual,
+    reportedCount,
+    estimate,
+    missing,
+    count: rows.length,
+  };
+}
+type Summary = ReturnType<typeof summarize>;
+const noCost = (s: Summary) => !s.count || s.missing === s.count;
+const amount = (s: Summary) =>
+  noCost(s) ? "Unavailable" : usd(s.actual + s.estimate);
+function costLabel(summary: Summary) {
+  if (noCost(summary)) return "Cost";
+  if (summary.missing) return "Partial cost";
+  if (summary.reportedCount === summary.count) return "Reported cost";
+  if (!summary.reportedCount) return "Estimated cost";
+  return "Reported + estimated";
+}
+function costText(summary: Summary) {
+  return noCost(summary)
+    ? "Cost unavailable"
+    : amount(summary) + " " + costLabel(summary).toLowerCase();
+}
+const day = (key: string) =>
+  localDate(key).toLocaleDateString(undefined, {
+    year: +key.slice(0, 4) === new Date().getFullYear() ? undefined : "numeric",
+    month: "short",
+    day: "numeric",
+  });
+function Trend({
+  rows,
+  from,
+  to,
+  rates,
+  select,
+}: {
+  rows: Report[];
+  from: string;
+  to: string;
+  rates: Rates;
+  select: (a: string, b: string) => void;
+}) {
+  const [metric, setMetric] = useState<Metric>("Tokens");
+  const [hover, setHover] = useState<number>();
+  const labels =
+    metric === "Tokens"
+      ? ["Input", "Cache read", "Output"]
+      : metric === "Cost"
+        ? ["Reported", "Estimated"]
+        : ["Reports"];
+  const groups = buckets(rows, from, to).map(({ start, end, records }) => {
+    const s = summarize(records, rates);
+    const parts =
+      metric === "Tokens"
+        ? [Math.max(0, s.input - s.cached), s.cached, s.output]
+        : metric === "Cost"
+          ? [s.actual, s.estimate]
+          : [s.count];
+    const total = parts.reduce((a, b) => a + b, 0);
+    const title = day(start) + (end === start ? "" : " - " + day(end));
+    const legend: { text: string; series?: number }[] = [{ text: title }];
+    if (!s.count) legend.push({ text: "No reports" });
+    else if (metric === "Cost" && noCost(s))
+      legend.push({ text: "Cost unavailable" });
+    else {
+      parts.forEach((value, i) => {
+        if (
+          metric === "Cost" &&
+          !(i ? s.count - s.missing - s.reportedCount : s.reportedCount)
+        )
+          return;
+        legend.push({
+          text:
+            labels[i] +
+            " " +
+            (metric === "Cost" ? usd(value) : value.toLocaleString()),
+          series: i,
+        });
+      });
+      if (metric === "Cost" && s.missing)
+        legend.push({ text: s.missing + " unpriced" });
+    }
+    const hint = legend.map((l) => l.text).join(" / ");
+    return { start, end, parts, total, hint, legend, s };
+  });
+  const single = groups.length === 1;
+  const highest = Math.max(0, ...groups.map((g) => g.total));
+  const peak = groups.find((g) => g.total === highest && g.s.count);
+  const active = groups[hover ?? -1] ?? peak ?? groups.at(-1);
+  return (
+    <section className="usageChart" aria-label="Usage over time">
+      <header className="row wrap">
+        <strong>Activity</strong>
+        <small className="grow">
+          {!single && highest > 0
+            ? "Peak " +
+              (metric === "Cost" ? usd(highest) : highest.toLocaleString())
+            : ""}
+        </small>
+        <div>
+          {(["Tokens", "Reports", "Cost"] as const).map((item) => (
+            <button
+              key={item}
+              aria-pressed={metric === item}
+              onClick={() => setMetric(item)}
+            >
+              {item}
+            </button>
+          ))}
+        </div>
+      </header>
+      <div
+        className="usageBars"
+        data-single={single}
+        onMouseLeave={() => setHover(undefined)}
+      >
+        {groups.map(({ start, end, parts, total, hint, s }, i) => (
+          <button
+            type="button"
+            key={start}
+            tabIndex={s.count ? 0 : -1}
+            aria-label={hint + (s.count ? " / Inspect conversations" : "")}
+            data-active={active?.start === start}
+            onMouseEnter={() => setHover(i)}
+            onFocus={() => setHover(i)}
+            onBlur={() => setHover(undefined)}
+            onClick={() => {
+              if (s.count) select(start, end);
+            }}
+            data-unpriced={metric === "Cost" && s.count > 0 && noCost(s)}
+            aria-disabled={!s.count}
+          >
+            {parts.map((part, j) => (
+              <span
+                key={j}
+                className={"series" + j}
+                style={{
+                  [single ? "width" : "height"]: highest
+                    ? (part / highest) * 100 + "%"
+                    : 0,
+                  minHeight: part ? 1 : 0,
+                }}
+              />
+            ))}
+            {!total && <span className="noData" />}
+          </button>
+        ))}
+      </div>
+      {!single && (
+        <div className="usageAxis">
+          <span>{day(from)}</span>
+          <span>
+            {from.slice(0, 4) !== to.slice(0, 4)
+              ? from.slice(0, 4) + " - " + to.slice(0, 4)
+              : to.slice(0, 4)}
+          </span>
+          <span>{day(to)}</span>
+        </div>
+      )}
+      <div className="usageLegend">
+        {active?.legend.map(({ text, series }) => (
+          <span key={text}>
+            {series !== undefined && <i className={"series" + series} />}
+            {text}
+          </span>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+type ProjectRef = string | { id: string; path: string; title?: string };
+
+function useProjects(
+  project: string,
+  messages: Message[],
+  chats: Chat[],
+  projects: string[],
+  filter: string,
+  revision: number,
+) {
+  const [refresh, reload] = useState(0);
+  const [other, store] = useState<{
+    loaded: string;
+    rows: Report[];
+    failed: string[];
+    pending: boolean;
+  }>();
+  const wanted = JSON.stringify(
+    projects.filter((p) => p !== project && (!filter || filter === p)),
+  );
+  useEffect(() => {
+    let active = true;
+    if (wanted === "[]") {
+      store(undefined);
+      return;
+    }
+    const paths = JSON.parse(wanted) as string[];
+    const load = async () => {
+      let rows: Report[] = [];
+      const failed: string[] = [];
+      for (const path of paths) {
+        if (!active) return;
+        try {
+          rows = rows.concat(
+            await savedReports(path, messageBatches, () => active),
+          );
+        } catch {
+          failed.push(path);
+        }
+        if (active)
+          store({
+            loaded: wanted,
+            rows,
+            failed: [...failed],
+            pending: path !== paths.at(-1),
+          });
+      }
+    };
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [wanted, refresh]);
+  const chatState = JSON.stringify(
+    chats.map((c) => [c.id, c.title, c.branch, c.privateChat]),
+  );
+  const local = useMemo(
+    () => reports(project, messages, chats),
+    [project, messages, messages.length, chatState, revision],
+  );
+  const loaded = other?.loaded === wanted ? other : undefined;
+  const rows = useMemo(
+    () => [
+      ...(!filter || filter === project ? local : []),
+      ...(loaded?.rows ?? []),
+    ],
+    [local, filter, project, loaded],
+  );
+  return {
+    rows,
+    loading: wanted !== "[]" && (!loaded || loaded.pending),
+    failed: loaded?.failed ?? [],
+    refresh: () => {
+      store(undefined);
+      reload((n) => n + 1);
+    },
+  };
+}
+
+export function UsageSummary({
+  project,
+  projects,
+  messages,
+  revision,
+  chats,
+  workspaces,
+  openChat,
+}: Navigation & {
+  messages: Message[];
+  projects: ProjectRef[];
+  revision: number;
+}) {
+  const [previous, remember] = useState<{
+    period: string;
+    start: string;
+    end: string;
+  }>();
+  const [opened, expand] = useState(false);
+  const inspector = useRef<HTMLDetailsElement>(null);
+  function focusInspector() {
+    requestAnimationFrame(() => {
+      inspector.current
+        ?.querySelector("summary")
+        ?.focus({ preventScroll: true });
+      inspector.current?.scrollIntoView({ block: "nearest" });
+    });
+  }
+  const [period, range] = useState("30");
+  const [branch, scope] = useState("");
+  const [selected, select] = useState("");
+  const [provider, chooseProvider] = useState("");
+  const [filter, chooseProject] = useState(project);
+  const [source, chooseSource] = useState("local");
+  const [rates, save] = useState(loadRates);
+  const [start, setStart] = useState(previousDay(29)),
+    [end, setEnd] = useState(previousDay(0));
+  const names = new Map(
+    projects.map((p) =>
+      typeof p === "string"
+        ? ([p, leaf(p)] as const)
+        : ([p.id, p.title || leaf(p.path)] as const),
+    ),
+  );
+  if (!names.has(project)) names.set(project, leaf(project));
+  const options = [...names.keys()];
+  const displayNames = new Map(
+    options.map((path, i) => {
+      const duplicate = options.some(
+        (p, j) => j !== i && names.get(p) === names.get(path),
+      );
+      const suffix =
+        path === project ? " (current)" : duplicate ? " (" + (i + 1) + ")" : "";
+      return [path, names.get(path) + suffix];
+    }),
+  );
+  const history = useProjects(
+    project,
+    messages,
+    chats,
+    options,
+    filter,
+    revision,
+  );
+  const privateOnly = source === "private";
+  const available = useMemo(
+    () => history.rows.filter((r) => (r.source === "private") === privateOnly),
+    [history.rows, privateOnly],
+  );
+  function changeSource(value: string) {
+    if ((value === "private") !== privateOnly) {
+      scope("");
+      select("");
+      chooseProvider("");
+      expand(false);
+    }
+    chooseSource(value);
+  }
+  const lookup = chatLookup(project, chats, workspaces);
+  const visibleBranches = JSON.stringify(workspaces.map((w) => w.branch));
+  const scoped = useMemo(
+    () => deduplicate(available, branch, (r) => !!lookup(r)),
+    [available, branch, project, visibleBranches],
+  );
+  const models = [
+    ...new Set(
+      available
+        .filter((r) => !provider || provider === r.provider)
+        .map((r) => r.key),
+    ),
+  ].sort();
+  const branches = [...new Set(available.map((r) => r.branch))].sort();
+  const custom = period === "custom";
+  const from = custom
+    ? start
+    : period === "0"
+      ? dateKey(new Date(scoped[0]?.at ?? Date.now()))
+      : previousDay(+period - 1);
+  const to = custom ? end : previousDay(0);
+  const lower = +localDate(from),
+    upper = +localDate(previousDay(-1, localDate(to)));
+  const matching = scoped.filter(
+    (r) =>
+      r.at >= lower &&
+      r.at < upper &&
+      (!provider || r.provider === provider) &&
+      (!selected || r.key === selected),
+  );
+  const rows = matching.filter((r) => !source || r.source === source);
+  const aggregate = summarize(rows, rates);
+  const grouped = new Map<string, Report[]>();
+  for (const r of rows) {
+    if (!grouped.has(r.key)) grouped.set(r.key, []);
+    grouped.get(r.key)!.push(r);
+  }
+  const reset = () => {
+    range("30");
+    remember(undefined);
+    expand(false);
+    scope("");
+    select("");
+    chooseProvider("");
+    chooseProject(project);
+    chooseSource("local");
+  };
   return (
     <section className="usageStats">
-      <h3>Usage and cost</h3>
-      <small>
-        Saved project conversations, including shared reports and delegated
-        work. CLI costs are usage values, not your subscription bill.
-      </small>
-      {reports.length === 0 ? (
-        <p>No usage reported yet.</p>
+      <div className="usageFilters">
+        <select
+          aria-label="Usage project"
+          value={filter}
+          onChange={(e) => {
+            chooseProject(e.target.value);
+            scope("");
+            select("");
+          }}
+        >
+          <option value="">Recent projects</option>
+          {options.map((path) => (
+            <option value={path} key={path}>
+              {displayNames.get(path)}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="Usage workspace"
+          value={branch}
+          onChange={(e) => scope(e.target.value)}
+        >
+          <option value="">All workspaces</option>
+          {branches.map((b) => (
+            <option key={b}>{b}</option>
+          ))}
+        </select>
+        <select
+          aria-label="Usage period"
+          value={period}
+          onChange={(e) => {
+            remember(undefined);
+            range(e.target.value);
+          }}
+        >
+          {[1, 7, 30, 90, 0].map((n) => (
+            <option key={n} value={n}>
+              {n === 1 ? "Today" : n ? "Last " + n + " days" : "All time"}
+            </option>
+          ))}
+          <option value="custom">Custom dates</option>
+        </select>
+        <select
+          aria-label="Usage provider"
+          value={provider}
+          onChange={(e) => {
+            chooseProvider(e.target.value);
+            select("");
+          }}
+        >
+          <option value="">All providers</option>
+          {["Codex", "Claude Code", "Other"]
+            .filter(
+              (p) => p !== "Other" || available.some((r) => r.provider === p),
+            )
+            .map((p) => (
+              <option key={p}>{p}</option>
+            ))}
+        </select>
+        <select
+          aria-label="Usage model"
+          value={selected}
+          onChange={(e) => select(e.target.value)}
+        >
+          <option value="">All models</option>
+          {models.map((m) => (
+            <option key={m}>{m}</option>
+          ))}
+        </select>
+        <select
+          aria-label="Usage source"
+          value={source}
+          onChange={(e) => changeSource(e.target.value)}
+        >
+          <option value="local">This computer</option>
+          <option value="runner">Runner jobs</option>
+          <option value="shared">Shared history</option>
+          <option value="">All except private</option>
+          <option value="private">Private chats</option>
+        </select>
+      </div>
+      {privateOnly && (
+        <small>
+          Private conversations on this device. Existing copies in other chats
+          are counted separately.
+        </small>
+      )}
+      {custom && (
+        <div className="usageFilters">
+          <label>
+            From
+            <input
+              type="date"
+              value={start}
+              max={end}
+              onChange={(e) => {
+                remember(undefined);
+                setStart(e.target.value);
+              }}
+            />
+          </label>
+          <label>
+            Through
+            <input
+              type="date"
+              value={end}
+              min={start}
+              max={previousDay(0)}
+              onChange={(e) => {
+                remember(undefined);
+                setEnd(e.target.value);
+              }}
+            />
+          </label>
+          <button onClick={reset}>Reset filters</button>
+        </div>
+      )}
+      {filter !== project && (
+        <div className="row wrap">
+          {history.loading ? (
+            <small role="status">
+              Partial totals. Reading saved reports...
+            </small>
+          ) : (
+            <>
+              {history.failed.length > 0 && (
+                <span role="alert">
+                  Incomplete totals. Could not read{" "}
+                  {history.failed.map((id) => names.get(id)).join(", ")}.
+                </span>
+              )}
+              <button onClick={history.refresh}>Refresh history</button>
+            </>
+          )}
+        </div>
+      )}
+      {!from || !to || from > to ? (
+        <p role="alert">Choose a valid date range.</p>
+      ) : history.loading && !rows.length ? null : !rows.length ? (
+        <div className="usageEmpty">
+          <strong>No usage for these filters</strong>
+          <p>
+            {matching.length
+              ? "Reports from other sources are available."
+              : "Only saved Shed conversations with usage reports appear here."}
+          </p>
+          {matching.length > 0 && (
+            <button className="outline" onClick={() => chooseSource("")}>
+              Show all except private
+            </button>
+          )}
+          <button onClick={reset}>Reset filters</button>
+        </div>
       ) : (
         <>
-          <div className="usageFilters">
-            <select
-              aria-label="Usage period"
-              value={days}
-              onChange={(e) => range(+e.target.value)}
-            >
-              {[1, 7, 30, 0].map((n) => (
-                <option key={n} value={n}>
-                  {n === 1 ? "Today" : n ? "Last " + n + " days" : "All time"}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label="Usage workspace"
-              value={branch}
-              onChange={(e) => scope(e.target.value)}
-            >
-              <option value="">All workspaces</option>
-              {branches.map((b) => (
-                <option key={b}>{b}</option>
-              ))}
-            </select>
-            <select
-              aria-label="Usage model"
-              value={selected}
-              onChange={(e) => select(e.target.value)}
-            >
-              <option value="">All models</option>
-              {models.map((m) => (
-                <option key={m}>{m}</option>
-              ))}
-            </select>
-          </div>
           <div className="usageGrid">
             <div>
-              <small>Tokens</small>
-              <strong>{(counts.input + counts.output).toLocaleString()}</strong>
+              <small>Total tokens</small>
+              <strong>{aggregate.total.toLocaleString()}</strong>
             </div>
             <div>
               <small>Cached input</small>
               <strong>
-                {counts.input
-                  ? Math.round((counts.cached / counts.input) * 100) + "%"
+                {aggregate.input
+                  ? Math.round((100 * aggregate.cached) / aggregate.input) + "%"
                   : "-"}
               </strong>
             </div>
             <div>
-              <small>Known cost</small>
-              <strong>
-                {missing === rows.length ? "-" : usd(actual + estimate)}
-              </strong>
+              <small>Reports</small>
+              <strong>{aggregate.count.toLocaleString()}</strong>
+            </div>
+            <div>
+              <small>{costLabel(aggregate)}</small>
+              <strong>{amount(aggregate)}</strong>
             </div>
           </div>
+          <Trend
+            rows={rows}
+            from={from}
+            to={to}
+            rates={rates}
+            select={(a, b) => {
+              if (from !== a || to !== b) {
+                if (!previous) remember({ period, start, end });
+                setStart(a);
+                setEnd(b);
+                range("custom");
+              }
+              expand(true);
+              focusInspector();
+            }}
+          />
           <small>
-            {rows.length} reports / {usd(actual)} CLI reported / {usd(estimate)}{" "}
-            estimated
+            {aggregate.reportedCount > 0 &&
+              usd(aggregate.actual) + " reported. "}
+            {aggregate.reportedCount + aggregate.missing < aggregate.count &&
+              usd(aggregate.estimate) + " estimated. "}
+            {aggregate.missing > 0 &&
+              aggregate.missing +
+                " unpriced. Set model rates below to estimate missing costs."}
           </small>
-          {missing > 0 && (
-            <p>
-              {missing} unpriced. Set rates below to estimate missing costs.
-            </p>
+          {previous && (
+            <button
+              className="outline"
+              onClick={() => {
+                range(previous.period);
+                setStart(previous.start);
+                setEnd(previous.end);
+                remember(undefined);
+                focusInspector();
+              }}
+            >
+              Back to previous dates
+            </button>
           )}
-          {[...byModel].map(([key, group]) => {
+          <details
+            className="usageInspector"
+            ref={inspector}
+            open={opened}
+            onToggle={(e) => expand(e.currentTarget.open)}
+          >
+            <summary>
+              Conversations{" "}
+              <small>
+                {opened
+                  ? day(from) + (from === to ? "" : " - " + day(to))
+                  : "Select a bar or expand to inspect usage"}
+              </small>
+            </summary>
+            {opened && (
+              <Breakdown
+                key={JSON.stringify([
+                  filter,
+                  branch,
+                  provider,
+                  source,
+                  selected,
+                  from,
+                  to,
+                ])}
+                rows={rows}
+                names={filter ? names : displayNames}
+                rates={rates}
+                project={project}
+                lookup={lookup}
+                openChat={openChat}
+              />
+            )}
+          </details>
+          <h3>Models</h3>
+          {[...grouped].map(([key, group]) => {
             const values = group.map((r) => r.usage);
-            const usage = totals(values);
             const rate = rates[key] || empty;
-            const fees = values.map((v) => cost(v, rate));
+            const s = summarize(group, rates);
             return (
               <details key={key} className="serverTool">
                 <summary>
-                  {key} / {group.length} reports
+                  {key} / {group.length}{" "}
+                  {group.length === 1 ? "report" : "reports"}{" "}
+                  <span>{s.total.toLocaleString()} tokens</span>
                 </summary>
                 <Counts records={values} />
                 <p>
-                  {fees.every((f) => f.missing)
-                    ? "Cost unavailable"
-                    : usd(
-                        fees.reduce((s, f) => s + f.reported + f.estimated, 0),
-                      ) + " known cost"}{" "}
-                  / {usage.cached.toLocaleString()} cached tokens
+                  {costText(s)} / {s.cached.toLocaleString()} cached tokens
                 </p>
-                <small>
-                  Local USD per million tokens. Estimates use current rates for
-                  all unpriced reports. Input includes cache writes.
-                </small>
-                <div className="usageFilters">
-                  {(["input", "cached", "output"] as const).map((k) => (
-                    <label key={k}>
-                      {k === "cached"
-                        ? "Cache read"
-                        : k === "input"
-                          ? "Input"
-                          : "Output"}
-                      <input
-                        type="number"
-                        step="any"
-                        min={0}
-                        placeholder="Unset"
-                        value={rate[k]}
-                        onChange={(e) => {
-                          const next = {
-                            ...rates,
-                            [key]: { ...rate, [k]: e.target.value },
-                          };
-                          localStorage.setItem(rateStore, JSON.stringify(next));
-                          save(next);
-                        }}
-                      />
-                    </label>
-                  ))}
-                </div>
+                {key.endsWith(" / Unknown model") ? (
+                  <small>
+                    Model unavailable. Only reported costs are included.
+                  </small>
+                ) : (
+                  <>
+                    <small>
+                      Local USD per million tokens. Estimates use current rates
+                      for all unpriced reports. Input includes cache writes.
+                    </small>
+                    <div className="usageFilters">
+                      {(["input", "cached", "output"] as const).map((k) => (
+                        <label key={k}>
+                          {k === "cached"
+                            ? "Cache read"
+                            : k === "input"
+                              ? "Input"
+                              : "Output"}
+                          <input
+                            type="number"
+                            step="any"
+                            min={0}
+                            placeholder="Unset"
+                            value={rate[k]}
+                            onChange={(e) => {
+                              const next = {
+                                ...rates,
+                                [key]: { ...rate, [k]: e.target.value },
+                              };
+                              localStorage.setItem(
+                                rateStore,
+                                JSON.stringify(next),
+                              );
+                              save(next);
+                            }}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </>
+                )}
                 <details>
                   <summary>Latest report</summary>
                   <JsonTree value={values.at(-1)} />
@@ -252,6 +813,145 @@ export function UsageSummary({ messages }: { messages: Message[] }) {
           })}
         </>
       )}
+
+      <small>
+        Saved Shed conversations by local date. Shared history includes older
+        synced reports without a confirmed device. Provider bills can differ.
+      </small>
     </section>
+  );
+}
+
+type Navigation = {
+  project: string;
+  chats: Chat[];
+  workspaces: { path: string; branch?: string | null }[];
+  openChat: (target: { root: string; thread: string }) => void;
+};
+const sourceName = {
+  local: "This computer",
+  runner: "Runner",
+  shared: "Shared",
+  private: "Private",
+};
+type Links = Pick<Navigation, "openChat" | "project"> & {
+  lookup: ReturnType<typeof chatLookup>;
+};
+function Breakdown({
+  rows,
+  rates,
+  names,
+  ...nav
+}: Links & { rows: Report[]; rates: Rates; names: Map<string, string> }) {
+  const groups = useMemo(() => conversations(rows), [rows]);
+  const [limit, more] = useState(8);
+  return (
+    <>
+      {groups.slice(0, limit).map(({ key, records }) => (
+        <ConversationRow
+          key={key}
+          records={records}
+          rates={rates}
+          projectName={names.get(records[0].project)}
+          {...nav}
+        />
+      ))}
+      {limit < groups.length && (
+        <button onClick={() => more(limit + 8)}>
+          Show more conversations ({groups.length - limit})
+        </button>
+      )}
+    </>
+  );
+}
+function ConversationRow({
+  records,
+  rates,
+  projectName,
+  project,
+  lookup,
+  openChat,
+}: Links & { records: Report[]; rates: Rates; projectName?: string }) {
+  const row = records[0];
+  const [limit, more] = useState(12);
+  const [open, setOpen] = useState(false);
+  const summary = summarize(records, rates);
+  const target = lookup(row);
+  const agents = [...new Set(records.map((r) => r.key))];
+  const sources = [...new Set(records.map((r) => sourceName[r.source]))].join(
+    ", ",
+  );
+  return (
+    <details
+      className="usageConversation"
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
+      <summary>
+        <span className="usageName">
+          <strong>{row.title || "Conversation unavailable"}</strong>
+          <small>
+            {projectName} / {row.branch}
+          </small>
+          <small>
+            {agents[0]}
+            {agents.length > 1 && " + " + (agents.length - 1) + " more"} /{" "}
+            {sources}
+          </small>
+        </span>
+        <span className="usageCount">
+          {summary.total.toLocaleString()} tokens
+          <small>{costText(summary)}</small>
+          <small>
+            {day(dateKey(new Date(row.at)))} / {summary.count}{" "}
+            {summary.count === 1 ? "report" : "reports"}
+          </small>
+        </span>
+      </summary>
+      {open && (
+        <>
+          <div className="usageOpen">
+            {target ? (
+              <button className="outline" onClick={() => openChat(target)}>
+                Open chat
+              </button>
+            ) : (
+              <small>
+                {project !== row.project
+                  ? "Open this project to visit its chats."
+                  : "No matching chat in an available workspace."}
+              </small>
+            )}
+            {summary.missing > 0 && <small>{summary.missing} unpriced</small>}
+          </div>
+          {records.slice(0, limit).map((r) => (
+            <details key={r.id} className="usageReport">
+              <summary>
+                <span>
+                  {r.key} / {sourceName[r.source]}
+                  <small>
+                    {new Date(r.at).toLocaleString(undefined, {
+                      dateStyle: "medium",
+                      timeStyle: "medium",
+                    })}
+                  </small>
+                </span>
+                <span className="usageCount">
+                  {costText(summarize([r], rates))}
+                  <small>
+                    <Counts records={[r.usage]} />
+                  </small>
+                </span>
+              </summary>
+              <JsonTree value={r.usage} />
+            </details>
+          ))}
+          {limit < records.length && (
+            <button onClick={() => more(limit + 12)}>
+              Show more reports ({records.length - limit})
+            </button>
+          )}
+        </>
+      )}
+    </details>
   );
 }

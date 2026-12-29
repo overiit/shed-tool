@@ -397,7 +397,7 @@ pub(super) fn command(
                 "--json",
                 "--ephemeral",
                 "--skip-git-repo-check",
-                if req.read_only {
+                if req.read_only && (!req.concepts || req.naming) {
                     "--disable"
                 } else {
                     "--enable"

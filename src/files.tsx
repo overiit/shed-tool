@@ -24,6 +24,7 @@ import {
 } from "./media";
 import { createPortal } from "react-dom";
 export const RepoFiles = createContext<{
+  activity?: ReturnType<typeof import("./FileActivity").indexActivity>;
   scope?: string;
   publishTags?: (title: string, body: string) => void;
   draft?: (s: string) => void;
@@ -41,6 +42,19 @@ export function localFile(file: File): Attachment {
       return (url ??= URL.createObjectURL(file));
     },
   };
+}
+export function documentSnapshot(
+  title: string,
+  body: string,
+  lastModified = Date.now(),
+) {
+  return localFile(
+    new File(
+      [body],
+      (title.replace(/[^\w -]/g, "_").slice(0, 80) || "Document") + ".md",
+      { type: "text/markdown", lastModified },
+    ),
+  );
 }
 export function taskAttachment(row: import("./state").Entry): Attachment {
   const body = [row.title, row.body].filter(Boolean).join("\n\n");
@@ -82,6 +96,9 @@ function sameFile(a: Attachment, b: Attachment) {
     a.mark?.y !== b.mark?.y ||
     a.mark?.time !== b.mark?.time ||
     a.mark?.part !== b.mark?.part ||
+    a.mark?.object?.digest !== b.mark?.object?.digest ||
+    a.mark?.object?.path !== b.mark?.object?.path ||
+    a.mark?.object?.instance !== b.mark?.object?.instance ||
     a.mark?.note !== b.mark?.note
   )
     return false;

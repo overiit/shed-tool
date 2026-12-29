@@ -1,8 +1,17 @@
 import type { VersionInfo } from "./version";
 export const MAX_FILE = 64 * 1024 * 1024;
+export const BUILD_CHUNK = 8 * 1024 * 1024;
 export const MAX_EVENT = 1024 * 1024;
 export const PRESENCE_TTL = 30_000;
 export type Project = { id: string; name: string; repo: string };
+export const MAX_BUNDLE = 16 * 1024 * 1024;
+export type ProjectCopy = {
+  branch: "main" | "master";
+  head: string;
+  sha: string;
+  size: number;
+  published: number;
+};
 export type Sender = { keyId?: string; label?: string };
 export type Session = Sender & {
   version?: VersionInfo;
@@ -27,6 +36,8 @@ export type WriteEvent = Profile &
   };
 export type SyncEvent = Sender & WriteEvent & { seq: number; created: number };
 export type Feed = {
+  projectName?: string;
+  serverTime?: number;
   events: SyncEvent[];
   peers?: Presence[];
   revision: string;
@@ -49,12 +60,30 @@ export const isText = (value: unknown, limit: number): value is string =>
 export const isId = (value: unknown): value is string =>
   typeof value === "string" && /^[a-zA-Z0-9._:-]{1,128}$/.test(value);
 export const isFileId = (value: string) => /^[a-f0-9]{64}$/.test(value);
+export const presencePath = (value: unknown): value is string =>
+  isText(value, 1024) &&
+  !/[\\:\u202a-\u202e\u2066-\u2069]/.test(value) &&
+  !value
+    .split("/")
+    .some(
+      (part) =>
+        !part ||
+        /^[. ]+$/.test(part) ||
+        /^(?:\.git|\.ssh|\.env(?:\..*)?|\.aws|credentials(?:\..*)?|auth\.json|id_(?:rsa|ed25519)|.*\.(?:pem|key|pfx))$/i.test(
+          part,
+        ),
+    );
 const isProfile = (input: Profile & Location) =>
   input &&
   isId(input.deviceId) &&
   isText(input.nickname, 64) &&
   isText(input.branch, 512) &&
   (input.thread === undefined || isText(input.thread, 256));
+export function contentKind(kind: string) {
+  if (kind === "investigation") return "message";
+  if (kind === "proposal") return "entry";
+  return kind;
+}
 export function validEvent(input: WriteEvent) {
   if (
     !isProfile(input) ||
@@ -66,7 +95,21 @@ export function validEvent(input: WriteEvent) {
   const p = input.payload;
   if (input.kind === "message-interrupted")
     return !!input.thread && isId(p?.id) && Object.keys(p).length === 1;
-  if (!["entry", "message"].includes(input.kind)) return true;
+  const kind = contentKind(input.kind);
+  if (!["entry", "message"].includes(kind)) return true;
+  if (input.kind === "investigation" && p?.investigating !== true) return false;
+  if (input.kind === "message" && p?.investigating === true) return false;
+  if (
+    input.kind === "entry" &&
+    p?.type === "task" &&
+    ["Suggested", "Dismissed"].includes(p.stage)
+  )
+    return false;
+  if (
+    input.kind === "proposal" &&
+    (p?.type !== "task" || !["Suggested", "Dismissed"].includes(p.stage))
+  )
+    return false;
   if (
     !p ||
     !isId(p.id) ||
@@ -87,7 +130,7 @@ export function validEvent(input: WriteEvent) {
     } else if (typeof file.hash !== "string" || !isFileId(file.hash))
       return false;
   }
-  if (input.kind === "entry")
+  if (kind === "entry")
     return (
       typeof p.body === "string" &&
       Number.isFinite(p.updated) &&
@@ -125,7 +168,8 @@ const optionalStrings = (...items: unknown[]) =>
 export function desktopEvent(event: SyncEvent) {
   if (!validEvent(event) || !Number.isSafeInteger(event.created)) return false;
   const p = event.payload;
-  if (!["entry", "message"].includes(event.kind)) return false;
+  const kind = contentKind(event.kind);
+  if (!["entry", "message"].includes(kind)) return false;
   for (const file of p.files) {
     if (!optionalStrings(file.mime, file.source)) return false;
     if (
@@ -145,13 +189,15 @@ export function desktopEvent(event: SyncEvent) {
     )
       return false;
   }
-  if (event.kind === "entry") {
+  if (kind === "entry") {
     if (
       !["doc", "task", "handoff", "action", "license", "setting"].includes(
         p.type,
       ) ||
       !optionalStrings(
         p.stage,
+        p.investigation,
+        p.parentSuggestion,
         p.handoffNote,
         p.branch,
         p.path,
@@ -159,6 +205,16 @@ export function desktopEvent(event: SyncEvent) {
         p.actionGroup,
         p.actionTags,
       ) ||
+      (p.evidenceIds !== undefined &&
+        (p.type !== "task" ||
+          !Array.isArray(p.evidenceIds) ||
+          p.evidenceIds.length > 128 ||
+          !p.evidenceIds.every((id: unknown) => isText(id, 384)))) ||
+      (p.ideaIds !== undefined &&
+        (p.type !== "task" ||
+          !Array.isArray(p.ideaIds) ||
+          p.ideaIds.length > 128 ||
+          !p.ideaIds.every(isId))) ||
       (p.revision !== undefined && !isId(p.revision)) ||
       (p.baseRevision !== undefined && !isId(p.baseRevision)) ||
       (p.deleted !== undefined && typeof p.deleted !== "boolean")
@@ -186,3 +242,16 @@ export function desktopEvent(event: SyncEvent) {
     )
   );
 }
+export const runnerStages = [
+  "preparing",
+  "fetching",
+  "checking",
+  "running",
+  "collecting",
+  "packaging",
+  "uploading",
+  "finishing",
+] as const;
+export type RunnerStage = (typeof runnerStages)[number];
+export const validStage = (value: unknown): value is RunnerStage =>
+  runnerStages.some((s) => s === value);

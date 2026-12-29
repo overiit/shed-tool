@@ -160,7 +160,12 @@ Object.assign(window, {
       queuedMessages: new Map(),
       session: { keyId: "mine" },
       canRecover: Workspace.prototype.canRecover,
-      p: { messages: [message] },
+      finishInvestigation: Reflect.get(
+        Workspace.prototype,
+        "finishInvestigation",
+      ),
+      isPrivate: Reflect.get(Workspace.prototype, "isPrivate"),
+      p: { messages: [message], chats: [{ id: message.thread }] },
       save() {},
       publish() {
         published++;
@@ -195,22 +200,26 @@ Object.assign(window, {
       const res = await runRemote(
         {
           config: ws.client.config,
-          device: { id: "test", name: "Mac" },
+          device: { id: "test", name: "Mac", platform: "darwin / arm64" },
           action: "Build",
+          review: { head: "base", tree: "initial", count: 0 },
         } as Target,
         "root",
         message,
         { id: message.id, history: [], readOnly: false },
         new AbortController().signal,
         (row) => message.events.push(row),
+        async () => {
+          if (!message.runnerOrigin) throw Error("Missing recovery pointer");
+          if (document.body.dataset.failSave) throw Error("Save failed");
+        },
       );
       message.state = res.error ? "failed" : "done";
-      if (
-        !message.events.some(
-          (e) => e.text === "Changes are ready to playtest here",
-        )
-      )
-        throw Error("Patch did not apply");
+      const applied = message.events.some(
+        (e) => e.text === "Changes are ready to playtest here",
+      );
+      if (applied === !!res.error)
+        throw Error("Only successful builds can apply a patch");
     }
     const recover = () =>
       Workspace.prototype.recoverJob.call(ws as unknown as Workspace, message);

@@ -6,8 +6,16 @@ export const uuid = () => crypto.randomUUID();
 export const providers = ["Codex", "Claude Code"];
 export type QueuedPrompt = Pick<
   Chat,
-  "draft" | "agent" | "choices" | "attachments" | "delegate" | "readonly"
+  | "draft"
+  | "agent"
+  | "choices"
+  | "attachments"
+  | "delegate"
+  | "readonly"
+  | "privateChat"
 > & {
+  concepts?: boolean;
+  conceptLimit?: number;
   id: string;
   root: string;
   branch: string;
@@ -17,6 +25,8 @@ export type QueuedPrompt = Pick<
   member?: string;
 };
 export type Chat = {
+  investigation?: { concepts: boolean; limit?: number };
+  privateChat?: boolean;
   handoff?: string;
   note?: string;
   queue?: QueuedPrompt[];
@@ -45,6 +55,12 @@ export type EventLine = {
   status?: string;
 };
 export type Message = {
+  investigationRequest?: { id: string; concepts: boolean; limit?: number };
+  usageSource?: "local" | "runner" | "shared";
+  pin?: import("./pins").Pin;
+  feedback?: import("./feedback").Feedback;
+  resolved?: boolean;
+  privateChat?: boolean;
   sharedProject?: string;
   live?: {
     project: string;
@@ -67,12 +83,44 @@ export type Message = {
   attachments: Attachment[];
   events: EventLine[];
   runnerOrigin?: { url: string; project: string; keyId: string };
+  remoteAction?: {
+    source?: { head: string; tree: string; count: number };
+    name: string;
+    device: string;
+    platform: string;
+    zip: boolean;
+    stage:
+      | import("../sync/protocol").RunnerStage
+      | "local"
+      | "sending"
+      | "queued"
+      | "applying";
+    contact?:
+      "retrying" | "unknown" | "stopping" | "cancelled" | "expired" | "unsent";
+    checked?: number;
+    beat?: number;
+    percent?: number;
+    ended?: number;
+    artifact?: Message["runnerOrigin"];
+  };
   checkpoint?: string;
   state?: "working" | "done" | "interrupted" | "failed";
 };
 export type Entry = {
+  ideaIds?: string[];
+  evidenceIds?: string[];
+  investigation?: string;
+  parentSuggestion?: string;
   creator?: string;
   handoffNote?: string;
+  needsReview?: boolean;
+  reviewSource?: string;
+  reviewFields?: ("title" | "body")[];
+  reviewPending?: string;
+  reviewEvent?: string;
+  reviewBase?: string;
+  reviewOriginal?: string;
+  reviewProject?: string;
   pendingEvent?: string;
   awaitingEcho?: boolean;
   revision?: string;
@@ -85,6 +133,7 @@ export type Entry = {
   body: string;
   attachments: Attachment[];
   stage?: string;
+  privateAction?: boolean;
   actionGroup?: string;
   actionTags?: string;
   branch?: string;
@@ -102,25 +151,43 @@ export type Place = {
   shelf?: "page" | "panel" | null;
 };
 export type WorkspaceMode = "pinned" | "hidden" | "archived";
+export type TextVersion = Pick<
+  Entry,
+  "id" | "revision" | "title" | "body" | "sharedProject" | "updated"
+>;
 export type Project = {
+  beforeReview?: TextVersion[];
+  reviewBases?: Record<string, TextVersion[]>;
+  privateRuns?: Record<string, string>;
+  activity?: import("./catchup").Activity;
   teamTrees?: import("./SharedWorkspaces").Inventory[];
   recentTrees?: string[];
   suspendedPlaces?: Record<string, Place>;
   closedBranches?: string[];
   closedPaths?: Record<string, string>;
   workspaceModes?: Record<string, WorkspaceMode>;
-  taskView?: "board" | "list";
-  replies: Record<string, { text: string; attachments: Attachment[] }>;
+  taskView?: "board" | "list" | "suggestions";
+  replies: Record<
+    string,
+    {
+      text: string;
+      attachments: Attachment[];
+      feedback?: boolean;
+      photo?: import("./pins").NoteView;
+    }
+  >;
   cursorProject?: string;
+  investigationCursor?: number;
   deferredEntries?: Record<string, Entry & { baseline?: boolean }>;
   entryHeads?: Record<string, string>;
-  pending?: { chat: Chat; task?: string; base: string };
+  pending?: { chat: Chat; task?: string; manualBase?: string };
   chats: Chat[];
   messages: Message[];
   entries: Entry[];
   active: Record<string, string>;
   titles: Record<string, string>;
   config?: Config;
+  previousLink?: import("../sync/client").LinkIdentity;
   place?: Place;
   disabled: string[];
   searches: string[];
@@ -168,7 +235,7 @@ export function nameChat(p: Project, c: Chat, title: string, manual = false) {
   const base = title.replace(/\s+/g, " ").trim().slice(0, 75) || "New chat";
   const used = new Set(
     p.chats
-      .filter((x) => x !== c && x.branch === c.branch)
+      .filter((x) => x !== c && !x.closed && x.branch === c.branch)
       .map((x) => x.title.toLowerCase()),
   );
   let next = base,
@@ -176,6 +243,34 @@ export function nameChat(p: Project, c: Chat, title: string, manual = false) {
   while (used.has(next.toLowerCase())) next = base + " " + ++n;
   c.title = next;
   if (manual) c.manualTitle = true;
+}
+export function reopenChat(
+  p: Project,
+  c: Chat,
+  notify?: (message: string) => void,
+) {
+  if (!c.closed) return;
+  const title = c.title;
+  if (
+    p.chats.some(
+      (other) =>
+        !other.closed &&
+        other.branch === c.branch &&
+        other.title.toLowerCase() === c.title.toLowerCase(),
+    )
+  )
+    nameChat(
+      p,
+      c,
+      !c.manualTitle && /^New chat(?: \d+)?$/.test(c.title)
+        ? "New chat"
+        : c.title.replace(/ (?:[2-9]|[1-9]\d)$/, ""),
+    );
+  if (c.manualTitle && c.title !== title)
+    notify?.(
+      "Reopened " + title + " as " + c.title + " because the name was in use.",
+    );
+  c.closed = false;
 }
 export function chatFor(p: Project, branch: string, id = p.active[branch]) {
   let chat =
@@ -218,6 +313,61 @@ const projectKey = (key: string) => "project:" + key;
 const messageKey = (key: string, id: string) =>
   JSON.stringify(["message", key, id]);
 const blobKey = (key: string, id: string) => JSON.stringify(["file", key, id]);
+export async function storedConfig(key: string) {
+  const record = await get<Index | Project>(projectKey(key), db);
+  return record?.config || record?.previousLink;
+}
+export async function* messageBatches(
+  key: string,
+  onChats?: (chats: Chat[]) => void,
+) {
+  const data = await get<Index | Project>(projectKey(key), db);
+  if (!data) return;
+  onChats?.(data.chats ?? []);
+  if ("messages" in data) {
+    yield data.messages;
+    return;
+  }
+  for (let i = 0; i < data.messageIds.length; i += 100) {
+    const ids = data.messageIds.slice(i, i + 100);
+    const rows = await getMany<Message>(
+      ids.map((id) => messageKey(key, id)),
+      db,
+    );
+    if (rows.some((row) => !row)) throw Error("Incomplete project history.");
+    yield rows as Message[];
+  }
+}
+export async function storedLocalWork(key: string) {
+  const data = await get<Index | Project>(projectKey(key), db);
+  if (!data || data.config || data.previousLink || data.cursorProject)
+    throw Error("The separate local project is no longer available.");
+  const entries = data.entries.filter(
+    (row) =>
+      !row.deleted &&
+      !row.sharedProject &&
+      (row.type === "doc" || row.type === "task"),
+  );
+  const attachments = entries.flatMap(
+    (row) => row.attachments,
+  ) as StoredAttachment[];
+  const ids = [
+    ...new Set(attachments.flatMap((a) => (a.blobId ? [a.blobId] : []))),
+  ];
+  if (ids.length) {
+    const files = await getMany<File>(
+      ids.map((id) => blobKey(key, id)),
+      db,
+    );
+    const blobs = new Map(ids.map((id, i) => [id, files[i]]));
+    for (const a of attachments)
+      if (a.blobId) {
+        a.file = blobs.get(a.blobId);
+        delete a.blobId;
+      }
+  }
+  return entries;
+}
 export async function load(key: string): Promise<Project> {
   const data = await get<Index | Project>(projectKey(key), db);
   if (!data) return blank();
@@ -252,6 +402,19 @@ export async function load(key: string): Promise<Project> {
       entry.localOnly = true;
       entry.awaitingEcho = false;
     }
+  }
+  for (const copy of project.entries) {
+    if (
+      copy.reviewPending &&
+      !copy.reviewEvent &&
+      !project.entries.some(
+        (row) =>
+          row.id === copy.reviewSource &&
+          row.revision === copy.reviewPending &&
+          row.awaitingEcho,
+      )
+    )
+      copy.reviewPending = undefined;
   }
   project.replies ??= {};
   for (const chat of project.chats)

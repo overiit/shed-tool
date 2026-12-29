@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
+import { FileActivity } from "./FileActivity";
 import {
   Archive,
   ArrowDownToLine,
@@ -22,7 +23,13 @@ import {
 } from "lucide-react";
 import { Pop } from "./controls";
 import { Modal, Resize } from "./ui";
-import { git, leaf, type Repo, type Commit } from "./native";
+import {
+  git,
+  leaf,
+  primaryBranch as primary,
+  type Repo,
+  type Commit,
+} from "./native";
 import { searchPath } from "./search";
 
 type Props = {
@@ -94,11 +101,6 @@ const stamp = (time: number) =>
     dateStyle: "medium",
     timeStyle: "short",
   });
-const primary = (r: Repo) =>
-  r.worktrees[0]?.branch ||
-  r.branches.find((b) => !b.remote && ["main", "master"].includes(b.name))
-    ?.name ||
-  "";
 
 function useQuery<T>(
   root: string,
@@ -205,7 +207,7 @@ function OperationDialog({
   );
   const [rev, setRev] = useState(
     intent.rev ??
-      (op === "branch" ? "HEAD" : primary(r) === r.branch ? "" : primary(r)),
+      (op === "branch" || primary(r) === r.branch ? "" : primary(r)),
   );
   const [id, setId] = useState(intent.id || "");
   const preview = useQuery<Preview>(
@@ -231,7 +233,7 @@ function OperationDialog({
     side: intent.side,
     name,
     existing: intent.existing,
-    base: rev,
+    base: rev || undefined,
     pattern: message,
     title: message,
     body,
@@ -282,7 +284,11 @@ function OperationDialog({
           " " +
           (paths.length === 1 ? "file" : "files")
         : heading;
-  const branches = r.branches.filter((b) => b.name !== r.branch);
+  const home = r.worktrees.find((tree) => !tree.bare && !tree.prunable);
+  const defaultBranch = primary(r);
+  const branches = r.branches.filter(
+    (b) => b.name !== r.branch && (op !== "branch" || b.name !== defaultBranch),
+  );
   const filtered = r.changes.filter((c) => searchPath(c.path, query));
   async function execute() {
     if (blocked) return;
@@ -425,7 +431,13 @@ function OperationDialog({
                   : "Target branch"}
             <select value={rev} onChange={(e) => setRev(e.target.value)}>
               {op === "branch" ? (
-                <option value="HEAD">Current revision</option>
+                <>
+                  <option value="">
+                    Primary branch (
+                    {defaultBranch || home?.head.slice(0, 8) || "unavailable"})
+                  </option>
+                  <option value="HEAD">Current revision</option>
+                </>
               ) : (
                 <option value="">Choose a branch</option>
               )}
@@ -942,6 +954,7 @@ function Changes({ repo: r, review, begin, version }: ViewProps) {
                 title={c.path}
               >
                 <span className="grow">{c.path}</span>
+                <FileActivity compact path={c.path} />
                 <small>{label}</small>
               </button>
             </div>
@@ -980,6 +993,7 @@ function Changes({ repo: r, review, begin, version }: ViewProps) {
               </button>
             </div>
             {current.oldPath && <small>Previously {current.oldPath}</small>}
+            <FileActivity path={current.path} key={current.path} />
             {conflict(current) ? (
               <>
                 <p>

@@ -33,6 +33,378 @@ fn load(root: &Path, path: &str) -> String {
 }
 
 #[test]
+fn primary_branch_order_is_independent_of_the_active_checkout() {
+    let (_temp, root) = repo();
+    save(&root, "item", "Main");
+    let main = query(&root, &["rev-parse", "HEAD"]).unwrap();
+    query(&root, &["switch", "-c", "stable"]).unwrap();
+    save(&root, "item", "Stable");
+    let stable = query(&root, &["rev-parse", "HEAD"]).unwrap();
+    query(&root, &["switch", "-c", "experiment"]).unwrap();
+    save(&root, "item", "Experimental");
+    let base = || creation_base(&root, &json!({})).unwrap().unwrap();
+    assert_eq!(base(), main);
+    query(&root, &["update-ref", "refs/remotes/origin/stable", &main]).unwrap();
+    query(
+        &root,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/stable",
+        ],
+    )
+    .unwrap();
+    assert_eq!(base(), stable);
+    run(&root, "worktree", json!({"name":"review"})).unwrap();
+    assert_eq!(query(&root, &["rev-parse", "review"]).unwrap(), stable);
+    query(&root, &["branch", "-D", "stable"]).unwrap();
+    assert_eq!(base(), main);
+    query(&root, &["branch", "-m", "main", "master"]).unwrap();
+    assert_eq!(base(), main);
+}
+
+#[test]
+fn nested_branches_and_workspaces_start_at_primary() {
+    let (_temp, root) = repo();
+    save(&root, "shared", "Primary");
+    query(&root, &["branch", "-m", "trunk"]).unwrap();
+    let primary = query(&root, &["rev-parse", "HEAD"]).unwrap();
+    let tree = run(&root, "worktree", json!({"name":"side"})).unwrap();
+    let side = Path::new(tree["path"].as_str().unwrap());
+    save(side, "draft", "Draft");
+    let draft = query(side, &["rev-parse", "HEAD"]).unwrap();
+    assert_ne!(primary, draft);
+    run(side, "worktree", json!({"name":"another"})).unwrap();
+    run(side, "branch", json!({"name":"new-branch"})).unwrap();
+    run(side, "branch", json!({"name":"fork","base":"HEAD"})).unwrap();
+    run(side, "worktree", json!({"name":"custom","base":"side"})).unwrap();
+    run(side, "worktree", json!({"name":"fork","existing":true})).unwrap();
+    for name in ["another", "new-branch"] {
+        assert_eq!(query(side, &["rev-parse", name]).unwrap(), primary);
+    }
+    for name in ["custom", "fork"] {
+        assert_eq!(query(side, &["rev-parse", name]).unwrap(), draft);
+    }
+}
+
+#[test]
+fn bundle_roundtrip() {
+    let (temp, root) = repo();
+    assert!(run(&root, "bundlePreview", json!({})).is_err());
+    save(&root, "game", "first");
+    save(&root, "game", "second");
+    fs::write(root.join("game"), "private changes").unwrap();
+    fs::write(root.join(".env"), "private settings").unwrap();
+    query(
+        &root,
+        &["config", "--local", "project.secret", "never upload"],
+    )
+    .unwrap();
+    let preview = run(&root, "bundlePreview", json!({})).unwrap();
+    assert_eq!(preview["commits"], 2);
+    assert_eq!(preview["files"], 1);
+    assert!(preview.get("data").is_none());
+    let export = run(&root, "bundleExport", preview.clone()).unwrap();
+    let archive = temp.path().join("copy.bundle");
+    fs::write(
+        &archive,
+        STANDARD.decode(export["data"].as_str().unwrap()).unwrap(),
+    )
+    .unwrap();
+    query(&root, &["bundle", "verify", archive.to_str().unwrap()]).unwrap();
+    assert!(run(&root.join(".git/import"), "bundleInstall", export.clone()).is_err());
+    let target = temp.path().join("download");
+    run(&target, "bundleInstall", export.clone()).unwrap();
+    assert_eq!(load(&target, "game"), "second");
+    assert!(!target.join(".env").exists());
+    assert_eq!(
+        query(&target, &["rev-parse", "HEAD"]).unwrap(),
+        preview["head"]
+    );
+    assert!(query(&target, &["config", "--local", "project.secret"]).is_err());
+    assert_eq!(query(&target, &["remote"]).unwrap(), "");
+    assert!(!target.join(".git/hooks").exists());
+    fs::write(target.join("game"), "edits").unwrap();
+    assert!(run(&target, "bundleInstall", export.clone()).is_err());
+    assert_eq!(load(&target, "game"), "edits");
+    let next = temp.path().join("fresh");
+    let mut damaged = export.clone();
+    damaged["sha"] = json!("0".repeat(64));
+    assert!(run(&next, "bundleInstall", damaged).is_err());
+    assert!(!next.exists());
+    let mut damaged = export.clone();
+    let mut data = fs::read(&archive).unwrap();
+    *data.last_mut().unwrap() ^= 1;
+    damaged["data"] = json!(STANDARD.encode(&data));
+    damaged["sha"] = json!(hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&data)));
+    assert!(run(&next, "bundleInstall", damaged).is_err());
+    assert!(!next.exists());
+    save(&root, "game", "third");
+    assert!(run(&root, "bundleExport", preview).is_err());
+}
+
+#[test]
+fn bundle_binary_media_and_placeholder_source() {
+    let (temp, root) = repo();
+    save(&root, ".env.example", "API_KEY=");
+    save(
+        &root,
+        "route.ts",
+        "const cfg = {password: req.body.password, path: '/users/:id/details'}",
+    );
+    let mut media = vec![0xff; 1024 * 1024];
+    media[0] = 0;
+    media[42..54].copy_from_slice(b"X:/Media/abc");
+    fs::write(root.join("audio.raw"), &media).unwrap();
+    query(&root, &["add", "audio.raw"]).unwrap();
+    query(&root, &["commit", "-m", "Add audio"]).unwrap();
+    let preview = run(&root, "bundlePreview", json!({})).unwrap();
+    let data = run(&root, "bundleExport", preview).unwrap();
+    let dest = temp.path().join("joined");
+    run(&dest, "bundleInstall", data).unwrap();
+    assert_eq!(fs::read(dest.join("audio.raw")).unwrap(), media);
+    let marker = format!("ghp_{}", "x".repeat(36));
+    media.extend(marker.as_bytes());
+    fs::write(root.join("audio.raw"), &media).unwrap();
+    query(&root, &["commit", "-am", "Update audio"]).unwrap();
+    let error = run(&root, "bundlePreview", json!({})).unwrap_err();
+    assert!(
+        error.contains("token")
+            && error.contains("audio.raw")
+            && error.contains("blob")
+            && !error.contains(&marker),
+        "{error}"
+    );
+}
+
+#[test]
+fn bundle_rejects_private_history_and_lfs() {
+    let (_temp, root) = repo();
+    save(&root, ".gitattributes", "* text=auto");
+    run(&root, "bundlePreview", json!({})).unwrap();
+    save(&root, ".gitattributes", "* filter=custom");
+    assert!(run(&root, "bundlePreview", json!({}))
+        .unwrap_err()
+        .contains("filters"));
+    let (_temp, root) = repo();
+    save(&root, "game", "version https://git-lfs.github.com/spec/v1");
+    assert!(run(&root, "bundlePreview", json!({}))
+        .unwrap_err()
+        .contains("LFS"));
+    let (_temp, root) = repo();
+    save(&root, ".env", "private");
+    query(&root, &["rm", ".env"]).unwrap();
+    query(&root, &["commit", "-m", "Removed"]).unwrap();
+    assert!(run(&root, "bundlePreview", json!({}))
+        .unwrap_err()
+        .contains("private"));
+}
+
+#[test]
+fn check_state_follows_saved_files_and_branches() {
+    let (_temp, root) = repo();
+    let state = || run(&root, "checkState", json!({})).unwrap();
+    assert_eq!(state()["head"], "");
+    save(&root, ".gitignore", "build/");
+    save(&root, "version", "v1");
+    let clean = state();
+    assert_eq!(clean["branch"], "main");
+    assert_eq!(clean["dirty"], 0);
+    fs::create_dir(root.join("build")).unwrap();
+    fs::write(root.join("build/output"), "ignored").unwrap();
+    assert_eq!(state(), clean);
+    fs::write(root.join("version"), "v2").unwrap();
+    let dirty = state();
+    assert_eq!(dirty["dirty"], 1);
+    fs::write(root.join("version"), "v3").unwrap();
+    assert_ne!(state(), dirty);
+    fs::write(root.join("version"), "v1").unwrap();
+    assert_eq!(state(), clean);
+    fs::write(root.join("new"), [0, 2, 4]).unwrap();
+    let new = state();
+    fs::write(root.join("new"), [0, 2, 5]).unwrap();
+    assert_ne!(state(), new);
+    fs::remove_file(root.join("new")).unwrap();
+    query(&root, &["switch", "-c", "test"]).unwrap();
+    assert_eq!(state()["head"], clean["head"]);
+    assert_ne!(state()["stamp"], clean["stamp"]);
+}
+
+#[test]
+fn primary_preview_leaves_both_workspaces_untouched() {
+    let (_temp, root) = repo();
+    let mut args = json!({"branch":"main"});
+    assert!(run(&root, "primaryInfo", args.clone()).is_err());
+    save(&root, "version", "primary");
+    let tree = run(&root, "worktree", json!({"name":"experiment"})).unwrap();
+    let other = Path::new(tree["path"].as_str().unwrap());
+    save(other, "version", "experiment");
+    fs::write(root.join("version"), "staged").unwrap();
+    query(&root, &["add", "version"]).unwrap();
+    fs::write(root.join("version"), "draft").unwrap();
+    fs::write(other.join("version"), "another draft").unwrap();
+    let info = run(other, "primaryInfo", args.clone()).unwrap();
+    args["sha"] = info["local"]["sha"].clone();
+    assert!(primary::prepare(other, &args).is_err());
+    args["approved"] = json!(true);
+    let snapshot = primary::prepare(other, &args).unwrap();
+    let copy = snapshot.path().join("files");
+    assert_eq!(load(&copy, "version"), "primary");
+    assert!(!copy.join(".git").exists());
+    fs::write(copy.join("version"), "preview").unwrap();
+    drop(snapshot);
+    assert!(!copy.exists());
+    assert_eq!(load(other, "version"), "another draft");
+    assert_eq!(load(&root, "version"), "draft");
+    assert_eq!(query(&root, &["show", ":version"]).unwrap(), "staged");
+    save(&root, "version", "next");
+    assert!(primary::prepare(other, &args).is_err());
+}
+
+#[test]
+fn primary_projects_and_unsafe_entries() {
+    let (_temp, root) = repo();
+    fs::create_dir_all(root.join("addons/nested")).unwrap();
+    fs::create_dir_all(root.join("game")).unwrap();
+    save(&root, "addons/nested/project.godot", "nested");
+    save(&root, "game/project.godot", "game");
+    save(&root, "project.godot", "top");
+    let args = json!({"branch":"main"});
+    let info = run(&root, "primaryInfo", args).unwrap();
+    assert_eq!(
+        info["local"]["projects"],
+        json!([".", "game", "addons/nested"])
+    );
+    for (mode, oid) in [
+        (
+            "120000",
+            query(&root, &["rev-parse", "HEAD:project.godot"]).unwrap(),
+        ),
+        ("160000", revision(&root, "HEAD").unwrap()),
+    ] {
+        query(
+            &root,
+            &["update-index", "--add", "--cacheinfo", mode, &oid, "linked"],
+        )
+        .unwrap();
+        query(&root, &["commit", "-m", "Add link"]).unwrap();
+        let args = json!({"branch":"main","sha":revision(&root,"HEAD").unwrap(),"approved":true});
+        assert!(primary::prepare(&root, &args)
+            .unwrap_err()
+            .contains("links or submodules"));
+    }
+}
+
+#[test]
+fn primary_lfs_download_requires_approval() {
+    verify_preview_lfs(false);
+}
+#[test]
+fn shared_lfs_download_requires_approval() {
+    verify_preview_lfs(true);
+}
+fn verify_preview_lfs(team: bool) {
+    let (temp, root) = repo();
+    if query(&root, &["lfs", "version"]).is_err() {
+        return;
+    }
+    let origin = temp.path().join("peer");
+    bytes(git(&root).args(["init", "-b", "main"]).arg(&origin)).unwrap();
+    identity(&origin);
+    query(&origin, &["lfs", "install", "--local"]).unwrap();
+    run(&origin, "lfsTrack", json!({"pattern":"*.bin"})).unwrap();
+    fs::write(origin.join("model.bin"), [1, 2, 3, 4]).unwrap();
+    run(
+        &origin,
+        "commit",
+        json!({"paths":[".gitattributes","model.bin"],"message":"Add model"}),
+    )
+    .unwrap();
+    save(&root, "local", "Local");
+    bytes(git(&root).args(["remote", "add", "origin"]).arg(&origin)).unwrap();
+    query(&root, &["config", "branch.main.remote", "origin"]).unwrap();
+    query(&root, &["config", "branch.main.merge", "refs/heads/main"]).unwrap();
+    let mut args = json!({"branch":"main","approved":true,"sha":revision(&root,"HEAD").unwrap(),"tracking":"refs/remotes/origin/main"});
+    let info = run(&root, "primaryFetch", args.clone()).unwrap();
+    assert_eq!(info["remote"]["missing"], 1);
+    assert_eq!(info["remote"]["size"], 4);
+    args["remote"] = json!(!team);
+    args["shared"] = json!(team);
+    args["sha"] = info["remote"]["sha"].clone();
+    if team {
+        let checked = run(&root, "sharedPreview", args.clone()).unwrap();
+        assert_eq!(checked["local"]["missing"], 1);
+    }
+    args["approved"] = json!(false);
+    assert!(run(&root, "primaryAssets", args.clone()).is_err());
+    args["approved"] = json!(true);
+    let info = run(&root, "primaryAssets", args.clone()).unwrap();
+    let slot = if team { "local" } else { "remote" };
+    assert_eq!(info[slot]["missing"], 0);
+    let temp = primary::prepare(&root, &args).unwrap();
+    assert_eq!(
+        fs::read(temp.path().join("files/model.bin")).unwrap(),
+        [1, 2, 3, 4]
+    );
+    assert!(!root.join("model.bin").exists());
+    assert!(root.join("local").exists());
+}
+
+#[test]
+fn primary_fetch_only_updates_tracking() {
+    let (temp, root) = repo();
+    save(&root, "version", "local");
+    let origin = temp.path().join("peer");
+    bytes(git(&root).args(["clone", "--quiet", "."]).arg(&origin)).unwrap();
+    identity(&origin);
+    save(&origin, "version", "newer");
+    bytes(git(&root).args(["remote", "add", "origin"]).arg(&origin)).unwrap();
+    query(&root, &["config", "branch.main.remote", "origin"]).unwrap();
+    query(&root, &["config", "branch.main.merge", "refs/heads/main"]).unwrap();
+    let mut args = json!({"branch":"main","tracking":"refs/remotes/origin/main","sha":revision(&root,"HEAD").unwrap()});
+    assert!(run(&root, "primaryFetch", args.clone()).is_err());
+    args["approved"] = json!(true);
+    let data = run(&root, "primaryFetch", args.clone()).unwrap();
+    assert_eq!(data["local"]["sha"], args["sha"]);
+    assert_eq!(data["remote"]["title"], "newer");
+    args["remote"] = json!(true);
+    args["sha"] = data["remote"]["sha"].clone();
+    let temp = primary::prepare(&root, &args).unwrap();
+    assert_eq!(load(&temp.path().join("files"), "version"), "newer");
+    assert_eq!(load(&root, "version"), "local");
+    assert_eq!(revision(&root, "HEAD").unwrap(), data["local"]["sha"]);
+}
+
+#[test]
+fn runner_review_describes_the_saved_files_without_sending_patch_data() {
+    let (_temp, root) = repo();
+    save(&root, "map", "base");
+    save(&root, "old scene", "remove");
+    save(&root, ".gitignore", "private\n");
+    let review = || run(&root, "runnerSnapshot", json!({"review":true})).unwrap();
+    assert_eq!(review()["changes"], json!([]));
+    fs::write(root.join("private"), "ignored").unwrap();
+    fs::write(root.join("new art.png"), [0, 255, 1]).unwrap();
+    fs::remove_file(root.join("old scene")).unwrap();
+    fs::write(root.join("map"), "changed").unwrap();
+    let details = review();
+    assert_eq!(
+        details["changes"],
+        json!([
+            {"path":"map","status":"M"},
+            {"path":"new art.png","status":"A"},
+            {"path":"old scene","status":"D"}
+        ])
+    );
+    assert!(details.get("patch").is_none());
+    let sent = run(&root, "runnerSnapshot", json!({})).unwrap();
+    assert_eq!(details["head"], sent["head"]);
+    assert_eq!(details["tree"], sent["tree"]);
+    fs::write(root.join("map"), "late edit").unwrap();
+    assert_ne!(review()["tree"], details["tree"]);
+}
+
+#[test]
 fn remote_runner_patch_roundtrip() {
     let (_temp, root) = repo();
     save(&root, "map", "base");
@@ -430,6 +802,158 @@ fn preview_abort_and_continue_merge() {
 }
 
 #[test]
+fn shared_revision_checks_both_clones_before_advancing() {
+    let (temp, root) = repo();
+    save(&root, "scene", "base");
+    let origin = temp.path().join("origin.git");
+    std::fs::create_dir(&origin).unwrap();
+    query(&origin, &["init", "--bare", "-b", "main"]).unwrap();
+    query(
+        &root,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    )
+    .unwrap();
+    let check =
+        |at: &Path, branch: &str| run(at, "sharedRevision", json!({"name":branch})).unwrap();
+    assert_eq!(check(&root, "main")["source"], "missing");
+    run(&root, "push", json!({})).unwrap();
+    let clone = |dir: &str| {
+        let dest = temp.path().join(dir);
+        run(&dest, "clone", json!({"url":origin})).unwrap();
+        identity(&dest);
+        dest
+    };
+    let a = clone("sender");
+    let b = clone("recipient");
+    let review = || {
+        let mut v = check(&b, "main");
+        v["name"] = json!("main");
+        v
+    };
+    assert_eq!(review()["relation"], "same");
+    save(&a, "scene", "two");
+    run(&a, "push", json!({})).unwrap();
+    let old = review();
+    assert_eq!(old["relation"], "behind");
+    assert_eq!(old["count"], 1);
+    assert_eq!(load(&b, "scene"), "base");
+    save(&a, "scene", "three");
+    run(&a, "push", json!({})).unwrap();
+    let advance = |params: Value| run(&b, "advanceShared", params);
+    assert!(advance(old.clone()).is_err());
+    let fresh = review();
+    fs::write(b.join("scene"), "local changes").unwrap();
+    assert!(advance(fresh.clone()).is_err());
+    assert_eq!(review()["dirty"], true);
+    assert_eq!(load(&b, "scene"), "local changes");
+    let copy = run(
+        &b,
+        "worktree",
+        json!({"name":"review","base":fresh["target"]}),
+    )
+    .unwrap();
+    assert_eq!(
+        load(Path::new(copy["path"].as_str().unwrap()), "scene"),
+        "three"
+    );
+    assert_eq!(load(&b, "scene"), "local changes");
+    fs::write(b.join("scene"), "base").unwrap();
+    fs::write(b.join("note"), "untracked").unwrap();
+    assert!(advance(fresh.clone()).is_err());
+    fs::remove_file(b.join("note")).unwrap();
+    fs::rename(&origin, temp.path().join("offline")).unwrap();
+    let cached = review();
+    assert_eq!(cached["source"], "offline");
+    assert_eq!(cached["target"], fresh["target"]);
+    assert!(advance(fresh.clone()).is_err());
+    fs::rename(temp.path().join("offline"), &origin).unwrap();
+    with_agent(&b, || {
+        assert!(advance(fresh.clone()).is_err());
+        Ok(Value::Null)
+    })
+    .unwrap();
+    advance(fresh.clone()).unwrap();
+    assert_eq!(load(&b, "scene"), "three");
+    let pinned = run(
+        &b,
+        "sharedRevision",
+        json!({"name":"main","expected":old["target"]}),
+    )
+    .unwrap();
+    assert_eq!(pinned["relation"], "ahead");
+    assert_eq!(pinned["target"], old["target"]);
+    assert!(run(&b, "sharedRevision", json!({"name":"--help"})).is_err());
+    assert!(run(
+        &b,
+        "sharedRevision",
+        json!({"name":"main","expected":"HEAD"})
+    )
+    .is_err());
+    save(&b, "scene", "mine");
+    assert_eq!(review()["relation"], "ahead");
+    save(&a, "scene", "theirs");
+    run(&a, "push", json!({})).unwrap();
+    let split = review();
+    assert_eq!(split["relation"], "different");
+    assert!(advance(split).is_err());
+    assert_eq!(load(&b, "scene"), "mine");
+    query(&a, &["push", "origin", "HEAD:refs/heads/levels/new"]).unwrap();
+    let pushed = check(&b, "levels/new");
+    assert_eq!(pushed["source"], "live");
+    query(
+        &a,
+        &["push", "--force", "origin", "HEAD~2:refs/heads/levels/new"],
+    )
+    .unwrap();
+    let restored = run(
+        &b,
+        "sharedRevision",
+        json!({"name":"levels/new","expected":pushed["target"]}),
+    )
+    .unwrap();
+    assert_eq!(restored["target"], pushed["target"]);
+    assert_ne!(restored["pushed"], pushed["target"]);
+    let unrelated = run(
+        &b,
+        "sharedRevision",
+        json!({"name":"levels/new","expected":revision(&b,"HEAD").unwrap()}),
+    )
+    .unwrap();
+    assert!(unrelated["target"].is_null());
+    query(&a, &["push", "origin", "--delete", "levels/new"]).unwrap();
+    let deleted = check(&b, "levels/new");
+    assert_eq!(deleted["source"], "missing");
+    assert_eq!(deleted["target"], restored["pushed"]);
+    assert!(run(
+        &b,
+        "worktree",
+        json!({"name":"levels/new","base":"origin/levels/new","expected":deleted["target"]})
+    )
+    .is_err());
+}
+
+#[test]
+fn shared_ref_conflict_and_network_timeout() {
+    let (temp, root) = repo();
+    save(&root, "map", "base");
+    let remote = temp.path().join("remote.git");
+    std::fs::create_dir(&remote).unwrap();
+    query(&remote, &["init", "--bare", "-b", "main"]).unwrap();
+    query(
+        &root,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    )
+    .unwrap();
+    query(&root, &["push", "origin", "HEAD:refs/heads/levels"]).unwrap();
+    query(&remote, &["update-ref", "-d", "refs/heads/levels"]).unwrap();
+    let head = revision(&root, "HEAD").unwrap();
+    query(&remote, &["update-ref", "refs/heads/levels/new", &head]).unwrap();
+    let result = run(&root, "sharedRevision", json!({"name":"levels/new"})).unwrap();
+    assert_eq!(result["source"], "refs");
+    assert_eq!(revision(&root, "refs/remotes/origin/levels").unwrap(), head);
+}
+
+#[test]
 fn peer_handoff() {
     let (temp, root) = repo();
     save(&root, "scene", "start");
@@ -579,6 +1103,23 @@ fn local_lfs_preview() {
     )
     .unwrap();
     assert_eq!(data["data"], "AQIDBA==");
+    let args = json!({"sha":revision(&root,"HEAD").unwrap(),"branch":"main","approved":true});
+    let preview = primary::prepare(&root, &args).unwrap();
+    assert_eq!(
+        fs::read(preview.path().join("files/data.bin")).unwrap(),
+        [1, 2, 3, 4]
+    );
+    let raw = query(&root, &["show", "HEAD:data.bin"]).unwrap();
+    let (oid, _) = lfs_pointer(raw.as_bytes()).unwrap().unwrap();
+    let cache = root
+        .join(".git/lfs/objects")
+        .join(&oid[..2])
+        .join(&oid[2..4])
+        .join(oid);
+    fs::write(&cache, [0, 0, 0, 0]).unwrap();
+    assert!(primary::prepare(&root, &args).is_err());
+    fs::remove_file(cache).unwrap();
+    assert!(primary::prepare(&root, &args).is_err());
 }
 
 #[test]
@@ -694,4 +1235,143 @@ fn missing_upstream_and_submodules() {
         .contains("submodules"));
     }
     assert!(checkpoint::list(target).unwrap().is_empty());
+}
+
+#[test]
+fn preserve_ssh_addresses() {
+    let (_dir, root) = repo();
+    query(
+        &root,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "ssh://git@studio.example/srv/repo.git",
+        ],
+    )
+    .unwrap();
+    for remote in [
+        "ssh://git@studio.example/srv/repo.git",
+        "ssh://git@studio.example:2222/srv/repo.git",
+        "git@studio.example:/srv/repo.git",
+    ] {
+        query(&root, &["remote", "set-url", "origin", remote]).unwrap();
+        assert_eq!(run(&root, "remoteUrl", json!({})).unwrap(), remote);
+    }
+}
+
+#[test]
+fn local_clones_can_overlap() {
+    let (temp, repo) = repo();
+    save(&repo, "scene", "shared");
+    let barrier = std::sync::Barrier::new(2);
+    std::thread::scope(|s| {
+        for name in ["one", "two"] {
+            let dest = temp.path().join(name);
+            let args = json!({"url":repo});
+            let gate = &barrier;
+            s.spawn(move || {
+                gate.wait();
+                run(&dest, "clone", args).unwrap();
+                assert_eq!(load(&dest, "scene"), "shared");
+            });
+        }
+    });
+}
+
+#[test]
+fn shared_test_only_prepares_the_pushed_version() {
+    let (temp, root) = repo();
+    save(&root, "scene", "base");
+    let origin = temp.path().join("origin.git");
+    fs::create_dir(&origin).unwrap();
+    query(&origin, &["init", "--bare", "-b", "main"]).unwrap();
+    query(
+        &root,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    )
+    .unwrap();
+    run(&root, "push", json!({})).unwrap();
+    let destination = temp.path().join("recipient");
+    run(&destination, "clone", json!({"url":origin})).unwrap();
+    let a = root.as_path();
+    let b = destination.as_path();
+    query(a, &["switch", "-c", "playtest"]).unwrap();
+    save(a, "scene", "shared");
+    query(
+        b,
+        &[
+            "remote",
+            "add",
+            "fork",
+            "https://user:example@host.test/team/fork.git",
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        remote_address(b, "fork"),
+        json!("https://host.test/team/fork.git")
+    );
+    query(b, &["config", "branch.playtest.remote", "origin"]).unwrap();
+    query(
+        b,
+        &["config", "branch.playtest.merge", "refs/heads/another"],
+    )
+    .unwrap();
+    let mut args = json!({"branch":"playtest","shared":true});
+    assert!(run(b, "sharedPreview", args.clone()).is_err());
+    query(a, &["push", "origin", "playtest"]).unwrap();
+    fs::write(b.join("scene"), "keep draft").unwrap();
+    run(b, "cancelPreview", json!({"id":"early-test"})).unwrap();
+    assert!(run(
+        b,
+        "sharedPreview",
+        json!({"id":"early-test","branch":"playtest"})
+    )
+    .unwrap_err()
+    .contains("cancelled"));
+    let hooks = b.join(".git/hooks");
+    fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join("reference-transaction");
+    fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let review = run(b, "sharedPreview", args.clone()).unwrap();
+    fs::remove_file(hook).unwrap();
+    args["sha"] = review["local"]["sha"].clone();
+    args["tracking"] = review["tracking"].clone();
+    assert!(primary::prepare(b, &args).is_err());
+    args["approved"] = json!(true);
+    let test = primary::prepare(b, &args).unwrap();
+    assert_eq!(load(&test.path().join("files"), "scene"), "shared");
+    assert_eq!(load(b, "scene"), "keep draft");
+    assert!(query(b, &["rev-parse", "--verify", "refs/heads/playtest"]).is_err());
+    save(a, "scene", "new version");
+    query(a, &["push", "origin", "playtest"]).unwrap();
+    query(b, &["fetch", "origin"]).unwrap();
+    let pinned = primary::prepare(b, &args).unwrap();
+    assert_eq!(load(&pinned.path().join("files"), "scene"), "shared");
+    run(b, "sharedPreview", args.clone()).unwrap();
+    assert!(primary::prepare(b, &args).is_err());
+    query(a, &["push", "origin", "--delete", "playtest"]).unwrap();
+    assert!(run(b, "sharedPreview", args.clone())
+        .unwrap_err()
+        .contains("push it first"));
+    query(
+        b,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            temp.path().join("offline").to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+    assert!(run(b, "sharedPreview", args)
+        .unwrap_err()
+        .contains("verify the pushed version"));
+    assert_eq!(load(b, "scene"), "keep draft");
 }

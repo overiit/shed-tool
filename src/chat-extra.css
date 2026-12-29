@@ -258,3 +258,40 @@ button .attachPlus svg:last-child {
   user-select: text;
   text-align: left;
 }
+.chatVisibility {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 7px;
+  margin: 0 4px 5px;
+  padding: 2px 0 6px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+}
+.chatVisibility strong {
+  color: var(--text);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.chatVisibility > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.composer .chatVisibility button {
+  margin-left: auto;
+  white-space: nowrap;
+  font-size: 12px;
+  padding: 3px 6px;
+  min-height: 24px;
+}
+.chatVisibility > svg,
+.tabPair svg[aria-label="Private chat"] {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+}
+.tabPair svg[aria-label="Private chat"] {
+  margin-right: 5px;
+}

@@ -8,14 +8,20 @@ export function Pop({
   title,
   label,
   children,
+  onDismiss,
+  onOpen,
   wide = false,
   cls = "",
+  tabIndex,
 }: {
   title: string;
   label: ReactNode;
   children: (close: () => void) => ReactNode;
+  onDismiss?: () => void;
+  onOpen?: () => void;
   wide?: boolean;
   cls?: string;
+  tabIndex?: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   return (
@@ -23,6 +29,7 @@ export function Pop({
       <button
         type="button"
         className={cls}
+        tabIndex={tabIndex}
         aria-haspopup="dialog"
         title={title}
         aria-label={title}
@@ -33,6 +40,7 @@ export function Pop({
             el.hidePopover();
             return;
           }
+          onOpen?.();
           el.showPopover();
           const above = r.top > innerHeight - r.bottom;
           Object.assign(el.style, {
@@ -44,7 +52,9 @@ export function Pop({
             top: above ? "auto" : r.bottom + 6 + "px",
             bottom: above ? innerHeight - r.top + 6 + "px" : "auto",
           });
-          el.querySelector("input")?.focus();
+          el.querySelector<HTMLElement>("input,[data-autofocus]")?.focus({
+            preventScroll: true,
+          });
         }}
       >
         {label}
@@ -53,6 +63,9 @@ export function Pop({
       <div
         ref={ref}
         popover="auto"
+        onToggle={(e) => {
+          if (e.newState === "closed") onDismiss?.();
+        }}
         role="dialog"
         aria-label={title}
         className={"shedPop" + (wide ? " modelsPop" : "")}

@@ -52,7 +52,7 @@ await desktop("desktop", async ({ p, btn, title, label, snap, git, repo }) => {
   await p.locator(".top strong").getByText("main").first().waitFor();
   await title("Forward");
   await p.locator(".top strong").getByText("lighting-pass").first().waitFor();
-  await p.locator("aside").getByText("Tasks").first().click();
+  await p.locator(".navscroll").getByText("Tasks").first().click();
   await btn("New task");
   await label("Title").fill("Review counter lighting");
   const field = await label("Title").boundingBox();
@@ -221,7 +221,7 @@ await desktop("desktop", async ({ p, btn, title, label, snap, git, repo }) => {
   await delay(500);
   await snap("compact");
   await title("Show sidebar");
-  await p.locator("aside").getByText("Tasks").first().click();
+  await p.locator(".navscroll").getByText("Tasks").first().click();
   await title("Show sidebar");
   await snap("compact-nav");
   console.log("Desktop smoke passed");

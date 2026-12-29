@@ -1,5 +1,10 @@
+import { requestedLimit } from "./investigation";
+import { InvestigationContext } from "./InvestigationContext";
+import { requestsFor, question, testFor, shareResult } from "./feedback";
 import { confirmAction as confirmRun } from "./confirm";
 import { Activity, activityLabel } from "./Activity";
+import { reviewAction } from "./RunnerReview";
+import { RunnerProgress, actionStatus } from "./RunnerProgress";
 import { ResponseText, responseText } from "./response";
 import { AttachIcon, CopyAction } from "./chat-actions";
 import { Suggestions } from "./suggestions";
@@ -20,10 +25,14 @@ import {
   Eye,
   X,
   ImagePlus,
+  LockKeyhole,
+  Users,
   ChevronsDown,
 } from "lucide-react";
 import { chipsForThread } from "./context";
-import { type Attachment, Gallery } from "./media";
+import { type Attachment, Gallery, reviewable } from "./media";
+import { photoNotes, NoteLinks } from "./PhotoNotes";
+import type { NoteView } from "./pins";
 import { FileMenu, Prompt, localFile, addFiles, fileDrop } from "./files";
 import { AgentControl, Voice } from "./controls";
 import { Chips } from "./ui";
@@ -45,13 +54,15 @@ function RunStatus({ message }: { message: Message }) {
     event?.type === "error" ||
     !!event?.exitCode ||
     event?.status === "failed";
-  const label = !live
-    ? message.text.trim().split("\n").at(-1) || "Request failed"
-    : event
-      ? activityLabel(event).label
-      : message.text
-        ? "Responding"
-        : "Starting";
+  const label = message.remoteAction
+    ? actionStatus(message, now)
+    : !live
+      ? message.text.trim().split("\n").at(-1) || "Request failed"
+      : event
+        ? activityLabel(event).label
+        : message.text
+          ? "Responding"
+          : "Starting";
   return (
     <button
       type="button"
@@ -78,6 +89,8 @@ function RunStatus({ message }: { message: Message }) {
   );
 }
 export function Composer({
+  openPool,
+  newConversation,
   onSettled,
   ws,
   root,
@@ -92,7 +105,9 @@ export function Composer({
   branch,
   start = false,
 }: {
+  openPool?: () => void;
   onSettled?: () => void;
+  newConversation?: () => void;
   ws?: Workspace;
   root?: string;
   chat: Chat;
@@ -157,6 +172,10 @@ export function Composer({
       chat.choices = item.choices;
       chat.delegate = item.delegate;
       chat.readonly = item.readonly;
+      if (chat.investigation) {
+        chat.investigation.concepts = !!item.concepts;
+        chat.investigation.limit = item.conceptLimit;
+      }
       ref.current?.focus();
     }
     if (!chat.queue?.length) chat.queuePaused = false;
@@ -173,6 +192,8 @@ export function Composer({
     ref.current?.focus();
   };
   const add = (...items: Attachment[]) => {
+    if (!chat.privateChat && items.some((a) => a.privateChat))
+      return ws?.notify("Private attachments stay in private chats.");
     const added = addFiles(chat.attachments, ...items);
     if (items.length && !added) ws?.notify("Already attached");
     refresh();
@@ -180,7 +201,69 @@ export function Composer({
   };
   const files = (f: FileList) => add(...Array.from(f, localFile));
   return (
-    <div className="composer" {...fileDrop((items) => add(...items))}>
+    <div
+      className="composer"
+      data-private-chat={chat.privateChat || undefined}
+      {...fileDrop((items) => add(...items))}
+    >
+      {(chat.privateChat || ws?.p.config?.projectId) && (
+        <div className="chatVisibility">
+          {chat.privateChat ? <LockKeyhole /> : <Users />}
+          <strong>{chat.privateChat ? "Private chat" : "Team chat"}</strong>
+          <span>
+            {chat.privateChat
+              ? "Hidden from team sync"
+              : ws?.client
+                ? "Shared with " + (ws.session?.project.name || "your team")
+                : "Team sync disconnected"}
+          </span>
+          {newConversation && (
+            <button type="button" onClick={newConversation}>
+              {chat.privateChat
+                ? ws?.p.config?.projectId
+                  ? "New team chat"
+                  : "New local chat"
+                : "New private chat"}
+            </button>
+          )}
+        </div>
+      )}
+      {chat.investigation && (
+        <div className="researchMode row">
+          <Eye />
+          <strong>Investigation</strong>
+          <div className="grow" />
+          {(chat.investigation.concepts ||
+            (chat.agent === 0 &&
+              !chat.privateChat &&
+              !(root && ws?.targets.has(root)))) && (
+            <label title="Allow Codex to generate concept images for this turn. May use image credits.">
+              <input
+                type="checkbox"
+                checked={chat.investigation.concepts}
+                onChange={(e) => {
+                  chat.investigation!.concepts = e.target.checked;
+                  refresh();
+                }}
+              />
+              Concept images
+            </label>
+          )}
+          <button type="button" onClick={openPool}>
+            Suggestion pool
+          </button>
+          {ws && (
+            <InvestigationContext
+              key={chat.id}
+              chat={chat}
+              project={ws.p}
+              refresh={refresh}
+              add={add}
+              local={!(root && ws.targets.has(root))}
+            />
+          )}
+        </div>
+      )}
       {current ? (
         <RunStatus key={current.id} message={current} />
       ) : last && last.state === "failed" ? (
@@ -235,6 +318,13 @@ export function Composer({
                   <X />
                 </button>
               </div>
+              {item.concepts && (
+                <small>
+                  Requested {requestedLimit(item.conceptLimit)}{" "}
+                  {requestedLimit(item.conceptLimit) === 1 ? "image" : "images"}
+                  . May use credits. No spending cap.
+                </small>
+              )}
               <Chips items={item.attachments} show={preview} />
             </div>
           ))}
@@ -255,6 +345,8 @@ export function Composer({
         value={chat.draft}
         placeholder={
           suggestion ||
+          (chat.investigation &&
+            "Ask a question or describe what to explore...") ||
           placeholder ||
           "Message " + providers[chat.agent] + " or reference files with @"
         }
@@ -308,33 +400,37 @@ export function Composer({
         />
         <AgentControl c={chat} refresh={refresh} />
         <Voice c={chat} refresh={refresh} focus={() => ref.current?.focus()} />
-        <button
-          title="Allow subagents"
-          data-hint="Allow Codex and Claude to share selected context and work in this workspace. Up to three cross-provider requests per turn."
-          aria-description="Allow Codex and Claude to share selected context and work in this workspace. Up to three cross-provider requests per turn."
-          aria-pressed={chat.delegate}
-          onClick={() => {
-            chat.delegate = !chat.delegate;
-            refresh();
-          }}
-        >
-          <Network />
-          {chat.delegate && "Subagents"}
-        </button>
-        <button
-          title="Read-only review"
-          data-hint="Review files and suggest changes without editing the workspace."
-          aria-description="Review files and suggest changes without editing the workspace."
-          aria-pressed={chat.readonly}
-          onClick={() => {
-            chat.readonly = !chat.readonly;
-            refresh();
-          }}
-        >
-          <Eye />
-          {chat.readonly && "Read only"}
-        </button>
-        {chat.agent === 0 && (
+        {!chat.investigation && (
+          <button
+            title="Allow subagents"
+            data-hint="Allow Codex and Claude to share selected context and work in this workspace. Up to three cross-provider requests per turn."
+            aria-description="Allow Codex and Claude to share selected context and work in this workspace. Up to three cross-provider requests per turn."
+            aria-pressed={chat.delegate}
+            onClick={() => {
+              chat.delegate = !chat.delegate;
+              refresh();
+            }}
+          >
+            <Network />
+            {chat.delegate && "Subagents"}
+          </button>
+        )}
+        {!chat.investigation && (
+          <button
+            title="Read-only review"
+            data-hint="Review files and suggest changes without editing the workspace."
+            aria-description="Review files and suggest changes without editing the workspace."
+            aria-pressed={chat.readonly}
+            onClick={() => {
+              chat.readonly = !chat.readonly;
+              refresh();
+            }}
+          >
+            <Eye />
+            {chat.readonly && "Read only"}
+          </button>
+        )}
+        {chat.agent === 0 && !chat.investigation && (
           <button
             disabled={chat.readonly}
             title="Generate image with Codex"
@@ -384,6 +480,11 @@ export function Composer({
   );
 }
 type FeedProps = {
+  openRunnerHelp?: (page: "Runners" | "Changes" | "Files") => void;
+  currentVersion?: React.ReactNode;
+  runningVersion?: boolean;
+  notes?: NoteView;
+  selectNotes?: (view?: NoteView) => void;
   suggestWorkspace?: (prompt: string) => void;
   actions: (name: string, cmd: string) => void;
   ws: Workspace;
@@ -397,6 +498,11 @@ type FeedProps = {
   repeat: () => void;
 };
 export function Feed({
+  openRunnerHelp,
+  currentVersion,
+  runningVersion,
+  notes: activeNotes,
+  selectNotes,
   suggestWorkspace,
   actions,
   ws,
@@ -435,6 +541,7 @@ export function Feed({
   }, [
     chat.id,
     end?.id,
+    end?.state,
     end?.text,
     end?.events.length,
     end?.attachments.length,
@@ -442,6 +549,7 @@ export function Feed({
   return (
     <div
       className="feed grow"
+      data-private-chat={chat.privateChat || undefined}
       ref={feed}
       onScroll={(e) => {
         const el = e.currentTarget;
@@ -453,17 +561,33 @@ export function Feed({
         {!rows.length && (
           <div className="empty">
             <img src="/shed.svg" width="48" alt="" />
-            <h1>What would you like to work on?</h1>
+            <h1>
+              {chat.investigation
+                ? "What should we investigate?"
+                : "What would you like to work on?"}
+            </h1>
             <p>
               {chat.branch} / {providers[chat.agent]}
             </p>
             <small>
-              Use @ for files and folders. Comments stay with your team.
+              {chat.privateChat
+                ? "Messages and notes stay out of team sync. Agents still use your local sign-in and can change shared files."
+                : chat.investigation
+                  ? "Ask for ideas or attach references. Suggestions stay off the board until you choose them."
+                  : "Use @ for files and folders. Comments stay with your team."}
             </small>
           </div>
         )}
         {rows.map((m) => {
-          const replies = all.filter((x) => x.parent === m.id);
+          const replies = all.filter((x) => x.parent === m.id && !x.pin);
+          const gallery =
+            m.role === "assistant"
+              ? m.attachments
+              : m.attachments.filter(reviewable);
+          const other =
+            m.role === "assistant"
+              ? []
+              : m.attachments.filter((a) => !reviewable(a));
           const text = m.role === "assistant" ? responseText(m.text) : m.text;
           const addMessage = () =>
             chipsForThread(chat, [{ ...m, text }]).forEach(attach);
@@ -534,6 +658,14 @@ export function Feed({
                   </button>
                 </div>
               </div>
+              {m.remoteAction && (
+                <RunnerProgress
+                  message={m}
+                  ws={ws}
+                  root={root}
+                  open={openRunnerHelp}
+                />
+              )}
               <Activity message={m} />
               {approvalFailed && (
                 <div className="turnFailure" role="alert">
@@ -560,7 +692,7 @@ export function Feed({
               {m.state === "done" && !!notes.length && (
                 <small className="finalAnswer">Final answer</small>
               )}
-              {m.state === "failed" && (
+              {m.state === "failed" && !m.remoteAction && (
                 <div className="turnFailure" role="alert">
                   <CircleAlert />
                   Request failed
@@ -580,65 +712,80 @@ export function Feed({
                   m.text
                 )}
               </div>
-              {m.role === "assistant" && m.state === "done" && (
-                <Suggestions
-                  runDevice={
-                    ws.client
-                      ? async (name, action) => {
-                          try {
-                            const client = ws.client;
-                            const matches = (await ws.devices()).filter(
-                              (d) =>
-                                d.name === name && d.actions.includes(action),
-                            );
-                            if (matches.length !== 1)
-                              throw Error(
-                                "Select an available device and action in Runners.",
+              {m.role === "assistant" &&
+                m.state === "done" &&
+                !chat.investigation && (
+                  <Suggestions
+                    runDevice={
+                      ws.client && !chat.privateChat
+                        ? async (name, action) => {
+                            try {
+                              const client = ws.client;
+                              const matches = (await ws.devices()).filter(
+                                (d) =>
+                                  d.name === name && d.actions.includes(action),
                               );
-                            const device = matches[0];
-                            if (
-                              await confirmRun(
-                                "Run " +
-                                  action +
-                                  " on " +
-                                  name +
-                                  " (" +
-                                  device.platform +
-                                  ", " +
-                                  device.id +
-                                  ") with your current workspace files?",
-                              )
-                            ) {
-                              if (ws.client !== client)
+                              if (matches.length !== 1)
                                 throw Error(
-                                  "Server changed. Review the action again.",
+                                  "Select an available device and action in Runners.",
                                 );
-                              await ws.send(root, chat, false, action, device);
+                              const device = matches[0];
+                              const approved = await reviewAction(
+                                root,
+                                device,
+                                action,
+                              );
+                              if (approved) {
+                                if (ws.client !== client)
+                                  throw Error(
+                                    "Server changed. Review the action again.",
+                                  );
+                                await ws.send(
+                                  root,
+                                  chat,
+                                  false,
+                                  action,
+                                  approved,
+                                );
+                              }
+                            } catch (e) {
+                              ws.notify(String(e));
                             }
-                          } catch (e) {
-                            ws.notify(String(e));
                           }
-                        }
+                        : undefined
+                    }
+                    suggestWorkspace={
+                      chat.privateChat ? undefined : suggestWorkspace
+                    }
+                    text={m.text}
+                    chat={chat}
+                    save={ws.save}
+                    review={actions}
+                  />
+                )}
+              {m.state === "interrupted" && !m.remoteAction && (
+                <small>{m.state}</small>
+              )}
+              {gallery.length > 0 && (
+                <Gallery
+                  items={gallery}
+                  notes={
+                    selectNotes
+                      ? photoNotes(m, all, activeNotes, selectNotes)
                       : undefined
                   }
-                  suggestWorkspace={suggestWorkspace}
-                  text={m.text}
-                  chat={chat}
-                  save={ws.save}
-                  review={actions}
+                  attach={attach}
+                  open={preview}
                 />
               )}
-              {m.state === "interrupted" && <small>{m.state}</small>}
-              {m.attachments.length > 0 &&
-                (m.role === "assistant" ? (
-                  <Gallery
-                    items={m.attachments}
-                    attach={attach}
-                    open={preview}
-                  />
-                ) : (
-                  <Chips items={m.attachments} show={preview} />
-                ))}
+              {other.length > 0 && <Chips items={other} show={preview} />}
+              {selectNotes && (
+                <NoteLinks parent={m} rows={all} ws={ws} select={selectNotes} />
+              )}
+              {m === end &&
+                (runningVersion ||
+                  (m.role === "assistant" && m.state === "done")) &&
+                currentVersion}
               {m.checkpoint && (
                 <div className="row">
                   <button onClick={review}>Review changes</button>
@@ -678,6 +825,7 @@ export function Feed({
                 </div>
               )}
               {m === end &&
+                !m.remoteAction &&
                 ["failed", "interrupted"].includes(m.state || "") && (
                   <button className="outline" onClick={repeat}>
                     Continue with {providers[chat.agent]}
@@ -702,7 +850,57 @@ export function Feed({
     </div>
   );
 }
+function TestResult({ ws, request }: { ws: Workspace; request: Message }) {
+  const launch = testFor(ws, request);
+  return (
+    <section className="testResult" aria-label="Test result">
+      {!launch ? (
+        <small>
+          No local test for this request yet. Choose Test pushed version in Team
+          work, or reply without testing.
+        </small>
+      ) : launch.reply ? (
+        <small>
+          {launch.reply.sharedProject
+            ? "Result shared for " + launch.sha.slice(0, 8) + "."
+            : "Waiting to sync your result. See Sync status for details."}
+        </small>
+      ) : (
+        <>
+          <small title={launch.sha}>
+            Test command started for <code>{launch.sha.slice(0, 8)}</code>. Only
+            report what you checked.
+          </small>
+          {!!launch.exit && (
+            <small role="status">
+              Command exited with code {launch.exit}. Reply without a result if
+              you could not test it.
+            </small>
+          )}
+          {ws.readyToCopy ? (
+            <div className="row wrap">
+              {(["Pass", "Needs work"] as const).map((value) => (
+                <button
+                  key={value}
+                  className="outline"
+                  onClick={() =>
+                    void shareResult(ws, request, value, confirmRun)
+                  }
+                >
+                  {value}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <small>Reconnect to share a result.</small>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
 export function Discussion({
+  focusReply,
   ws,
   chat,
   parent,
@@ -716,8 +914,17 @@ export function Discussion({
   close: () => void;
   preview: (a: Attachment) => void;
   attachBatch: (items: Attachment[]) => void;
+  focusReply?: boolean;
 }) {
+  const canRequest =
+    !!ws.client &&
+    !chat.privateChat &&
+    parent.role !== "comment" &&
+    parent.branch === chat.branch &&
+    !!parent.sharedProject &&
+    parent.sharedProject === ws.client.config.projectId;
   const draft = ws.p.replies[parent.id];
+  const [request, ask] = useState(!!draft?.feedback);
   const [files, F] = useState<Attachment[]>(draft?.attachments ?? []),
     [text, T] = useState(draft?.text ?? ""),
     [sharing, S] = useState(false),
@@ -725,27 +932,49 @@ export function Discussion({
   useEffect(() => {
     const old = ws.p.replies[parent.id];
     if (text || files.length) {
-      if (old?.text === text && old.attachments === files) return;
-      ws.p.replies[parent.id] = { text, attachments: files };
+      if (
+        old?.text === text &&
+        old.attachments === files &&
+        !!old.feedback === request
+      )
+        return;
+      ws.p.replies[parent.id] = { text, attachments: files, feedback: request };
     } else if (old) delete ws.p.replies[parent.id];
     else return;
     ws.save();
-  }, [ws, parent.id, text, files]);
-  const rows = [parent, ...ws.p.messages.filter((x) => x.parent === parent.id)];
-  const addReplyFiles = (items: Attachment[]) =>
+  }, [ws, parent.id, text, files, request]);
+  const rows = [
+    parent,
+    ...ws.p.messages.filter(
+      (x) => x.thread === chat.id && x.parent === parent.id && !x.pin,
+    ),
+  ];
+  const active = requestsFor(rows);
+  const addReplyFiles = (items: Attachment[]) => {
+    if (!chat.privateChat && items.some((a) => a.privateChat))
+      return ws.notify(
+        "Private attachments cannot be posted in a team thread.",
+      );
     F((before) => {
       const next = before.slice();
       return addFiles(next, ...items) ? next : before;
     });
+  };
   return (
     <>
       <header className="row">
-        <strong className="grow">Thread</strong>
+        <strong className="grow">
+          {chat.privateChat ? "Private notes" : "Thread"}
+        </strong>
         <button title="Close thread" onClick={close}>
           <X />
         </button>
       </header>
-      <div className="threadFeed grow" {...fileDrop(addReplyFiles)}>
+      <div
+        className="threadFeed grow"
+        data-private-chat={chat.privateChat || undefined}
+        {...fileDrop(addReplyFiles)}
+      >
         {rows.map((row) => (
           <div key={row.id} className="threadMsg">
             {sharing && (
@@ -762,7 +991,54 @@ export function Discussion({
               />
             )}
             <strong>{row.author}</strong>
-            <p>{row.text}</p>
+            {row.feedback === "requested" ? (
+              <div className="feedbackRequest">
+                <small>
+                  {!row.sharedProject
+                    ? "Waiting to sync"
+                    : active.some((a) => a.request === row)
+                      ? "Ready for feedback"
+                      : rows.some(
+                            (m) =>
+                              m.thread === row.thread &&
+                              m.branch === row.branch &&
+                              typeof m.feedback === "object" &&
+                              "close" in m.feedback &&
+                              m.feedback.close === row.id,
+                          )
+                        ? "Feedback closed"
+                        : "Feedback unavailable"}
+                </small>
+                <p>{question(row)}</p>
+                {canRequest &&
+                  !sharing &&
+                  row.sharedProject &&
+                  active.some((a) => a.request === row) && (
+                    <>
+                      <TestResult ws={ws} request={row} />
+                      <button
+                        className="outline"
+                        onClick={async () =>
+                          (await confirmRun(
+                            "Close this request for everyone? Replies will stay in the thread.",
+                          )) &&
+                          ws.postComment(
+                            chat,
+                            parent.id,
+                            "Feedback closed: " + question(row).slice(0, 120),
+                            [],
+                            { feedback: { close: row.id } },
+                          )
+                        }
+                      >
+                        Close request
+                      </button>
+                    </>
+                  )}
+              </div>
+            ) : (
+              <p>{row.text}</p>
+            )}
             <Chips items={row.attachments} show={preview} />
           </div>
         ))}
@@ -794,7 +1070,7 @@ export function Discussion({
             show={preview}
             remove={(i) => F(files.filter((_, idx) => idx !== i))}
           />
-          {text.endsWith("@") && (
+          {!chat.privateChat && text.endsWith("@") && (
             <div className="row">
               {ws.peers.map((peer) => (
                 <button
@@ -806,9 +1082,33 @@ export function Discussion({
               ))}
             </div>
           )}
+          {(request || (canRequest && !active.length)) && (
+            <label className="requestToggle row">
+              <input
+                type="checkbox"
+                checked={request}
+                onChange={(e) => ask(e.target.checked)}
+              />
+              Ask for feedback
+            </label>
+          )}
+          {request && (
+            <small>
+              {canRequest
+                ? "Pin this question in Team work for your teammates."
+                : "Reconnect to request feedback, or uncheck this to write a regular reply."}
+            </small>
+          )}
           <textarea
+            autoFocus={focusReply}
             {...fileDrop(addReplyFiles)}
-            placeholder="Reply to teammates only"
+            placeholder={
+              chat.privateChat
+                ? "Add a private note"
+                : request
+                  ? "What should teammates check?"
+                  : "Reply to teammates only"
+            }
             onPaste={(e) => {
               if (e.clipboardData.files.length) {
                 e.preventDefault();
@@ -826,15 +1126,32 @@ export function Discussion({
             </button>
             <div className="grow" />
             <button
-              disabled={!text.trim() && !files.length}
+              disabled={
+                request
+                  ? !canRequest || !text.trim()
+                  : !text.trim() && !files.length
+              }
               onClick={() => {
-                ws.comment(chat, parent.id, text, files);
+                if (request) {
+                  if (
+                    !canRequest ||
+                    !ws.postComment(
+                      chat,
+                      parent.id,
+                      "Feedback requested: " + text.trim(),
+                      files,
+                      { feedback: "requested" },
+                    )
+                  )
+                    return;
+                  ask(false);
+                } else if (!ws.comment(chat, parent.id, text, files)) return;
                 T("");
                 F([]);
               }}
               className="primary"
             >
-              Reply
+              {request ? "Request feedback" : "Reply"}
             </button>
           </div>
         </>

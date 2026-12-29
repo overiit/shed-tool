@@ -1,0 +1,148 @@
+name: Check Shed
+
+on:
+  pull_request:
+    branches: [main, studio-preview, studio-next, team-onboarding, coop-preview]
+    paths:
+      - ".github/workflows/preview.yml"
+      - "src/**"
+      - "src-tauri/**"
+      - "sync/**"
+      - "tests/**"
+      - "tools/**"
+      - "package.json"
+      - "bun.lock"
+      - "compose*.yaml"
+      - "Dockerfile"
+      - ".dockerignore"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    name: Docker and recovery
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.3.14
+      - run: bun install --frozen-lockfile
+      - run: node tests/docker.mjs
+
+  published:
+    name: Scan published Windows downloads
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Verify the current release and scan it offline
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=$(gh release view --json tagName --jq .tagName)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          mkdir files
+          cd files
+          gh release download "$tag" -p SHA256SUMS -p "Shed-$tag-Setup-x64.exe" -p "shed-$tag-sync-windows-x64.exe" -p "shed-$tag-windows-x64.zip"
+          for file in *.zip *.exe; do
+            awk -v file="$file" '$2 == file' SHA256SUMS | sha256sum --check --strict -
+          done
+          unzip -q "shed-$tag-windows-x64.zip" -d package
+          test -s package/shed-desktop.exe
+          docker run --rm --network none -v "$PWD:/scan:ro" --entrypoint clamscan \
+            clamav/clamav@sha256:46eb6eaa5c37f92e472b9347090a5bb09f6d2ed57a0fce36af0843ddea98eddd \
+            --recursive --max-filesize=500M --max-scansize=1G /scan
+
+  desktop:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.3.14
+      - name: Install Linux desktop libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev build-essential ffmpeg
+      - run: bun install --frozen-lockfile
+      - run: bun run verify
+      - run: bun run build
+      - run: bunx tsc
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a
+        with:
+          workspaces: src-tauri
+      - run: cargo build --locked --manifest-path src-tauri/Cargo.toml --bin shed-agent
+      - run: bun test --timeout 120000 tests sync
+        env:
+          SHED_WORKER: src-tauri/target/debug/shed-agent${{ runner.os == 'Windows' && '.exe' || '' }}
+      - run: git lfs version
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --bin shed
+      - name: Check the Windows desktop binary without launching it
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo build --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol --bin shed
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $app = (Resolve-Path src-tauri/target/debug/shed.exe).Path
+          Get-FileHash $app
+          $status = Get-MpComputerStatus -ErrorAction SilentlyContinue
+          if ($status.AntivirusEnabled) {
+            $status | Select-Object AntivirusSignatureVersion, AntivirusSignatureLastUpdated
+            $output = & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File $app 2>&1
+            $output
+            if ($LASTEXITCODE -ne 0 -or !(Test-Path $app)) { throw "Windows scan failed." }
+            if (($output -match "skipped") -or !($output -match "found no threats")) {
+              Write-Output "::warning::Microsoft Defender did not confirm a scan of the Windows preview."
+              "Windows preview antivirus check unconfirmed. No verdict." >> $env:GITHUB_STEP_SUMMARY
+            }
+          } else {
+            Write-Output "::warning::Microsoft Defender unavailable on this build host. Windows preview binary not scanned."
+          }
+      - name: Check repeat builds and LFS changes
+        if: runner.os != 'macOS'
+        run: bun tests/runner-performance.ts
+      - name: Run browser scenarios
+        if: runner.os == 'Linux'
+        run: |
+          bunx playwright install --with-deps chromium --only-shell
+          node tests/invitation.mjs
+          node tests/editor.mjs
+          node tests/board-browser.mjs
+          node tests/updates.mjs
+          node tests/join-browser.mjs
+          node tests/invite-recovery.mjs
+          node tests/project-directory.mjs
+          node tests/preview-saves.mjs
+          node tests/server-labels.mjs
+          node tests/proxy-browser.mjs
+          node tests/replies.mjs
+          node tests/project-tour.mjs
+          node tests/feedback-browser.mjs
+          node tests/asset-comparison.mjs
+          node tests/model-browser.mjs
+          node tests/account-reconnect.mjs
+          node tests/usage-browser.mjs
+          node tests/run-task.mjs
+          node tests/runner-ui.mjs
+          node tests/build-help.mjs
+          node tests/idea-budget.mjs
+          node tests/overlap.mjs

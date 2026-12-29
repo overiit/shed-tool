@@ -25,7 +25,12 @@ export type Repo = {
     work: string;
   }[];
   worktrees: Tree[];
-  branches: { name: string; head: string; remote: boolean }[];
+  branches: {
+    name: string;
+    head: string;
+    remote: boolean;
+    primary?: boolean;
+  }[];
   operation: string | null;
   checkpoints: { id: string; message: string; time: number }[];
   stashes: { id: string; message: string }[];
@@ -38,6 +43,14 @@ export type Commit = {
   parents: string[];
   time: number;
 };
+export function primaryBranch(repo: Repo) {
+  if (repo.worktrees[0]?.bare) return "";
+  return (
+    repo.branches.find((b) => b.primary)?.name ||
+    repo.worktrees.find((t) => !t.bare && !t.prunable)?.branch ||
+    ""
+  );
+}
 export function call<T = any>(
   service: string,
   root: string,
@@ -54,6 +67,11 @@ export function git<T = any>(
   return call("git", root, op, args);
 }
 export const leaf = (path: string) => path.split(/[/\\]/).pop() || path;
+export function binary(data: string) {
+  if (typeof Uint8Array.fromBase64 === "function")
+    return Uint8Array.fromBase64(data);
+  return Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+}
 export function asset(root: string, path: string): Attachment {
   return {
     name: leaf(path),
@@ -82,7 +100,7 @@ type ContextFile = Pick<Attachment, "name" | "mark" | "folder"> & {
   unavailable?: boolean;
 };
 
-function chunkData(blob: Blob, signal: AbortSignal) {
+export function chunkData(blob: Blob, signal: AbortSignal) {
   return new Promise<string>((resolve, reject) => {
     signal.throwIfAborted();
     const reader = new FileReader();

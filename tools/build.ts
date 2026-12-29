@@ -48,10 +48,14 @@ const css = await Promise.all(
     "src/assets.css",
     "src/navigation.css",
     "src/servers.css",
+    "src/review-copy.css",
+    "src/runner.css",
     "src/chat-extra.css",
+    "src/photo-notes.css",
     "src/editor.css",
     "src/board.css",
     "src/workspaces.css",
+    "src/usage.css",
   ].map((path) => Bun.file(path).text()),
 );
 await Bun.write("dist/style.css", css.join("\n"));

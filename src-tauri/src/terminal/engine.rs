@@ -5,6 +5,118 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
 
+const DATA_ENV: &str = if cfg!(windows) {
+    "APPDATA"
+} else if cfg!(target_os = "macos") {
+    "HOME"
+} else {
+    "XDG_DATA_HOME"
+};
+
+pub(super) fn temporary(service: &Value) -> bool {
+    match service["name"].as_str() {
+        Some("preview") => service["temporarySaves"] != false,
+        Some("play") => service["temporarySaves"] == true,
+        _ => false,
+    }
+}
+
+pub(super) fn profile(cmd: &mut portable_pty::CommandBuilder) -> Result<tempfile::TempDir, String> {
+    let dir = tempfile::Builder::new()
+        .prefix("shed-godot-")
+        .tempdir()
+        .map_err(|e| format!("Could not create temporary saves: {e}"))?;
+    if !dir.path().is_absolute() || dir.path().to_str().is_none() {
+        return Err("Choose an absolute, UTF-8 system temporary folder for Godot.".into());
+    }
+    cmd.env(DATA_ENV, dir.path());
+    Ok(dir)
+}
+
+fn read_version(app: &Path) -> Result<String, String> {
+    inspect(Command::new(app), &["--version"], &AtomicBool::new(false))
+        .filter(|(ok, _)| *ok)
+        .map(|(_, text)| text)
+        .ok_or_else(|| {
+            "Could not check the Godot version. Select the Godot executable in Project actions."
+                .into()
+        })
+}
+
+fn template_version(raw: &str) -> Option<String> {
+    let mut parts = raw.trim().split('.');
+    let (major, minor) = version(raw)?;
+    let mut folder = format!("{major}.{minor}");
+    let mut status = parts.nth(2)?;
+    if let Ok(patch) = status.parse::<u32>() {
+        folder.push_str(&format!(".{patch}"));
+        status = parts.next()?;
+    }
+    if status.is_empty() || status.len() > 30 || !status.bytes().all(|c| c.is_ascii_alphanumeric())
+    {
+        return None;
+    }
+    folder.push_str(&format!(".{status}"));
+    if parts.next() == Some("mono") {
+        folder.push_str(".mono");
+    }
+    Some(folder)
+}
+
+fn portable_data(dir: &Path, macos: bool) -> Option<PathBuf> {
+    let data = if macos && dir.ends_with("Contents/MacOS") {
+        dir.ancestors().nth(3)?
+    } else {
+        dir
+    };
+    let marker = |p: &Path| p.join("_sc_").is_file() || p.join("._sc_").is_file();
+    (marker(data) || (dir != data && marker(dir))).then(|| data.join("editor_data"))
+}
+
+fn editor_data(app: &Path) -> Option<PathBuf> {
+    let resolved = app.canonicalize().ok();
+    let dir = resolved.as_deref().unwrap_or(app).parent()?;
+    if let Some(data) = portable_data(dir, cfg!(target_os = "macos")) {
+        return Some(data);
+    }
+    let data = std::env::var_os(DATA_ENV)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute());
+    if cfg!(windows) {
+        Some(data?.join("Godot"))
+    } else if cfg!(target_os = "macos") {
+        Some(data?.join("Library/Application Support/Godot"))
+    } else {
+        Some(
+            data.or_else(|| {
+                std::env::var_os("HOME").map(|v| PathBuf::from(v).join(".local/share"))
+            })?
+            .join("godot"),
+        )
+    }
+}
+
+pub(super) fn check(args: &Value) -> Result<Value, String> {
+    if args["approved"] != true {
+        return Err("Review the selected engine first.".into());
+    }
+    let app = Path::new(args["engine"].as_str().unwrap_or(""));
+    if !app.is_absolute() || !app.is_file() {
+        return Err("Godot not found. Select an executable in Project actions.".into());
+    }
+    let raw = read_version(app)?;
+    let folder = template_version(&raw)
+        .ok_or("Could not read the engine version. Select Godot in Project actions.")?;
+    let found = editor_data(app)
+        .and_then(|p| fs::read_dir(p.join("export_templates").join(&folder)).ok())
+        .is_some_and(|entries| {
+            entries
+                .flatten()
+                .any(|e| e.file_name() != "version.txt" && e.path().is_file())
+        });
+    Ok(json!({"version":folder,"import":version(&raw)>=Some((4,1)),"templates":found}))
+}
+
 fn version(text: &str) -> Option<(u32, u32)> {
     let mut parts = text.trim().split('.');
     Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
@@ -68,6 +180,9 @@ fn system() -> Option<PathBuf> {
 }
 
 pub(super) fn select(root: &Path, path: &str, engine: Option<&str>) -> Result<PathBuf, String> {
+    choose(root, path, engine, false)
+}
+fn choose(root: &Path, path: &str, engine: Option<&str>, import: bool) -> Result<PathBuf, String> {
     let required = required(root, path)?;
     let app = engine
         .filter(|p| !p.is_empty())
@@ -75,9 +190,11 @@ pub(super) fn select(root: &Path, path: &str, engine: Option<&str>) -> Result<Pa
         .or_else(system)
         .filter(|p| p.is_absolute() && p.is_file())
         .ok_or("Godot not found. Open Project actions and select a Godot executable.")?;
-    if let Some(min) = version(&required) {
-        let (_, actual) = inspect(Command::new(&app), &["--version"], &AtomicBool::new(false))
-            .filter(|(ok,_)| *ok).ok_or("Could not check the Godot version. Select the Godot executable in Project actions.")?;
+    if let Some(min) = version(&required).or(if import { Some((4, 1)) } else { None }) {
+        let actual = read_version(&app)?;
+        if import && version(&actual).is_none_or(|v| v < (4, 1)) {
+            return Err("Automatic asset import needs Godot 4.1 or later. Select a newer engine or use a custom command.".into());
+        }
         if let Some((major, minor)) = version(&actual) {
             if (major, minor) < min {
                 return Err(format!("This project requires Godot {required}. Open Project actions and select Godot {required} instead of {major}.{minor}."));
@@ -87,9 +204,121 @@ pub(super) fn select(root: &Path, path: &str, engine: Option<&str>) -> Result<Pa
     Ok(app)
 }
 
+pub(super) fn preview(
+    root: &Path,
+    args: &Value,
+    project: &str,
+) -> Result<portable_pty::CommandBuilder, String> {
+    use portable_pty::CommandBuilder;
+    let app = choose(root, project, args["program"]["engine"].as_str(), true)?;
+    let prepare = args["preview"]["prepare"].as_str().unwrap_or("");
+    #[cfg(windows)]
+    let mut cmd = {
+        if args["preview"]["pin"] == true {
+            let name = app
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or("Missing engine filename")?;
+            let console = name
+                .strip_suffix("_win64.exe")
+                .map(|prefix| format!("{prefix}_win64_console.exe"))
+                .ok_or("Select a Windows Godot executable.")?;
+            let target = root.join(".context/tools/engine");
+            fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+            for file in [name, &console] {
+                let src = app.with_file_name(file);
+                if target.join(file).exists() || !src.is_file() {
+                    return Err(format!(
+                        "Cannot stage {file}. Check your selected Godot installation."
+                    ));
+                }
+                fs::copy(src, target.join(file)).map_err(|e| e.to_string())?;
+            }
+        }
+        let system = std::env::var_os("SystemRoot").ok_or("Missing Windows system path")?;
+        let mut cmd = CommandBuilder::new(executable("pwsh").unwrap_or_else(|| {
+            Path::new(&system).join("System32/WindowsPowerShell/v1.0/powershell.exe")
+        }));
+        let before = args["script"].as_str().unwrap_or(prepare);
+        let script = format!(
+            r#"$ErrorActionPreference='Stop'
+Write-Host 'Preparing Godot project...'
+{before}
+if (!$? -or $LASTEXITCODE) {{ exit 1 }}
+Write-Host 'Importing assets. Large projects may take a few minutes.'
+& $env:SHED_GODOT --headless --path $env:SHED_PROJECT --import | Out-Default
+if ($LASTEXITCODE) {{ exit $LASTEXITCODE }}
+Write-Host 'Starting Godot...'
+& $env:SHED_GODOT --path $env:SHED_PROJECT | Out-Default
+exit $LASTEXITCODE"#
+        );
+        cmd.args(["-NoLogo", "-NoProfile", "-Command", &script]);
+        cmd
+    };
+    #[cfg(unix)]
+    let mut cmd = {
+        let mut cmd = CommandBuilder::new("/bin/sh");
+        let script = format!(
+            r#"set -e
+echo 'Preparing Godot project...'
+{prepare}
+echo 'Importing assets. Large projects may take a few minutes.'
+"$SHED_GODOT" --headless --path "$SHED_PROJECT" --import
+echo 'Starting Godot...'
+exec "$SHED_GODOT" --path "$SHED_PROJECT""#
+        );
+        cmd.args(["-c", &script]);
+        cmd
+    };
+    cmd.env("SHED_GODOT", app);
+    cmd.env("SHED_PROJECT", project);
+    Ok(cmd)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn temporary_profiles_are_per_launch() {
+        assert!(temporary(&json!({"name":"preview"})));
+        assert!(!temporary(
+            &json!({"name":"preview","temporarySaves":false})
+        ));
+        assert!(!temporary(&json!({"name":"play"})));
+        assert!(temporary(&json!({"name":"play","temporarySaves":true})));
+        assert!(!temporary(&json!({"name":"editor","temporarySaves":true})));
+        let mut cmd = portable_pty::CommandBuilder::new("godot");
+        let a = profile(&mut cmd).unwrap();
+        let path = a.path().to_owned();
+        assert_eq!(cmd.get_env(DATA_ENV), Some(path.as_os_str()));
+        let b = profile(&mut cmd).unwrap();
+        assert_ne!(path, b.path());
+        drop(a);
+        assert!(!path.exists());
+        assert!(b.path().exists());
+    }
+    #[test]
+    fn template_folders_and_approval() {
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path();
+        let dir = path.join("Godot.app/Contents/MacOS");
+        fs::write(path.join("_sc_"), "").unwrap();
+        assert_eq!(portable_data(&dir, true), Some(path.join("editor_data")));
+        assert_eq!(portable_data(&dir, false), None);
+        assert_eq!(portable_data(path, false), Some(path.join("editor_data")));
+        assert_eq!(
+            template_version("4.8.stable.official.bf\n").as_deref(),
+            Some("4.8.stable")
+        );
+        assert_eq!(
+            template_version("4.6.3.stable.mono.official").as_deref(),
+            Some("4.6.3.stable.mono")
+        );
+        assert!(template_version("4.8./tmp/").is_none());
+        assert!(template_version("4.8...").is_none());
+        assert!(check(&json!({})).unwrap_err().contains("Review"));
+        assert!(check(&json!({"approved":true,"engine":"relative"})).is_err());
+    }
     #[test]
     fn version_and_local_choice() {
         let root = tempfile::tempdir().unwrap();

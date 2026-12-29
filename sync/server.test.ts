@@ -1,12 +1,24 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, test, spyOn } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  rmSync,
+  readFileSync,
+  writeFileSync,
+  existsSync,
+  linkSync,
+  readdirSync,
+  renameSync,
+  chmodSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { startSync } from "./server";
+import { setupOwner } from "./owner";
+import { invitationAddress, localAddress } from "../src/hosts";
 import { VERSION, compatible, serverHeaders } from "./version";
-import { ProtocolError, SyncClient, checkServer } from "./client";
+import { ProtocolError, SyncClient, checkServer, directory } from "./client";
 import { submitRunner } from "./runner-api";
 import { MessageStream } from "./stream";
 import { localS3, digest } from "./local-s3";
@@ -18,18 +30,21 @@ const dirs: string[] = [];
 const servers: ReturnType<typeof startSync>[] = [];
 let current: ReturnType<typeof startSync>;
 let root: string, scope: string;
-function init(extra: Record<string, string> = {}) {
+function init(extra: Record<string, string> = {}, timeout?: number) {
   root = mkdtempSync(join(tmpdir(), "shed-test-"));
   dirs.push(root);
-  return serve(extra);
+  return serve(extra, timeout);
 }
-function serve(extra: Record<string, string> = {}) {
-  current = startSync({
-    SHED_DATA: root,
-    SHED_OWNER_KEY: owner,
-    SHED_PORT: "0",
-    ...extra,
-  });
+function serve(extra: Record<string, string> = {}, timeout?: number) {
+  current = startSync(
+    {
+      SHED_DATA: root,
+      SHED_OWNER_KEY: owner,
+      SHED_PORT: "0",
+      ...extra,
+    },
+    timeout,
+  );
   servers.push(current);
   scope = "projects/" + current.project.id + "/";
   return current;
@@ -38,6 +53,56 @@ afterEach(async () => {
   for (const instance of servers.splice(0)) await instance.close();
   for (const dir of dirs.splice(0))
     rmSync(dir, { recursive: true, force: true, maxRetries: 8 });
+});
+test("an invitation can use a checked public address without sending a key", async () => {
+  const host = init();
+  const other = init();
+  const scoped = "/p/" + host.project.id;
+  const origin = host.server.url.origin;
+  const address = origin + scoped;
+  expect(localAddress(origin)).toBe(true);
+  expect(await invitationAddress(address, "")).toEqual(address);
+  for (const value of [
+    "http://domain.example",
+    "https://127.0.0.3",
+    "https://localhost",
+    "https://sync.example" + scoped,
+    "https://sync.example?key=abc",
+  ])
+    await expect(invitationAddress(address, value)).rejects.toThrow("HTTPS");
+  const actual = globalThis.fetch;
+  const requests: string[] = [];
+  try {
+    globalThis.fetch = Object.assign(
+      async (
+        input: Parameters<typeof fetch>[0],
+        init?: Parameters<typeof fetch>[1],
+      ) => {
+        const url = String(input);
+        requests.push(url);
+        expect(new Headers(init?.headers).get("authorization")).toBeNull();
+        return actual(
+          url
+            .replace("https://sync.example/shed", origin)
+            .replace("https://other.example", other.server.url.origin),
+          init,
+        );
+      },
+      actual,
+    );
+    expect(await invitationAddress(address, "https://sync.example/shed")).toBe(
+      "https://sync.example/shed" + scoped,
+    );
+    expect(requests).toEqual([
+      address + "/v1/instance",
+      "https://sync.example/shed" + scoped + "/v1/instance",
+    ]);
+    await expect(
+      invitationAddress(origin, "https://other.example"),
+    ).rejects.toThrow("different");
+  } finally {
+    globalThis.fetch = actual;
+  }
 });
 function call(
   resource: string,
@@ -65,6 +130,261 @@ async function request(
   if (!res.ok) throw Error(data.error);
   return data;
 }
+test("a fresh owner can publish privately and recover without exposing or trusting the key file", async () => {
+  const generated = { SHED_OWNER_KEY: "" };
+  const first = init(generated);
+  expect(first.generatedOwner).toBe(true);
+  const path = join(root, "owner.key");
+  const key = readFileSync(path, "utf8");
+  const project = await request(
+    "projects",
+    "POST",
+    { name: "Private kitchen" },
+    key,
+  );
+  const member = (await request("keys", "POST", { label: "Studio" }, key)).key;
+  expect(
+    (await call("projects", "POST", { name: "Other" }, member)).status,
+  ).toBe(403);
+  expect(
+    (await request("projects", "GET", undefined, member)).some(
+      (p: { id: string }) => p.id === project.id,
+    ),
+  ).toBe(true);
+  const home = await (await fetch(first.server.url)).text();
+  for (const value of [key, member, project.name, project.id, root])
+    expect(home.includes(value)).toBe(false);
+  await servers.pop()!.close();
+  writeFileSync(path, owner);
+  expect(serve(generated).generatedOwner).toBe(false);
+  expect((await call("session")).status).toBe(401);
+  expect((await request("session", "GET", undefined, key)).owner).toBe(true);
+  await servers.pop()!.close();
+  rmSync(path);
+  expect(serve(generated).generatedOwner).toBe(false);
+  expect(existsSync(path)).toBe(false);
+  expect((await request("session", "GET", undefined, key)).owner).toBe(true);
+  await servers.pop()!.close();
+  serve();
+  expect((await call("session", "GET", undefined, key)).status).toBe(401);
+  expect((await request("session")).owner).toBe(true);
+});
+test("a new server refuses to overwrite an existing owner file or use it for first login", () => {
+  root = mkdtempSync(join(tmpdir(), "shed-existing-key-"));
+  dirs.push(root);
+  const path = join(root, "owner.key");
+  writeFileSync(path, owner);
+  expect(() => serve({ SHED_OWNER_KEY: "" })).toThrow(
+    "No existing key was replaced",
+  );
+  expect(readFileSync(path, "utf8") === owner).toBe(true);
+});
+test("a restart promotes only a staged key matching the committed owner", async () => {
+  const generated = { SHED_OWNER_KEY: "" };
+  init(generated);
+  const path = join(root, "owner.key");
+  const key = readFileSync(path, "utf8");
+  await servers.pop()!.close();
+  const planted = "d".repeat(64);
+  const fake = path + "." + crypto.randomUUID() + ".tmp";
+  const pending = path + "." + crypto.randomUUID() + ".tmp";
+  writeFileSync(fake, planted, { mode: 0o600 });
+  renameSync(path, pending);
+  writeFileSync(path, planted, { mode: 0o600 });
+  const notices: string[] = [];
+  const report = spyOn(console, "warn").mockImplementation((text) =>
+    notices.push(text),
+  );
+  try {
+    expect(serve(generated).generatedOwner).toBe(false);
+    expect(notices.some((text) => text.includes("conflicting owner.key"))).toBe(
+      true,
+    );
+    expect(
+      notices.some((text) => text.includes(planted) || text.includes(key)),
+    ).toBe(false);
+  } finally {
+    report.mockRestore();
+  }
+  expect((await call("session", "GET", undefined, planted)).status).toBe(401);
+  expect(readFileSync(path, "utf8") === planted).toBe(true);
+  expect(existsSync(pending)).toBe(true);
+  await servers.pop()!.close();
+  rmSync(path);
+  expect(serve(generated).generatedOwner).toBe(true);
+  expect(existsSync(pending)).toBe(false);
+  expect(readFileSync(fake, "utf8") === planted).toBe(true);
+  expect(readFileSync(path, "utf8") === key).toBe(true);
+  expect((await call("session", "GET", undefined, planted)).status).toBe(401);
+  expect((await request("session", "GET", undefined, key)).owner).toBe(true);
+});
+test("a missing database preserves complete staged keys but never adopts one", async () => {
+  root = mkdtempSync(join(tmpdir(), "shed-wrong-volume-"));
+  dirs.push(root);
+  const staged = () => join(root, "owner.key." + crypto.randomUUID() + ".tmp");
+  const original = staged(),
+    partial = staged(),
+    key = "c".repeat(64);
+  writeFileSync(original, key, { mode: 0o600 });
+  writeFileSync(partial, key.slice(0, 20), { mode: 0o600 });
+  expect(serve({ SHED_OWNER_KEY: "" }).generatedOwner).toBe(true);
+  expect(existsSync(partial)).toBe(false);
+  expect(readFileSync(original, "utf8") === key).toBe(true);
+  expect((await call("session", "GET", undefined, key)).status).toBe(401);
+});
+test("explicit rotation is independent of staged file scans", async () => {
+  init();
+  await servers.pop()!.close();
+  const db = new Database(join(root, "shed.sqlite"));
+  const replacement = crypto.randomUUID();
+  try {
+    expect(
+      setupOwner(db, root, replacement, {
+        list: () => {
+          throw Error("Read denied");
+        },
+      }),
+    ).toBe(false);
+  } finally {
+    db.close();
+  }
+  serve({ SHED_OWNER_KEY: "" });
+  expect((await call("session")).status).toBe(401);
+  expect((await request("session", "GET", undefined, replacement)).owner).toBe(
+    true,
+  );
+});
+test("recovery leaves linked or shared staged keys private and preserves access", async () => {
+  const generated = { SHED_OWNER_KEY: "" };
+  init(generated);
+  await servers.pop()!.close();
+  const path = join(root, "owner.key"),
+    pending = path + "." + crypto.randomUUID() + ".tmp",
+    copy = join(root, "linked");
+  renameSync(path, pending);
+  const key = readFileSync(pending, "utf8");
+  linkSync(pending, copy);
+  expect(serve(generated).generatedOwner).toBe(false);
+  expect(existsSync(path)).toBe(false);
+  expect((await request("session", "GET", undefined, key)).owner).toBe(true);
+  await servers.pop()!.close();
+  rmSync(copy);
+  if (process.platform !== "win32") {
+    chmodSync(pending, 0o640);
+    expect(serve(generated).generatedOwner).toBe(false);
+    expect(existsSync(path)).toBe(false);
+    await servers.pop()!.close();
+    chmodSync(pending, 0o600);
+  }
+  expect(serve(generated).generatedOwner).toBe(true);
+  expect(readFileSync(path, "utf8") === key).toBe(true);
+});
+for (const failure of ["insert", "link", "cleanup", "flush"]) {
+  test(
+    "first boot survives a failed " + failure + " and a restart",
+    async () => {
+      init();
+      await servers.pop()!.close();
+      const db = new Database(join(root, "shed.sqlite"));
+      const path = join(root, "owner.key");
+      const staged = () =>
+        readdirSync(root).filter(
+          (name) => name.startsWith("owner.key.") && name.endsWith(".tmp"),
+        );
+      try {
+        db.exec("DELETE FROM keys");
+        if (failure === "insert")
+          db.exec(
+            "CREATE TRIGGER reject_owner BEFORE INSERT ON keys BEGIN SELECT RAISE(ABORT,'disk full'); END;",
+          );
+        let flushes = 0;
+        const create = () =>
+          setupOwner(db, root, undefined, {
+            flush: () => {
+              if (++flushes === 2 && failure === "flush")
+                throw Object.assign(Error(), { code: "EIO" });
+            },
+            link:
+              failure === "link"
+                ? () => {
+                    throw Object.assign(Error(), { code: "ENOTSUP" });
+                  }
+                : linkSync,
+            remove: () => {
+              throw Object.assign(Error(), { code: "EBUSY" });
+            },
+          });
+        if (failure === "flush")
+          expect(create).toThrow(/EIO.*Restart with the same data folder/);
+        else if (failure === "cleanup") expect(create()).toBe(true);
+        else {
+          expect(create).toThrow(
+            failure === "link" ? /ENOTSUP.*SHED_OWNER_KEY/ : /Cannot install/,
+          );
+          expect(
+            db.query("SELECT id FROM keys WHERE owner=1").get(),
+          ).toBeNull();
+          expect(existsSync(path)).toBe(false);
+        }
+        db.exec("DROP TRIGGER IF EXISTS reject_owner");
+      } finally {
+        db.close();
+      }
+      expect(staged()).toHaveLength(1);
+      const prior = readFileSync(join(root, staged()[0]), "utf8");
+      serve({ SHED_OWNER_KEY: "" });
+      const installed = failure === "cleanup" || failure === "flush";
+      expect(staged()).toHaveLength(installed ? 0 : 1);
+      const active = readFileSync(path, "utf8");
+      expect(active === prior).toBe(installed);
+      expect((await request("session", "GET", undefined, active)).owner).toBe(
+        true,
+      );
+    },
+  );
+}
+test("owner copies stay scoped, pinned and removable", async () => {
+  init();
+  const second = await request("projects", "POST", { name: "Side project" });
+  const member = (await request("keys", "POST", { label: "Studio" })).key;
+  const route = scope + "bundle";
+  const project = "projects/" + second.id + "/bundle";
+  const head = "a".repeat(40);
+  const raw = Buffer.concat([
+    Buffer.from(
+      "# v2 git bundle\n" + head + " refs/heads/main\n\nPACK\x00\x00\x00\x02",
+    ),
+    Buffer.alloc(64),
+  ]);
+  const sha = digest(raw);
+  const data = project + "/" + sha;
+  expect((await request(project)).copy).toBeNull();
+  expect((await call(data, "PUT", raw, member)).status).toBe(403);
+  expect((await call(data, "PUT", raw.subarray(0, -1))).status).toBe(422);
+  const copy = (await request(data, "PUT", raw)).copy;
+  expect(copy).toMatchObject({
+    head,
+    branch: "main",
+    sha,
+    size: raw.byteLength,
+  });
+  expect((await request(project, "GET", undefined, member)).copy).toEqual(copy);
+  expect((await request(route)).copy).toBeNull();
+  expect((await call(route + "/" + sha)).status).toBe(409);
+  expect((await call(data, "GET", undefined, "unknown")).status).toBe(401);
+  expect(
+    digest(
+      new Uint8Array(
+        await (await call(data, "GET", undefined, member)).arrayBuffer(),
+      ),
+    ),
+  ).toBe(sha);
+  expect((await call(data, "PUT", raw)).status).toBe(409);
+  expect((await call(data + "?previous=" + sha, "PUT", raw)).status).toBe(201);
+  expect((await call(data, "DELETE", undefined, member)).status).toBe(403);
+  expect((await call(data, "DELETE")).status).toBe(200);
+  expect((await call(data)).status).toBe(409);
+});
 const profile = {
   branch: "feature/new",
   nickname: "Robin",
@@ -77,6 +397,40 @@ const event = {
   kind: "chat",
   payload: { text: "Hello" },
 };
+
+test("lost receipts survive a new sign-in without changing the sender or project", async () => {
+  init();
+  const first = await request("keys", "POST", { label: "First" });
+  const second = await request("keys", "POST", { label: "Next" });
+  const route = scope + "events";
+  const receipt = await request(route, "POST", event, first.key);
+  await request("keys/" + first.id, "DELETE");
+  expect((await call(route, "POST", event, first.key)).status).toBe(401);
+  expect(await request(route, "POST", event, second.key)).toEqual(receipt);
+  for (const change of [
+    { deviceId: "another" },
+    { nickname: "Other" },
+    { thread: "test" },
+    { branch: "other" },
+    { kind: "task" },
+    { payload: { text: "Hello", secret: false } },
+    { extra: "field" },
+  ])
+    expect(
+      (await call(route, "POST", { ...event, ...change }, second.key)).status,
+    ).toBe(409);
+  const other = await request("projects", "POST", { name: "Other" });
+  const elsewhere = "projects/" + other.id + "/events";
+  expect((await call(elsewhere, "POST", event, second.key)).status).toBe(201);
+  for (const [path, key, label] of [
+    [route, first, "First"],
+    [elsewhere, second, "Next"],
+  ]) {
+    const { events } = await request(path);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ ...event, keyId: key.id, label });
+  }
+});
 
 test("membership is stamped by the server even when device IDs match", async () => {
   init();
@@ -356,10 +710,20 @@ test("live activity, transient presence and media-backed handoff", async () => {
     x: 0.3,
     y: 0.6,
     typing: "Question",
-    files: ["game/plate.glb"],
+    files: ["game/plate.glb", ".env.example", "/home/name/config"],
   });
   const feed = await waiting;
   expect(feed.peers[0].typing).toBe("Question");
+  expect(feed.peers[0].files).toEqual(["game/plate.glb"]);
+  const next = request(scope + "events?revision=" + feed.revision + "&wait=2");
+  await request(scope + "presence", "POST", {
+    ...profile,
+    x: 0.3,
+    y: 0.6,
+    typing: "Question",
+    files: ["game/plate.glb"],
+  });
+  expect((await next).revision).not.toBe(feed.revision);
   expect(feed.events).toEqual([]);
   await request(scope + "presence/" + profile.deviceId, "DELETE");
   expect((await request(scope + "events")).peers).toEqual([]);
@@ -717,23 +1081,195 @@ test("storage verifies remote objects before switching and recovers in both dire
   }
 }, 30000);
 
-test("server keys create isolated persistent projects and project invitations", async () => {
+test("the directory identifies the owner without exposing a key or reserving a second repository", async () => {
+  init();
+  const url = String(current.server.url);
+  const { key } = await request("keys", "POST", { label: "Studio" });
+  const member = await directory(url, key);
+  expect(member.owner).toBe(false);
+  expect(member.emptyRoot).toBe(current.project.id);
+  expect(JSON.stringify(member)).not.toContain(key);
+  expect((await directory(url, owner)).owner).toBe(true);
+  const versions = [
+    "https://github.com/Studio/Game.git",
+    "git@GitHub.com:studio/game",
+    "ssh://git@github.com:22/studio/Game",
+    "https://github.com:443/STUDIO/Game/",
+  ];
+  const results = await Promise.all(
+    versions.map((repo, id) =>
+      call("projects", "POST", { name: "Room " + id, repo }),
+    ),
+  );
+  expect(results.map((r) => r.status).sort()).toEqual([201, 409, 409, 409]);
+  const [created] = await Promise.all(
+    results.filter((r) => r.ok).map((r) => r.json()),
+  );
+  expect((await directory(url + created.path, key)).projects).toHaveLength(2);
+  const viaProject = await fetch(new URL(created.path + "/v1/projects", url), {
+    method: "POST",
+    headers: { Authorization: "Bearer " + key },
+    body: JSON.stringify({ name: "Sneaky" }),
+  });
+  expect(viaProject.status).toBe(403);
+  const malformed = [
+    "https://localhost/a/../repo",
+    "https://a/.git",
+    "https://user:token@server/secret",
+    "file:///tmp/project",
+  ];
+  for (const repo of malformed)
+    expect(
+      (await call("projects", "POST", { name: "Invalid", repo })).status,
+    ).toBe(400);
+  for (const name of ["Game", "game"])
+    expect(
+      (
+        await call("projects", "POST", {
+          name,
+          repo: "https://studio.example/team/" + name,
+        })
+      ).status,
+    ).toBe(name === "Game" ? 201 : 409);
+  expect(
+    (
+      await call("projects", "POST", {
+        name: "Lowercase",
+        repo: "git@studio.example:team/game.git",
+      })
+    ).status,
+  ).toBe(201);
+});
+
+test("lost invitation replies are recoverable only for the same project and claim while the member is active", async () => {
+  init();
+  const project = await request("projects", "POST", { name: "Dining room" });
+  const second = await request("projects", "POST", { name: "Dining room 2" });
+  const post = async (path: string, route: string, data: object) => {
+    return fetch(new URL(path + "/v1/" + route, current.server.url), {
+      method: "POST",
+      headers: route === "invites" ? { authorization: "Bearer " + owner } : {},
+      body: JSON.stringify(data),
+    });
+  };
+  const invite = async () =>
+    (await post(project.path, "invites", { label: "Studio" })).json();
+  const claim = digest(new TextEncoder().encode(crypto.randomUUID()));
+  const { code } = await invite();
+  const denied = async (path: string, data: object) => {
+    const r = await post(path, "join", data);
+    expect(r.status).toBe(403);
+    expect(await r.json()).toEqual({
+      error: "Invitation unavailable. Ask the owner for a new link.",
+    });
+  };
+  await denied(second.path, { code, claim });
+  await denied(project.path, { code, claim: "bad" });
+  const data = { code, claim };
+  const both = await Promise.all([
+    post(project.path, "join", data),
+    post(project.path, "join", data),
+  ]);
+  expect(both.map((r) => r.status)).toEqual([200, 200]);
+  const joined = await both[0].json();
+  expect(await both[1].json()).toEqual(joined);
+  expect(joined.project.id).toBe(project.id);
+  expect(await request("keys")).toHaveLength(1);
+  await denied(project.path, { code });
+  await denied(project.path, { code, claim: "0".repeat(64) });
+  await denied("", data);
+  await denied(second.path, data);
+  await denied(project.path, { code: "missing", claim });
+  await servers.pop()!.close();
+  serve();
+  expect(await (await post(project.path, "join", data)).json()).toEqual(joined);
+  const db = new Database(join(root, "shed.sqlite"));
+  try {
+    const receipts = JSON.stringify(
+      db.query("SELECT * FROM join_receipts").all(),
+    );
+    for (const secret of [code, claim, joined.key])
+      expect(receipts.includes(secret)).toBe(false);
+    db.query("UPDATE project SET archived=1 WHERE id=?").run(project.id);
+    expect((await post(project.path, "join", data)).status).toBe(503);
+    await denied(project.path, { code, claim: "0".repeat(64) });
+    db.query("UPDATE project SET archived=0 WHERE id=?").run(project.id);
+    await request("keys/" + joined.id, "DELETE");
+    await denied(project.path, data);
+    const again = { code: (await invite()).code, claim };
+    expect((await post(project.path, "join", again)).ok).toBe(true);
+    db.exec("UPDATE join_receipts SET expires=0");
+    await denied(project.path, again);
+    const expired = await invite();
+    db.exec("UPDATE invites SET expires=0");
+    await denied(project.path, { code: expired.code, claim });
+    expect(await request("keys")).toHaveLength(1);
+    const race = await invite();
+    const responses = await Promise.all(
+      [claim, "1".repeat(64)].map((id) =>
+        post(project.path, "join", { code: race.code, claim: id }),
+      ),
+    );
+    expect(responses.map((r) => r.status).sort()).toEqual([200, 403]);
+    expect(await request("keys")).toHaveLength(2);
+  } finally {
+    db.close();
+  }
+});
+
+test("a failed local sign-in save preserves the claim until the caller can save it", async () => {
+  init();
+  const { code } = await request("invites", "POST", { label: "Studio" });
+  const url = current.server.url.origin;
+  await expect(
+    SyncClient.join(url, code, "Reviewer", async () => {
+      throw Error("Disk full");
+    }),
+  ).rejects.toThrow("Disk full");
+  const config = await SyncClient.join(url, code, "Reviewer");
+  expect(config.projectId).toBe(current.project.id);
+  expect((await request("session", "GET", undefined, config.key)).owner).toBe(
+    false,
+  );
+  expect(await request("keys")).toHaveLength(1);
+  await expect(SyncClient.join(url, code, "Reviewer")).rejects.toThrow(
+    "expired",
+  );
+});
+
+test("a scoped primary project link returns the canonical server address", async () => {
+  init();
+  const { code } = await request("invites", "POST", { label: "Studio" });
+  const url = current.server.url.origin;
+  const config = await SyncClient.join(
+    url + "/p/" + current.project.id,
+    code,
+    "Reviewer",
+  );
+  expect(config.projectId).toBe(current.project.id);
+  expect(config.url).toBe(url);
+});
+
+test("only owners create projects and members can join them", async () => {
   init();
   const { key } = await request("keys", "POST", { label: "Studio" });
   expect((await call("projects", "GET", undefined, "invalid")).status).toBe(
     401,
   );
-  const other = await request("projects", "POST", { name: "Kitchen" }, key);
   expect(
-    (await call("projects", "POST", { name: "kitchen" }, key)).status,
-  ).toBe(409);
+    (await call("projects", "POST", { name: "Kitchen" }, key)).status,
+  ).toBe(403);
+  const other = await request("projects", "POST", { name: "Kitchen" });
+  expect((await call("projects", "POST", { name: "kitchen" })).status).toBe(
+    409,
+  );
   expect(
     (
       await call(
         "projects",
         "POST",
         { name: "No", repo: "https://password@host/repo" },
-        key,
+        owner,
       )
     ).status,
   ).toBe(400);
@@ -856,5 +1392,304 @@ test("pre-directory server keeps its identity, media, keys, events and invitatio
   expect(joined.projectId).toBe(original.id);
   expect(
     (await call("projects", "POST", { name: "Studio" }, joined.key)).status,
-  ).toBe(201);
+  ).toBe(403);
+});
+
+test("archive pauses the linked project, preserves its queue protocol and survives restart", async () => {
+  init();
+  const url = String(current.server.url);
+  const { key } = await request("keys", "POST", { label: "Neighbor" });
+  const created = await request("projects", "POST", {
+    name: "Pantry",
+    repo: "https://github.com/Test/Pantry.git",
+  });
+  const path = "projects/" + created.id + "/";
+  const settings = path + "settings";
+  const change = { previousName: "Pantry", previousArchived: false };
+  const rename = { ...change, name: "Kitchen" };
+  for (const payload of [rename, { ...change, archived: true }])
+    expect((await call(settings, "POST", payload, key)).status).toBe(403);
+  for (const name of ["", "\n", null, "x".repeat(97)])
+    expect((await call(settings, "POST", { ...change, name })).status).toBe(
+      400,
+    );
+  expect(
+    (await call(settings, "POST", { ...change, name: "default" })).status,
+  ).toBe(409);
+  expect((await request(settings, "POST", rename)).name).toBe("Kitchen");
+  expect(
+    (await call(settings, "POST", { ...change, archived: true })).status,
+  ).toBe(409);
+  expect((await request(path + "events")).projectName).toBe("Kitchen");
+  const headers = { authorization: "Bearer " + owner };
+  const session = await fetch(new URL(created.path + "/v1/session", url), {
+    headers,
+  }).then((r) => r.json());
+  expect(session.project.name).toBe("Kitchen");
+  const { code } = await fetch(new URL(created.path + "/v1/invites", url), {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ label: "Visitor" }),
+  }).then((r) => r.json());
+  expect(code).toBeTruthy();
+  const bytes = new TextEncoder().encode("saved file");
+  const file = path + "files/" + digest(bytes);
+  await request(file, "PUT", bytes, key);
+  await request(path + "events", "POST", event, key);
+  await request(path + "presence", "POST", profile, key);
+  const before = await request(path + "events");
+  const poll = call(
+    path + "events?after=1&revision=" + before.revision + "&wait=2",
+    "GET",
+    undefined,
+    key,
+  );
+  await Bun.sleep(25);
+  const update = {
+    previousName: "Kitchen",
+    previousArchived: false,
+    archived: true,
+  };
+  expect((await request(settings, "POST", update)).archived).toBe(true);
+  expect((await poll).status).toBe(503);
+  const restore = {
+    previousName: "Kitchen",
+    previousArchived: true,
+    archived: false,
+  };
+  expect((await call(settings, "POST", restore, key)).status).toBe(403);
+  expect((await directory(url, key)).archived).toBeUndefined();
+  expect((await directory(url, owner)).archived).toEqual([
+    { ...created, name: "Kitchen" },
+  ]);
+  expect((await request("projects")).map((p: { id: string }) => p.id)).toEqual([
+    current.project.id,
+  ]);
+  expect(
+    (
+      await call("projects", "POST", {
+        name: "Other",
+        repo: "git@github.com:test/pantry",
+      })
+    ).status,
+  ).toBe(409);
+  expect((await call("join", "POST", { code })).status).toBe(503);
+  for (const path of ["session", "runners"]) {
+    const paused = await fetch(new URL(created.path + "/v1/" + path, url), {
+      headers,
+    });
+    expect(paused.status).toBe(503);
+    expect((await paused.json()).error).toContain("archived");
+  }
+  for (const token of [key, owner]) {
+    expect(
+      (await call(path + "events", "POST", { ...event, id: "second" }, token))
+        .status,
+    ).toBe(503);
+    expect((await call(path + "presence", "POST", profile, token)).status).toBe(
+      503,
+    );
+    expect((await call(file, "PUT", bytes, token)).status).toBe(503);
+    expect((await call(file, "GET", undefined, token)).status).toBe(503);
+  }
+  await request(scope + "events", "POST", event, key);
+  await servers.pop()!.close();
+  serve();
+  expect((await call(path + "events")).status).toBe(503);
+  expect((await request(settings, "POST", restore)).id).toBe(created.id);
+  expect((await request("join", "POST", { code })).project.id).toBe(created.id);
+  expect((await request(path + "events")).events).toEqual(before.events);
+  expect((await request(path + "events")).peers).toHaveLength(0);
+  expect(await (await call(file)).text()).toBe("saved file");
+  expect(
+    (await request(path + "events", "POST", { ...event, id: "second" }, key))
+      .seq,
+  ).toBe(2);
+});
+
+test("archiving the primary project keeps server administration usable", async () => {
+  init();
+  const { id, name } = current.project;
+  const settings = scope + "settings";
+  await request(settings, "POST", {
+    previousName: name,
+    previousArchived: false,
+    archived: true,
+  });
+  expect((await call("session")).status).toBe(503);
+  const result = await request("projects?view=directory");
+  expect(result.projects).toEqual([]);
+  expect(result.archived[0].id).toBe(id);
+  await request("projects", "POST", { name: "New" });
+  await request(settings, "POST", {
+    previousName: name,
+    previousArchived: true,
+    archived: false,
+  });
+  expect((await request("session")).project.id).toBe(id);
+});
+
+test("older duplicate repositories retain all project IDs during migration", async () => {
+  init();
+  const old = await request("projects", "POST", {
+    name: "Studio",
+    repo: "https://github.com/Team/Example",
+  });
+  await servers.pop()!.close();
+  const db = new Database(join(root, "shed.sqlite"));
+  db.exec(
+    "DROP INDEX unique_repository; ALTER TABLE project DROP COLUMN repo_identity; ALTER TABLE project DROP COLUMN archived",
+  );
+  db.query("INSERT INTO project VALUES(?,?,?)").run(
+    crypto.randomUUID(),
+    "Legacy",
+    "git@github.com:team/example.git",
+  );
+  db.close();
+  serve();
+  const rows = await request("projects");
+  expect(rows).toHaveLength(3);
+  expect(rows[1]).toEqual(old);
+  expect(
+    (
+      await call("projects", "POST", {
+        name: "Duplicate",
+        repo: "git@github.com:team/example",
+      })
+    ).status,
+  ).toBe(409);
+});
+
+test("archive refuses old queued and running jobs until explicitly settled", async () => {
+  init();
+  const data = {
+    previousName: "Default",
+    previousArchived: false,
+    archived: true,
+  };
+  const db = new Database(join(root, "shed.sqlite"));
+  try {
+    await request("session");
+    db.query(
+      "INSERT INTO runner_jobs(id,device,sender,state,payload,updated) VALUES('job','runner','owner','queued','{}',?)",
+    ).run(Date.now() - 120000);
+    expect((await call(scope + "settings", "POST", data)).status).toBe(409);
+    db.exec("UPDATE runner_jobs SET state='running'");
+    expect((await call(scope + "settings", "POST", data)).status).toBe(409);
+    db.exec("UPDATE runner_jobs SET state='cancelled'");
+    expect((await call(scope + "settings", "POST", data)).status).toBe(200);
+  } finally {
+    db.close();
+  }
+});
+test("archive blocks public and member downloads and permits owner-only link revocation", async () => {
+  init();
+  const { key } = await request("keys", "POST", { label: "Neighbor" });
+  const project = await request("projects", "POST", { name: "Studio" });
+  const base = new URL(project.path + "/v1/", current.server.url);
+  const admin = (
+    path: string,
+    method = "GET",
+    input?: unknown,
+    token = owner,
+  ) =>
+    fetch(new URL(path, base), {
+      method,
+      headers: { authorization: "Bearer " + token },
+      body: JSON.stringify(input),
+    });
+  const invite = await (
+    await admin("invites", "POST", { label: "Friend" })
+  ).json();
+  const bytes = new TextEncoder().encode("PK\x03\x04demo");
+  const part = digest(bytes);
+  const prefix = "projects/" + project.id + "/";
+  await request(prefix + "parts/" + part, "PUT", bytes);
+  const build = { parts: [part], name: "Game.zip", revision: "test", days: 1 };
+  const keep = await (await admin("playtests", "POST", build)).json();
+  const revoke = await (await admin("playtests", "POST", build)).json();
+  const access = (token: string) =>
+    fetch(new URL("playtests/" + token + "/download", base));
+  expect(await (await access(keep.token)).text()).toBe("PK\x03\x04demo");
+  const toggle = (archived: boolean) =>
+    request(prefix + "settings", "POST", {
+      previousName: "Studio",
+      previousArchived: !archived,
+      archived,
+    });
+  await toggle(true);
+  expect((await access(keep.token)).status).toBe(503);
+  expect((await call("playtests/" + keep.token + "/download")).status).toBe(
+    404,
+  );
+  const invites = await (await admin("invites")).json();
+  expect(invites[0].label).toBe("Friend");
+  expect(JSON.stringify(invites)).not.toContain(invite.code);
+  expect(await (await admin("playtests")).json()).toHaveLength(2);
+  for (const path of ["invites/" + invites[0].id, "playtests/" + revoke.id]) {
+    expect((await admin(path, "DELETE", undefined, key)).ok).toBe(false);
+    expect((await call(path, "DELETE")).status).toBe(404);
+    expect((await admin(path, "DELETE")).ok).toBe(true);
+  }
+  await toggle(false);
+  expect((await access(revoke.token)).status).toBe(404);
+  expect((await access(keep.token)).status).toBe(200);
+  expect((await call("join", "POST", { code: invite.code })).status).toBe(403);
+});
+test("invalid directory replies fail safely including older servers", async () => {
+  let reply: unknown;
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      return Response.json(req.url.endsWith("/version") ? VERSION : reply, {
+        headers: serverHeaders,
+      });
+    },
+  });
+  try {
+    for (reply of [
+      [null],
+      { owner: true, projects: [], archived: {} },
+      {
+        owner: true,
+        projects: [],
+        archived: [{ id: "1", name: "", repo: "", path: "" }],
+      },
+      {
+        owner: true,
+        projects: [{ id: "1", name: "Room", repo: null, path: "" }],
+      },
+    ]) {
+      await expect(directory(server.url.origin, owner)).rejects.toThrow(
+        "Invalid project directory",
+      );
+    }
+  } finally {
+    await server.stop(true);
+  }
+});
+test("an interrupted upload blocks archive only until timeout", async () => {
+  init({}, 250);
+  const data = {
+    previousName: "Default",
+    previousArchived: false,
+    archived: true,
+  };
+  const path = scope + "files/" + digest(new Uint8Array([0]));
+  const stalled = current.server.fetch(
+    new Request(new URL("v1/" + path, current.server.url), {
+      method: "PUT",
+      headers: { authorization: "Bearer " + owner },
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array([0]));
+        },
+      }),
+    }),
+  );
+  await Bun.sleep(20);
+  expect((await call(scope + "settings", "POST", data)).status).toBe(409);
+  expect((await stalled).status).toBe(408);
+  expect((await call(scope + "settings", "POST", data)).status).toBe(200);
 });

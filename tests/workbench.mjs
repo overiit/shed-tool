@@ -29,7 +29,7 @@ await desktop("workbench", async ({ p, btn, title, snap }) => {
   await snap("quicksearch");
   await esc();
   if (await p.locator("dialog[open]").count()) await esc();
-  await p.locator("aside").getByText("Tasks").first().click();
+  await p.locator(".navscroll").getByText("Tasks").first().click();
   await btn("New task");
   await snap("new-task");
   await esc();
@@ -40,8 +40,8 @@ await desktop("workbench", async ({ p, btn, title, snap }) => {
   await p.locator(".switcher").click();
   await p.locator(".projectMenu button").first().click();
 
-  await p.locator(".top strong").getByText("main").first().waitFor();
+  await p.locator(".top strong").getByText("test-branch").first().waitFor();
   console.log(
-    "Settings, chat tabs, task editor, search and reopening primary workspace passed",
+    "Settings, chat tabs, task editor, search and keeping the active workspace passed",
   );
 });

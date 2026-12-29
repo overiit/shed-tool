@@ -261,6 +261,80 @@
   padding: 0;
   border: 0;
 }
+.projectSetup .setupChoice {
+  margin: 12px 0;
+}
+.setupCount {
+  margin: 16px 0 2px;
+  padding: 0 6px 9px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.setupCount small {
+  color: var(--hint);
+}
+.scriptReview {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  min-width: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.scriptReview > .row button {
+  min-height: 24px;
+  color: var(--accent);
+}
+.scriptLines {
+  margin: 5px 0;
+  max-height: 155px;
+  overflow: auto;
+}
+.scriptReview .scriptLines small {
+  display: block;
+  line-height: 1.55;
+  font-size: 12px;
+  color: var(--text);
+  font-family: monospace;
+  white-space: pre-wrap;
+}
+.projectSetup .setupOptions {
+  max-height: min(44vh, 405px);
+  overflow: auto;
+  margin-bottom: 12px;
+}
+.projectSetup .setupOptions .prefLine {
+  gap: 10px;
+  padding: 7px 6px;
+}
+.projectSetup .setupOptions .scriptLines {
+  margin: 2px 0;
+  max-height: none;
+}
+.projectSetup .setupOptions .prefLine:focus-within {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.projectSetup .setupOptions code {
+  padding: 2px 6px;
+  line-height: 1.55;
+  height: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  min-height: 0;
+  border-radius: 4px;
+  color: var(--accent);
+  font-size: 12px;
+}
+.projectSetup .setupOptions small {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  white-space: pre-wrap;
+  font-family: monospace;
+}
+.projectSetup .setupOptions .prefLine:has(:checked:not(:disabled)) {
+  background: var(--hover);
+}
 .projectSetup .prefLine:hover {
   color: var(--accent);
 }
@@ -763,4 +837,210 @@
 .proposals > button:focus-visible b {
   background: var(--accent);
   color: var(--canvas);
+}
+
+.playCurrent {
+  margin: 14px 0 6px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.playCurrent .launch.row {
+  margin: 0;
+}
+.playCurrent .runBranch {
+  color: var(--muted);
+  font:
+    12px geist-mono,
+    monospace;
+  flex: 0 1 auto;
+  max-width: min(36ch, 100%);
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.runBranch svg {
+  width: 14px;
+  height: 14px;
+  vertical-align: middle;
+  margin-right: 5px;
+}
+.playCurrent .runLog {
+  font-size: 12px;
+  color: var(--text);
+  min-height: 30px;
+}
+.playCurrent .runLog time {
+  color: var(--muted);
+  font-size: 11px;
+}
+.playCurrent .runLog.failure {
+  color: var(--error, #ee9388);
+}
+.desktop .statusBar button.checkFailure {
+  color: var(--error, #ee9388);
+}
+.desktop .statusBar button.serviceLink {
+  color: var(--accent);
+}
+.desktop .statusBar :is(.checkFailure, .serviceLink) {
+  flex: none;
+  white-space: nowrap;
+}
+.dialogbody pre.recentOutput {
+  background: var(--side);
+  color: var(--text);
+  margin: 0;
+  padding: 12px;
+  max-height: 46vh;
+  overflow: auto;
+  user-select: text;
+  font:
+    12px/1.5 geist-mono,
+    monospace;
+}
+.shortcutField {
+  display: grid;
+  gap: 6px;
+}
+.shortcutField select {
+  min-width: 0;
+  width: 100%;
+  padding: 8px;
+  border-radius: var(--radius);
+  background: var(--side);
+  border: 1px solid var(--line);
+}
+.shortcutField small {
+  line-height: 1.45;
+}
+.runReport,
+.runReport label:not(.row) {
+  display: grid;
+  min-width: 0;
+  gap: 9px;
+}
+.runReport textarea,
+.runReport select {
+  width: 100%;
+  min-width: 0;
+}
+.runReport textarea {
+  padding: 12px;
+  resize: vertical;
+  font:
+    12px/1.6 geist-mono,
+    monospace;
+  color: var(--text);
+  background: var(--side);
+}
+.runReport small,
+.runReport p {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.runReport p strong {
+  color: var(--text);
+}
+.dialogbody .runReport :is(label, p, select, textarea) {
+  margin: 0;
+}
+.runTask .observations {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr));
+  gap: 12px;
+}
+.runTask textarea,
+.runTask input:not([type="checkbox"]) {
+  font: inherit;
+  font-size: 14px;
+  padding: 8px;
+  line-height: 1.4;
+  min-width: 0;
+  width: 100%;
+}
+.runTask label small {
+  display: block;
+}
+.runTask .taskProof {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+  padding: 16px;
+  background: var(--side);
+}
+.runTask .taskProof .tiptap h2 {
+  font-size: 14px;
+  line-height: 1.45;
+  padding: 12px 0 0;
+  color: var(--text);
+}
+.runTask .taskProof .tiptap ol {
+  margin: 2px 0;
+}
+.runTask .taskProof .tiptap p code {
+  display: inline;
+  padding: 1px 3px;
+}
+.runTask input:not([type="checkbox"]) {
+  margin: 0;
+}
+.runTask .taskProof summary {
+  cursor: pointer;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.runTask .taskProof pre {
+  white-space: pre-wrap;
+  font: inherit;
+  line-height: 1.5;
+  margin: 12px 0 0;
+}
+.desktop .statusBar button.checksButton[data-state="failed"],
+.projectChecks .checkOutcome[data-result="Failed"] {
+  color: var(--error, #ee9388);
+}
+.desktop .statusBar button.checksButton[data-state="passed"],
+.projectChecks .checkOutcome[data-result="Passed"] {
+  color: #97cca0;
+}
+.projectChecks {
+  display: grid;
+  gap: 14px;
+}
+.projectChecks .row {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.projectChecks section {
+  border-block-start: 1px solid var(--line);
+  padding-top: 16px;
+  display: grid;
+  gap: 8px;
+}
+.projectChecks .checkOutcome {
+  color: var(--muted);
+  font-size: 13px;
+  margin-left: auto;
+}
+.projectChecks .checkOutcome[data-result="Out of date"] {
+  color: var(--accent);
+}
+.projectChecks code {
+  max-height: 7em;
+  overflow: auto;
+  font:
+    12px/1.6 geist-mono,
+    monospace;
+  white-space: pre-wrap;
+  user-select: text;
+}
+.projectChecks .grow {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }

@@ -59,7 +59,7 @@ jobs:
       - run: bun run package:build
       - run: node tests/cli.mjs
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --bin shed
-      - run: bun test tests/workspace.test.ts
+      - run: bun test tests/workspace.test.ts tests/runner-client.test.ts tests/pins.test.ts
       - run: bun test --timeout 30000 sync/server.test.ts sync/runners.test.ts
         env:
           SHED_WORKER: out/package/shed-agent${{ runner.os == 'Windows' && '.exe' || '' }}
