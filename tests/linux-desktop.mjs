@@ -55,6 +55,9 @@ const button = (name) =>
         (el) =>
           el.getAttribute("aria-label") === label ||
           el.innerText.trim() === label ||
+          [...el.childNodes].some(
+            (n) => n.nodeType === Node.TEXT_NODE && n.data.trim() === label,
+          ) ||
           el.title === label,
       );
       if (!b) return false;

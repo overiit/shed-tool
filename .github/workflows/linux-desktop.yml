@@ -42,7 +42,7 @@ jobs:
       - run: cargo build --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol --bin shed
       - run: bun build --compile sync/server.ts --outfile src-tauri/target/debug/shed-sync
       - name: Open a project, start sync and add a task
-        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1600x1080x24" node tests/linux-desktop.mjs
+        run: xvfb-run -a -s "-screen 0 1600x1080x24" dbus-run-session -- node tests/linux-desktop.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: success()
         with:
