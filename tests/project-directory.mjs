@@ -185,7 +185,16 @@ await browserFixture("join-browser", async (p, open, origin) =>
       false,
     );
     assert(!(await p.locator(".projectMenu").innerText()).includes(key));
-    await snap("project-directory-linked");
+    const spaces = p.locator(".checkoutSpaces");
+    assert.equal(await spaces.count(), 1);
+    assert.equal(await spaces.locator("button").count(), 2);
+    assert.equal(
+      await spaces.locator('button[aria-current="true"] strong').innerText(),
+      "Team",
+    );
+    await spaces.getByText("Only me").waitFor();
+    await p.locator(".chatVisibility strong").getByText("Visible to team").waitFor();
+    await snap("project-spaces");
     await p.keyboard.press("Escape");
     await search.waitFor({ state: "hidden" });
     const route = /\/v1\/projects\?view=directory$/;

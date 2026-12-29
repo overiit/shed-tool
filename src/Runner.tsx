@@ -44,12 +44,12 @@ export function RunnerTarget(props: Props) {
   const label = current ? (
     <>
       <Server />
-      {current.name}
+      Agent on {current.name}
     </>
   ) : (
     <>
       <Monitor />
-      Local
+      Agent on this computer
     </>
   );
   if (open)

@@ -2,7 +2,7 @@ name: Test the Linux desktop
 
 on:
   pull_request:
-    branches: [main, coop-review]
+    branches: [main, coop-review, studio-candidate]
     paths:
       - ".github/workflows/linux-desktop.yml"
       - "src/**"

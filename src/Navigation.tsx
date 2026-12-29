@@ -1,4 +1,9 @@
-import { type ProjectRef, projectLocation, projectName } from "./projects";
+import {
+  type ProjectRef,
+  projectLocation,
+  projectName,
+  projectLabel,
+} from "./projects";
 import { AvailableProjects, type Destination } from "./AvailableProjects";
 import { useServerNames } from "./server-labels";
 import { LocationText } from "./ProjectLocations";
@@ -15,6 +20,7 @@ import {
 import {
   FolderOpen,
   LaptopMinimal,
+  Users,
   Server,
   Activity,
   CircleAlert,
@@ -216,7 +222,7 @@ export function Switcher({
         ref.server,
         ref.title,
         projectLocation(ref),
-        ref.server ? "server team" : "local",
+        ref.server ? "server team" : "local only me",
       ].join(" "),
       query,
     ),
@@ -237,11 +243,17 @@ export function Switcher({
     !items.some((ref) => ref.path === current.path && !ref.server) &&
     (!query ||
       searchText(
-        "This computer local " +
+        "This computer local only me " +
           (/[\\/]/.test(query) ? current.path : leaf(current.path)),
         query,
       ));
   const variants = same.length > 1 || offerLocal;
+  const groups = new Map<string, ProjectRef[]>();
+  for (const ref of others) {
+    const refs = groups.get(ref.path) ?? [];
+    refs.push(ref);
+    groups.set(ref.path, refs);
+  }
   return (
     <Pop
       title="Switch project"
@@ -271,7 +283,7 @@ export function Switcher({
           Q("");
           action();
         }
-        function item(ref: ProjectRef) {
+        function item(ref: ProjectRef, group?: string) {
           const name = projectName(ref),
             place = projectLocation(ref);
           const duplicate = paths.get(identity(ref))!.size > 1;
@@ -287,19 +299,77 @@ export function Switcher({
                 })
               }
             >
-              {ref.server ? <Server /> : <LaptopMinimal />}
-              <span className="grow">
-                <strong>{name}</strong>
-                <small>
-                  <LocationText value={place} />
-                  {duplicate && " / " + ref.path}
-                </small>
-              </span>
+              {ref.server ? group ? <Users /> : <Server /> : <LaptopMinimal />}
+              {group ? (
+                <span className="spaceName grow">
+                  <strong>
+                    {ref.server
+                      ? ref.offline
+                        ? "Offline"
+                        : "Team"
+                      : "Only me"}
+                  </strong>
+                  <small>
+                    <LocationText
+                      value={
+                        (ref.server && name !== group ? name + " / " : "") +
+                        projectLabel({ ...ref, offline: false })
+                      }
+                    />
+                  </small>
+                </span>
+              ) : (
+                <span className="grow">
+                  <strong>{name}</strong>
+                  <small>
+                    <LocationText value={place} />
+                    {duplicate && " / " + ref.path}
+                  </small>
+                </span>
+              )}
               {projects.some((ws) => ws.id === ref.id && ws.jobs.size > 0) && (
                 <Activity className="liveRun" aria-label="Agent running" />
               )}
               {project === ref.id && <Check />}
             </button>
+          );
+        }
+        function folderRows(refs: ProjectRef[], addLocal = false) {
+          const first = refs[0] ?? (addLocal ? current : undefined);
+          if (!first) return null;
+          if (refs.length === 1 && !addLocal) return item(first);
+          const titles = [
+            ...new Set(refs.filter((ref) => ref.server).map(projectName)),
+          ];
+          const group = titles.length === 1 ? titles[0] : leaf(first.path);
+          return (
+            <section
+              key={first.path}
+              className="checkoutSpaces"
+              aria-label={group + " spaces"}
+            >
+              <div className="spaceFolder">
+                <FolderOpen />
+                <div>
+                  <strong>{group}</strong>
+                  <small title={first.path}>
+                    <bdi>{first.path}</bdi>
+                  </small>
+                  <small>Same files, separate chats and tasks</small>
+                </div>
+              </div>
+              {refs.filter((ref) => !ref.server).map((ref) => item(ref, group))}
+              {addLocal && local && (
+                <button data-project onClick={() => run(local)}>
+                  <LaptopMinimal />
+                  <span className="spaceName grow">
+                    <strong>Only me</strong>
+                    <small>Open on this computer</small>
+                  </span>
+                </button>
+              )}
+              {refs.filter((ref) => ref.server).map((ref) => item(ref, group))}
+            </section>
           );
         }
         return (
@@ -312,7 +382,9 @@ export function Switcher({
                 e.preventDefault();
                 e.currentTarget
                   .querySelector<HTMLButtonElement>(
-                    ".profileRows button[data-project]",
+                    !query.trim()
+                      ? '.profileRows button[data-project][aria-current="true"]'
+                      : ".profileRows button[data-project]",
                   )
                   ?.click();
               } else arrowNavigation(e);
@@ -328,25 +400,11 @@ export function Switcher({
               />
             </label>
             <div className="profileRows">
-              {variants && (
-                <div className="profileHeading">
-                  Same folder <small>Separate chats and tasks</small>
-                </div>
-              )}
-              {same.map(item)}
-              {offerLocal && (
-                <button data-project onClick={() => run(local)}>
-                  <LaptopMinimal />
-                  <span>
-                    Open on this computer
-                    <small>Keep chats and tasks local</small>
-                  </span>
-                </button>
-              )}
+              {folderRows(same, !!offerLocal)}
               {variants && others.length > 0 && (
                 <div className="profileHeading">Other projects</div>
               )}
-              {others.map(item)}
+              {[...groups.values()].map((refs) => folderRows(refs))}
               {servers && shown > 0 ? (
                 <AvailableProjects
                   key={shown}

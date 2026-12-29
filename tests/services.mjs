@@ -46,7 +46,7 @@ await desktop("services", async ({ p, label, btn, title, tmp }) => {
   await title("Switch project");
   await p
     .locator(".profileRows")
-    .getByRole("button", { name: "Demo kitchen This computer" })
+    .getByRole("button", { name: "Only me This computer" })
     .click();
   await p
     .locator(".currentProject small")

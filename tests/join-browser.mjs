@@ -184,7 +184,11 @@ await browserFixture("join-browser", async (a, open, origin) =>
           assert.equal(await p.locator(".taskCard").count(), 2);
           await p.keyboard.press("Control+Shift+o");
           const find = label("Find a project");
-          await find.fill("local");
+          const selected = p.locator(
+            '.checkoutSpaces button[aria-current="true"] strong',
+          );
+          await selected.getByText("Team", { exact: true }).waitFor();
+          await find.fill("only me");
           await find.press("Enter");
           await p
             .locator(".currentProject small")
@@ -196,6 +200,11 @@ await browserFixture("join-browser", async (a, open, origin) =>
             .filter({ hasText: "Local only" })
             .waitFor();
           assert.equal(await p.locator(".taskCard").count(), 1);
+          await p.keyboard.press("Control+Shift+o");
+          await selected.getByText("Only me", { exact: true }).waitFor();
+          await p.locator(".chatVisibility strong").getByText("Only you").waitFor();
+          await snap("private-space");
+          await p.keyboard.press("Escape");
           const revoked = await fetch(new URL("v1/keys/" + member.id, url), {
             method: "DELETE",
             headers: { authorization: "Bearer " + key },

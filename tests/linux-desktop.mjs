@@ -117,9 +117,11 @@ async function desktop(home, repo) {
   };
   const report = () =>
     execute(() =>
-      document.body.innerText
-        .slice(-1200)
-        .replace(/[a-zA-Z0-9_-]{20,}/g, "[hidden]"),
+      document.querySelector(".grantReceipt,.inviteMember")
+        ? "[invitation]"
+        : document.body.innerText
+            .slice(-1200)
+            .replace(/[a-zA-Z0-9_-]{20,}/g, "[hidden]"),
     ).catch(() => null);
   clients.push({ close, report });
   driver = spawn("WebKitWebDriver", ["--port=" + port], {
@@ -152,6 +154,7 @@ async function desktop(home, repo) {
   });
   session = "/session/" + opened.sessionId;
   await button("Use personally");
+  if (!repo) return { snap, button, fill, execute, visible };
   await fill("Project folder", repo);
   await button("Open project");
   await visible(".treeNav");
@@ -270,6 +273,75 @@ try {
   await visible('.boardItem[aria-label="Check the tutorial"]');
   await peer.snap("teammate");
   await snap("received");
+  await button("Invite to server");
+  await fill("Member label", "Level designer");
+  await button("Test on this computer");
+  await button("Create test invitation");
+  await visible(".inviteMember details summary");
+  await execute(() =>
+    document.querySelector(".inviteMember details summary").click(),
+  );
+  await visible(".inviteMember .grantReceipt code");
+  const invitation = await execute(() => {
+    const [url, code] = document.querySelectorAll(
+      ".inviteMember .grantReceipt code",
+    );
+    return url.innerText + "#invite=" + code.innerText;
+  });
+  assert(
+    invitation.startsWith("http://127.0.0.1:4320/p/") &&
+      invitation.includes("#invite="),
+  );
+  await button("Done");
+  await wait("invitation released", () =>
+    execute(() => {
+      const close = document.querySelector(
+        'dialog[open] button[title="Close"]',
+      );
+      if (!close || close.disabled) return false;
+      close.click();
+      return true;
+    }),
+  );
+  const third = join(home, "designer");
+  mkdirSync(third);
+  git(
+    "config",
+    "--file",
+    join(third, ".gitconfig"),
+    "url." + repo + ".insteadOf",
+    "https://example.invalid/studio/kitchen.git",
+  );
+  const guest = await desktop(third);
+  await guest.fill("Team invitation link", invitation);
+  await guest.button("Join team");
+  await guest.fill("Nickname", "Alex");
+  await guest.button("Accept invitation");
+  const expected = join(third, "kitchen");
+  await wait("suggested download location", () =>
+    guest.execute(
+      (path) =>
+        document.querySelector('input[aria-label="Local checkout"]')?.value ===
+        path,
+      expected,
+    ),
+  );
+  await guest.snap("suggestion");
+  await guest.button("Download and open");
+  await guest.visible(".connectedProject");
+  await guest.button("Tasks");
+  await guest.visible('.boardItem[aria-label="Check the tutorial"]');
+  await guest.visible('.boardItem[aria-label="Check the dinner timer"]');
+  await guest.snap("downloaded");
+  assert.equal(
+    git("-C", expected, "rev-parse", "HEAD"),
+    git("rev-parse", "HEAD"),
+  );
+  assert.equal(git("-C", expected, "status", "--porcelain"), "");
+  assert.equal(
+    readFileSync(join(expected, "readme.txt"), "utf8"),
+    "Test kitchen",
+  );
   assert.equal(git("-C", copy, "status", "--porcelain"), "");
 
   await button("Settings");
@@ -283,7 +355,9 @@ try {
   );
   await assert.rejects(fetch("http://127.0.0.1:4320/v1/session"));
   assert.equal(git("status", "--porcelain"), "");
-  console.log("Local project, managed server, sharing, task and stop passed");
+  console.log(
+    "Managed server, shared project, existing checkout, invitation, download, tasks and stop passed",
+  );
 } catch (error) {
   for (const client of clients) console.error(await client.report());
   throw error;

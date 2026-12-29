@@ -51,12 +51,6 @@ export function useWorkspaceList(ws: Workspace, visible: Tree[]) {
   useEffect(() => {
     if (!client || ws.status !== "Connected") return;
     const timer = setTimeout(() => {
-      if (!localStorage.getItem("shed.workspaceNotice")) {
-        localStorage.setItem("shed.workspaceNotice", "seen");
-        ws.notify(
-          "Team sync shares workspace names and commit IDs. Uncommitted files stay local.",
-        );
-      }
       if (client === ws.client)
         void client
           .publish("workspaces", JSON.parse(body), { branch: "project" })

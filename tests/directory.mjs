@@ -174,7 +174,7 @@ try {
           await p.keyboard.press("Control+Shift+o");
           const menu = p.locator(".projectMenu");
           await menu
-            .getByText("Same folder", { exact: false })
+            .getByText("Same files, separate chats", { exact: false })
             .first()
             .waitFor();
           await p.locator(".toast").waitFor({ state: "hidden" });
@@ -406,7 +406,7 @@ try {
           await title("Switch project");
           await p
             .locator(".profileRows")
-            .getByRole("button", { name: "Demo kitchen This computer" })
+            .getByRole("button", { name: "Only me This computer" })
             .waitFor();
           await p.locator(".toast").waitFor({ state: "hidden" });
           await snap("switch-offline");

@@ -539,3 +539,46 @@
 .agentGroup .attention {
   color: var(--error);
 }
+
+.checkoutSpaces + .checkoutSpaces {
+  border-top: 1px solid var(--line);
+  margin-top: 5px;
+}
+.spaceFolder {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 12px 10px 8px;
+  line-height: 1.4;
+}
+.spaceFolder > svg {
+  flex: none;
+  color: var(--muted);
+  margin-top: 1px;
+}
+.spaceFolder > div {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+.spaceFolder :is(strong, small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.spaceFolder small {
+  color: var(--muted);
+}
+.projectMenu button .spaceName {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.spaceName strong {
+  flex: none;
+}
+.projectMenu .checkoutSpaces button {
+  min-height: 36px;
+  padding: 8px 10px;
+  border-radius: 5px;
+}

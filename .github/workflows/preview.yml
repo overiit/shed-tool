@@ -2,7 +2,7 @@ name: Check Shed
 
 on:
   pull_request:
-    branches: [main, studio-preview, studio-next, team-onboarding, coop-preview]
+    branches: [main, studio-preview, studio-next, team-onboarding, coop-preview, studio-candidate]
     paths:
       - ".github/workflows/preview.yml"
       - "src/**"
@@ -146,3 +146,6 @@ jobs:
           node tests/build-help.mjs
           node tests/idea-budget.mjs
           node tests/overlap.mjs
+          node tests/provider-setup.mjs
+          node tests/presence-review.mjs
+          node tests/workspace-start.mjs
