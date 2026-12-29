@@ -102,6 +102,32 @@ const collaborative = (row: Entry) =>
   row.type === "task" || row.type === "doc" || row.type === "license";
 export class Workspace {
   usageRevision = 0;
+  private readonly recentEdits = new Map<
+    string,
+    import("./state").TextVersion
+  >();
+  private rememberEdit(row: Entry) {
+    if (
+      !row.revision ||
+      !row.sharedProject ||
+      row.deleted ||
+      this.restricted(row) ||
+      row.body.length > 128000 ||
+      (row.type !== "task" && row.type !== "doc")
+    )
+      return;
+    if (this.recentEdits.size >= 16)
+      this.recentEdits.delete(this.recentEdits.keys().next().value!);
+    const { id, revision, title, body, sharedProject, updated } = row;
+    this.recentEdits.set(revision, {
+      id,
+      revision,
+      title,
+      body,
+      sharedProject,
+      updated,
+    });
+  }
   targets = new Map<string, Device>();
   client?: SyncClient;
   session?: Session;
@@ -661,6 +687,16 @@ export class Workspace {
       }
       if (tracked && prior) {
         if (prior.revision === revision) {
+          for (const copy of this.p.entries) {
+            if (
+              copy.reviewSource === id &&
+              copy.reviewPending === revision &&
+              copy.sharedProject === client.config.projectId
+            ) {
+              copy.needsReview = undefined;
+              copy.reviewPending = undefined;
+            }
+          }
           delete this.p.deferredEntries?.["id:" + id];
           delete prior.pendingEvent;
           prior.sharedProject = client.config.projectId;
@@ -675,6 +711,10 @@ export class Workspace {
         (prior.updated > v.updated || (prior.updated === v.updated && mine))
       )
         return;
+      const base =
+        conflict && v.baseRevision
+          ? this.recentEdits.get(v.baseRevision)
+          : undefined;
       const row: Entry & RemoteRow = {
         id,
         pendingEvent: undefined,
@@ -685,6 +725,14 @@ export class Workspace {
         baseRevision: v.baseRevision,
         type: v.type,
         needsReview: conflict || prior?.needsReview,
+        reviewSource: conflict ? v.id : prior?.reviewSource,
+        reviewFields:
+          base &&
+          base.id === v.id &&
+          base.sharedProject === client.config.projectId
+            ? (["title", "body"] as const).filter((k) => base[k] !== v[k])
+            : undefined,
+        reviewPending: undefined,
         title: v.title + (conflict ? " (conflict copy)" : ""),
         body: v.body,
         updated: v.updated,
@@ -721,6 +769,8 @@ export class Workspace {
           const copy = {
             ...this.entryDraft(prior),
             id: conflictId(prior.revision),
+            needsReview: true,
+            reviewSource: prior.id,
             title: prior.title + " (conflict copy)",
             pendingEvent: undefined,
             awaitingEcho: false,
@@ -741,6 +791,7 @@ export class Workspace {
         };
         return prior.baseRevision === revision ? undefined : id;
       }
+      if (prior) this.rememberEdit(prior);
       upsert(this.p.entries, row);
       target = prior || row;
     }
@@ -772,6 +823,7 @@ export class Workspace {
           ...local,
           id: uuid(),
           needsReview: true,
+          reviewSource: local.id,
           title: local.title + " (local copy)",
           revision: uuid(),
           baseRevision: undefined,
@@ -941,6 +993,9 @@ export class Workspace {
       const copy = structuredClone({
         ...item,
         needsReview: undefined,
+        reviewSource: undefined,
+        reviewFields: undefined,
+        reviewPending: undefined,
         ...delta?.payload,
         ...("role" in item &&
           this.p.chats.find((c) => c.id === item.thread)?.investigation && {
@@ -1086,6 +1141,7 @@ export class Workspace {
         (row.revision !== prior.revision || row.updated !== prior.updated)
       ) {
         copy = true;
+        row.reviewSource = prior.id;
         row.id = uuid();
         row.needsReview = true;
         row.title += " (conflict copy)";
@@ -1117,12 +1173,13 @@ export class Workspace {
             : prior.baseRevision
           : prior?.revision;
       }
-      if (
-        !copy &&
-        prior?.needsReview &&
-        (prior.title !== row.title || prior.body !== row.body)
-      )
-        delete row.needsReview;
+      if (!copy && prior) {
+        this.rememberEdit(prior);
+        row.needsReview = prior.needsReview;
+        row.reviewSource = prior.reviewSource;
+        row.reviewFields = undefined;
+        row.reviewPending = undefined;
+      }
       row.revision = uuid();
     }
     row.sharedProject =

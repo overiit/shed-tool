@@ -588,6 +588,7 @@ test("rejection followed by an accepted edit restores the original and keeps the
   } as unknown as Parameters<Workspace["applyEvent"]>[1]);
   ws["reconcile"](client);
   expect(p.entries.map((e) => e.body)).toEqual(["original", "second"]);
+  expect(p.entries[1].reviewSource).toBe("task");
   expect(p.entries.some((e) => e.awaitingEcho)).toBe(false);
   const deletion = {
     ...p.entries[0],
