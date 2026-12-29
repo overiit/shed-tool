@@ -77,16 +77,32 @@ export async function runnerCall<T = any>(
 export function outputPath(input: string) {
   const parts = input.split(/[\\/]/);
   if (
+    input.length > 1024 ||
     parts.some(
       (part) =>
         !part ||
         part.trim() !== part ||
-        /[<>:"|?*\x00-\x1f]/.test(part) ||
+        /[<>:"|?*\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(part) ||
         part.endsWith(".") ||
-        /^(?:\.git|\.env|\.shed)(?:$|\.)/i.test(part) ||
+        part.length > 255 ||
         /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(part),
     )
   )
     throw Error("Use a relative build path, such as build/windows.");
+  if (
+    parts.some(
+      (part) =>
+        part.startsWith(".") ||
+        /^(?:credentials?|secrets?|id_(?:rsa|dsa|ecdsa|ed25519)|service[-_]?account|private[-_]?key)(?:$|[._-])/i.test(
+          part,
+        ) ||
+        /\.(?:pem|key|p12|pfx|jks|keystore|mobileprovision|ppk|kdbx)$/i.test(
+          part,
+        ),
+    )
+  )
+    throw Error(
+      "Remove hidden files, hidden folders and credentials from the build.",
+    );
   return parts.join("/");
 }

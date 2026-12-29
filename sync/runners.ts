@@ -515,6 +515,7 @@ export class RunnerRoutes {
     const sender = authorized();
     if (
       action === "link" ||
+      action === "manifest" ||
       action === "download" ||
       action === "remove-build"
     ) {
@@ -529,6 +530,12 @@ export class RunnerRoutes {
           )
           .get(data.id, Date.now(), sender.id, sender.owner);
       if (!build) return error("Build unavailable or expired.", 404);
+      if (action === "manifest")
+        return out({
+          bytes: build.bytes,
+          name: build.name,
+          parts: JSON.parse(build.parts),
+        });
       if (action === "remove-build") {
         db.query("DELETE FROM runner_builds WHERE job=?").run(data.id);
         return out({ removed: true });

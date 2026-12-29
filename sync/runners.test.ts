@@ -1,6 +1,7 @@
-import { unzipSync } from "fflate";
+import { unzipSync, zipSync } from "fflate";
+import { downloadBuild, receiveBuild } from "./artifact";
 import { archiveOutput, freshOutput } from "./runner-build";
-import { request, uploadBuild } from "./client";
+import { BUILD_CHUNK, hash, request, uploadBuild } from "./client";
 import { runGitProcess, runRunner } from "./runner";
 import { Database } from "bun:sqlite";
 import { runnerAccounts } from "./runner-accounts";
@@ -686,6 +687,22 @@ test.skipIf(!existsSync(worker))(
       ).json();
       const reviewer = { url: owner.url, key: other.key };
       expect(await runnerCall(reviewer, "builds")).toEqual([]);
+      await expect(runnerCall(reviewer, "manifest", { id })).rejects.toThrow(
+        "unavailable",
+      );
+      const downloadEvents: number[] = [];
+      const parts: Uint8Array[] = [];
+      await downloadBuild(
+        owner,
+        builds[0],
+        new AbortController().signal,
+        async (chunk) => {
+          parts.push(chunk);
+        },
+        (n) => downloadEvents.push(n),
+      );
+      expect(downloadEvents).toEqual([100]);
+      expect(unzipSync(Buffer.concat(parts))["game.txt"]).toBeDefined();
       const privateDownload = (key: string) =>
         request(
           owner.url + "/v1/runners/download",
@@ -1089,6 +1106,11 @@ test("runner build packages only new regular files in a bounded relative path", 
     "build:secret",
     "build\\..\\x",
     "foo///bar",
+    "output/.config",
+    "output/env/credentials.json",
+    "export/private-key.PEM",
+    "export/key.pfx",
+    "export/ID_rsa",
   ])
     expect(() => outputPath(path)).toThrow();
   const destination = join(dir, "out.zip"),
@@ -1127,4 +1149,92 @@ test("runner build packages only new regular files in a bounded relative path", 
   expect(unzipSync(readFileSync(destination))["example.exe"].byteLength).toBe(
     500000,
   );
+});
+test("ZIP build entries are inspected without extracting web exports", async () => {
+  setup();
+  const zip = join(dir, "export.zip");
+  const run = () =>
+    archiveOutput(
+      dir,
+      "export.zip",
+      join(dir, "copy.zip"),
+      new AbortController().signal,
+    );
+  const data = new Uint8Array([0, 1, 2]);
+  writeFileSync(
+    zip,
+    zipSync({
+      "index.html": data,
+      "web/game.wasm": data,
+      "web/game.pck": data,
+    }),
+  );
+  expect(await run()).toBe(join(realpathSync(dir), "export.zip"));
+  for (const name of [
+    "web/.env",
+    "web/.ssh/config",
+    "deploy.pem",
+    "../test",
+    "/absolute",
+  ]) {
+    writeFileSync(zip, zipSync({ [name]: data }));
+    await expect(run()).rejects.toThrow();
+  }
+  writeFileSync(zip, zipSync({ test: [data, { os: 3, attrs: 0xa1ff << 16 }] }));
+  await expect(run()).rejects.toThrow("links");
+  writeFileSync(zip, zipSync({ test: data, Test: data }));
+  await expect(run()).rejects.toThrow("Duplicate");
+  const renamed = zipSync({ game: data });
+  renamed.set(Buffer.from(".env"), 30);
+  writeFileSync(zip, renamed);
+  await expect(run()).rejects.toThrow("Ambiguous");
+});
+test("downloads reject incorrect data and cancellation before saving", async () => {
+  setup();
+  const body = new Uint8Array([80, 75, 3, 4, 0]);
+  const controller = new AbortController();
+  const writes: Uint8Array[] = [];
+  const run = (bytes: Uint8Array) =>
+    receiveBuild(
+      new Blob([new Uint8Array(bytes)]).stream(),
+      { name: "test.zip", bytes: 5, parts: ["a".repeat(64)] },
+      controller.signal,
+      async (chunk) => {
+        writes.push(chunk);
+      },
+      () => {},
+    );
+  await expect(run(body)).rejects.toThrow("verification");
+  await expect(run(body.slice(0, 4))).rejects.toThrow("Incomplete");
+  await expect(run(new Uint8Array(8))).rejects.toThrow("Unexpected");
+  controller.abort();
+  await expect(run(body)).rejects.toThrow();
+  expect(writes.length).toBe(0);
+  const big = new Uint8Array(BUILD_CHUNK + 42);
+  big.set(body);
+  const manifest = {
+    bytes: big.length,
+    name: "large.zip",
+    parts: [
+      await hash(big.slice(0, BUILD_CHUNK).buffer),
+      await hash(big.slice(BUILD_CHUNK).buffer),
+    ],
+  };
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(big.subarray(0, 512));
+      controller.enqueue(big.subarray(512));
+      controller.close();
+    },
+  });
+  await receiveBuild(
+    stream,
+    manifest,
+    new AbortController().signal,
+    async (chunk) => {
+      writes.push(chunk);
+    },
+    () => {},
+  );
+  expect(writes.map((item) => item.length)).toEqual([BUILD_CHUNK, 42]);
 });
