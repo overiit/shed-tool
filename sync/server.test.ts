@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { startSync } from "./server";
+import { invitationAddress, localAddress } from "../src/hosts";
 import { VERSION, compatible, serverHeaders } from "./version";
 import { ProtocolError, SyncClient, checkServer, directory } from "./client";
 import { submitRunner } from "./runner-api";
@@ -38,6 +39,56 @@ afterEach(async () => {
   for (const instance of servers.splice(0)) await instance.close();
   for (const dir of dirs.splice(0))
     rmSync(dir, { recursive: true, force: true, maxRetries: 8 });
+});
+test("an invitation can use a checked public address without sending a key", async () => {
+  const host = init();
+  const other = init();
+  const scoped = "/p/" + host.project.id;
+  const origin = host.server.url.origin;
+  const address = origin + scoped;
+  expect(localAddress(origin)).toBe(true);
+  expect(await invitationAddress(address, "")).toEqual(address);
+  for (const value of [
+    "http://domain.example",
+    "https://127.0.0.3",
+    "https://localhost",
+    "https://sync.example" + scoped,
+    "https://sync.example?key=abc",
+  ])
+    await expect(invitationAddress(address, value)).rejects.toThrow("HTTPS");
+  const actual = globalThis.fetch;
+  const requests: string[] = [];
+  try {
+    globalThis.fetch = Object.assign(
+      async (
+        input: Parameters<typeof fetch>[0],
+        init?: Parameters<typeof fetch>[1],
+      ) => {
+        const url = String(input);
+        requests.push(url);
+        expect(new Headers(init?.headers).get("authorization")).toBeNull();
+        return actual(
+          url
+            .replace("https://sync.example/shed", origin)
+            .replace("https://other.example", other.server.url.origin),
+          init,
+        );
+      },
+      actual,
+    );
+    expect(await invitationAddress(address, "https://sync.example/shed")).toBe(
+      "https://sync.example/shed" + scoped,
+    );
+    expect(requests).toEqual([
+      address + "/v1/instance",
+      "https://sync.example/shed" + scoped + "/v1/instance",
+    ]);
+    await expect(
+      invitationAddress(origin, "https://other.example"),
+    ).rejects.toThrow("different");
+  } finally {
+    globalThis.fetch = actual;
+  }
 });
 function call(
   resource: string,

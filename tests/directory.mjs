@@ -70,6 +70,16 @@ try {
           await snap("server-directory");
           await btn("Invite a teammate");
           await label("Member label").fill("Chris");
+          await p.getByText("Use an existing HTTPS address").click();
+          await label("Public server address").fill("https://localhost");
+          await btn("Create invitation");
+          await p.getByText(/Enter the HTTPS address/).waitFor();
+          await label("Public server address").fill("https://sync.example.com");
+          await p
+            .getByText(/Enter the HTTPS address/)
+            .waitFor({ state: "hidden" });
+          await snap("invitation-address");
+          await label("Public server address").fill("");
           await btn("Create invitation");
           await p
             .getByRole("button", { name: "Copy invitation link" })
