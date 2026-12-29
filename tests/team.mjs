@@ -266,7 +266,7 @@ try {
     await btn("New private chat");
     await p
       .locator(".chatVisibility")
-      .getByText("Private chat", { exact: true })
+      .getByText("Only you", { exact: true })
       .waitFor();
     await label("Message").fill("Private typing");
     await delay(1750);
@@ -371,7 +371,7 @@ try {
     await p.locator(".tabPair").last().locator("button[aria-pressed]").click();
     await p
       .locator(".chatVisibility")
-      .getByText("Team chat", { exact: true })
+      .getByText("Visible to team", { exact: true })
       .waitFor();
     await delay(1050);
     assert(!sent.some((s) => s.includes("local-review.txt")));

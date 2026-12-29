@@ -926,7 +926,7 @@ export class SyncClient {
   presence(data: PresenceInput) {
     if (this.signal.aborted) return;
     const fraction = (v?: number) =>
-      this.config.shareCursor && v !== undefined && Number.isFinite(v)
+      this.config.shareCursor === true && v !== undefined && Number.isFinite(v)
         ? Math.max(0, Math.min(v, 1))
         : undefined;
     data = {
@@ -934,10 +934,14 @@ export class SyncClient {
       thread: data.thread,
       x: fraction(data.x),
       y: fraction(data.y),
-      typing: this.config.shareTyping ? data.typing?.slice(0, 2048) : undefined,
-      files: !this.config.shareFilenames
-        ? undefined
-        : data.files?.filter(presencePath).slice(0, 128),
+      typing:
+        this.config.shareTyping === true
+          ? data.typing?.slice(0, 2048)
+          : undefined,
+      files:
+        this.config.shareFilenames !== true
+          ? undefined
+          : data.files?.filter(presencePath).slice(0, 128),
     };
     if (!validPresence({ ...data, ...this.profile }))
       throw Error("Invalid presence data.");

@@ -55,7 +55,7 @@ type PresenceOptions = Pick<
   Config,
   "shareTyping" | "shareCursor" | "shareFilenames"
 >;
-function SharingOptions({
+export function SharingOptions({
   value,
   change,
 }: {
@@ -63,21 +63,21 @@ function SharingOptions({
   change: (options: PresenceOptions) => void;
 }) {
   return (
-    <div>
+    <section className="presenceChoices" aria-label="What teammates can see">
       <label className="row">
         <input
           style={{ width: 15 }}
           type="checkbox"
-          checked={!!value.shareCursor}
+          checked={true === value.shareCursor}
           onChange={(e) => change({ ...value, shareCursor: e.target.checked })}
         />
-        Share my cursor
+        Share my cursor in team chats
       </label>
       <label className="row">
         <input
           style={{ width: 15 }}
           type="checkbox"
-          checked={!!value.shareTyping}
+          checked={true === value.shareTyping}
           onChange={(e) => change({ ...value, shareTyping: e.target.checked })}
         />
         Show teammates my unsent text while typing
@@ -86,7 +86,7 @@ function SharingOptions({
         <input
           type="checkbox"
           style={{ width: 15 }}
-          checked={!!value.shareFilenames}
+          checked={true === value.shareFilenames}
           onChange={(e) =>
             change({ ...value, shareFilenames: e.target.checked })
           }
@@ -94,12 +94,16 @@ function SharingOptions({
         Share changed filenames with teammates
       </label>
       <small>
-        Shows up to 80 changed project-relative paths, including new files. Some
-        sensitive names are excluded. This applies while online. Private chats
-        hide paths, typing and cursor. After a private run, filenames stay
-        hidden until this workspace is clean.
+        Teammates can see your name and current branch. Private chats hide your
+        cursor, draft and changed filenames. Draft previews pause for
+        attachments and @ references.
       </small>
-    </div>
+      <small>
+        Filenames include up to 80 changed paths, including new files. Local or
+        private changes can hide paths until the workspace is clean. Chats share
+        the same project files.
+      </small>
+    </section>
   );
 }
 
@@ -586,6 +590,7 @@ export function Team({
     </>
   );
   const leave = () => {
+    setOptions({});
     select([]);
     setFailed([]);
     setLeaving(false);

@@ -134,7 +134,9 @@ import { Assets, Extensions } from "./panels";
 import { Installing, Updates, useUpdates } from "./Updates";
 import { Routes, Preview, type Attachment } from "./media";
 import { addFiles, localFile, RepoFiles } from "./files";
-import { indexActivity, changedPaths } from "./FileActivity";
+import { indexActivity } from "./FileActivity";
+import { usePresence } from "./presence";
+import { hiddenChanges, clearHiddenChanges } from "./private-paths";
 import { preferences, FilePrefs, FileSettings, visibleFile } from "./search";
 import { Pop } from "./controls";
 import { Composer, Feed, Discussion } from "./chat";
@@ -967,9 +969,17 @@ function Workbench({
     const counter = ++version.current;
     let received = false;
     try {
+      const hidden =
+        !projects.some((w) => w.jobs.has(root)) && hiddenChanges(root);
       const privateRun = !ws.jobs.has(root) && ws.p.privateRuns?.[root];
       const next = await git<Repo>(root, "status");
       if (current.current !== root || counter !== version.current) return;
+      if (
+        hidden &&
+        !next.changes.length &&
+        !projects.some((w) => w.jobs.has(root))
+      )
+        clearHiddenChanges(root, hidden);
       if (
         privateRun &&
         !next.changes.length &&
@@ -1459,10 +1469,6 @@ function Workbench({
     if (ws.changedRoots.has(root)) void refresh(false);
   }, [exited, busy?.message.id]);
   useEffect(() => {
-    const client = ws.client;
-    return () => client?.leave();
-  }, [ws.client, root]);
-  useEffect(() => {
     const resize = () => {
       const small = innerWidth < 980;
       if (small !== compact) {
@@ -1562,31 +1568,18 @@ function Workbench({
       window.removeEventListener("keydown", keydown);
     };
   });
-  const pointer = useRef<{ x?: number; y?: number }>({});
-  useEffect(() => {
-    const sharedPaths =
-      ws.client?.config.shareFilenames &&
-      !chat.privateChat &&
-      !ws.p.privateRuns?.[root]
-        ? changedPaths(repo.changes).slice(0, 80)
-        : undefined;
-    const publish = () => {
-      if (chat.privateChat) {
-        ws.client?.presence({ branch });
-        return;
-      }
-      ws.client?.presence({
-        branch,
-        thread: chat.id,
-        ...pointer.current,
-        files: ws.p.privateRuns?.[root] ? undefined : sharedPaths,
-        typing: chat.draft.slice(0, 1024),
-      });
-    };
-    publish();
-    const id = setInterval(publish, 750);
-    return () => clearInterval(id);
-  }, [root, chat, ws.client, ws.client?.config.shareFilenames, repo]);
+  const presence = usePresence(
+    ws,
+    chat,
+    repo,
+    page === "Chat" &&
+      !modal &&
+      !preview &&
+      shelf !== "page" &&
+      !termOpen &&
+      !closing &&
+      !closingTree,
+  );
   const accountVersion = useRef(0);
   function refreshAccounts() {
     const version = ++accountVersion.current;
@@ -2081,6 +2074,7 @@ function Workbench({
   const showWorkspaceTabs = !isNew && !pages.includes(page);
   const composer = (c: Chat, start = false) => (
     <Composer
+      onTyping={start ? undefined : presence.onTyping}
       openPool={() => {
         p.taskView = "suggestions";
         save();
@@ -3238,12 +3232,7 @@ function Workbench({
               onDrop={guardFileDrop}
               className={"shell desktop" + (!nav ? " hiddenSide" : "")}
               style={{ "--rail": width + "px" } as React.CSSProperties}
-              onPointerMove={(e) =>
-                (pointer.current = {
-                  x: e.clientX / innerWidth,
-                  y: e.clientY / innerHeight,
-                })
-              }
+              onPointerMove={presence.onPointerMove}
             >
               <AgentMenu
                 projects={projects}

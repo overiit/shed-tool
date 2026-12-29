@@ -241,12 +241,15 @@ export function SyncStatus({
                     )}
                   </div>
                   {p.config &&
-                    (p.config.shareTyping || p.config.shareCursor) && (
+                    (p.config.shareTyping ||
+                      p.config.shareCursor ||
+                      p.config.shareFilenames) && (
                       <small>
-                        Sharing{" "}
+                        Enabled in team chats -{" "}
                         {[
                           p.config.shareCursor && "cursor position",
                           p.config.shareTyping && "text while typing",
+                          p.config.shareFilenames && "changed filenames",
                         ]
                           .filter(Boolean)
                           .join(" and ")}
