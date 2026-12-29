@@ -126,6 +126,12 @@ shed sync --data /path/to/private-data --port 4320
 
 Git commands pass through to Git. A new workspace lives beside the checkout. Change directories to work in it. The CLI writes structured agent progress and makes a checkpoint before write requests. See `shed --help` for model, effort and subagent options.
 
+### Connect a local agent
+
+Open **Settings / AI accounts** or **Check agent setup** when choosing an agent during project setup. Shed checks each local command line tool, active sign-in and supported options. No test message is sent automatically. If a tool is missing, use the [Codex CLI](https://developers.openai.com/codex/cli/) or [Claude Code](https://code.claude.com/docs/en/quickstart) guide, then choose **Check again**. Restart Shed if needed. Install only the tool you plan to use. Sign in through the provider and keep all codes private.
+
+**Test connection** shows the exact message and profile before sending. This optional request can use your plan allowance or incur charges. It runs locally with read-only settings from an empty temporary folder. Shed does not attach project files or chat history, publish the reply or add it to a thread. A successful response verifies that the profile can receive a reply. Individual models and tools may need additional access. If you stop the test, the provider may already have received the message.
+
 ### CLI detection on Windows
 
 If your provider is missing, open **Settings / AI accounts**. Install only the CLI you plan to use. Restart Shed and open a fresh terminal after installation.
