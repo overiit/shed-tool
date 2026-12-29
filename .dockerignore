@@ -18,4 +18,5 @@
 !sync/storage.ts
 !sync/storage-api.ts
 !sync/storage-secrets.ts
+!sync/storage-usage.ts
 !sync/version.ts

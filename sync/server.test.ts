@@ -1,6 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  mkdirSync,
+  rmSync,
+  readFileSync,
+  writeFileSync,
+  existsSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -720,6 +727,87 @@ test("write-only storage credentials are bound to project and bucket", () => {
   ).toThrow();
 });
 
+test("owner storage reports separate attachments, builds and shared parts without counting duplicates", async () => {
+  init();
+  const member = (await request("keys", "POST", { label: "Studio" })).key;
+  expect((await call("storage/usage", "GET", undefined, member)).status).toBe(
+    403,
+  );
+  expect((await call("storage/usage", "GET", undefined, "bad")).status).toBe(
+    401,
+  );
+  expect(
+    (await request("storage", "GET", undefined, member)).capacity,
+  ).toBeUndefined();
+  const { capacity } = await request("storage");
+  expect(capacity).toHaveProperty("database");
+  if (capacity.database) {
+    expect(capacity.database.free).toBeGreaterThanOrEqual(0);
+    expect(capacity.database.total).toBeGreaterThanOrEqual(
+      capacity.database.free,
+    );
+  }
+  const another = await request("projects", "POST", { name: "Bakery" });
+  const upload = async (name: string, kind: string, project = scope) => {
+    const data = new TextEncoder().encode(name);
+    await request(project + kind + "/" + digest(data), "PUT", data);
+  };
+  await upload("first", "files");
+  await upload("first", "files", "projects/" + another.id + "/");
+  await upload("second", "parts");
+  await upload("one", "files");
+  await upload("one", "parts");
+  writeFileSync(join(root, "files", "private.txt"), "not a managed file");
+  const reports = await Promise.all([
+    request("storage/usage"),
+    request("storage/usage"),
+  ]);
+  for (const usage of reports) {
+    expect(usage.indexed).toEqual({
+      attachments: 5,
+      builds: 6,
+      shared: 3,
+      other: 0,
+    });
+    expect(usage.objects).toBe(14);
+    expect(usage.databases).toBeGreaterThan(0);
+    expect(Object.keys(usage).sort()).toEqual([
+      "checked",
+      "databases",
+      "indexed",
+      "objects",
+    ]);
+    for (const hidden of [owner, member, root, another.id, "private.txt"])
+      expect(JSON.stringify(usage)).not.toContain(hidden);
+  }
+  expect(readFileSync(join(root, "files", "private.txt"), "utf8")).toBe(
+    "not a managed file",
+  );
+});
+test("usage yields between index pages and an unreadable object size is unknown", async () => {
+  init();
+  const index = new Database(join(root, "shed.sqlite"));
+  try {
+    index.exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<8192)
+      INSERT INTO files SELECT printf('%064x', i),2 FROM n`);
+  } finally {
+    index.close();
+  }
+  const directory = join(root, "files", "a".repeat(64));
+  mkdirSync(directory);
+  const reports = [request("storage/usage"), request("storage/usage")];
+  const first = await Promise.race([
+    ...reports.map((r) => r.then(() => "scan")),
+    request("session").then(() => "session"),
+  ]);
+  expect(first).toBe("session");
+  for (const usage of await Promise.all(reports)) {
+    expect(usage.indexed.other).toBe(16384);
+    expect(usage.objects).toBeNull();
+    expect(usage.databases).toBeGreaterThan(0);
+  }
+  expect(existsSync(directory)).toBe(true);
+});
 test("storage verifies remote objects before switching and recovers in both directions", async () => {
   const objects = new Map<string, Uint8Array>();
   const gateway = { bad: false, slow: false, offline: false, hold: false };
@@ -854,6 +942,11 @@ test("storage verifies remote objects before switching and recovers in both dire
     }
     const next = await upload;
     expect(await status()).toMatchObject({ active: "remote", count: 2 });
+    const report = await request("storage/usage");
+    expect(report.objects).toBe("first object".length);
+    expect(report.indexed.attachments).toBe("first objectsecond object".length);
+    for (const hidden of Object.values(remote))
+      expect(JSON.stringify(report)).not.toContain(hidden);
     await servers.pop()!.close();
     expect(
       readFileSync(join(root, "shed.sqlite")).includes(
@@ -882,6 +975,9 @@ test("storage verifies remote objects before switching and recovers in both dire
       migration: { state: "complete", copied: 2 },
     });
     expect(objects.size).toBe(2);
+    expect((await request("storage/usage")).objects).toBe(
+      "first objectsecond object".length,
+    );
     gateway.offline = true;
     await request("storage/remote", "DELETE");
     expect(await text(original)).toBe("first object");
