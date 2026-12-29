@@ -621,18 +621,6 @@
   min-height: 0;
   padding-bottom: 20px;
 }
-.proposalScroll .scopeFilter {
-  margin-bottom: 12px;
-  flex-wrap: wrap;
-}
-.scopeFilter .outline {
-  max-width: 100%;
-}
-.scopeFilter span {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .proposalGrid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
@@ -716,7 +704,7 @@
 .proposalFoot button.outline {
   background: var(--surface);
 }
-.proposalScroll .catalogBlank {
+.taskPage > .catalogBlank {
   margin-inline: auto;
 }
 .composer .researchMode {
@@ -752,5 +740,147 @@
   }
   .taskPage .catalogFilters .searchWell {
     flex-basis: 150px;
+  }
+}
+.poolTools {
+  gap: 4px;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.poolTools .poolSource {
+  max-width: min(310px, 30cqw);
+}
+.poolSource span,
+.threadOption span,
+.proposalList :is(strong, span span, small) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.poolLayout {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  gap: 2px;
+  padding: 2px;
+}
+.poolLayout button {
+  padding: 4px;
+  min-height: 26px;
+}
+.poolLayout button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--hover);
+}
+.proposalInspector {
+  display: grid;
+  min-height: 0;
+  grid-template-columns: minmax(230px, 2fr) minmax(295px, 3fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 14px;
+  padding-bottom: 12px;
+}
+.proposalList {
+  overflow: auto;
+}
+.proposalList button {
+  width: 100%;
+  padding: 13px;
+  border: 1px solid transparent;
+  justify-content: space-between;
+  text-align: left;
+  border-radius: 8px;
+}
+.proposalList button[aria-current="true"] {
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 64%, var(--line));
+}
+.proposalList button:focus-visible {
+  outline-offset: -3px;
+}
+.proposalList button > span {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+.proposalList strong {
+  color: var(--text);
+  font-size: 14px;
+}
+.proposalList span span,
+.proposalList button > svg {
+  color: var(--muted);
+}
+.proposalList small {
+  color: var(--hint);
+  margin-top: 4px;
+}
+.proposalList small svg {
+  width: 13px;
+  height: 13px;
+  vertical-align: -2px;
+  margin-right: 5px;
+}
+.proposalDetail {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+  overflow: hidden;
+}
+.proposalDetail .proposalContent {
+  overflow: auto;
+  flex: 1;
+  padding: clamp(14px, 2cqw, 26px);
+}
+.proposalDetail .proposalFoot {
+  padding: 10px 14px;
+}
+.proposalDetail .proposalFoot button {
+  font-size: 13px;
+  padding: 6px 10px;
+}
+.proposalDetail .proposalText strong {
+  font-size: 20px;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+.proposalDetail p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+  margin-bottom: 16px;
+}
+.proposalDetail .proposalImage {
+  max-height: min(340px, 29vh);
+  border-radius: 8px;
+}
+.proposalDetail .proposalImage img {
+  object-fit: contain;
+}
+@container (max-width:870px) {
+  .proposalDetail .proposalFoot button span {
+    display: none;
+  }
+}
+@container (max-width:580px) {
+  .proposalInspector {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(50px, 25%) minmax(0, 1fr);
+    gap: 8px;
+  }
+  .proposalList button {
+    padding: 8px;
+  }
+  .proposalList small,
+  .proposalList span span {
+    display: none;
+  }
+  .proposalDetail .proposalFoot {
+    padding: 6px;
+  }
+  .proposalDetail .proposalFoot button {
+    padding: 4px 6px;
   }
 }
