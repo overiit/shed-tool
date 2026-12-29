@@ -38,6 +38,10 @@ in **Switch project**. Check the actual server address before linking a
 folder or sharing access. Choose the pencil again to change or remove
 the name. Forgetting the server also removes the local name.
 
+To replace a key across several projects, select the other projects in the sign-in prompt. They must have a verified link to the same server database, prior key and nickname. Open projects sync immediately. Closed projects keep their own uploads and sync the next time you open them. Paused connections, older profiles without a verified server ID, busy projects and projects with several linked folders need individual review. If the server restarts during this step, reopen **Server projects** and check any skipped projects. Shed never moves a queue to another server, folder or project.
+
+Authenticated `GET /v1/session` responses include `serverId` (the permanent root project ID) and `instance` (random per process). For a group update Shed verifies these IDs and the new membership on each project before changing that sign-in. Older servers support one project at a time. Once a database identity is recorded, keep the server updated so it can confirm that identity.
+
 Before upgrading to a server with archiving, stop the server and back up the complete data directory plus remote media. The first launch migrates the project table. Downgrading that database is unsupported. Older binaries ignore archives and may expose paused projects or fail to create new projects. To roll back, restore the pre-upgrade backup and matching media while stopped. Changes made after the backup will be absent.
 
 In **Server projects**, owners can open the menu next to a shared project to rename or archive it. Names and Git remotes remain reserved while archived. If the current folder matches an archive, choose **Restore** to reuse the existing project instead of sharing it again. Renaming a project changes its display name only. Project IDs, connection addresses, local folders, Git remotes and history stay the same.
