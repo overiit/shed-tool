@@ -39,7 +39,7 @@ try {
         if (first)
           git("worktree", "add", "-b", "dining-room", join(tmp, "branch"));
         if (first) {
-          await p.locator("aside").getByText("Tasks").first().click();
+          await p.locator(".navscroll").getByText("Tasks").first().click();
           await btn("New task");
           await label("Title").fill("Offline idea");
           await btn("Save");
@@ -54,6 +54,7 @@ try {
         if (first) {
           await snap("directory-first-share");
           await btn("Share with server");
+          await label("Project name").fill("Kitchen Studio");
           await p
             .getByText("https://example.org/studio/kitchen.git", {
               exact: true,
@@ -76,7 +77,7 @@ try {
             .waitFor();
           code = await p.locator(".inviteMember code").textContent();
           await p.keyboard.press("Escape");
-          await p.locator("aside").getByText("Tasks").first().click();
+          await p.locator(".navscroll").getByText("Tasks").first().click();
           await btn("New task");
           await label("Title").fill("Test the counter");
           await btn("Save");
@@ -93,35 +94,41 @@ try {
             .waitFor();
           await p.getByTitle("Send", { exact: true }).waitFor();
           await p.waitForTimeout(1500);
-          await title("Switch project");
+          await p
+            .locator(".currentProject strong")
+            .getByText("Kitchen Studio")
+            .waitFor();
+          await p.keyboard.press("Control+Shift+o");
           const menu = p.locator(".projectMenu");
-          await snap("team-and-local");
           await menu
-            .locator("button")
-            .filter({ hasText: "This computer" })
+            .getByText("Same folder", { exact: false })
             .first()
-            .click();
+            .waitFor();
+          await p.locator(".toast").waitFor({ state: "hidden" });
+          await snap("team-and-local");
+          const search = label("Find recent projects");
+          await search.fill("local");
+          assert.equal(await menu.locator(".profileRows button").count(), 1);
+          await search.press("Enter");
           await p
             .locator(".currentProject small")
             .filter({ hasText: "This computer" })
             .waitFor();
-          await p.locator("aside").getByText("Tasks").first().click();
+          await p.locator(".navscroll").getByText("Tasks").first().click();
           await p
             .locator(".taskCard")
             .filter({ hasText: "Offline idea" })
             .waitFor();
           assert.equal(await p.locator(".taskCard").count(), 1);
           await title("Switch project");
-          await menu
-            .locator("button")
-            .filter({ hasText: new URL(url).host })
-            .first()
-            .click();
+          await search.press("ArrowDown");
+          await p.keyboard.press("ArrowDown");
+          await p.keyboard.press("Enter");
           await p
             .locator(".currentProject small")
             .filter({ hasText: new URL(url).host })
             .waitFor();
-          await p.locator("aside").getByText("Tasks").first().click();
+          await p.locator(".navscroll").getByText("Tasks").first().click();
           await p
             .locator(".taskCard")
             .filter({ hasText: "Test the counter" })
@@ -132,6 +139,7 @@ try {
             .locator(".serverProject")
             .filter({ hasText: "Link project" })
             .click();
+          await p.getByText(/Your local project keeps its chats/).waitFor();
           assert.equal(
             await label("Local checkout").inputValue(),
             repo.replaceAll("\\", "/"),
@@ -163,7 +171,7 @@ try {
             .waitFor();
           await snap("shared-workspaces");
           await p.keyboard.press("Escape");
-          await p.locator("aside").getByText("Tasks").first().click();
+          await p.locator(".navscroll").getByText("Tasks").first().click();
           await p
             .locator(".taskCard")
             .filter({ hasText: "Test the counter" })
@@ -174,6 +182,22 @@ try {
             .filter({ hasText: "Offline idea" })
             .filter({ hasText: "Ali" })
             .waitFor();
+          await title("Server projects");
+          await p
+            .locator(".serverProject")
+            .filter({ hasText: "Linked" })
+            .click();
+          await btn("Disconnect");
+          await btn("Confirm disconnect");
+          await p.keyboard.press("Escape");
+          await p
+            .locator(".currentProject small")
+            .filter({ hasText: "Offline / " + new URL(url).host })
+            .waitFor();
+          await title("Switch project");
+          await p.locator(".profileRows").getByText("This computer").waitFor();
+          await p.locator(".toast").waitFor({ state: "hidden" });
+          await snap("switch-offline");
         }
       },
     );
@@ -186,7 +210,7 @@ try {
   assert.ok(code);
   await desktop(
     "invite-welcome",
-    async ({ p, btn, label, git, repo, restart, snap }) => {
+    async ({ p, btn, title, label, git, repo, restart, snap }) => {
       git("remote", "add", "origin", shared.repo);
       await btn("Server projects");
       await label("Server address").fill(
@@ -207,12 +231,22 @@ try {
         .locator(".currentProject small")
         .filter({ hasText: new URL(url).host })
         .waitFor();
-      await again.locator("aside").getByText("Tasks").first().click();
+      await again.locator(".navscroll").getByText("Tasks").first().click();
       await again
         .locator(".taskCard")
         .filter({ hasText: "Test the counter" })
         .waitFor();
       await snap("invited-board");
+      await title("Collapse sidebar");
+      await title("Switch project");
+      await again
+        .locator(".projectMenu button")
+        .filter({ hasText: "Open on this computer" })
+        .click();
+      await again
+        .locator(".currentProject small")
+        .filter({ hasText: "This computer" })
+        .waitFor();
     },
     false,
     null,

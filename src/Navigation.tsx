@@ -1,4 +1,9 @@
-import { type ProjectRef, projectLabel } from "./projects";
+import {
+  type ProjectRef,
+  projectLocation,
+  projectName,
+  describeProject,
+} from "./projects";
 import {
   createContext,
   useState,
@@ -104,6 +109,7 @@ export function AgentMenu({
             )}
           </div>
           {[...running, ...finished].map(({ ws, root, message: m, live }) => {
+            const ref = describeProject(ws);
             const chat = ws.p.chats.find((c) => c.id === m.thread);
             const event = m.events.findLast(
               (e) => !e.usage && e.type !== "update",
@@ -134,11 +140,11 @@ export function AgentMenu({
                 )}
                 <div className="grow">
                   <strong>
-                    {leaf(ws.key)} / {m.branch}
+                    {projectName(ref)} / {m.branch}
                   </strong>
                   <div>{chat?.title || "Chat"}</div>
                   <small>
-                    {m.author} / {state}
+                    {projectLocation(ref)} / {m.author} / {state}
                     {live && queued ? " / " + queued + " queued" : ""}
                     {live && event ? " / " + activityLabel(event).label : ""}
                   </small>
@@ -169,99 +175,170 @@ export function Switcher({
   pick,
   more,
   servers,
+  local,
+  compact,
 }: {
   project: string;
   projects?: Workspace[];
   items: ProjectRef[];
   pick: (path: string) => void;
+  local?: () => void;
   more: () => void;
   servers?: () => void;
+  compact?: boolean;
 }) {
   const [query, Q] = useState("");
   const current = items.find((ref) => ref.id === project);
+  const label = current ? projectName(current) : leaf(project);
+  const location = current ? projectLocation(current) : "This computer";
+  const matches = items.filter((ref) =>
+    searchText(
+      [
+        /[\\/]/.test(query) ? ref.path : leaf(ref.path),
+        ref.server,
+        ref.title,
+        projectLocation(ref),
+        ref.server ? "server team" : "local",
+      ].join(" "),
+      query,
+    ),
+  );
+  const same = matches.filter((ref) => ref.path === current?.path);
+  const others = matches.filter((ref) => ref.path !== current?.path);
+  const identity = (ref: ProjectRef) =>
+    JSON.stringify([ref.server, projectName(ref)]);
+  const paths = new Map<string, Set<string>>();
+  for (const ref of items) {
+    const key = identity(ref);
+    if (!paths.has(key)) paths.set(key, new Set());
+    paths.get(key)!.add(ref.path);
+  }
+  const offerLocal =
+    local &&
+    current?.server &&
+    !items.some((ref) => ref.path === current.path && !ref.server) &&
+    (!query || searchText("This computer local " + current.path, query));
+  const variants = same.length > 1 || offerLocal;
   return (
     <Pop
       title="Switch project"
-      cls="switcher"
+      cls={compact ? "switcher compactProject" : "switcher"}
       label={
         <>
           {current?.server ? <Server /> : <LaptopMinimal />}
-          <span className="currentProject">
-            <strong>{leaf(current?.path || project)}</strong>
-            <small>{current ? projectLabel(current) : "This computer"}</small>
+          <span className="currentProject" title={label + " / " + location}>
+            <strong>{label}</strong>
+            <small>{location}</small>
           </span>
         </>
       }
     >
-      {(close) => (
-        <div className="projectMenu">
-          <label className="row">
-            <Search />
-            <input
-              placeholder="Find recent projects"
-              value={query}
-              onChange={(e) => Q(e.target.value)}
-            />
-          </label>
-          {items
-            .filter((x) =>
-              searchText([x.path, x.server, x.title].join(" "), query),
-            )
-            .slice(0, 7)
-            .map((ref) => (
-              <button
-                key={ref.id}
-                title={ref.path}
-                onClick={() => {
-                  close();
-                  Q("");
-                  pick(ref.id);
-                }}
-              >
-                {ref.server ? <Server /> : <LaptopMinimal />}
-                <span className="grow">
-                  {(ref.server && ref.title) || leaf(ref.path)}
-                  <small>
-                    {projectLabel(ref)}
-                    {items.some(
-                      (other) =>
-                        other.path !== ref.path &&
-                        other.server === ref.server &&
-                        leaf(other.path) === leaf(ref.path),
-                    ) && " / " + ref.path}
-                  </small>
-                </span>
-                {projects.some(
-                  (ws) => ws.id === ref.id && ws.jobs.size > 0,
-                ) && (
-                  <Activity className="liveRun" aria-label="Agent running" />
-                )}
-                {project === ref.id && <Check />}
-              </button>
-            ))}
-          {servers && (
+      {(close) => {
+        function run(action: () => void) {
+          close();
+          Q("");
+          action();
+        }
+        function item(ref: ProjectRef) {
+          const name = projectName(ref),
+            place = projectLocation(ref);
+          const duplicate = paths.get(identity(ref))!.size > 1;
+          return (
             <button
-              onClick={() => {
-                close();
-                servers();
-              }}
+              key={ref.id}
+              title={name + " / " + place + "\n" + ref.path}
+              aria-current={project === ref.id}
+              onClick={() =>
+                run(() => {
+                  if (project !== ref.id) pick(ref.id);
+                })
+              }
             >
-              <FolderOpen />
-              Server projects<small>Find or share</small>
+              {ref.server ? <Server /> : <LaptopMinimal />}
+              <span className="grow">
+                <strong>{name}</strong>
+                <small>
+                  {place}
+                  {duplicate && " / " + ref.path}
+                </small>
+              </span>
+              {projects.some((ws) => ws.id === ref.id && ws.jobs.size > 0) && (
+                <Activity className="liveRun" aria-label="Agent running" />
+              )}
+              {project === ref.id && <Check />}
             </button>
-          )}
-          <button
-            onClick={() => {
-              close();
-              Q("");
-              more();
+          );
+        }
+        return (
+          <div
+            className="projectMenu"
+            onKeyDown={(e) => {
+              if (e.key === "Escape") Q("");
+              const list = Array.from(
+                e.currentTarget.querySelectorAll("input,button"),
+              ) as HTMLElement[];
+              const i = list.indexOf(e.target as HTMLElement);
+              if (e.key === "Enter" && i === 0) {
+                e.preventDefault();
+                const first = e.currentTarget.querySelector<HTMLButtonElement>(
+                  ".profileRows button",
+                );
+                first?.click();
+              } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+                e.preventDefault();
+                list[
+                  (i + (e.key === "ArrowUp" ? -1 : 1) + list.length) %
+                    list.length
+                ]?.focus();
+              }
             }}
           >
-            <Plus />
-            More projects<small>Open, clone or create</small>
-          </button>
-        </div>
-      )}
+            <label className="row">
+              <Search />
+              <input
+                placeholder="Find recent projects"
+                aria-label="Find recent projects"
+                value={query}
+                onChange={(e) => Q(e.target.value)}
+              />
+            </label>
+            <div className="profileRows">
+              {variants && (
+                <div className="profileHeading">
+                  Same folder <small>Separate chats and tasks</small>
+                </div>
+              )}
+              {same.map(item)}
+              {offerLocal && (
+                <button onClick={() => run(local)}>
+                  <LaptopMinimal />
+                  <span>
+                    Open on this computer
+                    <small>Keep chats and tasks local</small>
+                  </span>
+                </button>
+              )}
+              {variants && others.length > 0 && (
+                <div className="profileHeading">Other projects</div>
+              )}
+              {others.map(item)}
+              {!matches.length && !offerLocal && (
+                <p>No recent projects match.</p>
+              )}
+            </div>
+            {servers && (
+              <button onClick={() => run(servers)}>
+                <Server />
+                Server projects<small>Find or share</small>
+              </button>
+            )}
+            <button onClick={() => run(more)}>
+              <Plus />
+              More projects<small>Open, clone or create</small>
+            </button>
+          </div>
+        );
+      }}
     </Pop>
   );
 }

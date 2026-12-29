@@ -39,7 +39,9 @@ export function Servers({
   manage,
   invite,
   openProject,
+  local,
 }: {
+  local: () => void;
   ws?: Workspace;
   recent: ProjectRef[];
   link: LinkProject;
@@ -124,8 +126,9 @@ export function Servers({
         saved = await savedHosts();
       }
       setHosts(saved);
+      const location = config || ws?.p.previousLink;
       const first =
-        saved.find((h) => config && h.url === base(config.url)) || saved[0];
+        saved.find((h) => location && h.url === base(location.url)) || saved[0];
       if (!first) {
         show(true);
         return;
@@ -274,9 +277,9 @@ export function Servers({
                 <ArrowRight />
               </button>
             ))}
-            {!localProjects.length && (
-              <p>No local projects yet. Close this window to open a folder.</p>
-            )}
+            <button className="outline" disabled={busy} onClick={local}>
+              <FolderOpen /> Open or create a local project
+            </button>
           </>
         ) : form ? (
           <ConnectServer
@@ -394,6 +397,7 @@ export function Servers({
         ) : selected ? (
           <>
             <h3>{selected.name}</h3>
+            <small>Team / {new URL(host!.url).host}</small>
             <small>
               {selected.repo ||
                 "Project files are not on this server. Ask the owner for a copy, then choose its folder."}
@@ -451,6 +455,9 @@ export function Servers({
             </label>
             {current && !config && !clone && current === path && copyChoice}
             <p>
+              {!clone &&
+                recent.some((ref) => ref.path === path && !ref.server) &&
+                "Your local project keeps its chats and tasks. Both use the same files. "}
               New chats, attachments and tasks are visible to server members.
               Push your code to share changes to project files.
             </p>

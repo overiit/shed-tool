@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
-import { profileFor, projectLabel } from "../src/projects";
+import {
+  profileFor,
+  projectLabel,
+  projectName,
+  projectLocation,
+} from "../src/projects";
 import { parseInvite, inviteLink } from "../src/hosts";
 
 const path = "/games/kitchen";
@@ -10,6 +15,17 @@ const a = {
   key: "test",
 };
 const b = { ...a, url: "https://team.example.org" };
+test("team names and offline locations stay distinct from the local folder", () => {
+  const ref = { id: path, path, title: "Kitchen Studio" };
+  const server = { ...ref, server: a.url + "/shed/" };
+  expect(projectName(ref)).toBe("kitchen");
+  expect(projectLocation(ref)).toBe("This computer");
+  expect(projectName(server)).toBe("Kitchen Studio");
+  expect(projectLocation(server)).toBe("Team / studio.example.org/shed/");
+  expect(projectLocation({ ...server, offline: true })).toBe(
+    "Offline / studio.example.org/shed/",
+  );
+});
 test("separate profiles for each server and a local checkout", () => {
   const team = profileFor(path, a, []);
   expect(profileFor(path, b, [])).not.toBe(team);
