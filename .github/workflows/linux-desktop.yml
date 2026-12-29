@@ -33,7 +33,7 @@ jobs:
       - name: Install WebKit and desktop libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y webkit2gtk-driver xvfb xauth dbus-x11 libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev build-essential
+          sudo apt-get install -y webkit2gtk-driver xvfb xauth dbus-x11 libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev build-essential unzip libgl1-mesa-dri libglx-mesa0
       - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a
         with:
           workspaces: src-tauri
@@ -47,6 +47,21 @@ jobs:
         run: xvfb-run -a -s "-screen 0 1600x1080x24" dbus-run-session -- node tests/linux-git-flow.mjs
       - name: Edit, test and attach a failure log in a private draft
         run: xvfb-run -a -s "-screen 0 1600x1080x24" dbus-run-session -- node tests/linux-play.mjs
+      - name: Start and stop a Godot game in Shed
+        timeout-minutes: 7
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$(mktemp -d "$RUNNER_TEMP/shed-godot.XXXXXX")"
+          archive=Godot_v4.5.1-stable_linux.x86_64.zip
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location \
+            --connect-timeout 10 --max-time 60 --retry 2 --retry-max-time 120 \
+            "https://github.com/godotengine/godot/releases/download/4.5.1-stable/$archive" -o "$tools/$archive"
+          echo "02ec53d1cc7dbb9cc6355393c61b9ab43d1244751a124f10248a4802830788cd  $tools/$archive" | sha256sum --strict --check
+          unzip -p "$tools/$archive" Godot_v4.5.1-stable_linux.x86_64 > "$tools/godot"
+          chmod 700 "$tools/godot"
+          PATH="$tools:$PATH" SHED_TEST_GODOT="$tools/godot" \
+            timeout --kill-after=10s 150s xvfb-run -a -s "-screen 0 1600x1080x24" dbus-run-session -- node tests/linux-godot.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: success()
         with:

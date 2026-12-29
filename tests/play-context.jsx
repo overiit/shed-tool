@@ -2,6 +2,8 @@ import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Feed } from "../src/chat";
 import { useCurrentVersion } from "../src/PlayCurrent";
+import { GodotSetup, useGameCheck } from "../src/GodotSetup";
+import { Modal } from "../src/ui";
 import { assignShortcut, forgetShortcuts } from "../src/play-shortcuts";
 import { blank, newChat } from "../src/state";
 
@@ -52,9 +54,12 @@ const sequence = [
   ),
 ];
 const record = (...args) => window.calls.push(args);
+const paths = ["game/project.godot", "game/menu.gd"];
 let key = 0;
 function Fixture({ start }) {
   const [state, update] = useState(start);
+  const [dialog, show] = useState(false);
+  const [chosen, select] = useState("");
   const {
     tabs = [],
     preview,
@@ -68,6 +73,13 @@ function Fixture({ start }) {
   p.messages = empty ? [] : sequence;
   window.update = (patch) => update((s) => ({ ...s, ...patch }));
   const launch = (mode, path) => record(mode, path);
+  const game = useGameCheck(
+    root,
+    !software && state.inspect ? folder : undefined,
+    paths,
+    dialog,
+    tabs,
+  );
   const primary =
     preview?.exit == null && preview
       ? "Show primary test"
@@ -81,7 +93,8 @@ function Fixture({ start }) {
     preview,
     engine,
     godot: software ? undefined : folder,
-    ready: true,
+    ready: !state.inspect || !!(chosen || game.detected?.path),
+    help: game.issue?.label,
     primaryLabel: primary,
     version: { head, changed },
     launch,
@@ -96,7 +109,7 @@ function Fixture({ start }) {
     notify: (text) => record("notice", text),
     activate: (id) => record("log", id),
     stop: (tab) => record("stop", tab.id),
-    more: () => record("more"),
+    more: () => (state.inspect ? show(true) : record("more")),
   };
   const play = useCurrentVersion(props);
   return (
@@ -105,6 +118,24 @@ function Fixture({ start }) {
         <strong className="grow">Dinner service</strong>
         {play.toolbar}
       </header>
+      {dialog && (
+        <Modal title="Project actions" close={() => show(false)}>
+          <div className="actionLibrary">
+            <small>{branch} / kitchen</small>
+            <GodotSetup
+              root={root}
+              folder={folder}
+              engine={chosen}
+              setEngine={select}
+              game={game}
+              open={(path) => record("file", path)}
+              launch={launch}
+            />
+            <h4>Open and run</h4>
+            <div className="actionGrid">{props.ready && play.button}</div>
+          </div>
+        </Modal>
+      )}
       <section className="conversation channel flexcol grow">
         <Feed
           ws={ws}

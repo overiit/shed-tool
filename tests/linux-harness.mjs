@@ -150,8 +150,7 @@ export async function desktop(home, repo) {
         scope,
       ),
     );
-  async function approve(scope, label) {
-    const selector = scope + " footer button.primary";
+  async function clickButton(selector, label) {
     await wait(label, () =>
       execute(
         (query, name) => {
@@ -171,6 +170,9 @@ export async function desktop(home, repo) {
     const path = session + "/element/" + encodeURIComponent(id);
     assert((await request(path + "/text")).trim() === label);
     await request(path + "/click", {});
+  }
+  async function approve(scope, label) {
+    await clickButton(scope + " footer button.primary", label);
     console.log("Approved:", label);
   }
   const fill = (label, text) =>
@@ -301,7 +303,7 @@ export async function desktop(home, repo) {
   });
   session = "/session/" + opened.sessionId;
   await button("Use personally");
-  const client = { snap, button, approve, fill, execute, visible };
+  const client = { snap, button, clickButton, approve, fill, execute, visible };
   if (!repo) return client;
   await fill("Project folder", repo);
   await button("Open project");

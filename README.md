@@ -215,6 +215,8 @@ Sign in separately on each runner. The [runner guide](sync/RUNNERS.md) explains 
 
 ## Chat and playtesting
 
+For a new Godot workspace, open **Project actions** to see the game folder, main scene and engine. Shed reads local files without launching Godot. **Check engine** asks before running the selected executable with `--version`. If a fresh checkout needs [asset imports](https://docs.godotengine.org/en/stable/tutorials/assets_pipeline/import_process.html), choose **Open in Godot** for a trusted project, wait for the import, then choose **Recheck**. Editor scripts can run and update files. Shed checks for a Godot 4 import folder, not whether every asset is current. Godot resolves scene IDs at runtime.
+
 Choose **Test primary version** from the Playtest or Actions menu to run the primary branch's last local commit in a temporary folder. **Check for updates** asks before fetching the tracked branch and lets you test the downloaded commit without merging. To update the actual checkout, open the primary workspace and review **Pull**. Use **Back** to return.
 
 Review the command or Godot executable before running. For Godot, choose a project if the commit has several and expand **Build before playing** to add a preparation command. Automatic import requires Godot 4.1 or later. Use foreground commands only. Shed removes the temporary folder after the process stops. A crash or locked files can leave a copy in the system temp folder.

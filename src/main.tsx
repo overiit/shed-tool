@@ -47,7 +47,7 @@ import { connectProject } from "./reconnect";
 import { storedConfig } from "./state";
 import { LocalHost, restoreLocalHost, hostStarted } from "./LocalHost";
 import { Accounts } from "./Accounts";
-import { open as pickFile } from "@tauri-apps/plugin-dialog";
+import { GodotSetup, useGameCheck } from "./GodotSetup";
 import { nextSuggestion } from "./suggestions";
 import { Runner, RunnerTarget } from "./Runner";
 import { Frame } from "./Frame";
@@ -1784,29 +1784,14 @@ function Workbench({
     ?.split("/")
     .slice(0, -1)
     .join("/");
-  const [detected, detect] = useState<{
-    path: string;
-    required: string;
-    local: boolean;
-  }>();
-  useEffect(() => {
-    let active = true;
-    detect(undefined);
-    if (godot !== undefined && !engine)
-      call<{ path: string; required: string; local: boolean }>(
-        "pty",
-        root,
-        "engine",
-        { path: godot || "." },
-      )
-        .then((info) => {
-          if (active) detect(info);
-        })
-        .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [root, godot, engine, modal === "Project actions"]);
+  const game = useGameCheck(
+    root,
+    godot,
+    paths,
+    modal === "Project actions",
+    localTerms,
+  );
+  const { detected } = game;
   const launching = useRef(new Set<string>());
   const launch = async (mode: string, path = "") => {
     const temporarySaves = mode === "play-temporary";
@@ -2047,6 +2032,7 @@ function Workbench({
     report: reports.length ? () => reviewRun(reports[0].id) : undefined,
     godot,
     ready: readyToPlay,
+    help: game.issue?.label || (game.error ? "Check game files" : undefined),
     setup: (slot) => {
       setChoice(slot);
       setModal(shortcutTitles[slot]);
@@ -3003,23 +2989,26 @@ function Workbench({
         <small>
           {branch} / {leaf(root)}
         </small>
+        {godot !== undefined && (
+          <GodotSetup
+            root={root}
+            folder={godot}
+            engine={engine}
+            game={game}
+            setEngine={(file) => {
+              if (file) localStorage.setItem("godot." + ws.key, file);
+              else localStorage.removeItem("godot." + ws.key);
+              setEngine(file);
+            }}
+            open={editor.open}
+            launch={launch}
+          />
+        )}
         <h4>Open and run</h4>
         <div className="actionGrid">
-          {godot !== undefined && (
-            <>
-              {readyToPlay || play.saved.run ? (
-                play.button
-              ) : (
-                <small>
-                  Choose the Godot executable below to enable playtesting, or
-                  add a custom run action.
-                </small>
-              )}
-              <button className="choice" onClick={() => launch("godot", godot)}>
-                Open in Godot
-              </button>
-            </>
-          )}
+          {godot !== undefined &&
+            (readyToPlay || play.saved.run) &&
+            play.button}
           <button className="choice" onClick={() => launch("folder")}>
             Open workspace folder
           </button>
@@ -3036,42 +3025,6 @@ function Workbench({
             Open in terminal
           </button>
         </div>
-        {godot !== undefined && (
-          <div className="row">
-            <button
-              onClick={async () => {
-                const file = await pickFile({
-                  title: "Select Godot executable",
-                });
-                if (file) {
-                  localStorage.setItem("godot." + ws.key, file);
-                  setEngine(file);
-                }
-              }}
-            >
-              Select Godot
-            </button>
-            <small title={engine || detected?.path}>
-              {engine
-                ? leaf(engine)
-                : detected?.local
-                  ? leaf(detected.path) + " (project)"
-                  : detected?.path
-                    ? "System default"
-                    : "Godot not found"}
-            </small>
-            {engine && (
-              <button
-                onClick={() => {
-                  setEngine("");
-                  localStorage.removeItem("godot." + ws.key);
-                }}
-              >
-                Reset
-              </button>
-            )}
-          </div>
-        )}
         <h4>Saved commands</h4>
         {entries
           .filter((e) => e.type === "action")
