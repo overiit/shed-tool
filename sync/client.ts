@@ -25,6 +25,7 @@ import {
   compatible,
   incompatibility,
   serverVersion,
+  versionProblem,
   validVersion,
   type VersionInfo,
 } from "./version";
@@ -70,8 +71,13 @@ function device() {
 }
 
 export function endpoint(base: string) {
-  const u = new URL(base.trim());
-  if (u.username || u.password || u.search || u.hash)
+  let u: URL;
+  try {
+    u = new URL(base.trim());
+  } catch {
+    throw Error("Enter a complete server address starting with https://.");
+  }
+  if (u.username || u.password || /[?#]/.test(u.href))
     throw Error(
       "Use a server address without credentials or query parameters.",
     );
@@ -260,8 +266,9 @@ export class ProtocolError extends HttpError {
   constructor(
     readonly server?: VersionInfo,
     readonly status?: number,
+    message = incompatibility(server),
   ) {
-    super(426, incompatibility(server));
+    super(426, message);
   }
 }
 let resolvePrivateKey:
@@ -282,7 +289,13 @@ export async function request(
 ) {
   const timer = AbortSignal.timeout(timeout);
   const headers = new Headers(init.headers);
-  if (!url.endsWith("/v1/version"))
+  const version = url.endsWith("/v1/version");
+  if (
+    version &&
+    (key || init.body || init.headers || (init.method && init.method !== "GET"))
+  )
+    throw Error("The version check must be a public GET.");
+  if (!version)
     for (const [header, value] of Object.entries(clientHeaders))
       headers.set(header, value);
   if (key && isPrivateHost(key)) {
@@ -303,14 +316,42 @@ export async function request(
     signal: signal ? AbortSignal.any([signal, timer]) : timer,
   });
   const info = serverVersion(response.headers);
+  if (version && !response.ok) {
+    void response.body?.cancel().catch(() => {});
+    const status = response.status;
+    if (status === 426) throw new ProtocolError(info, status);
+    if ([401, 403, 404, 405].includes(status))
+      throw new ProtocolError(undefined, status, versionProblem(status));
+    throw new HttpError(status, versionProblem(status));
+  }
   if (response.ok && (!info || !compatible(info))) {
     void response.body?.cancel().catch(() => {});
+    if (version && !info)
+      throw new ProtocolError(
+        undefined,
+        response.status,
+        response.headers
+          .get("content-type")
+          ?.toLowerCase()
+          .includes("text/html")
+          ? "Received a web page instead of Shed sync. Check the server address and proxy login rules."
+          : "Missing Shed version headers. Check that the proxy preserves and exposes X-Shed-* headers and the server is up to date.",
+      );
     throw new ProtocolError(info);
   }
   if (!response.ok) {
     if (response.status === 426 && (!info || !compatible(info))) {
       void response.body?.cancel().catch(() => {});
       throw new ProtocolError(info);
+    }
+    if (!info && /\/v1\/(?:projects|join|session)(?:\?|$)/.test(url)) {
+      void response.body?.cancel().catch(() => {});
+      throw new HttpError(
+        response.status,
+        "HTTP " +
+          response.status +
+          " without Shed headers. Check proxy access and routing.",
+      );
     }
     const reason = await response.json().catch(() => ({}));
     throw new HttpError(
@@ -323,10 +364,29 @@ export async function request(
 export class VersionUnavailable extends TypeError {
   constructor(readonly url: string) {
     super(
-      "Cannot reach " +
-        url +
-        ". Check DNS, TLS certificates and proxy routing.",
+      "Cannot reach Shed sync. Check the server address, DNS and HTTPS certificate.",
     );
+  }
+}
+async function versionDocument(response: Response) {
+  const stream = response.body?.getReader();
+  if (!stream) return;
+  const bytes = new Uint8Array(8192);
+  let length = 0;
+  for (;;) {
+    const chunk = await stream.read();
+    if (chunk.done) break;
+    if (length + chunk.value.length > bytes.length) {
+      void stream.cancel().catch(() => {});
+      return;
+    }
+    bytes.set(chunk.value, length);
+    length += chunk.value.length;
+  }
+  try {
+    return JSON.parse(new TextDecoder().decode(bytes.subarray(0, length)));
+  } catch {
+    return;
   }
 }
 export async function checkServer(
@@ -336,7 +396,21 @@ export async function checkServer(
   const target = endpoint(url) + "/v1/version";
   try {
     const response = await request(target, {}, undefined, signal);
-    const value = await response.json().catch(() => null);
+    const value = await versionDocument(response).catch((error) => {
+      signal?.throwIfAborted();
+      if (
+        error instanceof DOMException &&
+        ["TimeoutError", "AbortError"].includes(error.name)
+      )
+        throw new HttpError(
+          504,
+          "The version response timed out. Check the proxy and sync service health.",
+        );
+      throw new HttpError(
+        502,
+        "The version response was interrupted. Check the proxy connection and try again.",
+      );
+    });
     const info = serverVersion(response.headers)!;
     if (
       !validVersion(value) ||
@@ -344,17 +418,20 @@ export async function checkServer(
       value.protocol !== info.protocol ||
       value.minimum !== info.minimum
     )
-      throw new ProtocolError();
+      throw new ProtocolError(
+        undefined,
+        response.status,
+        "Invalid or inconsistent version response. Disable caching for /v1/ and check the sync deployment.",
+      );
     return info;
   } catch (error) {
-    if (
-      !signal?.aborted &&
-      (error instanceof TypeError ||
-        (error instanceof DOMException && error.name === "TimeoutError"))
-    )
-      throw new VersionUnavailable(target);
-    if (error instanceof HttpError && [401, 404, 405].includes(error.code))
-      throw new ProtocolError(undefined, error.code);
+    signal?.throwIfAborted();
+    if (error instanceof DOMException && error.name === "TimeoutError")
+      throw new HttpError(
+        504,
+        "The version check timed out. Check the address and sync service health.",
+      );
+    if (error instanceof TypeError) throw new VersionUnavailable(target);
     throw error;
   }
 }

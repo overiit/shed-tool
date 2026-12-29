@@ -90,9 +90,17 @@ await browserFixture("account-reconnect", async (p, _open, origin) =>
     assert(await p.evaluate(() => window.hasClient()));
     assert.equal((await snapshot()).account, "original");
     await p.unroute("**/v1/session");
+    const version = await call("version");
+    const headers = {
+      "X-Shed-Version": version.release,
+      "X-Shed-Protocol": String(version.protocol),
+      "X-Shed-Min-Protocol": String(version.minimum),
+      "Access-Control-Expose-Headers":
+        "X-Shed-Version,X-Shed-Protocol,X-Shed-Min-Protocol",
+    };
     for (const status of [401, 404, 429, 503]) {
       await p.route("**/v1/session", (route) =>
-        route.fulfill({ status, json: { error: "Test rejection" } }),
+        route.fulfill({ status, headers, json: { error: "Test rejection" } }),
       );
       await row.click();
       await button("Use server sign-in");

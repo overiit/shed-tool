@@ -46,7 +46,8 @@ import {
 import { git, leaf, slug } from "./native";
 import { description, installCopy, publishedCopy } from "./ProjectCopy";
 import type { ProjectCopy } from "../sync/protocol";
-import { connectionError, OwnerTools } from "./Team";
+import { OwnerTools } from "./Team";
+import { connectionError } from "./ConnectionCheck";
 import type { Workspace } from "./session";
 import { confirmAction } from "./confirm";
 
@@ -514,6 +515,7 @@ export function Servers({
               }}
               hosts={hosts}
               busy={busy}
+              clearError={() => fail("")}
               saved={(h) => {
                 offer(undefined);
                 select(h);

@@ -8,9 +8,11 @@ import {
   type Config,
 } from "../sync/client";
 import { base, parseInvite, type Host } from "./hosts";
+import { VersionCheck } from "./ConnectionCheck";
 
 export function ConnectServer({
   busy,
+  clearError,
   initial,
   hosts,
   submit,
@@ -18,6 +20,7 @@ export function ConnectServer({
   cancel,
 }: {
   busy: boolean;
+  clearError: () => void;
   initial: Pick<Host, "url" | "nickname"> & { invitation?: Invitation };
   hosts: Host[];
   submit: (connect: () => Promise<Config>, invited: boolean) => void;
@@ -32,6 +35,7 @@ export function ConnectServer({
   const [error, fail] = useState("");
   const [redeemed, retain] = useState<Config>();
   function change(value: string) {
+    clearError();
     fail("");
     try {
       const link = parseInvite(value);
@@ -118,6 +122,14 @@ export function ConnectServer({
         </>
       )}
       {error && <p role="alert">{error}</p>}
+      {!error && !busy && !redeemed && (
+        <VersionCheck
+          key={url + invite}
+          address={url}
+          directory={!invite}
+          onCheck={clearError}
+        />
+      )}
       <label>
         Nickname
         <input
@@ -159,6 +171,7 @@ export function ConnectServer({
                 aria-pressed={invite === (i === 0)}
                 onClick={() => {
                   if (invite !== (i === 0)) {
+                    clearError();
                     useInvite(i === 0);
                     key("");
                   }
@@ -178,7 +191,10 @@ export function ConnectServer({
             type="password"
             disabled={busy || !!redeemed}
             value={secret}
-            onChange={(e) => key(e.target.value)}
+            onChange={(e) => {
+              clearError();
+              key(e.target.value);
+            }}
           />
           <small>
             {invite

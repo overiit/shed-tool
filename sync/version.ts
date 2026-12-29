@@ -91,3 +91,47 @@ export function serverVersion(headers: Headers): VersionInfo | undefined {
   };
   return validVersion(info) ? info : undefined;
 }
+export function versionProblem(status: number, same = false) {
+  const code = "HTTP " + status;
+  if (status >= 300 && status < 400)
+    return same
+      ? "Redirect loop (" +
+          code +
+          "). Check HTTPS rules. If Cloudflare uses Flexible, install a valid origin certificate and set Full (strict) in a rule for this hostname only. Keep keys private until origin TLS is verified."
+      : "The server redirected the version check (" +
+          code +
+          "). Use the final HTTPS address and check proxy login rules.";
+  if (status === 200)
+    return "The host responds, but Shed cannot read the version. Check CORS, allowed origins and proxy access rules.";
+  if (status === 401 || status === 403)
+    return (
+      "Access blocked (" +
+      code +
+      "). The public /v1/version check must work without a key. Check proxy access rules and the Shed sync version."
+    );
+  if (status === 404 || status === 405)
+    return (
+      "Version endpoint missing (" +
+      code +
+      "). Enter the server address without /v1/version. Check proxy routing and update older sync servers."
+    );
+  if (status === 429)
+    return "Too many checks (" + code + "). Wait a minute before trying again.";
+  if (status === 525 || status === 526)
+    return (
+      "Origin TLS failed (" +
+      code +
+      "). Check the origin HTTPS listener and its certificate for this domain."
+    );
+  if (status >= 500)
+    return (
+      "Sync unavailable (" +
+      code +
+      "). Check the service is running and the proxy points to its internal port (default 4320)."
+    );
+  return (
+    "Version check returned " +
+    code +
+    ". Check the server address and proxy rules."
+  );
+}

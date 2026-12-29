@@ -20,13 +20,28 @@ After an interrupted setup, restart with the same volume. Shed finishes installi
 
 ### Connect as owner
 
-Open your local project in Shed. Choose **Server projects**, then **Add server** if another one is already saved. Paste the HTTPS address without `:4320`, enter your nickname and select **API key**. Paste your private key in Shed and choose **Connect server**.
+If you use Cloudflare, verify [origin encryption](#cloudflare-and-coolify) before entering any key or invitation. Shed cannot see how a public proxy reaches your server.
+
+Open your local project in Shed. Choose **Server projects**, then **Add server** if another one is already saved. Paste the HTTPS address without `:4320` and choose **Check connection**. This checks the public version endpoint without using a key or consuming an invitation. Once compatible, enter your nickname and select **API key**. Paste your private key in Shed and choose **Connect server**.
 
 Choose **Share with server**, review the name and items to include, then choose **Share project**. Only the owner can create a server project. Use a Git remote to share pushed changes or publish a committed copy under **Settings > Team sync**. Invite each teammate separately. Members have access to every project on this server.
 
 ### Cloudflare and Coolify
 
-Use a valid certificate on the Coolify proxy and **Full (strict)** for this hostname in Cloudflare. The proxy handles HTTPS on port 443 and forwards HTTP to the container on port 4320. The internal port belongs in the [Coolify domain](https://coolify.io/docs/knowledge-base/domains), not the address entered in Shed.
+After each change, retry **Check connection**. For a linked project use **Settings > Team sync > Check compatibility**. A successful public check does not verify your account.
+
+| Result | Next step |
+| --- | --- |
+| Redirect loop | Check Cloudflare encryption mode and HTTPS redirects as described below. |
+| Login page, HTTP 401 or 403 during the public check | Verify the domain reaches Shed. The public `/v1/version` route must work without credentials. Keep authentication on protected routes. |
+| Missing version headers | Preserve `X-Shed-Version`, `X-Shed-Protocol`, `X-Shed-Min-Protocol` and `Access-Control-Expose-Headers`. Disable caching on the API. |
+| HTTP 502 or 504 | Check the container health and internal port 4320. |
+| HTTP 525 or 526 | Check HTTPS between Cloudflare and Coolify, including the origin certificate and hostname. |
+| Protocol mismatch | Update the client or server named in the message, then check again. |
+
+Use a valid certificate on the Coolify proxy. It handles HTTPS on port 443 and forwards HTTP to the container on the same host's private network on port 4320. Keep that internal port off the public Internet. Use TLS for any upstream connection across an untrusted network.
+
+You can keep the encryption settings for other sites in the zone. In Cloudflare, create a [Configuration Rule](https://developers.cloudflare.com/rules/configuration-rules/create-dashboard/) matching only the sync hostname, for example `http.host eq "sync.example.org"`. Set [SSL](https://developers.cloudflare.com/rules/configuration-rules/settings/#ssl) to **Full (strict)**. Alternatively, route this hostname through a [Cloudflare Tunnel with a verified HTTPS origin](https://developers.cloudflare.com/tunnel/troubleshooting/https-origins/). Verify the origin connection before sending keys. A successful public version check alone cannot confirm origin encryption.
 
 If `Location` points back to the same URL, check for [Cloudflare redirect loops](https://developers.cloudflare.com/ssl/troubleshooting/too-many-redirects/). Flexible mode sends HTTP to Coolify, which may redirect it to HTTPS indefinitely. If you already use Full (strict), inspect redirect and origin rules and any additional proxy in front of Coolify.
 
