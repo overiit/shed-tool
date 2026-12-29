@@ -696,6 +696,9 @@ pub fn run_with_progress(
         "remoteUrl" => {
             let branch = query(root, &["branch", "--show-current"])?;
             let remote = status::remote(root, &branch)?;
+            if remote.is_empty() && !query(root, &["remote"])?.is_empty() {
+                return Ok(Value::Null);
+            }
             return Ok(remote_address(root, &remote));
         }
         "history" => return status::history(root, &args),

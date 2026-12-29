@@ -32,6 +32,22 @@ await browserFixture("join-browser", async (a, open, origin) =>
       try {
         await p.locator(".navscroll").getByText("Tasks").first().click();
         await task("Local only");
+        if (owner)
+          await p.evaluate(() => {
+            window.queryRemote = () => {
+              throw Error("Git unavailable");
+            };
+          });
+        else
+          await p.evaluate(() => {
+            window.queryRemote = () =>
+              new Promise((resolve) => {
+                window.finish = () => {
+                  delete window.queryRemote;
+                  resolve("ssh://git@example.org/studio/kitchen.git");
+                };
+              });
+          });
         await p.getByTitle("Server projects", { exact: true }).click();
         await label("Server address").fill(url);
         await btn("API key");
@@ -39,6 +55,23 @@ await browserFixture("join-browser", async (a, open, origin) =>
         await label("Nickname").fill(owner ? "Alix" : "Sasha");
         await btn("Connect server");
         if (owner) {
+          await p.getByText("Retry check", { exact: true }).waitFor();
+          assert.equal(
+            await p.getByText("Share with server", { exact: true }).count(),
+            0,
+          );
+          await snap("share-check");
+          await p.evaluate(() => {
+            window.queryRemote = () => "";
+          });
+          await btn("Retry check");
+          await btn("Share with server");
+          await p.getByText(/No Git remote. Files stay here/).waitFor();
+          await p.evaluate(() => {
+            delete window.queryRemote;
+          });
+          await btn("Share project");
+          await p.getByText(/Git address changed/).waitFor();
           await p.getByText("Share with server", { exact: true }).waitFor();
           await snap("empty-directory");
           await btn("Share with server");
@@ -57,8 +90,14 @@ await browserFixture("join-browser", async (a, open, origin) =>
           );
           await p
             .locator(".serverProject")
-            .filter({ hasText: "Link project" })
+            .filter({ hasText: "Checking folders..." })
             .click();
+          await p.getByText("Checking folders...", { exact: true }).waitFor();
+          assert.equal(
+            await p.getByText("Download and open", { exact: true }).count(),
+            0,
+          );
+          await p.evaluate(() => window.finish());
           await p.getByText(/Your local project keeps its chats/).waitFor();
           await p.getByText(/Matching project found/).waitFor();
           assert.equal(

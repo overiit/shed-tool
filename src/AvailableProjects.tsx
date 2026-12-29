@@ -4,7 +4,7 @@ import { directory, type DirectoryProject } from "../sync/client";
 import { matchingFolders } from "../sync/repository";
 import { savedHosts } from "./hosts";
 import { serverName } from "./server-labels";
-import { git } from "./native";
+import { scanCheckouts } from "./checkout-scan";
 import { projectLabel, type ProjectRef } from "./projects";
 import { searchText } from "./search";
 
@@ -21,46 +21,6 @@ type Result = {
   rows: DirectoryProject[];
   unavailable?: boolean;
 };
-
-const scans = new Map<string, Promise<string | null>>();
-function readRemote(path: string) {
-  const active = scans.get(path);
-  if (active) return active;
-  const scan = git<string | null>(path, "remoteUrl").catch(() => null);
-  scans.set(path, scan);
-  const clear = () => {
-    if (scans.get(path) === scan) scans.delete(path);
-  };
-  const timer = window.setTimeout(clear, 30000);
-  void scan.then(() => {
-    window.clearTimeout(timer);
-    window.setTimeout(clear, 4000);
-  });
-  return scan;
-}
-
-export function scanCheckouts(
-  paths: string[],
-  found: (path: string, url: string | null) => void,
-  signal: AbortSignal,
-) {
-  const remaining = Array.from(new Set(paths.filter(Boolean)));
-  async function scan() {
-    while (!signal.aborted && remaining.length) {
-      const path = remaining.shift()!;
-      let timer = 0;
-      const remote = await Promise.race([
-        readRemote(path),
-        new Promise<null>((resolve) => {
-          timer = window.setTimeout(() => resolve(null), 6000);
-        }),
-      ]);
-      clearTimeout(timer);
-      if (!signal.aborted) found(path, remote);
-    }
-  }
-  for (let i = 0; i < 4; i++) void scan();
-}
 
 export function AvailableProjects({
   items,

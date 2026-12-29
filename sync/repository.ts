@@ -62,7 +62,7 @@ export function repositoryOptions(repo: string) {
 export function matchingFolders(
   repo: string,
   folders: string[],
-  remotes: Record<string, string>,
+  remotes: Record<string, string | null>,
 ) {
   const id = repositoryId(repo);
   return id
