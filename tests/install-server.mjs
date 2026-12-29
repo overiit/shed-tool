@@ -7,6 +7,7 @@ import {
   mkdirSync,
   rmSync,
   statSync,
+  renameSync,
 } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -25,8 +26,6 @@ const env = {
   PATH: process.env.PATH,
   GIT_ALLOW_PROTOCOL: "file",
   GIT_CONFIG_NOSYSTEM: "1",
-  SHED_HTTP_PORT: "invalid",
-  SHED_VERSION: "invalid",
 };
 function run(command, args, cwd = temp) {
   return execFileSync(command, args, {
@@ -40,7 +39,7 @@ function shell(text, cwd = temp, ok = true) {
   const script = text.replace(repository, repo).replaceAll("shed-tool", name);
   const result = spawnSync("sh", ["-c", script], {
     cwd,
-    env,
+    env: { ...env, SHED_HTTP_PORT: "invalid", SHED_VERSION: "invalid" },
     encoding: "utf8",
     timeout: 300000,
     maxBuffer: 4 * 1024 * 1024,
@@ -78,6 +77,13 @@ try {
   );
   assert.match(shell(command, neighbor, false), /Existing installation/);
   assert(!existsSync(join(neighbor, name)));
+  const config = join(folder, ".env");
+  renameSync(config, config + ".saved");
+  try {
+    assert.match(shell(resumeServer, temp, false), /Missing .env/);
+  } finally {
+    renameSync(config + ".saved", config);
+  }
   assert.match(shell(resumeServer), /0\.2\.123/);
   assert.equal((await check()).status, 200);
   assert(readFileSync(keyFile, "utf8").trim() === key);
@@ -85,7 +91,10 @@ try {
     "Pinned install, duplicate refusal, detached volume and owner recovery passed",
   );
 } finally {
-  if (existsSync(join(folder, ".env")))
-    compose("down", "--volumes", "--rmi", "local");
-  rmSync(temp, { recursive: true, force: true });
+  try {
+    if (existsSync(join(folder, ".env")))
+      compose("down", "--volumes", "--rmi", "local");
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
 }

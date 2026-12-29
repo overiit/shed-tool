@@ -14,13 +14,14 @@ export const resumeServer = [
   "(",
   ...cleanEnvironment,
   "cd shed-tool",
-  "test -s .shed-sync/docker/owner && test -s .env || exit 1",
+  'for f in .env .shed-sync/docker/owner; do test -s "$f" || { echo "Missing $f. Restore your original file. Do not generate a new key."; exit 1; }; done',
   ...start,
   ")",
 ].join("\n");
 
 export function installServer(version: string) {
-  const tag = /^\d+\.\d+\.\d+$/.test(version) ? "v" + version : undefined;
+  const release = /^\d+\.\d+\.\d+$/.test(version) ? version : "0.2.24";
+  const tag = "v" + release;
   const commands = [
     "(",
     ...cleanEnvironment,
@@ -30,19 +31,12 @@ export function installServer(version: string) {
     "containers=$(docker ps -aq --filter label=com.docker.compose.project=shed-tool)",
     "volumes=$(docker volume ls -q --filter name=^shed-tool_data$)",
     'if [ -n "$containers$volumes" ] || [ -e shed-tool ] || [ -L shed-tool ]; then echo "Existing installation. Use the upgrade guide."; exit 1; fi',
-    "git clone " +
-      (tag ? "--branch " + tag + " " : "") +
-      repository +
-      " shed-tool",
+    'if curl --silent --max-time 3 --output /dev/null http://127.0.0.1:4320/; then echo "Port 4320 is already serving HTTP."; exit 1; fi',
+    "git clone --branch " + tag + " " + repository + " shed-tool",
     "cd shed-tool",
-    ...(tag
-      ? ["release=" + tag]
-      : [
-          "release=$(git tag --sort=-v:refname | grep -Ex 'v[0-9]+[.][0-9]+[.][0-9]+' | head -n 1)",
-          'test -n "$release"',
-          'git switch --detach "$release"',
-        ]),
-    'printf "COMPOSE_PROJECT_NAME=shed-tool\\nSHED_VERSION=%s\\n" "${release#v}" > .env',
+    'printf "COMPOSE_PROJECT_NAME=shed-tool\\nSHED_VERSION=%s\\n" "' +
+      release +
+      '" > .env',
     "install -d -m 700 .shed-sync/docker",
     "openssl rand -hex 32 > .shed-sync/docker/owner.tmp",
     "chmod 444 .shed-sync/docker/owner.tmp",
@@ -50,5 +44,5 @@ export function installServer(version: string) {
     ...start,
     ")",
   ];
-  return { tag, compose: commands.join("\n") };
+  return { tag, release, compose: commands.join("\n") };
 }

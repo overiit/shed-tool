@@ -83,6 +83,9 @@ await browserFixture("join-browser", async (p, open, origin) =>
     );
     await snap("host-verify");
     await button("Docker Compose");
+    await button("This computer");
+    await button("Team server");
+    assert.equal(await domain.inputValue(), "https://sync.example.org");
     await button("Copy setup commands");
     const text = await p.evaluate(() => window.copied);
     assert(
@@ -95,7 +98,8 @@ await browserFixture("join-browser", async (p, open, origin) =>
     await button("Copy resume commands");
     const resume = await p.evaluate(() => window.copied);
     assert(
-      resume.includes("test -s .shed-sync/docker/owner") &&
+      resume.includes(".shed-sync/docker/owner") &&
+        resume.includes("Restore your original file") &&
         !resume.includes("openssl"),
     );
     await button("Set up domain");
@@ -129,8 +133,13 @@ await browserFixture("join-browser", async (p, open, origin) =>
     await button("Connect server");
     await p.getByText("Share with server", { exact: true }).waitFor();
     assert(!(await p.locator("body").innerText()).includes(key));
+    assert.equal(
+      await p.evaluate(() => localStorage.getItem("shed.hostGuide")),
+      null,
+    );
     await p.keyboard.press("Escape");
     await p.setViewportSize({ width: 490, height: 680 });
+    await p.getByTitle("Show sidebar").waitFor();
     await p.keyboard.press("Control+Shift+o");
     await p.locator(".projectMenu").getByText("Server projects").click();
     await button("Add server");
