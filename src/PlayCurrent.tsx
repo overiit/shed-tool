@@ -128,6 +128,7 @@ export function useCurrentVersion({
   project,
   notify,
   failedPlay,
+  help,
   branch,
   items,
   tabs,
@@ -151,6 +152,7 @@ export function useCurrentVersion({
   project: string;
   notify: (message: string) => void;
   failedPlay: boolean;
+  help?: string;
   branch: string;
   items: Entry[];
   tabs: TerminalTab[];
@@ -520,12 +522,32 @@ export function useCurrentVersion({
         </div>
       );
     });
+  const gameHint = (close?: () => void) => {
+    if (!canPlay || job || saved.run || lapsed) return null;
+    const failed = outputs.some(
+      (t) => t.program?.name === "play" && !!t.exit && !t.stopped,
+    );
+    if (!help && !failed) return null;
+    return (
+      <button
+        className="runLog"
+        onClick={() => {
+          close?.();
+          more();
+        }}
+      >
+        <CircleAlert />
+        {help || "Check game setup"}
+      </button>
+    );
+  };
   const menu = (close: () => void) => (
     <div className="workspaceRunMenu">
       <small title={context}>
         {branch} / {source}
       </small>
       {logs(close)}
+      {gameHint(close)}
       {temporary(close)}
     </div>
   );
@@ -640,6 +662,7 @@ export function useCurrentVersion({
         <span>{source}</span>
       </span>
       {logs()}
+      {gameHint()}
       {report && (
         <button className="runLog" title="Review run report" onClick={report}>
           <FileText />

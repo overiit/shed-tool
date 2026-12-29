@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Download, Play, GitBranch } from "lucide-react";
 import { onTransfer, type Progress } from "./Download";
-import { call, git } from "./native";
+import { git } from "./native";
+import { EngineCheck } from "./GodotSetup";
 import { confirmAction } from "./confirm";
 import type { PrimaryRun, Program } from "./terminal";
 
@@ -55,54 +56,6 @@ function DownloadStatus({
             ? " / 30 min limit"
             : " / Stops after 10 min without Git activity or 4 hours total")}
       </small>
-    </div>
-  );
-}
-
-function EngineCheck({ engine, root }: { engine: string; root: string }) {
-  const [busy, checking] = useState(false);
-  const [status, report] = useState("");
-  async function check() {
-    if (
-      !(await confirmAction(
-        "Run this trusted executable with --version and look for installed export templates? This will not launch the game.\n\n" +
-          engine,
-      ))
-    )
-      return;
-    checking(true);
-    try {
-      const result = await call<{
-        version: string;
-        import: boolean;
-        templates: boolean;
-      }>("pty", root, "checkEngine", { engine, approved: true });
-      report(
-        "Godot " +
-          result.version +
-          ". " +
-          (result.import
-            ? "Project compatibility is checked at launch."
-            : "Automatic import requires Godot 4.1 or later.") +
-          (result.templates
-            ? " Export template files found in your normal setup."
-            : " No export templates found in the default folder. Only needed to export a build."),
-      );
-    } catch (e) {
-      report(String(e));
-    } finally {
-      checking(false);
-    }
-  }
-  return (
-    <div>
-      <div className="row">
-        <small className="grow">{engine}</small>
-        <button className="outline" disabled={busy} onClick={check}>
-          {busy ? "Checking..." : "Check engine"}
-        </button>
-      </div>
-      {status && <small role="status">{status}</small>}
     </div>
   );
 }

@@ -146,6 +146,33 @@
 .actionLibrary .primary {
   padding: 14px;
 }
+.godotSetup {
+  display: grid;
+  min-width: 0;
+  gap: 7px;
+  overflow-wrap: anywhere;
+}
+.godotSetup .row button {
+  text-align: left;
+  white-space: normal;
+}
+.godotSetup .gameAdvice {
+  border-left: 2px solid var(--accent);
+  padding-left: 12px;
+}
+.godotSetup .gameAdvice p {
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 3px 0;
+}
+.godotSetup small {
+  white-space: normal;
+}
+.godotSetup small code {
+  display: inline;
+  padding: 0;
+  background: none;
+}
 
 .activity {
   margin: 6px 0 12px;

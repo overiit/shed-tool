@@ -122,7 +122,7 @@ fn version(text: &str) -> Option<(u32, u32)> {
     Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
 }
 
-fn required(root: &Path, path: &str) -> Result<String, String> {
+fn settings(root: &Path, path: &str) -> Result<(PathBuf, String), String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
     let file = root
         .join(path)
@@ -132,14 +132,81 @@ fn required(root: &Path, path: &str) -> Result<String, String> {
     if !file.starts_with(root) || !file.is_file() {
         return Err("Select a Godot project inside this workspace.".into());
     }
-    let text = fs::read_to_string(file).map_err(|e| e.to_string())?;
-    Ok(text
-        .lines()
+    let text = fs::read_to_string(&file).map_err(|e| e.to_string())?;
+    Ok((file.parent().unwrap().to_owned(), text))
+}
+
+fn required(text: &str) -> String {
+    text.lines()
         .find(|line| line.trim_start().starts_with("config/features"))
         .and_then(|line| line.split('"').nth(1))
         .and_then(version)
         .map(|(major, minor)| format!("{major}.{minor}"))
-        .unwrap_or_default())
+        .unwrap_or_default()
+}
+
+fn application_setting<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    let mut application = false;
+    let mut quoted = false;
+    for line in text.lines().map(str::trim) {
+        let continued = quoted;
+        let mut escaped = false;
+        let mut end = line.len();
+        for (i, c) in line.char_indices() {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' && quoted {
+                escaped = true;
+            } else if c == '"' {
+                quoted = !quoted;
+            } else if c == ';' && !quoted {
+                end = i;
+                break;
+            }
+        }
+        if continued {
+            continue;
+        }
+        let line = line[..end].trim_end();
+        if line.starts_with('[') && line.ends_with(']') {
+            application = line == "[application]";
+        } else if application {
+            if let Some((name, value)) = line.split_once('=') {
+                if name.trim() == key {
+                    return Some(value.trim().trim_matches('"'));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn start_scene(dir: &Path, text: &str) -> Value {
+    let main = application_setting(text, "run/main_scene").unwrap_or("");
+    let state = if main.is_empty() {
+        if application_setting(text, "run/main_loop_type").is_some_and(|v| v != "SceneTree") {
+            "custom"
+        } else {
+            "unset"
+        }
+    } else if let Some(path) = main.strip_prefix("res://") {
+        if path.contains(['\\', ':']) || path.split('/').any(|p| matches!(p, ".." | "." | "")) {
+            "unknown"
+        } else if dir
+            .join(path)
+            .canonicalize()
+            .is_ok_and(|p| p.starts_with(dir) && p.is_file())
+        {
+            "found"
+        } else {
+            "missing"
+        }
+    } else if main.starts_with("uid://") {
+        "uid"
+    } else {
+        "unknown"
+    };
+    json!({"state":state,"value":main.chars().take(240).collect::<String>()})
 }
 
 fn pinned(root: &Path, required: &str) -> Option<PathBuf> {
@@ -159,7 +226,16 @@ fn pinned(root: &Path, required: &str) -> Option<PathBuf> {
 }
 
 pub(super) fn detect(root: &Path, path: &str) -> Result<Value, String> {
-    let required = required(root, path)?;
+    let (dir, text) = settings(root, path)?;
+    let required = required(&text);
+    let cache = if application_setting(&text, "config/use_hidden_project_data_directory")
+        == Some("false")
+    {
+        "godot"
+    } else {
+        ".godot"
+    };
+    let imported = dir.join(cache).join("imported").is_dir();
     let local = pinned(root, &required).or_else(|| {
         if required.is_empty() || !root.join(".git").is_file() {
             return None;
@@ -168,7 +244,8 @@ pub(super) fn detect(root: &Path, path: &str) -> Result<Value, String> {
         pinned(&main, &required)
     });
     Ok(
-        json!({"required":required, "local":local.is_some(), "path":local.or_else(system).unwrap_or_default()}),
+        json!({"required":required, "local":local.is_some(), "path":local.or_else(system).unwrap_or_default(),
+            "scene":start_scene(&dir, &text),"imported":imported}),
     )
 }
 
@@ -183,7 +260,7 @@ pub(super) fn select(root: &Path, path: &str, engine: Option<&str>) -> Result<Pa
     choose(root, path, engine, false)
 }
 fn choose(root: &Path, path: &str, engine: Option<&str>, import: bool) -> Result<PathBuf, String> {
-    let required = required(root, path)?;
+    let required = required(&settings(root, path)?.1);
     let app = engine
         .filter(|p| !p.is_empty())
         .map(PathBuf::from)
@@ -279,6 +356,55 @@ exec "$SHED_GODOT" --path "$SHED_PROJECT""#
 mod tests {
     use super::*;
     #[test]
+    fn project_checks_do_not_import_or_run_anything() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path();
+        let game = root.join("game");
+        fs::create_dir(&game).unwrap();
+        let inspect = |settings: &str| {
+            let config =
+                format!("[application]\nconfig/features=PackedStringArray(\"4.8\")\n{settings}");
+            fs::write(game.join("project.godot"), config).unwrap();
+            detect(root, "game").unwrap()
+        };
+        let entry = "run/main_scene=\"res://Main scene.tscn\"";
+        assert_eq!(inspect(entry)["scene"]["state"], "missing");
+        assert!(!game.join(".godot").exists());
+        fs::write(game.join("Main scene.tscn"), "").unwrap();
+        let result = inspect(entry);
+        assert_eq!(result["scene"]["state"], "found");
+        let description = format!("config/description=\"Kitchen \\\"demo\\\"\n[menu]\nSet the tables.\"\n{entry} ; chosen scene");
+        assert_eq!(inspect(&description)["scene"]["state"], "found");
+        assert_eq!(result["imported"], false);
+        assert_eq!(result["required"], "4.8");
+        fs::create_dir_all(game.join(".godot/imported")).unwrap();
+        let uid = inspect("run/main_scene = \"uid://abc\"");
+        assert_eq!(uid["scene"]["state"], "uid");
+        assert_eq!(uid["imported"], true);
+        assert_eq!(
+            inspect("[editor]\nrun/main_scene=\"uid://abc\"")["scene"]["state"],
+            "unset"
+        );
+        assert_eq!(
+            inspect("run/main_loop_type=\"MyLoop\"")["scene"]["state"],
+            "custom"
+        );
+        assert_eq!(
+            inspect("run/main_scene=\"res://../outside\"")["scene"]["state"],
+            "unknown"
+        );
+        assert_eq!(
+            inspect("config/use_hidden_project_data_directory=false")["imported"],
+            false
+        );
+        fs::create_dir_all(game.join("godot/imported")).unwrap();
+        assert_eq!(
+            inspect("config/use_hidden_project_data_directory=false")["imported"],
+            true
+        );
+    }
+
+    #[test]
     fn temporary_profiles_are_per_launch() {
         assert!(temporary(&json!({"name":"preview"})));
         assert!(!temporary(
@@ -329,8 +455,8 @@ mod tests {
             "config/features=PackedStringArray(\"4.8\", \"Forward Plus\")\n",
         )
         .unwrap();
-        assert_eq!(required(base, "game").unwrap(), "4.8");
-        assert!(required(base, ".").is_err());
+        assert_eq!(required(&settings(base, "game").unwrap().1), "4.8");
+        assert!(settings(base, ".").is_err());
         assert_eq!(version("4.10.1.stable.official"), Some((4, 10)));
         assert!(version("4.6.3.stable") < version("4.8"));
         assert!(!detect(base, "game").unwrap()["local"].as_bool().unwrap());
