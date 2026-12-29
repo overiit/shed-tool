@@ -1,9 +1,4 @@
-import {
-  type ProjectRef,
-  projectLocation,
-  projectName,
-  describeProject,
-} from "./projects";
+import { type ProjectRef, projectLocation, projectName } from "./projects";
 import {
   createContext,
   useState,
@@ -48,36 +43,46 @@ import {
 } from "lucide-react";
 import { createPortal } from "react-dom";
 import type { Workspace } from "./session";
-import { activityLabel } from "./Activity";
+import { projectActivity } from "./project-activity";
 import { leaf } from "./native";
 import { Pop } from "./controls";
 import { searchText } from "./search";
 export type Action = { name: string; run: () => unknown; key?: string };
+function arrowNavigation(e: React.KeyboardEvent<HTMLDivElement>) {
+  if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+  e.preventDefault();
+  const list = Array.from(
+    e.currentTarget.querySelectorAll<HTMLElement>(
+      "input,button:not(:disabled)",
+    ),
+  );
+  const i = list.indexOf(e.target as HTMLElement);
+  list[
+    (i + (e.key === "ArrowUp" ? -1 : 1) + list.length) % list.length
+  ]?.focus();
+}
 export function AgentMenu({
   projects,
+  profiles,
   open,
+  current,
 }: {
   projects: Workspace[];
+  profiles: ProjectRef[];
+  current: Workspace;
   open: (ws: Workspace, root: string, id: string) => Promise<void>;
 }) {
   const host = document.getElementById("agentSlot");
-  const running = projects.flatMap((ws) =>
-    Array.from(ws.jobs, ([root, job]) => ({
-      ws,
-      root,
-      message: job.message,
-      live: true,
-    })),
-  );
-  const finished = projects
-    .flatMap((ws) =>
-      Array.from(ws.results.values(), (r) => ({ ws, ...r, live: false })),
-    )
-    .sort((a, b) => b.message.at - a.message.at);
-  if (!host || (!running.length && !finished.length)) return null;
+  const groups = projectActivity(projects, profiles);
+  const rows = groups.flatMap((g) => g.rows);
+  if (!host || !rows.length) return null;
+  const running = rows.filter((r) => r.status === "Running").length;
+  const finished = rows.filter((r) => r.status === "Finished").length;
+  const attention = rows.length - running - finished;
   const summary = [
-    running.length && running.length + " running",
-    finished.length && finished.length + " finished",
+    attention && attention + " to review",
+    running && running + " running",
+    finished && finished + " finished",
   ]
     .filter(Boolean)
     .join(", ");
@@ -87,71 +92,75 @@ export function AgentMenu({
       title="Agent activity"
       label={
         <>
-          <Activity />
+          {attention ? <CircleAlert /> : <Activity />}
           <strong aria-live="polite">{summary}</strong>
         </>
       }
     >
       {(close) => (
-        <div className="agentMenu">
+        <div className="agentMenu" onKeyDown={arrowNavigation}>
           <div className="row">
             <strong className="grow">Agent activity</strong>
-            {finished.length > 0 && (
+            {finished > 0 && (
               <button
                 onClick={() => {
-                  if (!running.length) close();
-                  for (const ws of projects) ws.results.clear();
-                  projects[0].render();
+                  if (finished === rows.length) close();
+                  for (const group of groups)
+                    for (const item of group.rows)
+                      if (item.status === "Finished")
+                        group.ws.results.delete(item.thread);
+                  current.render();
                 }}
               >
                 Clear finished
               </button>
             )}
           </div>
-          {[...running, ...finished].map(({ ws, root, message: m, live }) => {
-            const ref = describeProject(ws);
-            const chat = ws.p.chats.find((c) => c.id === m.thread);
-            const event = m.events.findLast(
-              (e) => !e.usage && e.type !== "update",
-            );
-            const state = live
-              ? "Running"
-              : m.state === "done"
-                ? "Completed"
-                : m.state === "failed"
-                  ? "Failed"
-                  : "Interrupted";
-            const queued = chat?.queue?.length;
-            return (
-              <button
-                key={m.id}
-                title={root}
-                onClick={() => {
-                  close();
-                  void open(ws, root, m.thread);
-                }}
-              >
-                {live ? (
-                  <Activity className="liveRun" />
-                ) : m.state === "done" ? (
-                  <Check />
-                ) : (
-                  <CircleAlert />
-                )}
-                <div className="grow">
-                  <strong>
-                    {projectName(ref)} / {m.branch}
-                  </strong>
-                  <div>{chat?.title || "Chat"}</div>
-                  <small>
-                    {projectLocation(ref)} / {m.author} / {state}
-                    {live && queued ? " / " + queued + " queued" : ""}
-                    {live && event ? " / " + activityLabel(event).label : ""}
-                  </small>
-                </div>
-              </button>
-            );
-          })}
+          {groups.map(({ ws, name, location, rows }) => (
+            <section key={ws.id} className="agentGroup">
+              <div className="agentGroupName">
+                <strong>{name}</strong>
+                <small>{location}</small>
+              </div>
+              {rows.map((item) => (
+                <button
+                  key={item.thread}
+                  data-autofocus=""
+                  aria-current={ws === current && ws.viewing === item.thread}
+                  onClick={() => {
+                    close();
+                    void open(ws, item.root, item.thread);
+                  }}
+                >
+                  {item.status === "Running" ? (
+                    <Activity className="liveRun" />
+                  ) : item.status === "Finished" ? (
+                    <Check />
+                  ) : item.status === "Paused" ? (
+                    <CirclePause />
+                  ) : (
+                    <CircleAlert className="attention" />
+                  )}
+                  <div className="grow">
+                    <strong>{item.chat}</strong>
+                    <small>
+                      {item.branch} / {item.provider}
+                      {item.tool && " / " + item.tool}
+                    </small>
+                  </div>
+                  <div className="activityState">
+                    {item.status}
+                    {item.queued > 0 && (
+                      <small>
+                        {item.queued}{" "}
+                        {item.status === "Running" ? "queued" : "paused"}
+                      </small>
+                    )}
+                  </div>
+                </button>
+              ))}
+            </section>
+          ))}
         </div>
       )}
     </Pop>,
@@ -280,23 +289,12 @@ export function Switcher({
             className="projectMenu"
             onKeyDown={(e) => {
               if (e.key === "Escape") Q("");
-              const list = Array.from(
-                e.currentTarget.querySelectorAll("input,button"),
-              ) as HTMLElement[];
-              const i = list.indexOf(e.target as HTMLElement);
-              if (e.key === "Enter" && i === 0) {
+              if (e.key === "Enter" && e.target instanceof HTMLInputElement) {
                 e.preventDefault();
-                const first = e.currentTarget.querySelector<HTMLButtonElement>(
-                  ".profileRows button",
-                );
-                first?.click();
-              } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-                e.preventDefault();
-                list[
-                  (i + (e.key === "ArrowUp" ? -1 : 1) + list.length) %
-                    list.length
-                ]?.focus();
-              }
+                e.currentTarget
+                  .querySelector<HTMLButtonElement>(".profileRows button")
+                  ?.click();
+              } else arrowNavigation(e);
             }}
           >
             <label className="row">

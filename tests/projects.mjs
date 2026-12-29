@@ -26,7 +26,7 @@ await desktop(
       .waitFor();
     await btn("Hide");
     await title("New chat");
-    await label("Message").fill("Queue fixture start");
+    await label("Message").fill("Review kitchen lighting");
     await title("Send");
     const live = p.getByText("Planning first pass.", { exact: true });
     await live.waitFor();
@@ -36,18 +36,30 @@ await desktop(
     await btn("Open project");
     await btn("Skip setup");
     assert.ok((await fetch("http://127.0.0.1:" + port)).status);
-    await label("Message").fill("Queue fixture start");
+    await label("Message").fill("Inspect the menu layout");
     await title("Send");
     await live.waitFor();
     await p.locator(".agentTrigger").getByText("2 running").waitFor();
+    await label("Message").fill("Review the price labels");
+    await label("Message").press("Enter");
+    await p.locator(".messageQueue").waitFor();
+    await label("Message").fill("Check the ingredient list");
+    const studio = p.locator(".agentGroup").filter({ hasText: "Studio" });
     const returnToChat = async () => {
-      await title("Agent activity");
+      await p.keyboard.press("Control+Shift+a");
       const link = p
-        .locator(".agentMenu > button")
-        .filter({ hasText: "Demo kitchen / lighting" });
+        .locator(".agentGroup")
+        .filter({ hasText: "Demo kitchen" })
+        .locator("button")
+        .filter({ hasText: "lighting" });
       await link.waitFor();
-      await snap("agent-menu");
-      await link.click();
+      if (await studio.count()) {
+        await studio.getByText("1 queued").waitFor();
+        await p.locator(".toast").waitFor({ state: "hidden" });
+        await snap("agent-menu");
+      }
+      assert(await link.evaluate((b) => b === document.activeElement));
+      await p.keyboard.press("Enter");
       await active("Demo kitchen / lighting");
     };
     await returnToChat();
@@ -59,17 +71,32 @@ await desktop(
       .first()
       .waitFor();
     await btn("Hide");
-    await title("Switch project");
-    await p
-      .locator(".projectMenu button")
-      .filter({ hasText: "Studio" })
-      .first()
-      .click();
+    await title("Back");
     await active("Studio / main");
     await label("Message").waitFor();
     await live.waitFor();
+    assert.equal(
+      await label("Message").inputValue(),
+      "Check the ingredient list",
+    );
+    await returnToChat();
+    writeFileSync(join(tmp, "fail-menu"), "fail");
+    await p
+      .locator(".agentTrigger")
+      .getByText(/1 to review/)
+      .waitFor();
+    await title("Agent activity");
+    await studio.getByText(/Failed/).waitFor();
+    await studio.getByText("1 paused").waitFor();
+    await p.keyboard.press("ArrowDown");
+    await p.keyboard.press("Enter");
+    await active("Studio / main");
+    await title("Resume queue");
+    await p
+      .getByText("Queued turn complete.", { exact: false })
+      .first()
+      .waitFor();
     writeFileSync(join(tmp, "finish-project"), "done");
-    await p.getByText("Background turn complete.", { exact: true }).waitFor();
     await p.locator(".agentTrigger").getByText("1 finished").waitFor();
     await returnToChat();
     await p.getByText("Background turn complete.", { exact: true }).waitFor();

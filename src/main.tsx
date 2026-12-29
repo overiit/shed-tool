@@ -134,6 +134,13 @@ import {
   projectName,
   visibleProfiles,
 } from "./projects";
+type ActivityJump = {
+  ws: Workspace;
+  thread: string;
+  restore?: Place;
+  from?: Place;
+};
+type ReturnPoint = { ws: Workspace; place: Place };
 const branchOf = (r: Repo) => r.branch || "detached-" + r.head.slice(0, 8);
 const sections = ["Chat", "Changes", "Files", "Checkpoints"];
 const gitPages = ["Changes", "Branches", "Checkpoints"];
@@ -234,6 +241,7 @@ function App() {
   const updates = useUpdates();
   const terminals = useTerminalPool();
   const opening = useRef(false);
+  const activityTrail = useRef<ReturnPoint[]>([]);
   const tabsRef = useRef(terminals.tabs);
   tabsRef.current = terminals.tabs;
   async function removeProject(path: string) {
@@ -268,6 +276,9 @@ function App() {
       ensureIdle();
       project?.stopSync();
       cache.current.delete(path);
+      activityTrail.current = activityTrail.current.filter(
+        (point) => point.ws.id !== path,
+      );
       if (project)
         terminals.update((prev) => prev.filter((t) => t.project !== project));
       forgetProject(path);
@@ -292,7 +303,7 @@ function App() {
     url?: string,
     resume = false,
     transfer?: Attachment,
-    focus?: { ws: Workspace; thread: string },
+    focus?: ActivityJump,
     joining?: { config: import("../sync/client").Config; include: boolean },
   ) {
     if (!isTauri())
@@ -380,7 +391,11 @@ function App() {
         throw Error("This chat's workspace has changed.");
       target.closed = false;
       ws.p.active[target.branch] = target.id;
-      ws.p.place = { root: repo.root, page: "Chat", thread: target.id };
+      ws.p.place = focus.restore ?? {
+        root: repo.root,
+        page: "Chat",
+        thread: target.id,
+      };
     } else if (!resume) ws.p.place = undefined;
     if (transfer) {
       const chat = addChat(ws.p, branchOf(repo));
@@ -389,6 +404,13 @@ function App() {
       notify(transfer.name + " attached to " + leaf(key));
     }
     selectProject(ws);
+    if (focus?.restore) activityTrail.current.pop();
+    else if (focus?.from && ready)
+      activityTrail.current = [
+        ...activityTrail.current.slice(-19),
+        { ws: ready.ws, place: focus.from },
+      ];
+    else activityTrail.current = [];
     const workspace = ws;
     setReady((prev) => ({
       ws: workspace,
@@ -444,6 +466,7 @@ function App() {
       ) : (
         <Menus key={ready.opened} fail={(e) => notify(String(e))}>
           <Workbench
+            returnTo={activityTrail.current.at(-1)}
             removeProject={removeProject}
             link={link}
             terminals={terminals}
@@ -477,6 +500,7 @@ function App() {
   );
 }
 function Workbench({
+  returnTo,
   removeProject,
   link,
   terminals,
@@ -487,6 +511,7 @@ function Workbench({
   ws,
   choose,
 }: {
+  returnTo?: ReturnPoint;
   removeProject: (path: string) => Promise<void>;
   link: LinkProject;
   terminals: ReturnType<typeof useTerminalPool>;
@@ -501,7 +526,7 @@ function Workbench({
     url?: string,
     resume?: boolean,
     transfer?: Attachment,
-    focus?: { ws: Workspace; thread: string },
+    focus?: ActivityJump,
   ) => Promise<void>;
 }) {
   const p = ws.p,
@@ -917,6 +942,15 @@ function Workbench({
   }
   async function back(forward = false) {
     const h = history.current;
+    if (!forward && !h.past.length && returnTo) {
+      const { place, ws } = returnTo;
+      await choose(place.root, "open", undefined, false, undefined, {
+        ws,
+        thread: place.thread,
+        restore: place,
+      }).catch(fail);
+      return;
+    }
     const source = forward ? h.future : h.past;
     const here = commitPlace();
     while (source.length) {
@@ -1327,6 +1361,20 @@ function Workbench({
       )
         return;
       if (e.defaultPrevented) return;
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        e.shiftKey &&
+        e.key.toLowerCase() === "a"
+      ) {
+        const trigger =
+          document.querySelector<HTMLButtonElement>(".agentTrigger");
+        if (trigger) {
+          e.preventDefault();
+          trigger.focus();
+          trigger.click();
+          return;
+        }
+      }
       if (
         (e.ctrlKey || e.metaKey) &&
         e.shiftKey &&
@@ -2657,6 +2705,8 @@ function Workbench({
             >
               <AgentMenu
                 projects={projects}
+                profiles={profiles}
+                current={ws}
                 open={async (other, path, id) => {
                   try {
                     if (other === ws)
@@ -2665,6 +2715,7 @@ function Workbench({
                       await choose(path, "open", undefined, false, undefined, {
                         ws: other,
                         thread: id,
+                        from: commitPlace(),
                       });
                   } catch (e) {
                     fail(e);
@@ -3077,7 +3128,7 @@ function Workbench({
                   {!nav && switcher}
                   <button
                     title="Back"
-                    disabled={!history.current.past.length}
+                    disabled={!history.current.past.length && !returnTo}
                     onClick={() => back()}
                   >
                     <ArrowLeft />
