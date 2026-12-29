@@ -62,12 +62,13 @@ For app bundles that rely on symlinks, create a ZIP in your build script.
 Check prebuilt archives for secrets and unsafe paths yourself.
 
 The person who started the build and the server owner can find it under
-**Runners > Recent builds** for up to 24 hours. **Download ZIP** uses your
+**Runners > Recent builds** for up to 24 hours. Removing access to the runner
+also removes that person's access to its builds. **Download ZIP** uses your
 account. Webviews without streaming file access support private downloads
 up to 512 MiB. **Create link** gives access to anyone with the link for one
 day. Copy it to download in another browser.
 Revoke it early in **Share a playtest**. No public link exists until you
-create one.
+create one. Removing a private build leaves existing playtest links active.
 
 If delivery fails, the runner returns the source changes separately. Check
 the runner terminal for the retained checkout and prepared ZIP. You can

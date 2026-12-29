@@ -151,6 +151,7 @@ export function RecentBuilds({
   refresh: number;
 }) {
   const [builds, set] = useState<RunnerBuild[]>(),
+    [loadError, report] = useState(""),
     [error, warn] = useState(""),
     [busy, wait] = useState(false),
     [link, show] = useState<{ url: string; id: string }>();
@@ -162,11 +163,12 @@ export function RecentBuilds({
         .then((result) => {
           if (!abort.signal.aborted) {
             set(result);
+            report("");
           }
         })
         .catch((e) => {
           if (!abort.signal.aborted)
-            warn(
+            report(
               "Could not load builds. Check the server version and connection. " +
                 String(e),
             );
@@ -266,7 +268,8 @@ export function RecentBuilds({
           across devices.
         </small>
       )}
-      {!error && !builds && <small>Loading builds...</small>}
+      {loadError && <p role="alert">{loadError}</p>}
+      {!loadError && !builds && <small>Loading builds...</small>}
       {builds?.length === 0 && (
         <p>
           No builds yet. Run a command with an output folder on a paired device.
@@ -294,6 +297,31 @@ export function RecentBuilds({
               onClick={() => share(build)}
             >
               Create link
+            </button>
+            <button
+              disabled={busy}
+              title="Remove private build"
+              onClick={async () => {
+                if (
+                  !(await confirmAction(
+                    "Remove " +
+                      build.name +
+                      " from recent builds? Shared playtest links stay active until revoked or expired.",
+                  ))
+                )
+                  return;
+                wait(true);
+                try {
+                  await runnerCall(config, "remove-build", { id: build.id });
+                  set((prev) => prev?.filter((b) => b.id !== build.id));
+                } catch (e) {
+                  warn(String(e));
+                } finally {
+                  wait(false);
+                }
+              }}
+            >
+              <Trash2 />
             </button>
           </div>
           <small>

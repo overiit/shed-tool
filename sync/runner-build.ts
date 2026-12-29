@@ -32,7 +32,9 @@ async function inspect(root: string, path: string) {
     relative(file, await realpath(file)) !== ""
   )
     throw Error(
-      "Builds must contain only regular files and folders without links.",
+      "Builds must contain only regular files and folders without links. Check " +
+        path +
+        ".",
     );
   return info;
 }
@@ -75,7 +77,17 @@ export async function archiveOutput(
         signal.throwIfAborted();
         if (file.includes("\\") || file.includes("/"))
           throw Error("Unsupported filename in build output.");
-        const name = dir + outputPath(file);
+        try {
+          outputPath(file);
+        } catch {
+          throw Error(
+            "Unsupported filename in build output: " +
+              dir +
+              file +
+              ". Choose a portable name.",
+          );
+        }
+        const name = dir + file;
         const item = await inspect(root, path + "/" + name);
         if (item.isDirectory()) {
           await walk(name + "/");

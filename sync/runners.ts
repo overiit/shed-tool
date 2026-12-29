@@ -374,7 +374,7 @@ export class RunnerRoutes {
       return out(
         db
           .query(
-            "SELECT b.job AS id,b.name,b.revision,b.bytes,b.expires FROM runner_builds b JOIN runner_jobs j ON j.id=b.job WHERE j.state='done' AND b.expires>? AND (j.sender=? OR ?=1) ORDER BY b.expires DESC LIMIT 50",
+            "SELECT b.job AS id,b.name,b.revision,b.bytes,b.expires FROM runner_builds b JOIN runner_jobs j ON j.id=b.job WHERE j.state='done' AND b.expires>? AND ((j.sender=? AND EXISTS (SELECT 1 FROM runners r WHERE r.id=j.device AND r.approved=1 AND r.access=j.sender)) OR ?=1) ORDER BY b.expires DESC LIMIT 50",
           )
           .all(now, member.id, member.owner),
       );
@@ -472,7 +472,11 @@ export class RunnerRoutes {
     }
     const data = await body(req, 4096);
     const sender = authorized();
-    if (action === "link" || action === "download") {
+    if (
+      action === "link" ||
+      action === "download" ||
+      action === "remove-build"
+    ) {
       const build =
         isId(data.id) &&
         db
@@ -480,10 +484,14 @@ export class RunnerRoutes {
             { name: string; parts: string; revision: string; bytes: number },
             [string, number, string, number]
           >(
-            "SELECT b.name,b.parts,b.revision,b.bytes FROM runner_builds b JOIN runner_jobs j ON j.id=b.job WHERE b.job=? AND b.expires>? AND j.state='done' AND (j.sender=? OR ?=1)",
+            "SELECT b.name,b.parts,b.revision,b.bytes FROM runner_builds b JOIN runner_jobs j ON j.id=b.job WHERE b.job=? AND b.expires>? AND j.state='done' AND ((j.sender=? AND EXISTS (SELECT 1 FROM runners r WHERE r.id=j.device AND r.approved=1 AND r.access=j.sender)) OR ?=1)",
           )
           .get(data.id, Date.now(), sender.id, sender.owner);
       if (!build) return error("Build unavailable or expired.", 404);
+      if (action === "remove-build") {
+        db.query("DELETE FROM runner_builds WHERE job=?").run(data.id);
+        return out({ removed: true });
+      }
       if (action === "download") return download(build);
       const link = createLink({
         ...build,

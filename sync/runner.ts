@@ -361,7 +361,8 @@ async function runJob(
   };
   const output =
     work.kind === "action" ? outputs.get(work.action || "") : undefined;
-  let preserveBuild = false;
+  let preserveBuild = false,
+    completedPatch: string | undefined;
   let pending: { id: string; batch: string; events: unknown[] } | undefined;
   let sending = false,
     lastSuccess = Date.now(),
@@ -491,10 +492,31 @@ async function runJob(
     const started = Date.now();
     const result = await execute(work, worker, root, actions, signal, event);
     signal.throwIfAborted();
+    note("Checking for changes");
+    const changes = await workerGit(
+      worker,
+      root,
+      "runnerSnapshot",
+      {
+        baseTree: work.tree,
+      },
+      signal,
+    );
+    if (work.request?.readOnly && changes.patch)
+      throw Error(
+        "Read-only agent modified the runner workspace. No changes were applied.",
+      );
+    if (output && !result.error) completedPatch = changes.patch;
     if (output && !result.error) {
-      preserveBuild = true;
-      await ignored(output, false);
       try {
+        if (!existsSync(join(root, output)))
+          throw Error(
+            "Build output missing: " +
+              output +
+              ". Check the command and output path.",
+          );
+        preserveBuild = true;
+        await ignored(output, false);
         note("Packaging " + output);
         const zip = await archiveOutput(
           root,
@@ -520,20 +542,6 @@ async function runJob(
         event({ type: "warning", text: result.text });
       }
     }
-    note("Checking for changes");
-    const changes = await workerGit(
-      worker,
-      root,
-      "runnerSnapshot",
-      {
-        baseTree: work.tree,
-      },
-      signal,
-    );
-    if (work.request?.readOnly && changes.patch)
-      throw Error(
-        "Read-only agent modified the runner workspace. No changes were applied.",
-      );
     do {
       while (!signal.aborted && (sending || Date.now() < retryAt))
         await delay(50);
@@ -542,7 +550,7 @@ async function runJob(
     signal.throwIfAborted();
     const delivered = await finish({ ...result, patch: changes.patch });
     retain =
-      !!result.buildError ||
+      (!!result.buildError && preserveBuild) ||
       (!!delivered.cancel && (!!changes.patch || preserveBuild));
     console.log("Finished", id);
   } catch (e) {
@@ -561,8 +569,14 @@ async function runJob(
       await runnerCall(
         config,
         "finish",
-        { id, result: { error: msg } },
-        AbortSignal.timeout(5000),
+        {
+          id,
+          result: {
+            error: msg,
+            patch: limit?.aborted ? completedPatch : undefined,
+          },
+        },
+        AbortSignal.timeout(15000),
       ).catch(() => {});
     if (retain && !preserveBuild)
       try {

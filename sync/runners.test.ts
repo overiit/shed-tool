@@ -17,6 +17,7 @@ import {
   copyFileSync,
   statSync,
   linkSync,
+  realpathSync,
   symlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -695,11 +696,40 @@ test.skipIf(!existsSync(worker))(
         .filter((x) => x.startsWith("worktree "))[1]
         ?.slice(9);
       expect(
-        resolve(retained).startsWith(resolve(dir) + (win ? "\\" : "/")),
+        realpathSync(retained).startsWith(
+          realpathSync(dir) + (win ? "\\" : "/"),
+        ),
       ).toBe(true);
       expect(existsSync(join(retained, "release", "game.txt"))).toBe(true);
       git(remote, "worktree", "remove", "--force", retained);
       refuseBuild = false;
+      writeFileSync(
+        state,
+        JSON.stringify({
+          ...credential,
+          actions: [
+            "Verify=" +
+              (win ? "copy seed.txt proof.txt" : "cp seed.txt proof.txt"),
+          ],
+        }),
+      );
+      proc = run(process.env);
+      const missing = crypto.randomUUID();
+      await runnerCall(owner, "submit", {
+        ...snapshot,
+        id: missing,
+        device: device.id,
+        kind: "action",
+        action: "Verify",
+      });
+      expect(await proc.exited).toBe(0);
+      const missingResult = await runnerCall(owner, "status", { id: missing });
+      expect(missingResult.state).toBe("done");
+      expect(missingResult.result.buildError).toContain("Build output missing");
+      expect(missingResult.result.patch).toBe(done.result.patch);
+      writeFileSync(state, JSON.stringify(credential));
+      await runnerCall(owner, "remove-build", { id });
+      await expect(privateDownload(owner.key)).rejects.toThrow("unavailable");
       const interrupted = crypto.randomUUID();
       const attrs = join(remote, ".git", "info", "attributes");
       const started = join(remote, ".git", "slow-checkout").replaceAll(
