@@ -42,6 +42,7 @@ export type Config = {
   nickname: string;
   deviceId?: string;
   shareTyping?: boolean;
+  hideFilenames?: boolean;
   shareCursor?: boolean;
 };
 export type Handlers = {
@@ -501,7 +502,9 @@ export class SyncClient {
       x: fraction(data.x),
       y: fraction(data.y),
       typing: this.config.shareTyping ? data.typing?.slice(0, 2048) : undefined,
-      files: data.files?.filter((f) => isText(f, 1024)).slice(0, 128),
+      files: this.config.hideFilenames
+        ? undefined
+        : data.files?.filter((f) => isText(f, 1024)).slice(0, 128),
     };
     if (!validPresence({ ...data, ...this.profile }))
       throw Error("Invalid presence data.");

@@ -27,6 +27,7 @@ export type Mark = {
   note?: string;
 };
 export type Attachment = {
+  privateChat?: boolean;
   task?: { id: string; title: string; body: string; creator?: string };
   prompt?: import("./prompts").SavedPrompt;
   folder?: boolean;
@@ -42,7 +43,9 @@ export function draggableFile(a: Attachment, group: Attachment[] = [a]) {
   return {
     draggable: true,
     onDragStart: (e: React.DragEvent) => {
-      dragging = group;
+      dragging = (e.currentTarget as HTMLElement).closest("[data-private-chat]")
+        ? group.map((item) => ({ ...item, privateChat: true }))
+        : group;
       e.dataTransfer.setData("application/x-shed-file", a.name);
       e.dataTransfer.effectAllowed = "copy";
     },

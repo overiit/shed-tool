@@ -17,6 +17,7 @@ export type QueuedPrompt = Pick<
   member?: string;
 };
 export type Chat = {
+  privateChat?: boolean;
   handoff?: string;
   note?: string;
   queue?: QueuedPrompt[];

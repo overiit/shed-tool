@@ -49,6 +49,7 @@ import {
   History,
   Images,
   LayoutList,
+  LockKeyhole,
   Maximize2,
   MessageSquare,
   Minimize2,
@@ -566,6 +567,8 @@ function Workbench({
   }
   function attachBatch(items: Attachment[]) {
     const c = page === "New workspace" ? work : chat;
+    if (!c.privateChat && items.some((a) => a.privateChat))
+      return notify("Private attachments stay in private chats.");
     const count = addFiles(c.attachments, ...items);
     if (!count) return notify("Already attached");
     save();
@@ -939,6 +942,8 @@ function Workbench({
     prompt = "",
     setup = false,
   ) {
+    if (attachments.some((a) => a.privateChat))
+      return notify("Private chat files cannot start a shared workspace.");
     if (work.draft.trim() || work.attachments.length || task) {
       if (!source && !prompt && !attachments.length) {
         await go("New workspace");
@@ -966,8 +971,9 @@ function Workbench({
     setBase(repo.branch || repo.head);
     go("New workspace");
   }
-  function startChat(a?: Attachment) {
+  function startChat(a?: Attachment, privateChat = !!a?.privateChat) {
     const c = addChat(p, branch);
+    c.privateChat = privateChat;
     c.agent = chat.agent;
     c.readonly = chat.readonly;
     c.delegate = chat.delegate;
@@ -1352,14 +1358,22 @@ function Workbench({
   });
   const pointer = useRef<{ x?: number; y?: number }>({});
   useEffect(() => {
-    const publish = () =>
+    const publish = () => {
+      if (chat.privateChat) {
+        ws.client?.presence({ branch });
+        return;
+      }
       ws.client?.presence({
         branch,
         thread: chat.id,
         ...pointer.current,
-        files: repo.changes.slice(0, 80).map((x) => x.path),
+        files: ws.isPrivate(ws.jobs.get(root)?.message.thread)
+          ? undefined
+          : repo.changes.slice(0, 80).map((x) => x.path),
         typing: chat.draft.slice(0, 1024),
       });
+    };
+    publish();
     const id = setInterval(publish, 750);
     return () => clearInterval(id);
   }, [root, chat, ws.client, repo]);
@@ -1660,6 +1674,7 @@ function Workbench({
     choose: newWorkspace,
   };
   async function shareHandoff(text?: string) {
+    if (chat.privateChat) return notify("Private chats cannot be shared.");
     if (checking) return notify("Wait for Git to refresh before sharing.");
     const client = ws.client;
     const fresh = await git<Repo>(root, "status").catch(fail);
@@ -1690,6 +1705,9 @@ function Workbench({
   const isNew = page === "New workspace";
   const composer = (c: Chat, start = false) => (
     <Composer
+      newConversation={
+        start ? undefined : () => startChat(undefined, !c.privateChat)
+      }
       onSettled={() => {
         if (current.current === root) void refresh();
       }}
@@ -2210,6 +2228,7 @@ function Workbench({
           <button
             className="outline"
             disabled={
+              chat.privateChat ||
               !repo.head ||
               !repo.upstream ||
               !!repo.ahead ||
@@ -2227,8 +2246,9 @@ function Workbench({
             Revision notes
           </button>
           <small>
-            Sharing includes earlier chat messages, replies and attachments.
-            Push your branch first. Local edits stay here.
+            {chat.privateChat
+              ? "Private chats cannot be shared. Switch to a team chat to share a pushed revision."
+              : "Sharing includes earlier chat messages, replies and attachments. Push your branch first. Local edits stay here."}
           </small>
           {entries
             .filter((x) => x.type === "handoff")
@@ -2281,7 +2301,9 @@ function Workbench({
                   messages: p.messages
                     .filter(
                       (m) =>
-                        m.role !== "comment" && Date.now() - m.at < 86400000,
+                        !ws.isPrivate(m.thread) &&
+                        m.role !== "comment" &&
+                        Date.now() - m.at < 86400000,
                     )
                     .map((m) => [m.branch, m.author, m.text]),
                 }),
@@ -2536,6 +2558,14 @@ function Workbench({
           <Routes.Provider
             value={(a, target) => {
               setPreview(undefined);
+              if (
+                a.privateChat ||
+                (chat.privateChat && page !== "New workspace")
+              ) {
+                if (target === "chat") startChat(a, true);
+                else notify("Private chat files stay in a private chat.");
+                return;
+              }
               if (target === "worktree") newWorkspace(undefined, [a]);
               else if (target === "chat") startChat(a);
               else {
@@ -3218,6 +3248,9 @@ function Workbench({
                                   aria-pressed={chat === c}
                                   onClick={() => goChat(c)}
                                 >
+                                  {c.privateChat && (
+                                    <LockKeyhole aria-label="Private chat" />
+                                  )}
                                   {c.title}
                                 </button>
                                 <button
@@ -3250,7 +3283,7 @@ function Workbench({
                                 onClick={() => {
                                   dismiss();
                                   chat.closed = true;
-                                  startChat();
+                                  startChat(undefined, chat.privateChat);
                                 }}
                               >
                                 Clear and start fresh
@@ -3373,12 +3406,14 @@ function Workbench({
                             {chat.title} / {branch}
                           </small>
                         )}
-                        <RunnerTarget
-                          ws={ws}
-                          root={root}
-                          chat={chat}
-                          open={() => setModal("Runners")}
-                        />
+                        {!chat.privateChat && (
+                          <RunnerTarget
+                            ws={ws}
+                            root={root}
+                            chat={chat}
+                            open={() => setModal("Runners")}
+                          />
+                        )}
                         {composer(isNew ? work : chat, isNew)}
                       </div>
                     </section>

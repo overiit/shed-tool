@@ -1,7 +1,7 @@
 import { desktop } from "./harness.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -30,6 +30,11 @@ try {
     await btn(method);
     await label(method).fill(invite || key);
     await label("Nickname").fill(nickname);
+    if (!invite) {
+      await p.getByLabel("Share my cursor").check();
+      await p.getByLabel(/Show teammates my unsent/).check();
+      await p.getByLabel(/Hide changed filenames/).check();
+    }
     await p.getByLabel(/I trust this server/).check();
     if (!invite) {
       await btn("Choose project");
@@ -83,6 +88,75 @@ try {
     await btn("Create invitation");
     invitation = await p.locator("dialog code:visible").last().innerText();
     await p.keyboard.press("Escape");
+    const sent = [];
+    p.on("request", (r) => {
+      if (r.url().startsWith(url) && r.postDataBuffer())
+        sent.push(r.postDataBuffer().toString());
+    });
+    await btn("New private chat");
+    await p
+      .locator(".chatVisibility")
+      .getByText("Private chat", { exact: true })
+      .waitFor();
+    await label("Message").fill("Private typing");
+    await delay(1750);
+    await label("Message").fill("Queue fixture start");
+    await title("Send");
+    await p.getByText("Planning first pass.", { exact: true }).waitFor();
+    await label("Message").fill("Queue fixture queued");
+    await p
+      .locator(".composer input[type=file]")
+      .first()
+      .setInputFiles({
+        name: "private-review.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("Internal notes"),
+      });
+    await label("Message").press("Enter");
+    await p.locator(".messageQueue").getByText("private-review.txt").waitFor();
+    await p
+      .getByText(/Team sync shares workspace names/)
+      .waitFor({ state: "hidden" });
+    await a.snap("private-chat");
+    writeFileSync(join(a.tmp, "finish-project"), "done");
+    await p
+      .locator("article")
+      .filter({ hasText: "Queued turn complete." })
+      .waitFor();
+    await p
+      .locator(".feed article")
+      .first()
+      .getByTitle("Reply to message")
+      .click();
+    await p.getByPlaceholder("Add a private note").fill("Private reply");
+    await p
+      .locator(".discussionPane")
+      .getByRole("button", { name: "Reply", exact: true })
+      .click();
+    await p.locator(".threadMsg").getByText("Private reply").waitFor();
+    await title("Close thread");
+    await p.locator("aside").getByText("Team work").first().click();
+    await p.locator(".oldRevisions > summary").click();
+    assert(
+      await p
+        .getByRole("button", { name: "Share pushed revision" })
+        .isDisabled(),
+    );
+    await btn("Revision notes");
+    assert(await p.getByRole("button", { name: "Share handoff" }).isDisabled());
+    await p.keyboard.press("Escape");
+    if (await p.locator("dialog[open]").count())
+      await p.keyboard.press("Escape");
+    await delay(900);
+    const presence = sent.filter((s) => s.includes('"branch":"main"'));
+    assert(presence.length > 0, "private presence was not observed");
+    assert(!presence.some((s) => /"(thread|files|typing|x|y)":/.test(s)));
+    await p.locator(".tabPair").last().locator("button[aria-pressed]").click();
+    await p
+      .locator(".chatVisibility")
+      .getByText("Team chat", { exact: true })
+      .waitFor();
+    await a.snap("team-chat");
     await p.locator("aside").getByText("Tasks").first().click();
     await btn("New task");
     await label("Title").fill("Test a shared revision");
@@ -93,6 +167,11 @@ try {
     await label("Handoff note").fill("Test the kitchen with two controllers.");
     await btn("Share handoff");
     await delay(1800);
+    assert.doesNotMatch(
+      sent.join(" "),
+      /Internal notes|Queue fixture|inspect serving counts|Private typing|private-review|Private reply|Planning first pass|Queued turn complete/,
+    );
+    assert(sent.some((s) => s.includes("Image checked.")));
   });
   await desktop("receiver", async (a) => {
     const { p, git, btn, title, snap } = a;
@@ -100,6 +179,10 @@ try {
     await title("Refresh");
     await connect(a, "Bob", invitation);
     await p.keyboard.press("Escape");
+    assert.equal(
+      await p.locator(".tabPair").filter({ hasText: "Queue fixture" }).count(),
+      0,
+    );
     await btn("Assets");
     await p.getByTitle("Collapse to side panel").waitFor();
     await p.getByText("Shared license note", { exact: true }).waitFor();

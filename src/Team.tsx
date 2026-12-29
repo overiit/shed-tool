@@ -90,12 +90,16 @@ function VersionCheck({ address }: { address: string }) {
     </div>
   );
 }
+type PresenceOptions = Pick<
+  Config,
+  "shareTyping" | "shareCursor" | "hideFilenames"
+>;
 function SharingOptions({
   value,
   change,
 }: {
-  value: Pick<Config, "shareTyping" | "shareCursor">;
-  change: (options: Pick<Config, "shareTyping" | "shareCursor">) => void;
+  value: PresenceOptions;
+  change: (options: PresenceOptions) => void;
 }) {
   return (
     <div>
@@ -117,6 +121,18 @@ function SharingOptions({
         />
         Show teammates my unsent text while typing
       </label>
+      <label className="row">
+        <input
+          type="checkbox"
+          style={{ width: 15 }}
+          checked={!!value.hideFilenames}
+          onChange={(e) =>
+            change({ ...value, hideFilenames: e.target.checked })
+          }
+        />
+        Hide changed filenames from presence
+      </label>
+      <small>Private chats always hide typing, cursor and changed files.</small>
     </div>
   );
 }
@@ -324,9 +340,11 @@ export function Team({
     config?.url || "http://127.0.0.1:4320",
   );
   const [nickname, setNickname] = useState(config?.nickname || "");
-  const [options, setOptions] = useState<
-    Pick<Config, "shareTyping" | "shareCursor">
-  >({ shareTyping: config?.shareTyping, shareCursor: config?.shareCursor });
+  const [options, setOptions] = useState<PresenceOptions>({
+    shareTyping: config?.shareTyping,
+    shareCursor: config?.shareCursor,
+    hideFilenames: config?.hideFilenames,
+  });
   const [auth, setAuth] = useState<"key" | "code">("key");
   const [secret, setSecret] = useState("");
   const [directory, list] = useState<DirectoryProject[]>();
@@ -810,13 +828,15 @@ export function Team({
             </>
           )}
           <p style={muted}>
-            Share new messages, agent activity, attached files, tasks, actions,
-            docs, handoffs, asset license notes, preferences and presence with
-            this server. Sharing a revision also sends the selected conversation
-            and its attachments, including earlier messages. Shared history is
-            visible to everyone with a server key. Messages and command output
-            can include local paths and personal information. Your API key is
-            stored on this device in IndexedDB to reconnect.
+            Share new team messages, agent activity, attached files, tasks,
+            actions, docs, handoffs, asset license notes, preferences and
+            presence with this server. Sharing a revision also sends the
+            selected conversation and its attachments, including earlier
+            messages. Shared history is visible to everyone with a server key.
+            Messages and command output can include local paths and personal
+            information. Your API key is stored on this device in IndexedDB to
+            reconnect. Use New private chat to keep a conversation out of team
+            sync.
           </p>
           <label className="row">
             <input

@@ -289,7 +289,10 @@ export function Handoff({
   const note = chat.note ?? generated ?? "";
   const otherNotes = ws.p.chats.filter(
     (c) =>
-      c.id !== chat.id && c.branch === chat.branch && (c.note || c.handoff),
+      !c.privateChat &&
+      c.id !== chat.id &&
+      c.branch === chat.branch &&
+      (c.note || c.handoff),
   );
   const [error, fail] = useState("");
   const waiting = ws.generatingNotes.has(chat.id);
@@ -439,10 +442,14 @@ export function Handoff({
         )}
       </div>
       {error && <p role="alert">{error}</p>}
-      <small>
-        Share sends the pushed revision, note, chat and attachments to your
-        team. Push and sync the branch first. Local changes stay here.
-      </small>
+      {chat.privateChat ? (
+        <small>Private chat. These notes stay on this device.</small>
+      ) : (
+        <small>
+          Share sends the pushed revision, note, chat and attachments to your
+          team. Push and sync the branch first. Local changes stay here.
+        </small>
+      )}
       <div className="row">
         <button
           disabled={!note.trim()}
@@ -462,6 +469,7 @@ export function Handoff({
         <button
           className="primary"
           disabled={
+            chat.privateChat ||
             !note.trim() ||
             waiting ||
             checking ||

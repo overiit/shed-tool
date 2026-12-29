@@ -20,6 +20,8 @@ import {
   Eye,
   X,
   ImagePlus,
+  LockKeyhole,
+  Users,
   ChevronsDown,
 } from "lucide-react";
 import { chipsForThread } from "./context";
@@ -78,6 +80,7 @@ function RunStatus({ message }: { message: Message }) {
   );
 }
 export function Composer({
+  newConversation,
   onSettled,
   ws,
   root,
@@ -93,6 +96,7 @@ export function Composer({
   start = false,
 }: {
   onSettled?: () => void;
+  newConversation?: () => void;
   ws?: Workspace;
   root?: string;
   chat: Chat;
@@ -173,6 +177,8 @@ export function Composer({
     ref.current?.focus();
   };
   const add = (...items: Attachment[]) => {
+    if (!chat.privateChat && items.some((a) => a.privateChat))
+      return ws?.notify("Private attachments stay in private chats.");
     const added = addFiles(chat.attachments, ...items);
     if (items.length && !added) ws?.notify("Already attached");
     refresh();
@@ -180,7 +186,33 @@ export function Composer({
   };
   const files = (f: FileList) => add(...Array.from(f, localFile));
   return (
-    <div className="composer" {...fileDrop((items) => add(...items))}>
+    <div
+      className="composer"
+      data-private-chat={chat.privateChat || undefined}
+      {...fileDrop((items) => add(...items))}
+    >
+      {(chat.privateChat || ws?.p.config?.projectId) && (
+        <div className="chatVisibility">
+          {chat.privateChat ? <LockKeyhole /> : <Users />}
+          <strong>{chat.privateChat ? "Private chat" : "Team chat"}</strong>
+          <span>
+            {chat.privateChat
+              ? "Hidden from team sync"
+              : ws?.client
+                ? "Shared with " + (ws.session?.project.name || "your team")
+                : "Team sync disconnected"}
+          </span>
+          {newConversation && (
+            <button type="button" onClick={newConversation}>
+              {chat.privateChat
+                ? ws?.p.config?.projectId
+                  ? "New team chat"
+                  : "New local chat"
+                : "New private chat"}
+            </button>
+          )}
+        </div>
+      )}
       {current ? (
         <RunStatus key={current.id} message={current} />
       ) : last && last.state === "failed" ? (
@@ -442,6 +474,7 @@ export function Feed({
   return (
     <div
       className="feed grow"
+      data-private-chat={chat.privateChat || undefined}
       ref={feed}
       onScroll={(e) => {
         const el = e.currentTarget;
@@ -458,7 +491,9 @@ export function Feed({
               {chat.branch} / {providers[chat.agent]}
             </p>
             <small>
-              Use @ for files and folders. Comments stay with your team.
+              {chat.privateChat
+                ? "Messages and notes stay out of team sync. Agents still use your local sign-in and can change shared files."
+                : "Use @ for files and folders. Comments stay with your team."}
             </small>
           </div>
         )}
@@ -583,7 +618,7 @@ export function Feed({
               {m.role === "assistant" && m.state === "done" && (
                 <Suggestions
                   runDevice={
-                    ws.client
+                    ws.client && !chat.privateChat
                       ? async (name, action) => {
                           try {
                             const client = ws.client;
@@ -621,7 +656,9 @@ export function Feed({
                         }
                       : undefined
                   }
-                  suggestWorkspace={suggestWorkspace}
+                  suggestWorkspace={
+                    chat.privateChat ? undefined : suggestWorkspace
+                  }
                   text={m.text}
                   chat={chat}
                   save={ws.save}
@@ -734,18 +771,25 @@ export function Discussion({
   const rows = [parent, ...ws.p.messages.filter((x) => x.parent === parent.id)];
   const addReplyFiles = (items: Attachment[]) =>
     F((before) => {
+      if (!chat.privateChat && items.some((a) => a.privateChat)) return before;
       const next = before.slice();
       return addFiles(next, ...items) ? next : before;
     });
   return (
     <>
       <header className="row">
-        <strong className="grow">Thread</strong>
+        <strong className="grow">
+          {chat.privateChat ? "Private notes" : "Thread"}
+        </strong>
         <button title="Close thread" onClick={close}>
           <X />
         </button>
       </header>
-      <div className="threadFeed grow" {...fileDrop(addReplyFiles)}>
+      <div
+        className="threadFeed grow"
+        data-private-chat={chat.privateChat || undefined}
+        {...fileDrop(addReplyFiles)}
+      >
         {rows.map((row) => (
           <div key={row.id} className="threadMsg">
             {sharing && (
@@ -794,7 +838,7 @@ export function Discussion({
             show={preview}
             remove={(i) => F(files.filter((_, idx) => idx !== i))}
           />
-          {text.endsWith("@") && (
+          {!chat.privateChat && text.endsWith("@") && (
             <div className="row">
               {ws.peers.map((peer) => (
                 <button
@@ -808,7 +852,11 @@ export function Discussion({
           )}
           <textarea
             {...fileDrop(addReplyFiles)}
-            placeholder="Reply to teammates only"
+            placeholder={
+              chat.privateChat
+                ? "Add a private note"
+                : "Reply to teammates only"
+            }
             onPaste={(e) => {
               if (e.clipboardData.files.length) {
                 e.preventDefault();
