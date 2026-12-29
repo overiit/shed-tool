@@ -491,3 +491,263 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+.teamView {
+  container: team / inline-size;
+  background: var(--canvas);
+}
+.teamView header {
+  padding: 18px 24px 0;
+  border-bottom: 1px solid var(--line);
+}
+.teamView h2,
+.teamView h3 {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.teamView h2 {
+  font-size: 19px;
+}
+.teamConnection {
+  margin: 2px 0 12px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.teamConnection [data-connected="true"]::before {
+  content: "";
+  display: inline-block;
+  background: #99c69c;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+}
+.teamView nav button {
+  border-radius: 0;
+  color: var(--muted);
+  height: 37px;
+  border-bottom: 2px solid transparent;
+}
+.teamView nav button[aria-pressed="true"] {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+}
+.teamView nav small {
+  color: var(--accent);
+}
+.teamSplit {
+  display: grid;
+  grid-template-columns: clamp(245px, 34%, 375px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.teamBranches {
+  padding: 16px 10px 0;
+  border-right: 1px solid var(--line);
+  background: var(--side);
+}
+.teamBranches input:not([type]) {
+  width: calc(100% - 12px);
+  background: var(--bg);
+  min-width: 0;
+  margin: 0 6px 12px;
+  height: 34px;
+}
+.teamResults,
+.teamActivity,
+.teamRevisions {
+  overflow: auto;
+}
+.teamView .sharedSpace {
+  width: 100%;
+  text-align: left;
+  height: auto;
+  gap: 9px;
+  padding: 11px 9px;
+  border: none;
+  border-radius: 5px;
+}
+.sharedSpace[aria-pressed="true"] {
+  background: var(--selected);
+}
+.teamView .sharedSpace strong,
+.teamView .sharedSpace small {
+  display: block;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.teamView .sharedSpace strong {
+  font-weight: 550;
+}
+.teamView .sharedSpace .online {
+  color: #b4d7b4;
+}
+.teamView small,
+.teamView time {
+  font-size: 12px;
+  color: var(--muted);
+}
+.teamView .teamTopic {
+  padding: 18px 22px 12px;
+  border-bottom: 1px solid var(--line);
+  max-height: 40%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.teamTopic small {
+  display: block;
+  line-height: 1.55;
+}
+.teamTopic select {
+  margin-top: 10px;
+  max-width: 100%;
+}
+.teamChatName {
+  margin-top: 12px;
+  font-size: 13px;
+}
+.teamView .teamPreview {
+  flex: 1;
+  max-height: none;
+  padding: 20px 22px;
+}
+.teamView .teamPreview p {
+  color: var(--text);
+  line-height: 1.65;
+}
+.teamView .teamPreview time {
+  margin-left: 10px;
+}
+.teamView .teamPreview time + small {
+  display: inline;
+  margin-left: 12px;
+}
+.teamView .teamFile {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  height: auto;
+  padding: 6px;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+}
+.teamReply {
+  font-size: 12px;
+  color: var(--muted);
+  gap: 5px;
+  padding: 3px 6px;
+  margin-top: 6px;
+}
+.teamReply svg {
+  width: 14px;
+  height: 14px;
+}
+.teamPreview figure {
+  margin: 10px 0;
+  max-width: 100%;
+}
+@media (max-width: 760px) {
+  .desktop .work:has(.discussionPane) .teamView {
+    display: none;
+  }
+}
+.teamPreview .answer pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.teamPreview .answer {
+  overflow-wrap: anywhere;
+}
+.teamFile span {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.teamView .teamDetail footer {
+  padding: 14px 22px;
+  border-top: 1px solid var(--line);
+}
+.teamView .teamActivity,
+.teamRevisions {
+  padding: 18px 24px;
+}
+.teamActivity .catchUp {
+  border: none;
+  margin-bottom: 12px;
+}
+.teamActivity .catchList {
+  max-height: none;
+}
+.teamRevisions small {
+  display: block;
+  margin: 10px 0;
+}
+.teamRevisions section {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.teamRevisions .choice {
+  max-width: 100%;
+  height: auto;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: left;
+}
+.teamRevisions .oldRevisions > button {
+  margin-right: 8px;
+}
+.teamEmpty {
+  text-align: center;
+  margin: auto;
+  padding: 32px;
+  max-width: 360px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+.teamEmpty svg {
+  margin-bottom: 8px;
+}
+.teamReturn {
+  display: none;
+}
+@container team (max-width:675px) {
+  .teamSplit {
+    grid-template-columns: 100%;
+  }
+  .teamView header {
+    padding: 10px 12px 0;
+  }
+  .teamView nav {
+    gap: 0;
+  }
+  .teamView nav button {
+    padding: 0 8px;
+  }
+  .teamView .teamTopic,
+  .teamView .teamPreview,
+  .teamView .teamDetail footer {
+    padding: 12px;
+  }
+  .teamReturn {
+    display: inline-flex;
+    color: var(--accent);
+    padding-left: 0;
+  }
+  .teamSplit.viewing .teamBranches,
+  .teamSplit:not(.viewing) .teamDetail {
+    display: none;
+  }
+  .teamView header .row,
+  .teamView .teamDetail footer {
+    flex-wrap: wrap;
+  }
+  .teamView header h2 {
+    font-size: 16px;
+  }
+  .teamView .teamDetail footer small {
+    display: none;
+  }
+}

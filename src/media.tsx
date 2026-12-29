@@ -29,6 +29,7 @@ export type Mark = {
   note?: string;
 };
 export type Attachment = {
+  privateChat?: boolean;
   task?: { id: string; title: string; body: string; creator?: string };
   prompt?: import("./prompts").SavedPrompt;
   folder?: boolean;

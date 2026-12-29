@@ -17,12 +17,12 @@ export const ResponseText = memo(function ResponseText({
   ...tools
 }: {
   text: string;
-} & Tools) {
-  const { root, preview } = tools;
+} & (Tools | { readOnly: true })) {
   const openFile = useContext(EditorOpen);
   const opened = new Set<string>();
   let count = 0;
   function linked(token: Token) {
+    if ("readOnly" in tools) return;
     if (token.type !== "link" && token.type !== "image") return;
     let path: string;
     try {
@@ -49,6 +49,8 @@ export const ResponseText = memo(function ResponseText({
     );
   }
   async function follow(href: string) {
+    if ("readOnly" in tools) return;
+    const { root, preview } = tools;
     if (/^https:\/\//i.test(href)) {
       if (await confirmAction("Open this link in your browser?\n" + href))
         await call("assets", root, "web", { path: href });
@@ -91,6 +93,7 @@ export const ResponseText = memo(function ResponseText({
       case "del":
         return <del>{children(t.tokens)}</del>;
       case "codespan":
+        if ("readOnly" in tools) return <code>{t.text}</code>;
         return (
           <code
             title={openFile ? "Ctrl+click to open in Files" : undefined}
@@ -105,6 +108,12 @@ export const ResponseText = memo(function ResponseText({
           </code>
         );
       case "code":
+        if ("readOnly" in tools)
+          return (
+            <pre>
+              <code>{t.text}</code>
+            </pre>
+          );
         if (t.lang === "shed-tags" && count++ < 12)
           return <ReviewTags text={t.text} />;
         if (
@@ -195,6 +204,8 @@ export const ResponseText = memo(function ResponseText({
       }
       case "link":
       case "image":
+        if ("readOnly" in tools)
+          return <span title={t.href}>{t.text || t.href}</span>;
         return (
           <button
             className="textRef"

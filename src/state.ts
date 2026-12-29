@@ -18,6 +18,7 @@ export type QueuedPrompt = Pick<
   member?: string;
 };
 export type Chat = {
+  privateChat?: boolean;
   investigation?: { concepts: boolean };
   handoff?: string;
   note?: string;
@@ -47,6 +48,7 @@ export type EventLine = {
   status?: string;
 };
 export type Message = {
+  privateChat?: boolean;
   investigationRequest?: { id: string; concepts: boolean };
   usageSource?: "local" | "runner" | "shared";
   pin?: import("./pins").Pin;
