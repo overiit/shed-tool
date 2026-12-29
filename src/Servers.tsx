@@ -15,6 +15,7 @@ import {
   ServerIdentity,
 } from "./ProjectLocations";
 import { saveServerName, useServerNames } from "./server-labels";
+import { HostGuide, type Setup } from "./HostGuide";
 import { LocalHost } from "./LocalHost";
 import type { Invitation } from "./ProjectStart";
 import { ConnectServer } from "./ConnectServer";
@@ -67,6 +68,7 @@ export type LinkProject = (
   profileId?: string,
 ) => Promise<void>;
 export function Servers({
+  startingSetup,
   destination,
   lockInvite,
   invitation,
@@ -80,6 +82,7 @@ export function Servers({
 }: {
   lockInvite?: (busy: boolean) => void;
   destination?: Destination;
+  startingSetup?: Setup;
   invitation?: Invitation;
   local: () => void;
   ws?: Workspace;
@@ -95,6 +98,8 @@ export function Servers({
     [incoming, offer] = useState(invitation),
     [issuing, setIssuing] = useState(false),
     [grant, inviteTo] = useState<{ target: DirectoryProject; host: string }>(),
+    [guide, setup] = useState(false),
+    [details, rememberSetup] = useState<Setup>(),
     [localMode, localOnly] = useState(false),
     [form, show] = useState(false),
     [busy, wait] = useState(false),
@@ -316,6 +321,13 @@ export function Servers({
     search("");
     return data;
   }
+  function prepareConnection(details: Setup) {
+    rememberSetup(details);
+    setup(false);
+    address(details.server);
+    show(true);
+    fail("");
+  }
   useEffect(() => {
     void run(async () => {
       let saved = await savedHosts();
@@ -327,6 +339,10 @@ export function Servers({
       const location = config || ws?.p.previousLink;
       const requested = sessionStorage.getItem("openHost");
       sessionStorage.removeItem("openHost");
+      if (startingSetup) {
+        prepareConnection(startingSetup);
+        return;
+      }
       if (destination) {
         const server = saved.find((h) => h.url === destination.server);
         if (!server) {
@@ -477,7 +493,9 @@ export function Servers({
     }
   }
   const add = () => {
+    rememberSetup(undefined);
     localOnly(false);
+    setup(false);
     show(true);
     pick(undefined);
     create(false);
@@ -538,6 +556,7 @@ export function Servers({
             inviteTo(undefined);
             offer(undefined);
             localOnly(!h);
+            setup(false);
             pick(undefined);
             create(false);
             show(false);
@@ -607,8 +626,29 @@ export function Servers({
               <FolderOpen /> Open or create a local project
             </button>
           </>
+        ) : guide ? (
+          <>
+            <button
+              type="button"
+              className="backToProjects"
+              onClick={() => setup(false)}
+            >
+              Back to sign-in
+            </button>
+            <HostGuide initial={details} connect={prepareConnection} />
+          </>
         ) : form ? (
           <>
+            {details && details.server === url && !incoming && (
+              <button
+                className="backToProjects"
+                type="button"
+                disabled={busy}
+                onClick={() => setup(true)}
+              >
+                Back to setup
+              </button>
+            )}
             <ConnectServer
               key={incoming ? "invite" : url}
               initial={{
@@ -669,19 +709,29 @@ export function Servers({
               }}
             />
             {!url && !incoming && (
-              <details className="localHostSetup">
-                <summary>Host on this computer</summary>
-                <LocalHost
-                  compact
+              <>
+                <button
+                  type="button"
+                  className="outline"
                   disabled={busy}
-                  connect={async (h) => {
-                    await load(
-                      { ...h, nickname: config?.nickname || "You" },
-                      true,
-                    );
-                  }}
-                />
-              </details>
+                  onClick={() => setup(true)}
+                >
+                  Set up a team server
+                </button>
+                <details className="localHostSetup">
+                  <summary>Host on this computer</summary>
+                  <LocalHost
+                    compact
+                    disabled={busy}
+                    connect={async (h) => {
+                      await load(
+                        { ...h, nickname: config?.nickname || "You" },
+                        true,
+                      );
+                    }}
+                  />
+                </details>
+              </>
             )}
           </>
         ) : creating ? (

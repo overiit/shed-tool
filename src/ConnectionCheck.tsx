@@ -27,10 +27,12 @@ export function VersionCheck({
   address,
   directory = false,
   onCheck,
+  children,
 }: {
   address: string;
   directory?: boolean;
   onCheck?: () => void;
+  children?: React.ReactNode;
 }) {
   const [result, show] = useState<{ ok: boolean; message: string }>();
   const [busy, checking] = useState(false);
@@ -87,6 +89,7 @@ export function VersionCheck({
             ? "Check connection"
             : "Check compatibility"}
       </button>
+      {result?.ok && !busy && children}
     </div>
   );
 }
