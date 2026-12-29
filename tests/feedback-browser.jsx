@@ -3,6 +3,9 @@ import { useState } from "react";
 import { Workspace } from "../src/session";
 import { blank } from "../src/state";
 import { SharedWorkspaces } from "../src/SharedWorkspaces";
+import { PrimaryTest } from "../src/PrimaryTest";
+import { Modal } from "../src/ui";
+import { mockIPC } from "@tauri-apps/api/mocks";
 import { Discussion } from "../src/chat";
 
 const project = blank();
@@ -14,6 +17,7 @@ const local = [
   { branch: "service" },
 ];
 function Fixture() {
+  const [preview, review] = useState();
   const [parent, select] = useState();
   const [, render] = useState(0);
   ws.render = () => render((i) => i + 1);
@@ -25,12 +29,28 @@ function Fixture() {
         style={{ minWidth: 0, alignItems: "stretch" }}
       >
         <SharedWorkspaces
+          test={(branch, reports) => review({ branch, reports })}
           openFile={() => {}}
           selected="lighting"
           ws={ws}
           local={local}
           replies={{ ws, select }}
         />
+        {preview && (
+          <Modal title="Test pushed version" close={() => review()}>
+            <PrimaryTest
+              root="/demo"
+              branch={preview.branch}
+              shared={preview.reports}
+              engine="Godot"
+              close={() => review()}
+              start={(run, cmd, program) => {
+                window.started = { run, cmd, program };
+                review();
+              }}
+            />
+          </Modal>
+        )}
         {parent && chat && (
           <section className="discussionPane flexcol" style={{ width: 350 }}>
             <Discussion
@@ -67,3 +87,33 @@ window.sendQuestion = async () => {
     { thread: crypto.randomUUID(), branch: "lighting" },
   );
 };
+
+window.reportVersion = () =>
+  ws.client.publish(
+    "workspaces",
+    [{ branch: "lighting", title: "Evening lighting", head: "b".repeat(40) }],
+    { branch: "project" },
+  );
+window.calls = [];
+mockIPC((cmd, { service, op, args }) => {
+  if (
+    cmd !== "request" ||
+    service !== "git" ||
+    op !== "sharedPreview" ||
+    args.branch !== "lighting"
+  )
+    throw Error("Unexpected native call");
+  window.calls.push(op);
+  if (window.offline) throw Error("Cannot verify the pushed version");
+  return {
+    tracking: "refs/remotes/origin/lighting",
+    local: {
+      sha: "a".repeat(40),
+      title: "Adjust evening lights",
+      date: "1780000000",
+      projects: ["."],
+      missing: 0,
+      size: 0,
+    },
+  };
+});

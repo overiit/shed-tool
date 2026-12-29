@@ -151,6 +151,98 @@ fn small_blob(meta: &str) -> Option<&str> {
         .then_some(hash)
 }
 
+fn fetch_assets(main: &Path, remote: &str, sha: &str) -> Result<()> {
+    let empty = tempfile::tempdir().map_err(err)?;
+    bytes(
+        local(main)
+            .arg("-c")
+            .arg(format!("core.hooksPath={}", empty.path().display()))
+            .args([
+                "-c",
+                "lfs.fetchrecentalways=false",
+                "lfs",
+                "fetch",
+                "--include=",
+                "--exclude=",
+                remote,
+                sha,
+            ]),
+    )
+    .map_err(|e| format!("Could not download Git LFS assets. {}", reason(&e)))?;
+    Ok(())
+}
+
+fn shared_tip(main: &Path, args: &Value, name: &str, op: &str) -> Result<Value> {
+    let remote = status::remote(main, name)?;
+    if remote.is_empty() || remote.starts_with(['-', '.']) {
+        return Err("Connect this project to Git before testing a teammate's branch.".into());
+    }
+    let tracking = format!("refs/remotes/{remote}/{name}");
+    let current = if op == "sharedPreview" {
+        let (source, pushed) = shared::check(main, name, &remote);
+        match source {
+            "live" => {
+                let sha = pushed.ok_or("Download failed. Check the branch again.")?;
+                tip(main, &sha, true)?
+            }
+            "refs" => {
+                return Err("The branch changed or Git could not update it. Check again.".into())
+            }
+            "auth" => {
+                return Err(
+                    "Git could not authenticate. Check your account and repository access.".into(),
+                )
+            }
+            "storage" => {
+                return Err(
+                    "Git could not save the version. Check disk space and file permissions.".into(),
+                )
+            }
+            "timeout" => {
+                return Err(
+                    "Git took too long to respond. Check your connection and try again.".into(),
+                )
+            }
+            "offline" => {
+                return Err(
+                    "Could not verify the pushed version. Check your connection to the Git server."
+                        .into(),
+                )
+            }
+            "missing" => {
+                return Err(
+                    "This branch is not on the Git server. Ask your teammate to push it first."
+                        .into(),
+                )
+            }
+            _ => {
+                return Err(
+                    "Could not verify the pushed version. Check Git access and try again.".into(),
+                )
+            }
+        }
+    } else {
+        let sha = field(args, "sha")?;
+        let approved = tip(main, &tracking, false)?;
+        if args["approved"] != true
+            || args["remote"] == true
+            || args["tracking"] != tracking
+            || approved["sha"] != sha
+        {
+            return Err("The shared version changed. Check the branch again.".into());
+        }
+        if op == "primaryAssets" {
+            fetch_assets(main, &remote, sha)?;
+            tip(main, sha, true)?
+        } else if op == "prepare" {
+            approved
+        } else {
+            return Err("Check the shared version again.".into());
+        }
+    };
+    Ok(json!({"local":current,"tracking":tracking}))
+}
+
 pub(super) fn info(root: &Path, args: &Value, op: &str) -> Result<Value> {
     let fetch = op == "primaryFetch";
     let assets = op == "primaryAssets";
@@ -158,6 +250,9 @@ pub(super) fn info(root: &Path, args: &Value, op: &str) -> Result<Value> {
     let main = main_checkout(root)?;
     let name = field(args, "branch")?;
     branch(&main, name)?;
+    if op == "sharedPreview" || args["shared"] == true {
+        return shared_tip(&main, args, name, op);
+    }
     let reference = format!("refs/heads/{name}");
     if query(&main, &["symbolic-ref", "-q", "HEAD"])
         .ok()
@@ -199,23 +294,7 @@ pub(super) fn info(root: &Path, args: &Value, op: &str) -> Result<Value> {
         if args["approved"] != true || args["tracking"] != dest || selected["sha"] != sha {
             return Err("The version changed. Review it again before downloading.".into());
         }
-        let empty = tempfile::tempdir().map_err(err)?;
-        bytes(
-            local(&main)
-                .arg("-c")
-                .arg(format!("core.hooksPath={}", empty.path().display()))
-                .args([
-                    "-c",
-                    "lfs.fetchrecentalways=false",
-                    "lfs",
-                    "fetch",
-                    "--include=",
-                    "--exclude=",
-                    remote,
-                    sha,
-                ]),
-        )
-        .map_err(|e| format!("Could not download Git LFS assets. {}", reason(&e)))?;
+        fetch_assets(&main, remote, sha)?;
         return info(root, args, "primaryInfo");
     }
     if fetch {

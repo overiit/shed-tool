@@ -297,6 +297,13 @@ fn primary_projects_and_unsafe_entries() {
 
 #[test]
 fn primary_lfs_download_requires_approval() {
+    verify_preview_lfs(false);
+}
+#[test]
+fn shared_lfs_download_requires_approval() {
+    verify_preview_lfs(true);
+}
+fn verify_preview_lfs(team: bool) {
     let (temp, root) = repo();
     if query(&root, &["lfs", "version"]).is_err() {
         return;
@@ -321,13 +328,19 @@ fn primary_lfs_download_requires_approval() {
     let info = run(&root, "primaryFetch", args.clone()).unwrap();
     assert_eq!(info["remote"]["missing"], 1);
     assert_eq!(info["remote"]["size"], 4);
-    args["remote"] = json!(true);
+    args["remote"] = json!(!team);
+    args["shared"] = json!(team);
     args["sha"] = info["remote"]["sha"].clone();
+    if team {
+        let checked = run(&root, "sharedPreview", args.clone()).unwrap();
+        assert_eq!(checked["local"]["missing"], 1);
+    }
     args["approved"] = json!(false);
     assert!(run(&root, "primaryAssets", args.clone()).is_err());
     args["approved"] = json!(true);
     let info = run(&root, "primaryAssets", args.clone()).unwrap();
-    assert_eq!(info["remote"]["missing"], 0);
+    let slot = if team { "local" } else { "remote" };
+    assert_eq!(info[slot]["missing"], 0);
     let temp = primary::prepare(&root, &args).unwrap();
     assert_eq!(
         fs::read(temp.path().join("files/model.bin")).unwrap(),
@@ -1216,4 +1229,60 @@ fn preserve_ssh_addresses() {
         query(&root, &["remote", "set-url", "origin", remote]).unwrap();
         assert_eq!(run(&root, "remoteUrl", json!({})).unwrap(), remote);
     }
+}
+
+#[test]
+fn shared_test_only_prepares_the_pushed_version() {
+    let (temp, root) = repo();
+    save(&root, "scene", "base");
+    let origin = temp.path().join("origin.git");
+    fs::create_dir(&origin).unwrap();
+    query(&origin, &["init", "--bare", "-b", "main"]).unwrap();
+    query(
+        &root,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    )
+    .unwrap();
+    run(&root, "push", json!({})).unwrap();
+    let destination = temp.path().join("recipient");
+    run(&destination, "clone", json!({"url":origin})).unwrap();
+    let a = root.as_path();
+    let b = destination.as_path();
+    query(a, &["switch", "-c", "playtest"]).unwrap();
+    save(a, "scene", "shared");
+    let mut args = json!({"branch":"playtest","shared":true});
+    assert!(run(b, "sharedPreview", args.clone()).is_err());
+    query(a, &["push", "origin", "playtest"]).unwrap();
+    fs::write(b.join("scene"), "keep draft").unwrap();
+    let review = run(b, "sharedPreview", args.clone()).unwrap();
+    args["sha"] = review["local"]["sha"].clone();
+    args["tracking"] = review["tracking"].clone();
+    assert!(primary::prepare(b, &args).is_err());
+    args["approved"] = json!(true);
+    let test = primary::prepare(b, &args).unwrap();
+    assert_eq!(load(&test.path().join("files"), "scene"), "shared");
+    assert_eq!(load(b, "scene"), "keep draft");
+    assert!(query(b, &["rev-parse", "--verify", "refs/heads/playtest"]).is_err());
+    save(a, "scene", "new version");
+    query(a, &["push", "origin", "playtest"]).unwrap();
+    run(b, "sharedPreview", args.clone()).unwrap();
+    assert!(primary::prepare(b, &args).is_err());
+    query(a, &["push", "origin", "--delete", "playtest"]).unwrap();
+    assert!(run(b, "sharedPreview", args.clone())
+        .unwrap_err()
+        .contains("push it first"));
+    query(
+        b,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            temp.path().join("offline").to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+    assert!(run(b, "sharedPreview", args)
+        .unwrap_err()
+        .contains("verify the pushed version"));
+    assert_eq!(load(b, "scene"), "keep draft");
 }

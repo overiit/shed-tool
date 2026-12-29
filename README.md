@@ -150,6 +150,8 @@ For a server behind your own domain, follow the [Compose and reverse proxy walkt
 
 If edits overlap, open **Sync status > Review copies**. Check the original and the saved copy side by side. Choose which fields should replace the original or keep both entries. Replacing a field updates the entire field for everyone. **Text before updates** keeps the ten most recent replacements on this device. When the original revision is unknown, open the entries to compare and edit manually.
 
+In **Team work**, pick a branch and select **Test pushed version**. Shed checks the branch with the same name on the configured Git remote and shows the commit and the launch command. Check the version warning if a teammate reports a different commit. Testing uses a temporary copy. It leaves local edits out and may need a build step or a Git LFS download. A temporary folder does not restrict access to your computer. Only run code you trust.
+
 All server members can discover projects. Use separate servers for separate trust groups. Forgetting a server removes its saved directory connection. Use **Settings > Team sync** to disconnect an individual project or manage invitations.
 
 - **Share project > Share a playtest** uploads a ZIP of an exported game or app. Send the expiring link to testers. They need neither Shed nor a server key. Revoke the link from the same panel.

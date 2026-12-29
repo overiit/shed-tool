@@ -8,10 +8,10 @@ use std::process::{Command, Stdio};
 mod bundle;
 #[path = "repo/checkpoint.rs"]
 mod checkpoint;
-#[path = "repo/download.rs"]
-pub(crate) mod download;
 #[path = "repo/checks.rs"]
 mod checks;
+#[path = "repo/download.rs"]
+pub(crate) mod download;
 #[path = "repo/maintenance.rs"]
 mod maintenance;
 #[path = "repo/primary.rs"]
@@ -650,7 +650,9 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
     let value = match op {
         "bundlePreview" | "bundleExport" => return bundle::prepare(root, op, &args),
         "checkState" => return checks::state(root),
-        "primaryInfo" | "primaryFetch" | "primaryAssets" => return primary::info(root, &args, op),
+        "primaryInfo" | "primaryFetch" | "primaryAssets" | "sharedPreview" => {
+            return primary::info(root, &args, op)
+        }
         "init" | "clone" | "status" | "open" => return status::info(root),
         "remoteUrl" => {
             let branch = query(root, &["branch", "--show-current"])?;

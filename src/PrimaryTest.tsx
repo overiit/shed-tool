@@ -18,6 +18,7 @@ export const previewTitle = "Test primary version";
 export function PrimaryTest({
   root,
   branch,
+  shared,
   engine,
   run,
   prepare,
@@ -28,6 +29,7 @@ export function PrimaryTest({
 }: {
   root: string;
   branch: string;
+  shared?: import("./SharedWorkspaces").Report[];
   engine?: string;
   run?: string;
   prepare?: string;
@@ -36,6 +38,8 @@ export function PrimaryTest({
   close: () => void;
   refresh: () => void;
 }) {
+  const fromTeam = !!shared;
+  const [attempt, retry] = useState(0);
   const [info, setInfo] = useState<Info>();
   const [busy, setBusy] = useState("Reading commits...");
   const [status, setStatus] = useState("");
@@ -49,7 +53,11 @@ export function PrimaryTest({
   useEffect(() => {
     let active = true;
     mounted.current = true;
-    git<Info>(root, "primaryInfo", { branch })
+    setInfo(undefined);
+    setError("");
+    setStatus("");
+    setBusy(fromTeam ? "Checking pushed version..." : "Reading commits...");
+    git<Info>(root, fromTeam ? "sharedPreview" : "primaryInfo", { branch })
       .then((data) => {
         if (active) setInfo(data);
       })
@@ -63,10 +71,11 @@ export function PrimaryTest({
       active = false;
       mounted.current = false;
     };
-  }, [root, branch]);
+  }, [root, branch, fromTeam, attempt]);
   const tracking = info?.tracking;
   const source = tracking?.replace(/^refs\/remotes\//, "");
   const tip = remote ? info?.remote : info?.local;
+  const different = shared?.filter((r) => r.head !== tip?.sha);
   const [picked, pickProject] = useState("");
   const godot = tip?.projects.includes(picked) ? picked : tip?.projects[0];
   const command = useCommand || !godot;
@@ -102,6 +111,7 @@ export function PrimaryTest({
         tracking,
         sha: tip.sha,
         remote,
+        shared: shared ? true : undefined,
         approved: true,
       });
       if (!mounted.current) return;
@@ -177,7 +187,7 @@ export function PrimaryTest({
     if (
       !(await confirmAction(
         "Run " +
-          (remote ? source : branch) +
+          (remote || shared ? source : branch) +
           " at " +
           tip.sha.slice(0, 10) +
           " on this device? Only run trusted code. It can download files, change saves and access other folders.\n\n" +
@@ -191,6 +201,7 @@ export function PrimaryTest({
         branch,
         sha: tip.sha,
         remote,
+        shared: shared ? true : undefined,
         tracking,
         approved: true,
         prepare: (!command && before.trim()) || undefined,
@@ -206,7 +217,16 @@ export function PrimaryTest({
         <div className="row">
           <GitBranch />
           <strong className="grow">{branch}</strong>
-          {source && (
+          {shared && (
+            <button
+              className="outline"
+              disabled={!!busy}
+              onClick={() => retry((n) => n + 1)}
+            >
+              Check again
+            </button>
+          )}
+          {source && !shared && (
             <button className="outline" disabled={!!busy} onClick={check}>
               <Download />
               Check for updates
@@ -214,13 +234,25 @@ export function PrimaryTest({
           )}
         </div>
         <p>
-          Run a temporary copy of a commit. Your current workspace stays open.
-          Local edits and installed dependencies are left out.
+          {shared
+            ? "Test a temporary copy of the latest push. Changes still on another device are excluded."
+            : "Run a temporary copy of a commit."}{" "}
+          Your current workspace stays open. Local edits and installed
+          dependencies are left out.
         </p>
         {(busy || status) && <small role="status">{busy || status}</small>}
         {error && <p role="alert">{error}</p>}
         {info && tip && (
           <>
+            {different?.length ? (
+              <p className="differentRevision">
+                {different
+                  .map((r) => r.nickname + " (" + r.head.slice(0, 8) + ")")
+                  .join(", ")}{" "}
+                reported a different commit. This test will use the Git version
+                below.
+              </p>
+            ) : null}
             {[info.local, info.remote].map(
               (commit, i) =>
                 commit &&
@@ -237,7 +269,9 @@ export function PrimaryTest({
                     )}
                     <span>
                       <small>
-                        {i ? "Downloaded from " + source : "Last local commit"}{" "}
+                        {i || shared
+                          ? "Downloaded from " + source
+                          : "Last local commit"}{" "}
                         /{" "}
                         {new Date(Number(commit.date) * 1000).toLocaleString()}
                       </small>

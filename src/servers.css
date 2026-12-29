@@ -968,3 +968,25 @@
   overflow-wrap: anywhere;
   padding-block: 10px;
 }
+
+.teamTestRow {
+  margin-bottom: 6px;
+  gap: 6px;
+}
+.teamTestRow h3 {
+  min-width: 100px;
+  overflow-wrap: anywhere;
+}
+.primaryTest .differentRevision {
+  border-left: 2px solid var(--accent);
+  padding-left: 12px;
+  overflow-wrap: anywhere;
+}
+
+.teamTestRow button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  height: auto;
+  min-height: 32px;
+}

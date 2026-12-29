@@ -7,7 +7,7 @@ import { Gallery, reviewable, type Attachment } from "./media";
 import { activityFor, unseen } from "./catchup";
 import type { Update } from "./catchup";
 import { useEffect, useState, useRef } from "react";
-import { GitBranch, MessageSquare, ArrowRight } from "lucide-react";
+import { GitBranch, MessageSquare, ArrowRight, Play } from "lucide-react";
 import type { Workspace } from "./session";
 import type { Tree } from "./native";
 import { entry, type Entry, type Message } from "./state";
@@ -117,6 +117,8 @@ type Replies = {
 };
 export function SharedWorkspaces({
   visit,
+  test,
+  running,
   replies,
   ws,
   local,
@@ -129,6 +131,8 @@ export function SharedWorkspaces({
   controls,
 }: {
   visit: number;
+  test?: (branch: string, reports: Report[]) => void;
+  running?: string;
   replies: Replies;
   openFile: (item: Attachment) => void;
   selected?: string;
@@ -406,7 +410,7 @@ export function SharedWorkspaces({
                 <button className="teamReturn" onClick={() => readPane(false)}>
                   All workspaces
                 </button>
-                <div className="row">
+                <div className="row wrap teamTestRow">
                   <h3 className="grow" tabIndex={-1}>
                     {info.title}
                   </h3>
@@ -414,6 +418,22 @@ export function SharedWorkspaces({
                     {here ? "Check version" : "Get workspace"}
                     <ArrowRight />
                   </button>
+                  {test && (
+                    <button
+                      className="primary"
+                      title={
+                        running
+                          ? "Show active test for " + running
+                          : "Check the Git server, then review a temporary copy before running"
+                      }
+                      onClick={() => test(name, info.reports || [])}
+                    >
+                      <Play />
+                      {running
+                        ? "Show test / " + running
+                        : "Test pushed version"}
+                    </button>
+                  )}
                 </div>
                 {(name !== info.title || here?.head) && (
                   <small>
@@ -430,7 +450,7 @@ export function SharedWorkspaces({
                 {info.reports?.map((report) => (
                   <small key={report.device}>
                     {report.nickname} / {report.head.slice(0, 8)}
-                    {here && here.head !== report.head
+                    {here?.head && here.head !== report.head
                       ? " / Different from this computer"
                       : ""}
                   </small>
