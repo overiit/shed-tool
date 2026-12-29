@@ -129,6 +129,9 @@ jobs:
           node tests/board-browser.mjs
           node tests/updates.mjs
           node tests/join-browser.mjs
+          node tests/invite-recovery.mjs
+          node tests/project-directory.mjs
+          node tests/preview-saves.mjs
           node tests/server-labels.mjs
           node tests/proxy-browser.mjs
           node tests/replies.mjs
