@@ -1,5 +1,5 @@
 import { copyFileSync } from "node:fs";
-import { desktop } from "./harness.mjs";
+import { addFromBranch, desktop } from "./harness.mjs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
@@ -37,7 +37,7 @@ await desktop(
     copyFileSync(join(tmp, "bin", "codex.exe"), join(tmp, "bin", "gh.exe"));
     git("worktree", "add", "-b", "table", join(tmp, "Table"));
     await title("Refresh");
-    await p.locator("aside .branchrow").filter({ hasText: "table" }).click();
+    await addFromBranch(p, "table");
     await action("Push");
     await btn("Push");
     await submit();

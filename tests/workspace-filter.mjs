@@ -1,4 +1,4 @@
-import { desktop } from "./harness.mjs";
+import { addFromBranch, desktop } from "./harness.mjs";
 import { join } from "node:path";
 import { strict as assert } from "node:assert";
 const branches = [
@@ -78,7 +78,8 @@ await desktop(
         join(tmp, branch.replace("/", "-")),
       );
     await title("Refresh");
-    await items.filter({ hasText: "ui/results" }).waitFor();
+    assert.equal(await items.count(), 2);
+    for (const branch of branches) await addFromBranch(p, branch);
     assert.equal(await items.count(), branches.length + 2);
     await p.keyboard.press("Control+1");
     await current("main");

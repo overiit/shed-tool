@@ -1,4 +1,4 @@
-import { desktop, freePort } from "./harness.mjs";
+import { addFromBranch, desktop, freePort } from "./harness.mjs";
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -10,7 +10,7 @@ await desktop(
     execFileSync("git", ["clone", "-q", repo, second]);
     git("worktree", "add", "-b", "lighting", join(tmp, "Lighting"));
     await title("Refresh");
-    await p.locator(".branchrow").filter({ hasText: "lighting" }).click();
+    await addFromBranch(p, "lighting");
     const active = (text) =>
       p.locator(".top[aria-label=" + JSON.stringify(text) + "]").waitFor();
     await active("Demo kitchen / lighting");

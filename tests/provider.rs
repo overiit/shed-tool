@@ -101,6 +101,17 @@ fn main() {
         other => panic!("Unexpected invocation: {other}"),
     }
     let text = io::read_to_string(io::stdin()).unwrap();
+    if text.starts_with("Return only a 2 to 6 word workspace title")
+        && !text.contains("Brighten the garden")
+    {
+        let prompt = text.split_once("Request: ").unwrap().1;
+        if codex {
+            return println!(
+                "{{\"type\":\"item.completed\",\"item\":{{\"type\":\"agent_message\",\"text\":{prompt}}}}}\n{{\"type\":\"turn.completed\"}}"
+            );
+        }
+        return println!("{{\"type\":\"result\",\"result\":{prompt}}}");
+    }
     if text.contains("This is a read-only investigation.") {
         assert!(args.windows(2).any(|s| s == ["--sandbox", "read-only"]));
         if text.contains("Explore alternatives to this suggestion.") {

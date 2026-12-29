@@ -1,4 +1,4 @@
-import { desktop } from "./harness.mjs";
+import { addFromBranch, desktop } from "./harness.mjs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 
@@ -48,8 +48,7 @@ await desktop(
     git("worktree", "add", "-b", "cafe", side);
     git("-C", side, "commit", "--allow-empty", "-m", "Cafe only");
     await title("Refresh");
-    const cafe = nav.locator(".branchrow").filter({ hasText: "cafe" });
-    await cafe.click();
+    await addFromBranch(p, "cafe");
     await current("cafe");
     const head = (name) => git("rev-parse", name).trim();
     await title("Branches and history");

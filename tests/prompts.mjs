@@ -53,7 +53,7 @@ await desktop(
     await label("Workspace prompt").waitFor();
     assert.match(await label("Workspace prompt").inputValue(), /setup/i);
     await p.locator(".workspaceAdvanced summary").click();
-    await p.getByLabel("Name with Claude Code using prompt text").waitFor();
+    await p.getByText("Named by Claude Code").waitFor();
     assert.equal(
       await p.getByTitle("Read-only review").getAttribute("aria-pressed"),
       "true",
@@ -65,7 +65,7 @@ await desktop(
     await label("Workspace prompt").fill("Inspect the project now");
     await title("Agent and model");
     await btn("Codex default");
-    await p.getByLabel("Name with Codex using prompt text").uncheck();
+    await p.getByText("Named by Codex").waitFor();
     assert(!existsSync(join(tmp, "input-1")));
     await btn("Start in new workspace");
     await p

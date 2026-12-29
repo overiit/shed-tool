@@ -18,7 +18,7 @@ In this demo an expired order kept firing a signal on every frame. We asked Code
 | [![Completed Codex turn with progress and final answer](docs/images/chat.png)](docs/images/chat.png) | [![GDScript in the worktree editor](docs/images/files.png)](docs/images/files.png) |
 | Inspect tool calls, send another instruction or restore a checkpoint. | Find references, change a file and save it to this checkout. |
 
-- **Workspaces.** Try a change on a separate Git worktree. Switch back to the main checkout without moving your edits.
+- **Workspaces.** Try a change on a separate Git worktree. Switch back to the main checkout without moving your edits. The sidebar lists the main checkout and workspaces opened in Shed. Choose **Add workspace from branch** beside Workspaces to find an existing folder or check out a local or fetched branch. Fetch first for new remote branches. Team work lists teammates' workspaces. The selected agent names new workspaces from the prompt or attachment labels and imported workspaces from the branch name. If the agent is unavailable, Shed uses a local label. Right-click a workspace to retry naming without renaming its Git branch.
 - **Chat.** Add files, folders and feedback. Queue a follow-up or steer the current task. Codex and Claude Code use their own signed-in CLIs.
 - **Files.** Edit UTF-8 files up to 2 MiB. Search the worktree, preview highlighted GDScript or HTML source and follow supported file references with Ctrl+click. HTML source opens without executing the page.
 - **Assets.** Compare images, preview audio and video, inspect models, and organize files with tags and attributes.

@@ -21,6 +21,11 @@ mockIPC(
     if (cmd === "plugin:dialog|open" && window.picker) return window.picker();
     if (cmd.startsWith("plugin:")) return;
     const { service, op } = data;
+    if (
+      window.branchFixture &&
+      (service === "git" || (service === "agent" && op === "title"))
+    )
+      return window.branchFixture(data);
     switch (service + "/" + op) {
       case "assets/index":
         return ["README.md"];

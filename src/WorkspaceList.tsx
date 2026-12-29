@@ -11,10 +11,10 @@ import {
   MessageSquare,
   Pin,
   Search,
-  Users,
   X,
 } from "lucide-react";
 import { RightClick, type Action } from "./Navigation";
+import { treeKey as branchId } from "./workspace-branches";
 import type { Tree } from "./native";
 import type { Workspace } from "./session";
 import type { Chat } from "./state";
@@ -27,7 +27,7 @@ type Props = {
   home?: Tree;
   active: string;
   thread: string;
-  remote: [string, { title: string; names: Set<string> }][];
+  add?: React.ReactNode;
   title: (tree: Tree) => string;
   open: (path: string, thread?: string) => void;
   hide: (path: string) => void;
@@ -48,7 +48,7 @@ export function WorkspaceList({
   active,
   thread,
   home,
-  remote,
+  add,
   title,
   open,
   hide,
@@ -63,7 +63,7 @@ export function WorkspaceList({
   const menu = useContext(RightClick);
   const term = query.trim();
   const browsing = chats || !!term;
-  const total = trees.length + remote.length;
+  const total = trees.length;
   const pinned = (tree: Tree) =>
     tree !== home && ws.p.workspaceModes?.[tree.path] === "pinned";
   const label = (tree: Tree) =>
@@ -75,12 +75,7 @@ export function WorkspaceList({
     : trees.filter(
         (t) => !term || matches(label(t) + " " + title(t), t.branch),
       );
-  const others = chats
-    ? []
-    : remote.filter(([branch, t]) => !term || matches(t.title, branch));
-  const branchTrees = new Map(
-    trees.map((t) => [t.branch || "detached-" + t.head.slice(0, 8), t]),
-  );
+  const branchTrees = new Map(trees.map((t) => [branchId(t), t]));
   const topics = (browsing || total < 2 ? ws.p.chats : [])
     .flatMap((c) => {
       const tree = branchTrees.get(c.branch);
@@ -113,16 +108,13 @@ export function WorkspaceList({
         Number(b.working) - Number(a.working) ||
         Number(b.queued) - Number(a.queued),
     );
-  const matchesCount =
-    local.length + others.length + (browsing ? topics.length : 0);
+  const matchesCount = local.length + (browsing ? topics.length : 0);
   const toolbar = total > 1 || topics.length > 1 || browsing;
   const treeKey = (tree: Tree) => "tree:" + tree.path;
   const chatKey = (chat: Chat) => "chat:" + chat.id;
-  const teamKey = (name: string) => "team:" + name;
   const keys = [
     ...local.map(treeKey),
     ...(browsing ? topics.map(({ c }) => chatKey(c)) : []),
-    ...others.map(([branch]) => teamKey(branch)),
   ];
   const current = chats ? "chat:" + thread : "tree:" + active;
   const stop = keys.includes(roving)
@@ -150,6 +142,7 @@ export function WorkspaceList({
     setRoving("");
   }
   function keyboard(event: KeyboardEvent<HTMLElement>) {
+    if ((event.target as HTMLElement).closest("[popover]")) return;
     if (
       event.nativeEvent.isComposing ||
       event.altKey ||
@@ -254,7 +247,7 @@ export function WorkspaceList({
         {pinned(t) ? <Pin /> : <GitBranch />}
         <strong>
           {name}
-          {term && !main && name !== branch && <small>{branch}</small>}
+          {!main && name !== branch && <small>{branch}</small>}
         </strong>
         {running ? (
           <small className="running">Working</small>
@@ -295,6 +288,7 @@ export function WorkspaceList({
             </button>
           )}
           {previous}
+          {add}
           <button
             title="Workspace storage"
             onClick={() => panel("Workspace storage")}
@@ -365,20 +359,6 @@ export function WorkspaceList({
               ) : null}
             </button>
           ))}
-        {others.length > 0 && <div className="listGroup">Team workspaces</div>}
-        {others.map(([name, t]) => (
-          <button
-            className="branchrow"
-            key={teamKey(name)}
-            {...tab(teamKey(name))}
-            title={name + " / " + [...t.names].join(", ")}
-            onClick={() => panel("Team work", name)}
-          >
-            <Users />
-            <strong>{t.title}</strong>
-            <small>{[...t.names][0]}</small>
-          </button>
-        ))}
         {browsing && !matchesCount && (
           <small className="noResults">
             {chats

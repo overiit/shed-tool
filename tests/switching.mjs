@@ -1,4 +1,4 @@
-import { desktop } from "./harness.mjs";
+import { addFromBranch, desktop } from "./harness.mjs";
 import { join } from "node:path";
 import {
   existsSync,
@@ -22,7 +22,8 @@ await desktop("switching", async ({ p, git, tmp, btn, label, title, snap }) => {
     await kitchen.click({ button: "right" });
     await p.getByRole("menuitem", { name, exact: true }).click();
   };
-  await kitchen.waitFor();
+  await addFromBranch(p, "kitchen");
+  await p.keyboard.press("Control+1");
   await action("Pin workspace");
   await kitchen.click();
   await label("Message").fill("Queue fixture queued");

@@ -1,4 +1,4 @@
-import { desktop } from "./harness.mjs";
+import { addFromBranch, desktop } from "./harness.mjs";
 import { join } from "node:path";
 import { existsSync, writeFileSync, mkdirSync, readFileSync } from "node:fs";
 import assert from "node:assert/strict";
@@ -18,7 +18,8 @@ await desktop("lifecycle", async ({ p, git, tmp, btn, label, title, snap }) => {
     await kitchen.click({ button: "right" });
     await p.getByRole("menuitem", { name, exact: true }).click();
   };
-  await kitchen.waitFor();
+  await addFromBranch(p, "kitchen");
+  await p.keyboard.press("Control+1");
   await p.keyboard.press("Control+2");
   await p.locator(".branchrow.here").filter({ hasText: "kitchen" }).waitFor();
   await p.keyboard.down("Control");
