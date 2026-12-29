@@ -543,9 +543,17 @@ export function Servers({
   const visible = availableRows.filter(matchesFilter);
   const choosing =
     !form && !localMode && !grant && !creating && !guide && !!selected;
-  const matched =
-    !clone && candidates.length === 1 && candidates.includes(path);
+  function focusFolder() {
+    requestAnimationFrame(() =>
+      document
+        .querySelector<HTMLElement>(
+          '.joinProject .projectFolder [aria-label="Local checkout"]',
+        )
+        ?.focus(),
+    );
+  }
   function download() {
+    focusFolder();
     copy(true);
     folder(undefined);
   }
@@ -934,12 +942,24 @@ export function Servers({
                     : "Checking for a project copy...")}
               </small>
             )}
-            {!matched && (
+            <ProjectFolder
+              key={selected.id + String(clone)}
+              clone={!!clone}
+              path={path}
+              name={selected.repo || slug(selected.name, [])}
+              current={current}
+              candidates={candidates}
+              proposed={proposed}
+              folder={folder}
+              busy={busy}
+              download={selected.repo || available ? download : undefined}
+            >
               <div className="seg row">
                 <button
                   aria-pressed={!clone}
                   disabled={busy}
                   onClick={() => {
+                    focusFolder();
                     copy(false);
                     folder(candidates.length ? automatic : current);
                   }}
@@ -956,46 +976,34 @@ export function Servers({
                   </button>
                 )}
               </div>
-            )}
-            {clone && selected.repo && !source && (
-              <p role="alert">
-                This address cannot be downloaded here. Get a local copy with
-                Git and choose I have the folder.
-              </p>
-            )}
-            {clone && options.length > 1 && (
-              <label>
-                Download using
-                <select
-                  aria-label="Download using"
-                  value={source.url}
-                  onChange={(e) => selectTransport(e.target.value)}
-                >
-                  {options.map((o) => (
-                    <option key={o.url} value={o.url}>
-                      {o.label} /{" "}
-                      {o.label === "HTTPS" ? "Git sign-in" : "SSH key"}
-                    </option>
-                  ))}
-                </select>
-                {source.url !== selected.repo && <small>{source.url}</small>}
-                <small>
-                  Use the Git account that has access to this repository.
-                </small>
-              </label>
-            )}
-            <ProjectFolder
-              key={selected.id + String(clone)}
-              clone={!!clone}
-              path={path}
-              name={selected.repo || slug(selected.name, [])}
-              current={current}
-              candidates={candidates}
-              proposed={proposed}
-              folder={folder}
-              busy={busy}
-              download={selected.repo || available ? download : undefined}
-            />
+              {clone && selected.repo && !source && (
+                <p role="alert">
+                  This address cannot be downloaded here. Get a local copy with
+                  Git and choose I have the folder.
+                </p>
+              )}
+              {clone && options.length > 1 && (
+                <label>
+                  Download using
+                  <select
+                    aria-label="Download using"
+                    value={source.url}
+                    onChange={(e) => selectTransport(e.target.value)}
+                  >
+                    {options.map((o) => (
+                      <option key={o.url} value={o.url}>
+                        {o.label} /{" "}
+                        {o.label === "HTTPS" ? "Git sign-in" : "SSH key"}
+                      </option>
+                    ))}
+                  </select>
+                  {source.url !== selected.repo && <small>{source.url}</small>}
+                  <small>
+                    Use the Git account that has access to this repository.
+                  </small>
+                </label>
+              )}
+            </ProjectFolder>
             {transfer.indicator}
             {current && !config && !clone && current === path && copyChoice}
             <SharingScope

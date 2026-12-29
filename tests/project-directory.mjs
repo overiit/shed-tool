@@ -180,7 +180,30 @@ await browserFixture("join-browser", async (p, open, origin) =>
     await snap("join-project-narrow");
     await click("Download a copy");
     await p.getByText(/Shed will create this folder/).waitFor();
+    const focusCheck = () =>
+      p.waitForFunction(
+        () =>
+          document.activeElement?.getAttribute("aria-label") ===
+          "Local checkout",
+      );
+    await focusCheck();
+    const pick = () => p.getByTitle("Choose local folder").click();
+    await p.evaluate(() => {
+      window.picker = () => {
+        throw Error("picker failure");
+      };
+    });
+    await pick();
+    await p.getByText(/Could not open the folder picker/).waitFor();
+    await p.evaluate(() => {
+      window.picker = () =>
+        new Promise((resolve) => (window.finishPick = resolve));
+    });
+    await pick();
+    await p.waitForFunction(() => !!window.finishPick);
     await click("I have the folder");
+    await focusCheck();
+    await p.evaluate(() => window.finishPick("/late"));
     assert.equal(
       await label("Local checkout").textContent(),
       "/studio/kitchen",

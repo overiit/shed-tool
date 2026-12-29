@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { CircleCheck, FolderOpen } from "lucide-react";
 import { downloadFolder } from "./Download";
@@ -14,7 +14,9 @@ export function ProjectFolder({
   folder,
   name,
   download,
+  children,
 }: {
+  children: ReactNode;
   clone: boolean;
   busy: boolean;
   path: string;
@@ -25,12 +27,15 @@ export function ProjectFolder({
   name: string;
   download?: () => void;
 }) {
+  const [picking, setPicking] = useState(false);
+  const [error, warn] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const [editing, edit] = useState(false);
   const matched = !clone && candidates.includes(path);
   const ready = matched && candidates.length === 1 && !editing;
   return (
     <section className={ready ? "projectFolder folderReady" : "projectFolder"}>
+      {!ready && children}
       {!clone && (candidates.length > 1 || (candidates.length && !path)) ? (
         <div className="folderMatches">
           <strong>Matching folders</strong>
@@ -66,7 +71,7 @@ export function ProjectFolder({
             "Project folder"
           )}
           {ready ? (
-            <output aria-label="Local checkout" dir="ltr">
+            <output tabIndex={-1} aria-label="Local checkout" dir="ltr">
               {path}
             </output>
           ) : (
@@ -77,19 +82,37 @@ export function ProjectFolder({
                 aria-label="Local checkout"
                 title={path}
                 dir="ltr"
-                disabled={busy}
+                disabled={busy || picking}
                 value={path}
                 onChange={(e) => {
+                  warn("");
                   edit(true);
                   folder(e.target.value);
                 }}
               />
               <button
                 title="Choose local folder"
-                disabled={busy}
+                disabled={busy || picking}
                 onClick={async () => {
-                  const dir = await open({ directory: true });
-                  if (dir) folder(clone ? downloadFolder(dir, name) : dir);
+                  const node = input.current;
+                  warn("");
+                  setPicking(true);
+                  try {
+                    const dir = await open({ directory: true });
+                    if (
+                      dir &&
+                      node &&
+                      input.current === node &&
+                      node.value === path
+                    )
+                      folder(clone ? downloadFolder(dir, name) : dir);
+                  } catch {
+                    warn(
+                      "Could not open the folder picker. Enter the path here.",
+                    );
+                  } finally {
+                    setPicking(false);
+                  }
                 }}
               >
                 <FolderOpen />
@@ -97,24 +120,22 @@ export function ProjectFolder({
             </div>
           )}
         </label>
-        {matched && candidates.length === 1 && (
+        {ready && (
           <div className="row">
-            {ready && (
-              <button
-                className="outline"
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  edit(true);
-                  requestAnimationFrame(() => {
-                    input.current?.focus();
-                    input.current?.select();
-                  });
-                }}
-              >
-                Change folder
-              </button>
-            )}
+            <button
+              className="outline"
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                edit(true);
+                requestAnimationFrame(() => {
+                  input.current?.focus();
+                  input.current?.select();
+                });
+              }}
+            >
+              Change folder
+            </button>
             {download && (
               <button type="button" disabled={busy} onClick={download}>
                 Download a copy
@@ -123,6 +144,7 @@ export function ProjectFolder({
           </div>
         )}
       </div>
+      {error && <small role="alert">{error}</small>}
       {clone && proposed && (
         <small>
           Shed will create this folder when you start the download. You can
