@@ -771,6 +771,7 @@ export function Feed({
                                 );
                               const device = matches[0];
                               const approved = await reviewAction(
+                                ws,
                                 root,
                                 device,
                                 action,

@@ -262,6 +262,9 @@
   cursor: pointer;
   font-weight: 550;
 }
+.runnerCheckStatus {
+  flex: 1 1 190px;
+}
 .runnerCheck[data-warning="true"] summary,
 .runnerWarning {
   color: var(--accent);

@@ -224,6 +224,17 @@ await linuxTest(async (home) => {
         id,
       ),
     );
+    await wait("runner tool report", () =>
+      execute(() => {
+        const report = document.querySelector(
+          '.runnerReview details.runnerCheck[data-fresh="true"]',
+        );
+        return (
+          report?.textContent.includes("node on PATH") &&
+          report.textContent.includes("Git on PATH")
+        );
+      }),
+    );
     await capture("runner-review");
     await approve(
       'dialog[open][aria-label="Review runner command"]',
@@ -246,6 +257,18 @@ await linuxTest(async (home) => {
           .querySelector(".runnerProgress")
           ?.innerText.includes("Save ZIP as..."),
       ),
+    );
+    assert(
+      await execute(() => {
+        const elapsed = document.querySelector(
+          '.runnerProgress [title="Total time including setup and transfer"]',
+        );
+        return (
+          !!elapsed &&
+          /^(Under 1s|[1-9]\d*s|[1-9]\d*m \d+s)$/.test(elapsed.innerText) &&
+          !document.body.innerText.includes("Export dinner finished in ")
+        );
+      }),
     );
     await capture("runner-ready");
     await wait("runner log", () =>

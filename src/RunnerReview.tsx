@@ -2,7 +2,8 @@ import { RunnerCheck } from "./RunnerCheck";
 import { useState } from "react";
 import { chooseAction } from "./confirm";
 import { git } from "./native";
-import { deviceOS } from "./runner-client";
+import { checkDevice, DeviceUnavailable, deviceOS } from "./runner-client";
+import type { Workspace } from "./session";
 import type { Device } from "../sync/runner-api";
 
 type Change = { status: string; path: string };
@@ -40,10 +41,21 @@ function Files({ changes }: { changes: Change[] }) {
 }
 
 export async function reviewAction(
+  ws: Workspace,
   root: string,
   device: Device,
   action: string,
 ) {
+  const client = ws.client;
+  const connected = () => {
+    if (!client || client !== ws.client)
+      throw new DeviceUnavailable(
+        "Server changed. Cancel and select the command again.",
+        true,
+      );
+    return client;
+  };
+  connected();
   const { head, tree, changes } = await git<{
     head: string;
     tree: string;
@@ -52,6 +64,16 @@ export async function reviewAction(
   if (!head || !tree || !Array.isArray(changes))
     throw Error("Update Shed to review the workspace before sending it.");
   const zip = device.builds?.includes(action);
+  const refresh = async (signal: AbortSignal) => {
+    const updated = await checkDevice(
+      connected().config,
+      device,
+      action,
+      signal,
+    );
+    connected();
+    return updated;
+  };
   const answer = await chooseAction(
     "Review runner command",
     <div className="runnerReview">
@@ -67,7 +89,7 @@ export async function reviewAction(
         The computer runs its own saved command with this name. Only use a
         trusted device.
       </p>
-      <RunnerCheck device={device} action={action} />
+      <RunnerCheck device={device} action={action} refresh={refresh} />
       <div>
         Commit <code>{head}</code>
       </div>

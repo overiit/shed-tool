@@ -28,6 +28,23 @@ function duration(ms: number) {
     ? seconds + "s"
     : Math.floor(seconds / 60) + "m " + (seconds % 60) + "s";
 }
+export function elapsedTime(
+  message: Message,
+  now: number,
+  working = message.state === "working",
+) {
+  const job = message.remoteAction;
+  const end = working ? now : job?.ended;
+  if (
+    end == null ||
+    (!working &&
+      (message.runnerOrigin ||
+        (job?.artifact && message.text.startsWith(job.name + " finished in "))))
+  )
+    return;
+  const elapsed = end - message.at;
+  return elapsed < 1000 ? "Under 1s" : duration(elapsed);
+}
 
 function jobInfo(message: Message): NonNullable<Message["remoteAction"]> {
   return (
@@ -208,6 +225,7 @@ export function RunnerProgress({
     : jobInfo(message);
   const working = !end && (message.state === "working" || !!live);
   const [now, clock] = useState(Date.now);
+  const elapsed = elapsedTime(message, now, working);
   const [show, expand] = useState(false);
   useEffect(() => {
     if (!working) return;
@@ -299,8 +317,10 @@ export function RunnerProgress({
         <strong role="status" className="grow">
           {status}
         </strong>
-        {working || (job.ended && !message.runnerOrigin) ? (
-          <small>{duration((job.ended || now) - message.at)}</small>
+        {elapsed ? (
+          <small title="Total time including setup and transfer">
+            {elapsed}
+          </small>
         ) : null}
         {working &&
           job.stage !== "applying" &&

@@ -601,7 +601,6 @@ async function runJob(
     retain = true;
     stage = "running";
     if (work.kind === "action") note("Running " + work.action);
-    const started = Date.now();
     const result = await execute(work, worker, root, actions, signal, event);
     signal.throwIfAborted();
     note("Checking for changes", "collecting");
@@ -653,9 +652,7 @@ async function runJob(
         );
         result.text =
           work.action +
-          " finished in " +
-          Math.max(1, Math.round((Date.now() - started) / 1000)) +
-          "s. Open Runners > Recent builds within 24 hours.";
+          " is available in Runners > Recent builds for up to 24 hours.";
       } catch (e) {
         signal.throwIfAborted();
         result.buildError =

@@ -25,6 +25,9 @@ window.setup = (config) => {
       throw Error("unexpected submission");
     },
   };
+  window.switchAccount = () => {
+    ws.client = { ...ws.client };
+  };
   root.render(
     <Modal title="Runners" close={() => {}}>
       <Runner

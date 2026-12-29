@@ -8,7 +8,7 @@ import {
   watchRunner,
   type Target,
 } from "../src/runner-client";
-import { actionStatus } from "../src/RunnerProgress";
+import { actionStatus, elapsedTime } from "../src/RunnerProgress";
 import { VERSION, serverHeaders } from "../sync/version";
 
 const oldWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
@@ -157,6 +157,24 @@ function fixture(
   return { ws, job, run, message, calls };
 }
 
+test("build duration includes setup and transfer once, including legacy replies", async () => {
+  const { message, run } = fixture(true, () => ready);
+  const action = message.remoteAction!;
+  expect(elapsedTime(message, message.at + 500)).toBe("Under 1s");
+  await run();
+  message.state = "done";
+  expect(action.artifact).toEqual(origin);
+  action.ended = message.at + 950;
+  expect(elapsedTime(message, message.at + 9000)).toBe("Under 1s");
+  action.ended = message.at + 63000;
+  expect(elapsedTime(message, message.at + 72000)).toBe("1m 3s");
+  message.text =
+    "Export finished in 1s. Open Runners > Recent builds within 24 hours.";
+  expect(elapsedTime(message, message.at + 72000)).toBeUndefined();
+  delete action.ended;
+  message.text = "Recovered build";
+  expect(elapsedTime(message, message.at + 72000)).toBeUndefined();
+});
 test("changed files or a different commit invalidate runner command consent", async () => {
   for (const field of ["head", "tree"] as const) {
     const { job, run, calls, message } = fixture(true, () => ready);

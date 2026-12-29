@@ -257,6 +257,52 @@ export async function recoverRunner(
       : [text, error].filter(Boolean).join("\n"),
   };
 }
+export class DeviceUnavailable extends Error {
+  constructor(
+    message: string,
+    readonly changed = false,
+  ) {
+    super(message);
+  }
+}
+export async function checkDevice(
+  config: Config,
+  device: Device,
+  action: string | undefined,
+  signal: AbortSignal,
+) {
+  const latest = (
+    await runnerCall<Device[]>(config, "", undefined, signal)
+  ).find((item) => item.id === device.id);
+  if (!latest?.approved)
+    throw new DeviceUnavailable(
+      "Runner unavailable. Check access under Settings > Runners or select This computer.",
+    );
+  if (latest.compatible === false)
+    throw new DeviceUnavailable("Update Shed on the runner before retrying.");
+  if (!latest.online)
+    throw new DeviceUnavailable(
+      "Runner offline. Restart it on that computer or select This computer.",
+    );
+  if (latest.busy)
+    throw new DeviceUnavailable(
+      "Runner busy. Wait for the active job or choose another device.",
+    );
+  if (
+    !allowed(latest.scope ?? "both", action ? "action" : "agent") ||
+    (action &&
+      (!latest.actions.includes(action) ||
+        latest.name !== device.name ||
+        latest.platform !== device.platform ||
+        !!latest.builds?.includes(action) !==
+          !!device.builds?.includes(action)))
+  )
+    throw new DeviceUnavailable(
+      "The runner no longer offers this work. Cancel and select the device and command again.",
+      true,
+    );
+  return latest;
+}
 export async function runRemote(
   target: Target,
   root: string,
@@ -290,35 +336,7 @@ export async function runRemote(
     }
   };
   note("Checking " + device.name);
-  const latest = (
-    await runnerCall<Device[]>(config, "", undefined, signal)
-  ).find((item) => item.id === device.id);
-  if (!latest?.approved)
-    throw Error(
-      "Runner unavailable. Check access under Settings > Runners or select This computer.",
-    );
-  if (latest.compatible === false)
-    throw Error("Update Shed on the runner before retrying.");
-  if (!latest.online)
-    throw Error(
-      "Runner offline. Restart it on that computer or select This computer.",
-    );
-  if (latest.busy)
-    throw Error(
-      "Runner busy. Wait for the active job or choose another device.",
-    );
-  if (
-    !allowed(latest.scope ?? "both", action ? "action" : "agent") ||
-    (action &&
-      (!latest.actions.includes(action) ||
-        latest.name !== device.name ||
-        latest.platform !== device.platform ||
-        !!latest.builds?.includes(action) !==
-          !!device.builds?.includes(action)))
-  )
-    throw Error(
-      "The runner no longer offers this work. Review device access in Settings > Runners.",
-    );
+  await checkDevice(config, device, action, signal);
   note("Preparing workspace for " + device.name);
   const snapshot = await git<Snapshot>(root, "runnerSnapshot", {
     checkpoint: message.checkpoint,

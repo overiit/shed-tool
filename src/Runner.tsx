@@ -633,6 +633,7 @@ export function Runner({
                             onClick={() =>
                               run(async () => {
                                 const approved = await reviewAction(
+                                  ws,
                                   root,
                                   device,
                                   action,

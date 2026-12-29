@@ -113,15 +113,38 @@ await browserFixture("runner-check", async (p, open, origin) =>
       });
       await p.setViewportSize({ width: 980, height: 940 });
       await p.clock.install();
+      let state = "registering";
+      await p.route("**/v1/runners", async (route) => {
+        if (route.request().method() !== "GET" || state === "fresh")
+          return route.continue();
+        const response = await route.fetch();
+        const list = await response.json();
+        if (state === "busy") list[0].busy = true;
+        else delete list[0].check;
+        await route.fulfill({ response, json: list });
+      });
       await p.evaluate((c) => window.setup(c), config);
       const review = p.getByRole("dialog", { name: "Review runner command" });
+      await p
+        .locator(".runnerActions")
+        .getByText("Check scripts", { exact: true })
+        .click();
+      const checking = review.getByText("Checking tools on Kitchen builds...");
+      await checking.waitFor();
+      await review.screenshot({
+        path: ".context/screens/runner-registering.png",
+      });
+      state = "fresh";
+      await review.getByText("Found bun and Git").waitFor();
+      await review.screenshot({ path: ".context/screens/runner-checked.png" });
+      await review.getByRole("button", { name: "Cancel" }).click();
       const action = async (name) => {
         await p
           .locator(".runnerActions")
           .getByText(name, { exact: true })
           .click();
         await review.waitFor();
-        const details = review.locator(".runnerCheck");
+        const details = review.locator("details.runnerCheck");
         await details.waitFor();
         if (!(await details.evaluate((e) => e.open)))
           await details.locator("summary").click();
@@ -158,10 +181,62 @@ await browserFixture("runner-check", async (p, open, origin) =>
       );
       await cancel();
       const held = await action("Build for Apple");
-      assert.doesNotMatch(await held.innerText(), /Earlier check/);
+      assert.match(await held.innerText(), /xcodebuild/);
+      state = "registering";
+      await held.locator("summary").focus();
       await p.clock.fastForward(22000);
       await held.getByText(/Earlier check/).waitFor();
-      assert.match(await held.innerText(), /xcodebuild/);
+      assert(
+        await held.evaluate(
+          (el) =>
+            el.open && document.activeElement === el.querySelector("summary"),
+        ),
+      );
+      state = "fresh";
+      await held.getByText(/Earlier check/).waitFor({ state: "hidden" });
+      assert(
+        await held.evaluate(
+          (el) =>
+            el.open && document.activeElement === el.querySelector("summary"),
+        ),
+      );
+      state = "busy";
+      await p.clock.fastForward(22000);
+      await review.getByText(/Runner busy/).waitFor();
+      assert(
+        await review
+          .getByRole("status")
+          .evaluate((el) => el === document.activeElement),
+      );
+      assert.equal(await held.count(), 0);
+      state = "registering";
+      await review.getByRole("button", { name: "Check again" }).click();
+      await checking.waitFor();
+      assert(
+        await review
+          .getByRole("status")
+          .evaluate((el) => el === document.activeElement),
+      );
+      await p.clock.fastForward(11000);
+      await review.getByText(/tool check timed out/).waitFor();
+      await review.getByRole("button", { name: "Check again" }).click();
+      await review.getByText(/No tool report yet/).waitFor({ timeout: 15000 });
+      assert(
+        await review.getByRole("button", { name: "Run once" }).isEnabled(),
+      );
+      await review.screenshot({ path: ".context/screens/runner-delayed.png" });
+      state = "fresh";
+      await review.getByRole("button", { name: "Check again" }).click();
+      await held.waitFor();
+      assert.match(await held.textContent(), /xcodebuild/);
+      await p.evaluate(() => window.switchAccount());
+      await p.clock.fastForward(22000);
+      await review.getByText(/Server changed/).waitFor();
+      assert.equal(await held.count(), 0);
+      assert.equal(
+        await review.getByRole("button", { name: "Check again" }).count(),
+        0,
+      );
       await cancel();
       assert.equal(sent.length, 0);
       assert(!existsSync(marker));
