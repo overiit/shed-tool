@@ -141,6 +141,63 @@
   overflow: hidden;
   clip-path: inset(50%);
 }
+.linkedTasks:empty {
+  display: none;
+}
+.linkedTasks {
+  display: flex;
+  gap: 4px;
+  overflow: auto;
+  max-width: 100%;
+}
+.linkedTasks .taskJump {
+  flex: none;
+}
+.boardTools {
+  gap: 6px;
+  min-width: 0;
+  flex: none;
+  margin-block: -6px;
+}
+.boardKeys {
+  padding-left: 4px;
+  font-size: 12px;
+}
+.boardTools button {
+  min-height: 28px;
+  padding: 4px 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.boardTools .branchScope {
+  min-width: 0;
+  max-width: 240px;
+}
+.branchScope span,
+.taskContinue span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.boardTools button svg,
+.taskContinue svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.boardTools:has(+ .taskBoard:not(.listBoard)) .jumpLane {
+  display: none;
+}
+.boardTools .density[aria-pressed="true"] {
+  background: var(--hover);
+  color: var(--accent);
+}
+.laneMarker {
+  color: var(--stage, var(--muted));
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
 .taskBoard {
   display: grid;
   grid-template-columns: repeat(4, minmax(210px, 1fr));
@@ -165,12 +222,18 @@
     background 0.15s,
     box-shadow 0.15s;
 }
+.laneMarker[data-stage="0"] {
+  --stage: var(--muted);
+}
+.laneMarker[data-stage="1"],
 .taskBoard > section[data-stage="1"] {
   --stage: var(--accent);
 }
+.laneMarker[data-stage="2"],
 .taskBoard > section[data-stage="2"] {
   --stage: #89a9d8;
 }
+.laneMarker[data-stage="3"],
 .taskBoard > section[data-stage="3"] {
   --stage: #89b992;
 }
@@ -188,36 +251,6 @@
   background: color-mix(in srgb, var(--side) 50%, var(--bg));
   flex-wrap: nowrap;
 }
-.taskBoard > section > header i {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  border: 1.5px solid var(--stage);
-}
-.taskBoard > section[data-stage="0"] > header i {
-  border-style: dashed;
-}
-.taskBoard > section[data-stage="1"] > header i {
-  background: linear-gradient(to right, var(--stage) 50%, transparent 50%);
-}
-.taskBoard > section[data-stage="2"] > header i {
-  box-shadow: inset 0 0 0 2px var(--side);
-  background: var(--stage);
-}
-.taskBoard > section[data-stage="3"] > header i {
-  display: grid;
-  place-items: center;
-  background: var(--stage);
-}
-.taskBoard > section[data-stage="3"] > header i::before {
-  content: "";
-  display: block;
-  width: 6px;
-  height: 3px;
-  border-left: 1.5px solid var(--side);
-  border-bottom: 1.5px solid var(--side);
-  transform: translateY(-1px) rotate(-45deg);
-}
 .taskBoard > section > header small {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
@@ -232,6 +265,11 @@
   position: relative;
   margin: 0 0 8px;
   transition: opacity 0.15s;
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 90px;
+}
+.taskBoard .taskCard:is(:focus-within, :hover) {
+  content-visibility: visible;
 }
 .taskBoard .taskCard[data-dragging="true"] {
   opacity: 0.35;
@@ -372,6 +410,57 @@
   height: 17px;
   flex: none;
 }
+.taskBoard .taskContinue {
+  color: var(--text);
+  font-size: 12px;
+  justify-content: space-between;
+  padding: 4px 9px;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 5px;
+  background: var(--hover);
+}
+.taskBoard .taskContinue:hover {
+  color: var(--accent);
+}
+.taskBoard:not(.listBoard) .taskCard:has(.taskContinue) .boardItem {
+  padding-bottom: 47px;
+}
+.taskBoard:not(.listBoard) .taskContinue {
+  position: absolute;
+  bottom: 9px;
+  left: 10px;
+  width: calc(100% - 20px);
+}
+.taskBoard[data-compact="true"]:not(.listBoard) .boardItem {
+  gap: 0;
+  padding: 9px 10px;
+}
+.taskBoard[data-compact="true"]:not(.listBoard) .taskCard:has(.taskContinue) {
+  contain-intrinsic-block-size: auto 78px;
+}
+.taskBoard[data-compact="true"]:not(.listBoard)
+  .taskCard:has(.taskContinue)
+  .boardItem {
+  padding-bottom: 35px;
+}
+.taskBoard[data-compact="true"]:not(.listBoard) .taskContinue {
+  min-height: 24px;
+  bottom: 5px;
+}
+.taskBoard[data-compact="true"] .taskCard {
+  margin-bottom: 4px;
+  contain-intrinsic-block-size: auto 60px;
+}
+.taskBoard[data-compact="true"] .boardItem strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.taskBoard[data-compact="true"] .taskMenu {
+  top: 3px;
+}
 .taskBoard.listBoard {
   display: block;
 }
@@ -388,6 +477,7 @@
   padding-block: 4px;
 }
 .listBoard .taskCard {
+  contain-intrinsic-block-size: auto 47px;
   margin: 0;
 }
 .listBoard .boardItem {
@@ -434,7 +524,45 @@
   background: none;
   color: var(--muted);
 }
+.listBoard .taskCard:has(.taskContinue) .boardItem {
+  padding-right: 180px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+}
+.listBoard .taskContinue {
+  position: absolute;
+  inset-block: 0;
+  right: 38px;
+  height: 28px;
+  margin-block: auto;
+  width: 130px;
+}
+.listBoard[data-compact="true"] .taskCard {
+  margin-bottom: 0;
+  contain-intrinsic-block-size: auto 36px;
+}
+.listBoard[data-compact="true"] .taskCard .boardItem {
+  min-height: 36px;
+  padding-block: 5px;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.listBoard[data-compact="true"] .taskLinks {
+  grid-column: 2;
+}
+.listBoard[data-compact="true"] .taskCard .taskMenu {
+  top: 50%;
+}
+@container (max-width:890px) {
+  .boardTools:has(+ .taskBoard:not(.listBoard)) .jumpLane {
+    display: inline-flex;
+  }
+  .boardKeys {
+    display: none;
+  }
+}
 @container (max-width:690px) {
+  .taskBoard:not(.listBoard) {
+    grid-template-columns: repeat(4, max(230px, calc((100% - 12px) / 2)));
+  }
   .catalog > header {
     flex-wrap: wrap;
     gap: 8px;
@@ -445,6 +573,9 @@
   .listBoard .boardItem {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 6px;
+  }
+  .listBoard .taskCard:has(.taskContinue) .boardItem {
+    grid-template-columns: minmax(0, 1fr) auto;
   }
   .listBoard .taskBlurb {
     display: none;
@@ -462,12 +593,23 @@
     padding-inline: 6px;
   }
   .taskBoard:not(.listBoard) {
-    grid-template-columns: repeat(4, minmax(230px, 82%));
+    grid-template-columns: repeat(4, max(230px, 82%));
   }
   .listBoard .boardItem {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
+  }
+  .listBoard .taskCard:has(.taskContinue) .boardItem {
+    padding-right: 36px;
+    padding-bottom: 40px;
+  }
+  .listBoard .taskContinue {
+    top: auto;
+    bottom: 6px;
+    left: 12px;
+    margin-block: 0;
+    width: calc(100% - 52px);
   }
   .listBoard .taskLinks {
     max-width: 100%;
