@@ -13,6 +13,9 @@ export type Report = {
   title?: string;
   key: string;
   source: Source;
+  specialist?: boolean;
+  incomplete?: boolean;
+  stopped?: "interrupted" | "failed";
   usage: Record<string, number>;
 };
 const fields = [
@@ -23,6 +26,37 @@ const fields = [
   "cache_creation_input_tokens",
   "total_cost_usd",
 ] as const;
+
+export function readUsage(value: unknown) {
+  const data = (value && typeof value === "object" ? value : {}) as Record<
+    string,
+    unknown
+  >;
+  const usage: Report["usage"] = {};
+  let incomplete = false;
+  for (const field of fields) {
+    const n = data[field];
+    if (
+      typeof n === "number" &&
+      Number.isFinite(n) &&
+      n >= 0 &&
+      (field === "total_cost_usd" || Number.isSafeInteger(n))
+    )
+      usage[field] = n;
+    else if (field !== "total_cost_usd" && n !== undefined) incomplete = true;
+  }
+  if (usage.input_tokens === undefined || usage.output_tokens === undefined)
+    incomplete = true;
+  if (usage.cached_input_tokens > (usage.input_tokens ?? 0)) {
+    incomplete = true;
+    delete usage.cached_input_tokens;
+  }
+  if (usage.cached_input_tokens && usage.cache_read_input_tokens) {
+    incomplete = true;
+    delete usage.cache_read_input_tokens;
+  }
+  return { usage, incomplete };
+}
 
 function indexChats(chats: Conversation[]) {
   return new Map(
@@ -70,22 +104,12 @@ function scan(
       if (e.type !== "usage" || !e.usage || typeof e.usage !== "object")
         continue;
       const data = e.usage as Record<string, unknown>;
-      const usage: Report["usage"] = {};
       const id = JSON.stringify([e.id || m.id, index++]);
-      for (const field of fields) {
-        const n = data[field];
-        if (
-          typeof n === "number" &&
-          Number.isFinite(n) &&
-          n >= 0 &&
-          (field === "total_cost_usd" || Number.isSafeInteger(n))
-        )
-          usage[field] = n;
-      }
-      if (usage.cached_input_tokens > (usage.input_tokens ?? 0))
-        delete usage.cached_input_tokens;
-      if (!Object.keys(usage).length) continue;
-      const name = /^(Codex|Claude Code) usage$/i.exec(e.text)?.[1] || m.author;
+      const { usage, incomplete } = readUsage(data);
+      if (!Object.keys(usage).length && !fields.some((name) => name in data))
+        continue;
+      const specialist = /^(Codex|Claude Code) usage$/i.exec(e.text)?.[1];
+      const name = specialist || m.author;
       const provider = /^codex$/i.test(name)
         ? "Codex"
         : /^claude( code)?$/i.test(name)
@@ -107,6 +131,12 @@ function scan(
             ? chat.title.slice(0, 128)
             : undefined,
         provider,
+        specialist: !!specialist,
+        incomplete,
+        stopped:
+          m.state === "interrupted" || m.state === "failed"
+            ? m.state
+            : undefined,
         project,
         branch: m.branch,
         at: m.at,
@@ -151,21 +181,29 @@ export function deduplicate(
   const links = new Map<string, Report>();
   const seen = new Map<string, Report>();
   const priority = { local: 2, runner: 1, shared: 0, private: 0 };
-  for (const row of rows) {
-    if (branch && row.branch !== branch) continue;
-    const id = row.source === "private" ? "private:" + row.id : row.id;
-    const was = seen.get(id);
-    if (localTarget?.(row) && !links.has(id)) links.set(id, row);
+  function keep(map: Map<string, Report>, id: string, row: Report) {
+    const was = map.get(id);
     if (
       !was ||
       priority[row.source] > priority[was.source] ||
       (priority[row.source] === priority[was.source] && prefer(row, was))
     )
-      seen.set(id, row);
+      map.set(id, row);
+  }
+  for (const row of rows) {
+    if (branch && row.branch !== branch) continue;
+    const id = row.source === "private" ? "private:" + row.id : row.id;
+    if (localTarget?.(row)) keep(links, id, row);
+    keep(seen, id, row);
   }
   for (const [id, location] of links) {
     const row = seen.get(id)!;
-    if (row !== location && !localTarget?.(row))
+    if (
+      row !== location &&
+      row.source === location.source &&
+      row.key === location.key &&
+      !localTarget?.(row)
+    )
       seen.set(id, {
         ...row,
         project: location.project,
@@ -180,7 +218,9 @@ export function deduplicate(
 function prefer(row: Report, previous: Report) {
   const score = (r: Report) =>
     Object.keys(r.usage).length +
-    (r.usage.total_cost_usd === undefined ? 0 : 8);
+    (r.stopped ? 0.5 : 0) +
+    (r.incomplete ? 0 : 4) +
+    (r.usage.total_cost_usd === undefined ? 0 : 16);
   return score(row) !== score(previous)
     ? score(row) > score(previous)
     : JSON.stringify(row) < JSON.stringify(previous);
