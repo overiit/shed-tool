@@ -14,7 +14,9 @@ type Summary = {
   materials: number;
   references: string[];
   partial: boolean;
+  damaged: boolean;
 };
+let uploads = Promise.resolve();
 
 export const isBlend = (item: Attachment) => /\.blend$/i.test(item.name);
 
@@ -22,12 +24,25 @@ async function inspect(item: Attachment, tile: boolean, signal: AbortSignal) {
   const root = workspace(item.url, item.source);
   if (root && !item.file)
     return call<Summary>("assets", root, "blend", { path: item.source, tile });
-  if (!item.file || item.file.size > 24 * 1024 * 1024)
+  const file = item.file;
+  if (!file || (!tile && file.size > 24 * 1024 * 1024))
     throw Error(
-      "Open this file from a workspace to inspect larger Blender sources.",
+      "Comparison and attachment previews are limited to 24 MiB. Use Assets for the working copy.",
     );
-  const data = await chunkData(item.file, signal);
-  return call<Summary>("assets", "", "blend", { data, tile });
+  const next = uploads.then(async () => {
+    signal.throwIfAborted();
+    const data = await chunkData(
+      tile ? file.slice(0, 2 * 1024 * 1024) : file,
+      signal,
+    );
+    signal.throwIfAborted();
+    return call<Summary>("assets", "", "blend", { data, tile });
+  });
+  uploads = next.then(
+    () => {},
+    () => {},
+  );
+  return next;
 }
 
 export function Blender({
@@ -46,11 +61,18 @@ export function Blender({
     const finish = (value: Summary | string) => {
       if (!control.signal.aborted) set(value);
     };
-    inspect({ url, file, name, source }, tile, control.signal).then(
-      finish,
-      (error) => finish(String(error)),
+    const timer = setTimeout(
+      () =>
+        inspect({ url, file, name, source }, tile, control.signal).then(
+          finish,
+          (error) => finish(String(error)),
+        ),
+      tile ? 25 : 90,
     );
-    return () => control.abort();
+    return () => {
+      clearTimeout(timer);
+      control.abort();
+    };
   }, [url, file, source, name, tile]);
   if (!result || typeof result === "string")
     return tile ? (
@@ -90,6 +112,14 @@ export function Blender({
           </span>
         </div>
       </div>
+      {result.damaged && (
+        <small role="status">
+          Damaged or truncated file. Only part of the scene was read.
+        </small>
+      )}
+      {result.objects > 0 && !result.names.length && (
+        <small>Object names unavailable for this file layout.</small>
+      )}
       {result.partial && (
         <small>Partial scan. This file exceeds the preview limit.</small>
       )}

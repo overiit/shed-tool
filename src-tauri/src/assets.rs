@@ -39,13 +39,20 @@ pub fn related(root: &Path, files: &[String], path: &str) -> Value {
     } else {
         read(root, path).unwrap_or_default()
     };
-    let references = if source {
-        blend::project(root, path, false)
-            .ok()
-            .map(|preview| preview.references)
-            .unwrap_or_default()
-    } else {
-        vec![]
+    let preview = source
+        .then(|| blend::project(root, path, false).ok())
+        .flatten();
+    let incomplete = source
+        && preview
+            .as_ref()
+            .is_none_or(|p| p.damaged || p.partial || p.references.len() >= 128);
+    let references = preview.map(|v| v.references).unwrap_or_default();
+    let key = |s: &str| {
+        if cfg!(windows) {
+            s.to_lowercase()
+        } else {
+            s.to_owned()
+        }
     };
     let folder = Path::new(path).parent().unwrap_or(Path::new(""));
     let links: std::collections::HashSet<_> = references
@@ -60,7 +67,7 @@ pub fn related(root: &Path, files: &[String], path: &str) -> Value {
                     _ => return None,
                 }
             }
-            Some(parts.to_string_lossy().replace('\\', "/"))
+            Some(key(&parts.to_string_lossy().replace('\\', "/")))
         })
         .collect();
     let mut manifests = vec![];
@@ -90,7 +97,7 @@ pub fn related(root: &Path, files: &[String], path: &str) -> Value {
         if source == path {
             continue;
         }
-        if target.contains(source) || links.contains(source) {
+        if target.contains(source) || (!links.is_empty() && links.contains(&key(source))) {
             uses.push(source)
         }
         if matches!(
@@ -139,7 +146,7 @@ pub fn related(root: &Path, files: &[String], path: &str) -> Value {
             }
         }
     }
-    json!({"uses":uses,"usedBy":used_by,"licenses":manifests,"scanned":scanned,"limited":budget==0})
+    json!({"uses":uses,"usedBy":used_by,"licenses":manifests,"scanned":scanned,"limited":budget==0,"incomplete":incomplete || uses.len() < references.len()})
 }
 fn version(root: &Path, path: &str) -> Option<String> {
     let info = inside(root, path).ok()?.metadata().ok()?;
