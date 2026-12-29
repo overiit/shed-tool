@@ -103,6 +103,7 @@ export function Servers({
     [details, rememberSetup] = useState<Setup>(),
     [localMode, localOnly] = useState(false),
     [form, show] = useState(false),
+    [repair, repairMode] = useState(false),
     [busy, wait] = useState(false),
     [error, fail] = useState(""),
     [owner, isOwner] = useState(false),
@@ -319,6 +320,7 @@ export function Servers({
       setHosts(await savedHosts());
     }
     ready(true);
+    repairMode(false);
     createdRow(undefined);
     list(data);
     select(h);
@@ -360,6 +362,7 @@ export function Servers({
         }
         select(server);
         if ("repair" in destination) {
+          repairMode(true);
           address(server.url);
           show(true);
           return;
@@ -508,6 +511,7 @@ export function Servers({
     }
   }
   const add = () => {
+    repairMode(false);
     rememberSetup(undefined);
     localOnly(false);
     setup(false);
@@ -668,11 +672,7 @@ export function Servers({
               initial={{
                 url,
                 invitation: incoming,
-                repair:
-                  !!destination &&
-                  "repair" in destination &&
-                  destination.server === url &&
-                  !loaded,
+                repair,
                 nickname:
                   hosts.find((h) => incoming && h.url === base(incoming.url))
                     ?.nickname ||

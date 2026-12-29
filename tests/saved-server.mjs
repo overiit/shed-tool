@@ -154,6 +154,10 @@ await browserFixture("saved-server", async (p, open, origin) =>
         "true",
       );
       assert(!(await p.evaluate(() => window.signInExposed())));
+      await click("Cancel");
+      await title("Edit connection");
+      await button("Saved sign-in").waitFor();
+      await label("Nickname").fill("Kai");
       await click("Save nickname");
       await title("Edit connection");
       assert.equal(await label("Nickname").inputValue(), "Kai");

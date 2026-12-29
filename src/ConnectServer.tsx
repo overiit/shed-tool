@@ -49,7 +49,7 @@ export function ConnectServer({
   const [secret, key] = useState(initial.invitation?.code || "");
   const editing =
     !initial.invitation && hosts.find((h) => h.url === initial.url);
-  const [repair] = useState(!!initial.repair);
+  const { repair } = initial;
   const [mode, choose] = useState(
     initial.invitation || repair || !initial.url
       ? "Invitation code"
@@ -105,10 +105,11 @@ export function ConnectServer({
       key("");
     }
   }
-  async function save(member: Config) {
+  async function save(member: Config, previous?: Host) {
     try {
-      await remember(member, true);
-    } catch {
+      await remember(member, previous || true);
+    } catch (error) {
+      if (previous && !(error instanceof DOMException)) throw error;
       throw Error(
         "Could not save your sign-in on this device. Check available disk space and retry in this window.",
       );
@@ -147,7 +148,7 @@ export function ConnectServer({
             projectId: existing?.id,
             nickname: nick.trim(),
           };
-          await remember(current, prior);
+          await save(current, prior);
           return current;
         }
         throw Error(
