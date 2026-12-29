@@ -21,6 +21,7 @@ await desktop("compatibility", async ({ p, title, label, btn }) => {
   try {
     await btn("Settings");
     await btn("Team sync");
+    await btn("Open Server projects");
     await label("Server address").fill(
       "http://127.0.0.1:" + server.address().port,
     );
@@ -33,7 +34,7 @@ await desktop("compatibility", async ({ p, title, label, btn }) => {
       [502, "HTTP 502"],
     ]) {
       status = code;
-      await btn("Check compatibility");
+      await btn("Check connection");
       await p.getByText(text, { exact: false }).first().waitFor();
     }
     assert(requests.length >= 4);

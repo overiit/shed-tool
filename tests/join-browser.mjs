@@ -58,7 +58,22 @@ await browserFixture("join-browser", async (a, open, origin) =>
                 };
               });
           });
-        await p.getByTitle("Server projects", { exact: true }).click();
+        if (owner) {
+          await btn("Settings");
+          await btn("Team sync");
+          await p.getByText("Local project", { exact: true }).waitFor();
+          assert.equal(await p.locator("dialog input").count(), 0);
+          await p.mouse.move(0, 0);
+          await snap("settings-local");
+          await btn("Open Server projects");
+        } else {
+          await p.locator("aside").getByText("Team work").first().click();
+          await p.getByRole("dialog", { name: "Server projects" }).waitFor();
+          await p.keyboard.press("Escape");
+          await btn("Share");
+        }
+        await p.getByRole("dialog", { name: "Server projects" }).waitFor();
+        assert.equal(await p.locator(".projectBrowser").count(), 1);
         await label("Server address").fill(url);
         await btn("API key");
         await label("API key").fill(owner ? key : member.key);
@@ -219,9 +234,13 @@ await browserFixture("join-browser", async (a, open, origin) =>
           assert.ok(revoked.ok);
           await p.getByTitle("Server projects", { exact: true }).click();
           await p.locator(".serverDirectory [role=alert]").first().waitFor();
-          await p
-            .getByRole("button", { name: "Advanced connection", exact: true })
-            .waitFor();
+          assert.equal(
+            await p
+              .getByRole("button", { name: "Advanced connection", exact: true })
+              .count(),
+            0,
+          );
+          await p.getByTitle("Edit connection").waitFor();
         }
         assert.deepEqual(await p.evaluate(() => window.unknown || []), []);
       } catch (e) {
@@ -236,6 +255,15 @@ await browserFixture("join-browser", async (a, open, origin) =>
     }
     await inviteFromDirectory(open, url, key);
     await memberKey(a);
+    await recoverSettings(a, key);
+    assert.deepEqual(await a.evaluate(() => window.unknown || []), []);
+    const old = await open(() => {
+      window.oldOffline = true;
+    });
+    for (const name of ["Settings", "Team sync"])
+      await old.getByRole("button", { name, exact: true }).click();
+    await old.getByText(/no saved project ID/).waitFor();
+    assert.equal(await old.locator("dialog input").count(), 0);
   }),
 );
 
@@ -538,6 +566,108 @@ async function memberKey(page) {
   );
   assert(!(await general.isDisabled()));
   assert(!(await disconnect.isDisabled()));
+}
+
+async function recoverSettings(page, key) {
+  const btn = (name) => page.getByRole("button", { name, exact: true }).click();
+  const leave = async () => {
+    await btn("Disconnect");
+    await btn("Confirm disconnect");
+    await page.getByText("Sync is paused", { exact: true }).waitFor();
+  };
+  await page.getByText("Nickname and presence").click();
+  const nickname = page.getByLabel("Nickname", { exact: true });
+  await nickname.fill("Alix Team");
+  await btn("Save profile");
+  await page.getByText("Alix Team (you)").waitFor();
+  await leave();
+  await page.locator(".toast").waitFor({ state: "hidden" });
+  await page.screenshot({ path: ".context/screens/settings-paused.png" });
+  const missing = "**/v1/projects?view=directory";
+  await page.route(missing, (r) =>
+    r.fulfill({
+      status: 404,
+      headers: { "access-control-allow-origin": new URL(page.url()).origin },
+      json: { error: "Directory unavailable." },
+    }),
+  );
+  const noDirectory = page.waitForResponse(
+    (r) =>
+      r.url().endsWith("/v1/projects?view=directory") && r.status() === 404,
+  );
+  await btn("Open Server projects");
+  await noDirectory;
+  await page.locator(".serverDirectory [role=alert]").first().waitFor();
+  await btn("Open sync settings");
+  const advanced = page.getByText("Reconnect without a project list");
+  await advanced.click();
+  assert.equal(await page.getByLabel("Server address").count(), 0);
+  const input = page.getByLabel("API key", { exact: true });
+  await input.fill(key);
+  await nickname.fill("Alix");
+  let requests = 0;
+  const track = (req) => {
+    if (req.url().endsWith("/v1/session")) requests++;
+  };
+  page.on("request", track);
+  await btn("Review sign-in");
+  await page.getByText(/Switching sends pending changes/).waitFor();
+  for (const name of ["Open Server projects", "Checking..."])
+    assert(
+      await page
+        .getByRole("button", { name, exact: true, includeHidden: true })
+        .isDisabled(),
+    );
+  await btn("Cancel");
+  assert.equal(requests, 0);
+  await advanced.click();
+  await advanced.click();
+  await page.waitForFunction(
+    () => document.querySelector("dialog input[type=password]")?.value === "",
+  );
+  await input.fill("wrong-key-for-test-profile");
+  await btn("Review sign-in");
+  await btn("Continue");
+  await page.getByText(/Invalid or revoked key/).waitFor();
+  await page.route(
+    "**/v1/session",
+    async (r) => {
+      const response = await r.fetch();
+      const state = await response.json();
+      state.project.id = "11111111-1111-4111-8111-111111111111";
+      await r.fulfill({ response, json: state });
+    },
+    { times: 1 },
+  );
+  await input.fill(key);
+  await btn("Review sign-in");
+  await btn("Continue");
+  await page.getByText(/Server identity does not match/).waitFor();
+  await page.getByText("Sync is paused", { exact: true }).waitFor();
+  await btn("Review sign-in");
+  await btn("Continue");
+  await page.getByText("Alix (you)").waitFor();
+  assert(requests > 0);
+  page.off("request", track);
+  await page.unroute(missing);
+  await leave();
+  await btn("Open Server projects");
+  await page
+    .locator(".serverProject")
+    .filter({ hasText: "Choose folder" })
+    .click();
+  await page
+    .locator(".folderMatches .serverProject")
+    .filter({ hasText: "Reconnect" })
+    .click();
+  await btn("Continue");
+  await page.locator("dialog[open]").waitFor({ state: "hidden" });
+  await page.locator(".navscroll").getByText("Tasks").first().click();
+  await page
+    .locator(".taskCard")
+    .filter({ hasText: "Check reflections" })
+    .waitFor();
+  assert.equal(await page.locator(".taskCard").count(), 2);
 }
 
 async function redeemPublicLink(page, url, link, btn) {

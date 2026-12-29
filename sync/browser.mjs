@@ -135,22 +135,19 @@ try {
   const button = (page, name) =>
     page.getByRole("button", { name, exact: true });
   const connect = async (page, secret, nickname, byInvite = false) => {
+    assert.equal(await page.getByLabel("Server address").count(), 0);
+    await button(page, "Open Server projects").click();
     await page.getByLabel("Server address").fill(url);
     const mode = byInvite ? "Invitation code" : "API key";
     await button(page, mode).click();
-    await page.getByLabel(mode, { exact: true }).fill(secret);
     await page.getByLabel("Nickname", { exact: true }).fill(nickname);
-    assert.ok(
-      await button(page, byInvite ? "Connect" : "Choose project").isDisabled(),
+    const submit = button(
+      page,
+      byInvite ? "Accept invitation" : "Connect server",
     );
-    await page.getByLabel(/I trust this server/).check();
-    if (!byInvite) {
-      await button(page, "Choose project").click();
-      await page
-        .getByLabel("Server project")
-        .selectOption({ label: "Default" });
-    }
-    await button(page, "Connect").click();
+    assert.ok(await submit.isDisabled());
+    await page.getByLabel(mode, { exact: true }).fill(secret);
+    await submit.click();
     await page.getByText("Connected", { exact: true }).waitFor();
   };
   if (process.env.SHED_SCREENSHOTS)
@@ -165,8 +162,11 @@ try {
       path: join(process.env.SHED_SCREENSHOTS, "team-owner.png"),
     });
   await alice.getByLabel("Member label").fill("Playtester");
-  await button(alice, "Create invitation").click();
-  const code = await alice.locator("code:visible").innerText();
+  await button(alice, "Test on this computer").click();
+  await button(alice, "Create test invitation").click();
+  await alice.getByText("Other ways to join").click();
+  const code = await alice.locator(".inviteMember code").last().innerText();
+  await button(alice, "Done").click();
   await connect(bob, code, "Bob", true);
   assert.equal(await button(bob, "Create invitation").count(), 0);
   assert.equal(await button(bob, "Connect S3 or R2").count(), 0);
@@ -187,9 +187,15 @@ try {
   const peer = await alice.evaluate(() => window.probe.peers[0]);
   assert.equal(peer.typing, undefined);
   assert.equal(peer.x, undefined);
-  assert.equal(peer.files[0], "tray.glb");
+  assert.equal(peer.files, undefined);
   await bob.evaluate(
-    (c) => window.probe.connect({ ...c, shareCursor: true, shareTyping: true }),
+    (c) =>
+      window.probe.connect({
+        ...c,
+        shareCursor: true,
+        shareTyping: true,
+        shareFilenames: true,
+      }),
     bobConfig,
   );
   await bob.evaluate(() =>
@@ -198,9 +204,14 @@ try {
       x: 0.25,
       y: 0.5,
       typing: "test",
+      files: ["tray.glb"],
     }),
   );
   await alice.waitForFunction(() => window.probe.peers[0]?.typing === "test");
+  assert.equal(
+    await alice.evaluate(() => window.probe.peers[0].files[0]),
+    "tray.glb",
+  );
   await bob.context().setOffline(true);
   const media = await bob.evaluate(async () => {
     const c = window.probe.client,
@@ -323,13 +334,11 @@ try {
     Buffer.from("PK\x03\x04"),
     Buffer.alloc(8388608, 5),
   ]);
-  await alice
-    .getByLabel(/Build archive/)
-    .setInputFiles({
-      name: "Kitchen.zip",
-      mimeType: "application/zip",
-      buffer: zip,
-    });
+  await alice.getByLabel(/Build archive/).setInputFiles({
+    name: "Kitchen.zip",
+    mimeType: "application/zip",
+    buffer: zip,
+  });
   await alice.getByLabel("Build label").fill("Kitchen / Windows");
   await alice.route(
     "**/parts/*",
@@ -731,6 +740,25 @@ try {
     );
     w.edit({ ...window.draft, body: "Stale editor" });
   });
+  await first.waitForFunction(() =>
+    window.ws.p.entries.some((e) => e.body === "Second"),
+  );
+  assert.equal(
+    await first.evaluate(() =>
+      window.ws.p.entries.some((e) => e.body === "Stale editor"),
+    ),
+    false,
+  );
+  assert.equal(
+    await second.evaluate(() => {
+      const w = window.ws;
+      const draft = w
+        .localEntries()
+        .find((entry) => entry.body === "Stale editor");
+      return draft?.localOnly && w.shareLocal([draft.id]);
+    }),
+    1,
+  );
   for (const p of [first, second]) {
     await p.waitForFunction(
       () =>

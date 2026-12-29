@@ -46,20 +46,17 @@ await desktop("sync-status", async ({ p, btn, title, label, snap, tmp }) => {
     await title("Sync status");
     await pop.getByText(/No server linked/).waitFor();
     await btn("Manage team sync");
+    await btn("Open Server projects");
     await label("Server address").fill(url);
     await btn("API key");
     await label("API key").fill(key);
     await label("Nickname").fill("Lark");
-    await p.getByLabel(/I trust this server/).check();
-    await btn("Choose project");
+    await btn("Connect server");
+    await btn("Share with server");
     await label("Project name").fill("Kitchen");
-    await btn("Create and connect");
-    await p
-      .locator("dialog")
-      .getByText("Connected", { exact: true })
-      .first()
-      .waitFor();
-    await p.keyboard.press("Escape");
+    await btn("Share project");
+    await p.locator("dialog[open]").waitFor({ state: "hidden" });
+    await state.filter({ hasText: "Connected" }).waitFor();
     await p.locator(".navscroll").getByText("Tasks").first().click();
     await stop();
     const add = async (name) => {
