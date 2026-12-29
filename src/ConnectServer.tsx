@@ -242,8 +242,10 @@ export function ConnectServer({
       ) : fromLink ? (
         <small>
           Invitation recognized. Check that you trust{" "}
-          <strong>{new URL(url).host}</strong> before continuing. Nothing is
-          shared until you link a project.
+          <strong>
+            <bdi dir="ltr">{base(url)}</bdi>
+          </strong>{" "}
+          before continuing. Nothing is shared until you link a project.
         </small>
       ) : (
         <>

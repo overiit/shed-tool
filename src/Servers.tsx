@@ -2,7 +2,12 @@ import { useDownload, downloadFolder } from "./Download";
 import type { ProjectRef } from "./projects";
 import { useEffect, useState } from "react";
 import { savedHosts, forgetHost, remember, base, type Host } from "./hosts";
-import { ProjectLocations } from "./ProjectLocations";
+import {
+  ProjectLocations,
+  ServerHeading,
+  ServerIdentity,
+} from "./ProjectLocations";
+import { saveServerName, useServerNames } from "./server-labels";
 import { LocalHost } from "./LocalHost";
 import type { Invitation } from "./ProjectStart";
 import { ConnectServer } from "./ConnectServer";
@@ -70,6 +75,7 @@ export function Servers({
   invite?: () => void;
   openProject: (id: string) => Promise<void>;
 }) {
+  useServerNames();
   const [hosts, setHosts] = useState<Host[]>([]),
     [host, select] = useState<Host>(),
     [incoming, offer] = useState(invitation),
@@ -128,9 +134,13 @@ export function Servers({
         update.archived
           ? "Archive " +
               row.name +
+              " on " +
+              host.url +
               " for everyone? This pauses sync, invitations and shared downloads. Git files and history stay intact. Queued changes will sync when you restore the project."
           : "Restore " +
               row.name +
+              " on " +
+              host.url +
               " for everyone? Queued changes from linked devices will sync, and unexpired invitations and downloads will work again.",
       ))
     )
@@ -161,6 +171,8 @@ export function Servers({
           "Revoke the " +
             (remove.type === "invites" ? "invitation for " : "download for ") +
             remove.name +
+            " on " +
+            host.url +
             "? The link will stop working permanently.",
         ))
       )
@@ -285,6 +297,8 @@ export function Servers({
         !(await confirmAction(
           "The Git remote cannot be matched. Link this folder to " +
             row.name +
+            " on " +
+            host!.url +
             " anyway?",
         ))
       )
@@ -502,6 +516,7 @@ export function Servers({
         ) : creating ? (
           <>
             <h3>Share with server</h3>
+            <ServerIdentity url={host!.url} />
             <label>
               Project name
               <input
@@ -590,7 +605,7 @@ export function Servers({
         ) : selected ? (
           <>
             <h3>{selected.name}</h3>
-            <small>Team / {new URL(host!.url).host}</small>
+            <ServerIdentity url={host!.url} />
             <small>
               {clone && options.length > 1
                 ? "Use the same Git account you use for this repository."
@@ -720,15 +735,16 @@ export function Servers({
         ) : (
           host && (
             <>
-              <div className="row directoryHead">
-                <div className="grow">
-                  <h3>{new URL(host.url).host}</h3>
-                  <small>
-                    {loaded
-                      ? host.nickname + " / " + (owner ? "Owner" : "Member")
-                      : "Saved server"}
-                  </small>
-                </div>
+              <ServerHeading
+                key={"heading:" + host.url}
+                url={host.url}
+                busy={busy}
+                status={
+                  loaded
+                    ? host.nickname + " / " + (owner ? "Owner" : "Member")
+                    : "Saved server"
+                }
+              >
                 <button
                   title="Refresh projects"
                   disabled={busy}
@@ -746,7 +762,7 @@ export function Servers({
                 >
                   <Settings2 />
                 </button>
-              </div>
+              </ServerHeading>
               {reconnect && (
                 <div className="serverShare row">
                   <div className="grow">
@@ -1087,11 +1103,20 @@ export function Servers({
                     run(async () => {
                       if (
                         !(await confirmAction(
-                          "Forget this saved connection? Linked projects keep their own connection until disconnected.",
+                          "Forget " +
+                            host.url +
+                            " and its name on this device? Linked projects keep their own connection until disconnected.",
                         ))
                       )
                         return;
                       await forgetHost(host.url);
+                      try {
+                        saveServerName(host.url, "");
+                      } catch {
+                        fail(
+                          "The server was forgotten, but Shed could not clear its name on this device.",
+                        );
+                      }
                       const next = hosts.filter((h) => h.url !== host.url);
                       setHosts(next);
                       select(next[0]);

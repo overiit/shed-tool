@@ -281,17 +281,41 @@
   padding: 18px 14px 0 0;
   border-right: 1px solid var(--line);
 }
-.projectLocations small {
+.projectLocations > small {
   margin: 18px 10px 6px;
   color: var(--muted);
+}
+.projectLocations input {
+  min-width: 0;
+  min-height: 36px;
+  padding-inline: 8px;
+  width: 100%;
+  margin-bottom: 4px;
+}
+.projectLocations [role="status"] {
+  color: var(--muted);
+  font-size: 13px;
+  padding: 8px;
 }
 .projectLocations button {
   justify-content: flex-start;
   padding-inline: 10px;
   min-height: 36px;
+  height: auto;
+  padding-block: 7px;
   gap: 10px;
 }
-.projectLocations span {
+.projectLocations button span {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+  text-align: left;
+}
+.projectLocations span small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.projectLocations span > * {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -317,6 +341,23 @@
 .directoryHead h3 {
   overflow-wrap: anywhere;
 }
+.directoryHead .grow .row {
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+.directoryHead .grow button {
+  color: var(--muted);
+  height: 26px;
+  padding: 4px;
+}
+.directoryHead .grow button svg {
+  width: 14px;
+}
+.serverDirectory .serverLabelForm {
+  gap: 8px;
+  padding-block: 6px 12px;
+  border-bottom: 1px solid var(--line);
+}
 .serverDirectory .progressNotice {
   color: var(--accent);
 }
@@ -325,18 +366,27 @@
     display: block;
   }
   .projectLocations {
-    overflow-x: auto;
-    flex-direction: row;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    max-height: min(250px, 42vh);
+    overflow-y: auto;
     border-right: none;
     border-bottom: 1px solid var(--line);
     padding: 8px 0;
   }
   .projectLocations button {
-    max-width: 190px;
-    flex: none;
+    white-space: normal;
+    padding-inline: 6px;
+    gap: 6px;
   }
-  .projectLocations small {
+  .projectLocations > small {
     display: none;
+  }
+  .projectLocations input {
+    margin: 0;
+  }
+  .projectLocations [role="status"] {
+    grid-column: 1 / -1;
   }
   .projectBrowser .serverDirectory {
     padding: 14px 0 0;
