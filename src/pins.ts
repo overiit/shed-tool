@@ -20,6 +20,19 @@ export function pinLabel(pin: Pin) {
     ? timecode(pin.time)
     : Math.round(pin.x * 100) + "%, " + Math.round(pin.y * 100) + "%";
 }
+export function legacyTime(pin?: Pin) {
+  return pin?.time === undefined
+    ? ""
+    : "[" +
+        pin.name.replace(/[\x00-\x1f]/g, " ").slice(-240) +
+        " @ " +
+        timecode(pin.time) +
+        "]\n";
+}
+export function localNote(text: string, pin?: Pin) {
+  const prefix = legacyTime(pin);
+  return prefix && text.startsWith(prefix) ? text.slice(prefix.length) : text;
+}
 export function noteMark(pin: Pin, note: string): Mark {
   return {
     label: pinLabel(pin),
@@ -87,6 +100,7 @@ export const draftKey = (view: NoteView) =>
     view.image,
     view.name,
     view.active,
+    ...(view.draft?.time !== undefined ? [timecode(view.draft.time)] : []),
   ]);
 const order = (a: Message, b: Message) =>
   a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -98,14 +112,22 @@ export function pinsFor(rows: Message[], view: NoteView) {
     if (!children.has(row.parent)) children.set(row.parent, []);
     children.get(row.parent)!.push(row);
   }
-  return (children.get(view.parent) || []).sort(order).flatMap((row) => {
-    const point = row.pin;
-    if (!point || point.image !== view.image || point.name !== view.name)
-      return [];
-    const replies = (children.get(row.id) || []).sort(order);
-    const done = replies.findLast((r) => r.resolved != null)?.resolved ?? false;
-    return [
-      { row, point, done, replies: replies.filter((r) => r.resolved == null) },
-    ];
-  });
+  return (children.get(view.parent) || [])
+    .sort((a, b) => (a.pin?.time ?? -1) - (b.pin?.time ?? -1) || order(a, b))
+    .flatMap((row) => {
+      const point = row.pin;
+      if (!point || point.image !== view.image || point.name !== view.name)
+        return [];
+      const replies = (children.get(row.id) || []).sort(order);
+      const done =
+        replies.findLast((r) => r.resolved != null)?.resolved ?? false;
+      return [
+        {
+          row,
+          point,
+          done,
+          replies: replies.filter((r) => r.resolved == null),
+        },
+      ];
+    });
 }

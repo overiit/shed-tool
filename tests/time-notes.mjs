@@ -58,6 +58,14 @@ await desktop(
         t,
       );
     };
+    const video = p.locator(".feed video");
+    await p.waitForFunction(
+      () => document.querySelector(".feed video")?.readyState >= 1,
+    );
+    await video.evaluate((el) => el.dispatchEvent(new Event("emptied")));
+    await p.getByRole("button", { name: "Loading media..." }).waitFor();
+    assert(await p.locator(".feed .timestamp").isDisabled());
+    await video.evaluate((el) => el.dispatchEvent(new Event("loadedmetadata")));
     await jump("video", 1.75);
     await btn("Note at playhead");
     await label("New note at 0:01.75").fill(
@@ -107,6 +115,20 @@ await desktop(
         Math.abs(document.querySelector(".feed video")?.currentTime - 1.75) <
         0.01,
     );
+    await title("Close notes");
+    await jump("video", 0.25);
+    await btn("Note at playhead");
+    await label("New note at 0:00.25").fill("Review transition");
+    await jump("video", 1.33);
+    await btn("Note at playhead");
+    assert.equal(await label("New note at 0:01.33").inputValue(), "");
+    await label("New note at 0:01.33").fill("Later moment");
+    await p.locator(".feed .mediaTabs").getByTitle("tray.wav").click();
+    await btn("Resume note at 0:00.25 / tray.webm");
+    assert.equal(
+      await label("New note at 0:00.25").inputValue(),
+      "Review transition",
+    );
     await p.waitForTimeout(500);
     p = await restart();
     await p.setViewportSize({ width: 700, height: 780 });
@@ -118,6 +140,12 @@ await desktop(
         ) < 0.01,
     );
     await p.getByText("Try slowing it down just before this frame.").waitFor();
+    await title("Close notes");
+    await btn("Resume note at 0:01.33 / tray.webm");
+    assert.equal(
+      await label("New note at 0:01.33").inputValue(),
+      "Later moment",
+    );
     console.log("Timestamp, seek, thread and attachment checks passed");
   },
 );

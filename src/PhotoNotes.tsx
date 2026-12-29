@@ -44,7 +44,9 @@ export function NoteLinks({
     <div className="noteLinks row">
       {drafts.map((view) => (
         <button key={draftKey(view)} onClick={() => select(view)}>
-          {view.active ? "Resume reply" : "Resume note"} / {view.name}
+          {view.active ? "Resume reply" : "Resume note"}
+          {view.draft?.time !== undefined &&
+            " at " + pinLabel(view.draft)} / {view.name}
         </button>
       ))}
       {[...views.values()].map((view) => {
@@ -78,11 +80,9 @@ export function photoNotes(
       current.name === name;
     const draft = active && current.draft;
     const entries = pinsFor(rows, view);
-    const timed = entries
-      .flatMap(({ row, point, done }) =>
-        point.time !== undefined ? [{ row, time: point.time, done }] : [],
-      )
-      .sort((a, b) => a.time - b.time);
+    const timed = entries.flatMap(({ row, point, done }) =>
+      point.time !== undefined ? [{ row, time: point.time, done }] : [],
+    );
     const time = active
       ? (current.draft?.time ??
         timed.find((entry) => entry.row.id === current.active)?.time)
@@ -100,6 +100,7 @@ export function photoNotes(
           key={row.id}
           aria-current={active && current.active === row.id}
           title={row.author + " / " + row.text}
+          aria-label={"Go to " + pinLabel(row.pin!) + (done ? ", done" : "")}
           onClick={() => choose(row.id)}
         >
           {done && <Check />}
@@ -278,7 +279,13 @@ export function PhotoNotes({
               <button
                 className={point.time !== undefined ? "timePin" : "noteNumber"}
                 aria-current={current}
-                aria-label={"Select note " + (i + 1)}
+                aria-label={
+                  "Select note " +
+                  (i + 1) +
+                  " at " +
+                  label +
+                  (done ? ", done" : "")
+                }
                 title={label}
                 onClick={choose}
               >

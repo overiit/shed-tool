@@ -147,7 +147,19 @@ try {
     await label("New note at 0:01.25").fill(
       "Can the tray sound fade out here?",
     );
+    const timed = p.waitForRequest(
+      (r) =>
+        r.method() === "POST" &&
+        r.url().endsWith("/events") &&
+        r.postData()?.includes("tray sound fade out"),
+    );
     await btn("Add note");
+    const shared = JSON.parse((await timed).postData()).payload;
+    assert.equal(shared.pin.time, 1.25);
+    assert.equal(
+      shared.text,
+      "[tray.wav @ 0:01.25]\nCan the tray sound fade out here?",
+    );
     await title("Close notes");
     await p.locator(".feed .mediaTabs").getByTitle("dish.png").click();
     const sent = [];
@@ -180,6 +192,7 @@ try {
           mimeType: "image/png",
           buffer: readFileSync(join(a.repo, "dish.png")),
         },
+        { ...sound(), name: "unpublished-audio.wav" },
       ]);
     await label("Message").press("Enter");
     await p.locator(".messageQueue").getByText("private-review.txt").waitFor();
@@ -196,6 +209,22 @@ try {
     await p.locator(".feed .pinImage img").first().click();
     await label("New note").fill("Private pin");
     await btn("Add note");
+    await title("Close notes");
+    await p
+      .locator(".feed .mediaTabs")
+      .getByTitle("unpublished-audio.wav")
+      .click();
+    await p.waitForFunction(
+      () => document.querySelector(".feed audio")?.readyState >= 1,
+    );
+    await p.locator(".feed audio").evaluate((el) => (el.currentTime = 0.5));
+    await btn("Note at playhead");
+    await label("New note at 0:00.50").fill("Private timed feedback");
+    await btn("Add note");
+    await label("Reply to note 1").fill("Personal sound reply");
+    await p.locator(".photoForm button").click();
+    await p.locator(".photoEntry").getByText("Attach to chat").click();
+    await p.locator(".composer .draftFile").getByText("thread.md").waitFor();
     await title("Close notes");
     await p
       .locator(".feed article")
@@ -245,7 +274,7 @@ try {
     await delay(1800);
     assert.doesNotMatch(
       sent.join(" "),
-      /Internal notes|Queue fixture|inspect serving counts|Private typing|private-review|Private reply|Private pin|Planning first pass|Queued turn complete/,
+      /Internal notes|Queue fixture|inspect serving counts|Private typing|private-review|Private reply|Private pin|Private timed feedback|Personal sound reply|unpublished-audio.wav|Planning first pass|Queued turn complete/,
     );
     assert(sent.some((s) => s.includes("Image checked.")));
   });

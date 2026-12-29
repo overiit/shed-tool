@@ -196,7 +196,16 @@ function Waveform({
     let closed = false;
     async function read() {
       if ((item.file?.size ?? 0) > 16 * 1024 * 1024) return;
-      const data = await (item.file ?? (await fetch(item.url))).arrayBuffer();
+      const source =
+        item.file ?? (await fetch(item.url, { signal: abort.signal }));
+      if (
+        source instanceof Response &&
+        (!source.ok ||
+          Number(source.headers.get("content-length")) > 16 * 1024 * 1024)
+      )
+        return;
+      const data = await source.arrayBuffer();
+      if (data.byteLength > 16 * 1024 * 1024) return;
       if (closed) return;
       const ctx = new OfflineAudioContext(1, 1, 16000);
       const buffer = await ctx.decodeAudioData(data);
@@ -216,11 +225,23 @@ function Waveform({
       const max = Math.max(...bars, 0.0001);
       set(bars.map((x) => Math.max(3, Math.sqrt(x / max) * 98)));
     }
-    read().catch(() => {});
+    if (!audio) return;
+    const abort = new AbortController();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        observer.disconnect();
+        read().catch(() => {});
+      },
+      { rootMargin: "200px" },
+    );
+    observer.observe(audio);
     return () => {
       closed = true;
+      abort.abort();
+      observer.disconnect();
     };
-  }, [item]);
+  }, [audio, item.url, item.file]);
   useEffect(() => {
     if (!audio) return;
     const update = () => seek((100 * audio.currentTime) / audio.duration || 0);
@@ -324,8 +345,10 @@ function Player({
     document.querySelectorAll<HTMLMediaElement>("audio,video").forEach((el) => {
       if (el !== e.currentTarget) el.pause();
     });
+  const [metadata, ready] = useState("");
   const selectedTime = notes?.seek?.time;
   const loaded = (el: HTMLMediaElement) => {
+    ready(preview.url);
     const time = selectedTime ?? item.mark?.time;
     if (time !== undefined && Number.isFinite(time)) {
       el.pause();
@@ -345,16 +368,19 @@ function Player({
       <button
         type="button"
         className="timestamp"
+        disabled={!metadata || metadata !== preview.url}
         onClick={() => {
           const el = video.current ?? audio;
-          if (!el) return;
+          if (!el || el.readyState < 1) return;
           el.pause();
           const time = el.currentTime;
           if (notes) notes.placeTime(time);
           else pick({ time, label: timecode(time) });
         }}
       >
-        {notes ? (
+        {metadata !== preview.url ? (
+          "Loading media..."
+        ) : notes ? (
           <>
             <MessageSquare />
             Note at playhead
@@ -384,6 +410,7 @@ function Player({
         <>
           <video
             ref={video}
+            onEmptied={() => ready("")}
             onLoadedMetadata={(e) => loaded(e.currentTarget)}
             aria-label={item.name}
             controls
@@ -409,6 +436,7 @@ function Player({
               preload="metadata"
               src={preview.url}
               ref={setAudio}
+              onEmptied={() => ready("")}
               onLoadedMetadata={(e) => loaded(e.currentTarget)}
               onError={onError}
               onPlay={solo}
