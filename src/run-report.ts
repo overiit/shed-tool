@@ -1,3 +1,4 @@
+import type { CheckInput } from "./check-meta";
 import type { Terminal } from "@xterm/xterm";
 import type { Repo } from "./native";
 import type { Chat } from "./state";
@@ -146,4 +147,26 @@ export function runSummary(t: TerminalTab) {
       ? "Launch failed"
       : (t.stopped ? "Stopped / " : "") + "Exit code: " + t.exit,
   ].join("\n");
+}
+
+export async function prepareRunCheck(
+  report: RunDetails | undefined,
+  before: () => Promise<CheckInput>,
+  cancelled: () => boolean,
+) {
+  if (report) {
+    report.branch = "unverified";
+    report.revision = "";
+    report.changed = undefined;
+  }
+  const input = await before();
+  if (cancelled()) return;
+  const revision = input.revision;
+  if (report && revision && revision.branch) {
+    report.branch =
+      revision.branch === "(detached)" ? "detached" : revision.branch;
+    report.revision = revision.head;
+    report.changed = revision.dirty;
+  }
+  return input;
 }
