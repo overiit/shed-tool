@@ -1720,7 +1720,15 @@ function Workbench({
     repo,
     preview: show,
     attach,
-    open: follow,
+    open: (row: Entry) => {
+      const local = trees.find((tree) => tree.branch === row.branch);
+      const thread = p.chats.find(
+        (chat) => chat.id === row.thread && chat.branch === row.branch,
+      );
+      if (row.type === "task" && local && thread && !row.sharedProject)
+        return void jump({ root: local.path, thread: thread.id, page: "Chat" });
+      follow(row);
+    },
     choose: newWorkspace,
   };
   async function shareHandoff(text?: string) {
