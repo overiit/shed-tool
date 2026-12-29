@@ -662,7 +662,7 @@ function Workbench({
         ...new Set([...(p.closedBranches ?? []), tree.branch]),
       ];
     if (!suspended) {
-      forgetShortcuts(ws.key, tree.path);
+      forgetShortcuts(ws.id, tree.path);
       delete modes[tree.path];
       (p.closedPaths ??= {})["branch:" + tree.branch] = tree.path;
     }
@@ -1466,7 +1466,8 @@ function Workbench({
       });
   }
   useEffect(() => {
-    if (modal === "AI accounts") void refreshAccounts();
+    if (modal === "AI accounts" || modal === "Usage history")
+      void refreshAccounts();
     return () => {
       accountVersion.current++;
     };
@@ -1781,7 +1782,7 @@ function Workbench({
   const entries = p.entries.filter((x) => !x.deleted);
   const play = useCurrentVersion({
     root,
-    project: ws.key,
+    project: ws.id,
     notify,
     failedPlay,
     branch,
@@ -2171,6 +2172,28 @@ function Workbench({
       <Archive ws={ws} />
     ) : modal === "Change license" ? (
       <License done={() => setModal("Settings")} />
+    ) : modal === "Usage history" ? (
+      <>
+        <UsageSummary
+          revision={ws.usageRevision}
+          messages={p.messages}
+          project={ws.id}
+          projects={recent().map((ref) => ({
+            ...ref,
+            title: (ref.title || leaf(ref.path)) + " / " + projectLabel(ref),
+          }))}
+        />
+        <div className="row wrap">
+          <button onClick={() => setModal("AI accounts")}>
+            Manage accounts
+          </button>
+          <small>
+            {[accounts?.codex?.version, accounts?.claude?.version]
+              .filter(Boolean)
+              .join(" / ")}
+          </small>
+        </div>
+      </>
     ) : modal === "AI accounts" ? (
       <>
         <Accounts root={root} refresh={refreshAccounts} />
@@ -2227,7 +2250,9 @@ function Workbench({
           are blocked. Review those commands and run them in the workspace
           terminal.
         </p>
-        <UsageSummary messages={p.messages} />
+        <button className="outline" onClick={() => setModal("Usage history")}>
+          View usage history
+        </button>
       </>
     ) : modal === "Extensions" ? (
       <Extensions
@@ -2457,8 +2482,8 @@ function Workbench({
           play.lapsed === choice
             ? () => {
                 try {
-                  if (play.invalid) forgetShortcuts(ws.key, root);
-                  else assignShortcut(root, ws.key, play.stored[choice]!, "");
+                  if (play.invalid) forgetShortcuts(ws.id, root);
+                  else assignShortcut(root, ws.id, play.stored[choice]!, "");
                   close();
                 } catch (e) {
                   fail(e);
@@ -2552,7 +2577,7 @@ function Workbench({
               )
                 ws.edit(item);
               try {
-                assignShortcut(root, ws.key, item, shortcut);
+                assignShortcut(root, ws.id, item, shortcut);
                 close();
               } catch {
                 setEditAction(item);
@@ -2678,7 +2703,7 @@ function Workbench({
                 onClick={() => {
                   ws.edit({ ...e, deleted: true });
                   try {
-                    assignShortcut(root, ws.key, e, "");
+                    assignShortcut(root, ws.id, e, "");
                   } catch {
                     notify(
                       "Action removed. Review its shortcut before playing.",
@@ -3782,7 +3807,7 @@ function Workbench({
                     )}
                   </button>
                   <div className="grow" />
-                  <button onClick={() => setModal("AI accounts")}>
+                  <button onClick={() => setModal("Usage history")}>
                     {providers[chat.agent]} / Usage
                   </button>
                   <button
