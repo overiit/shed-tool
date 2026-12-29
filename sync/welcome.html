@@ -49,6 +49,7 @@
       }
       small {
         font-size: 0.95rem;
+        user-select: all;
         overflow-wrap: anywhere;
       }
       ol {
@@ -143,7 +144,7 @@
           .replace(/\/p\/[a-f0-9-]{36}\/?$/, "")
           .replace(/\/$/, "");
         const server = location.origin + path;
-        byId("server").textContent = location.host + path;
+        byId("server").textContent = server;
         byId("heading").textContent = invalid
           ? "Check your invitation"
           : invite
@@ -167,7 +168,7 @@
         document.querySelector("ol").hidden = invalid;
         button.onclick = async () => {
           const value = invite
-            ? location.origin + location.pathname + location.hash
+            ? location.origin + location.pathname.replace(/\/$/, "") + location.hash
             : server;
           try {
             await navigator.clipboard.writeText(value);

@@ -46,6 +46,7 @@ try {
     Object.defineProperty(navigator, "clipboard", {
       value: {
         writeText: async (text) => {
+          if (window.blocked) throw Error("Clipboard unavailable");
           window.copied = text;
         },
       },
@@ -75,12 +76,29 @@ try {
     await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
   );
   await p.screenshot({ path: ".context/screens/invitation-small.png" });
+  await p.evaluate(() => (window.blocked = true));
+  await p.getByRole("button", { name: "Copy invitation link" }).click();
+  await p.getByText(/Select the full link/).waitFor();
   await p.evaluate(() => (location.hash = "invite=partial"));
   await p.getByText("Check your invitation").waitFor();
   assert(await p.locator("button").isHidden());
   await p.goto(url.href);
   await p.getByText("Copy server address").click();
   assert.equal(await p.evaluate(() => window.copied), url.origin);
+  await p.evaluate(() => (navigator.clipboard.writeText = undefined));
+  await p.getByText("Copy server address").click();
+  await p.getByText(/Copy the server address shown/).waitFor();
+  assert.equal(await p.locator("#server").innerText(), url.origin);
+  const head = await fetch(url.origin + "/p/" + id + "/", { method: "HEAD" });
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), "");
+  await p.goto(url.origin + "/#invite=" + secret);
+  await p.reload();
+  await p.getByRole("button", { name: "Copy invitation link" }).click();
+  assert.equal(
+    await p.evaluate(() => window.copied),
+    url.origin + "#invite=" + secret,
+  );
   const health = await fetch(url.origin + "/v1/version");
   assert.equal(health.status, 200);
   assert.equal((await fetch(url.origin + "/v1/unrecognized")).status, 401);
