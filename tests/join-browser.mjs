@@ -465,6 +465,18 @@ async function checkPublicAddress(admin, url, testLink, btn) {
   const address = admin.getByLabel("Public server address", { exact: true });
   await admin.getByLabel("Member label").fill("Playtester");
   assert.equal(await address.inputValue(), "");
+  await admin.getByText("How can another computer connect?").click();
+  await btn(admin, "Copy private network command");
+  assert.equal(
+    await admin.evaluate(() => window.copied),
+    "tailscale serve http://127.0.0.1:" + new URL(url).port,
+  );
+  assert.equal(grants, 0);
+  await admin.screenshot({ path: ".context/screens/private-network.png" });
+  await btn(admin, "Own domain");
+  await admin.getByText(/trusted HTTPS reverse proxy/).waitFor();
+  assert.equal(grants, 0);
+  await admin.getByText("How can another computer connect?").click();
   await address.fill(publicHost);
   await btn(admin, "Create invitation");
   await admin.getByText(/different Shed server/).waitFor();
