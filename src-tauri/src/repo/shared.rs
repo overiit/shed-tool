@@ -2,7 +2,14 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
 
-fn timed(mut cmd: Command, timeout: Duration) -> Result<String> {
+pub(super) fn timed(
+    mut cmd: Command,
+    timeout: Duration,
+    job: Option<&crate::agents::Job>,
+) -> Result<String> {
+    if job.is_some_and(|j| j.stopped()) {
+        return Err("cancelled".into());
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -24,11 +31,12 @@ fn timed(mut cmd: Command, timeout: Duration) -> Result<String> {
             )
             .to_string());
         }
-        if Instant::now() >= deadline {
+        let cancelled = job.is_some_and(|j| j.stopped());
+        if cancelled || Instant::now() >= deadline {
             crate::agents::process::stop_tree(child.id());
             let _ = child.kill();
             let _ = child.wait();
-            return Err("timeout".into());
+            return Err(if cancelled { "cancelled" } else { "timeout" }.into());
         }
         std::thread::sleep(Duration::from_millis(30));
     }
@@ -36,13 +44,17 @@ fn timed(mut cmd: Command, timeout: Duration) -> Result<String> {
 fn network(root: &Path, args: &[&str], seconds: u64) -> Result<String> {
     let mut cmd = git(root);
     cmd.args(args);
-    timed(cmd, Duration::from_secs(seconds))
+    timed(cmd, Duration::from_secs(seconds), None)
 }
 
-fn issue(error: &str) -> &'static str {
+pub(super) fn issue(error: &str) -> &'static str {
     let lower = error.to_ascii_lowercase();
     let contains = |patterns: &[&str]| patterns.iter().any(|text| lower.contains(text));
-    if lower == "timeout" {
+    if lower == "cancelled" {
+        "cancelled"
+    } else if lower.contains("couldn't find remote ref") {
+        "missing"
+    } else if lower == "timeout" {
         "timeout"
     } else if contains(&[
         "cannot lock ref",
@@ -120,17 +132,7 @@ pub(super) fn remote_head(root: &Path, remote: &str, name: &str) -> Result<Optio
         .map(|(id, _)| id.to_owned()))
 }
 
-pub(super) fn check(root: &Path, name: &str, remote: &str) -> (&'static str, Option<String>) {
-    check_tip(root, name, remote, 90, true)
-}
-
-pub(super) fn check_tip(
-    root: &Path,
-    name: &str,
-    remote: &str,
-    seconds: u64,
-    retry: bool,
-) -> (&'static str, Option<String>) {
+fn check(root: &Path, name: &str, remote: &str) -> (&'static str, Option<String>) {
     if remote.is_empty() {
         return ("unconfigured", None);
     }
@@ -166,18 +168,11 @@ pub(super) fn check_tip(
             remote,
             &spec,
         ],
-        seconds,
+        90,
     ) {
         return (issue(&e), cached());
     }
-    let downloaded = cached();
-    if downloaded.as_deref() != Some(&head) {
-        if retry {
-            return check_tip(root, name, remote, seconds, false);
-        }
-        return ("refs", downloaded);
-    }
-    ("live", downloaded)
+    ("live", cached())
 }
 
 fn ancestor(root: &Path, from: &str, to: &str) -> bool {
@@ -301,10 +296,22 @@ fn bounded_remote_check() {
         "storage"
     );
     let temp = tempfile::tempdir().unwrap();
+    let job = crate::agents::Job::register("preview:slow-test").unwrap();
+    let mut slow = git(temp.path());
+    slow.args(["-c", "alias.wait=!sleep 30", "wait"]);
+    let cancel = std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_millis(240));
+        crate::agents::Job::cancel("preview:slow-test")
+    });
+    assert_eq!(
+        timed(slow, Duration::from_secs(8), Some(&job)).unwrap_err(),
+        "cancelled"
+    );
+    assert!(cancel.join().unwrap());
     let mut cmd = git(temp.path());
     cmd.args(["-c", "alias.wait=!sleep 30", "wait"]);
     assert_eq!(
-        timed(cmd, Duration::from_millis(300)).unwrap_err(),
+        timed(cmd, Duration::from_millis(300), None).unwrap_err(),
         "timeout"
     );
 }
