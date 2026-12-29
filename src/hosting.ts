@@ -1,6 +1,4 @@
 export const repository = "https://github.com/overiit/shed-tool.git";
-export const dockerGuide =
-  "https://github.com/overiit/shed-tool/blob/main/docs/docker.md#back-up-and-upgrade";
 const start = [
   "docker compose up -d --build --wait",
   "curl -fsS http://127.0.0.1:4320/v1/version",
@@ -26,14 +24,16 @@ export function installServer(version: string) {
     "(",
     ...cleanEnvironment,
     "umask 077",
-    'for tool in git curl docker openssl install; do command -v "$tool" >/dev/null || { echo "Missing $tool"; exit 1; }; done',
+    'for tool in git curl docker openssl install mktemp ss; do command -v "$tool" >/dev/null || { echo "Missing $tool"; exit 1; }; done',
     "docker compose version",
     "containers=$(docker ps -aq --filter label=com.docker.compose.project=shed-tool)",
     "volumes=$(docker volume ls -q --filter name=^shed-tool_data$)",
     'if [ -n "$containers$volumes" ] || [ -e shed-tool ] || [ -L shed-tool ]; then echo "Existing installation. Use the upgrade guide."; exit 1; fi',
-    'if curl --silent --max-time 3 --output /dev/null http://127.0.0.1:4320/; then echo "Port 4320 is already serving HTTP."; exit 1; fi',
-    "git clone --branch " + tag + " " + repository + " shed-tool",
-    "cd shed-tool",
+    'listeners=$(ss -H -ltn "sport = :4320")',
+    'if [ -n "$listeners" ]; then echo "Port 4320 is in use. See the Docker guide."; exit 1; fi',
+    "stage=$(mktemp -d ./shed-setup.XXXXXXXX)",
+    "git clone --branch " + tag + " " + repository + ' "$stage"',
+    'cd "$stage"',
     'printf "COMPOSE_PROJECT_NAME=shed-tool\\nSHED_VERSION=%s\\n" "' +
       release +
       '" > .env',
@@ -41,8 +41,16 @@ export function installServer(version: string) {
     "openssl rand -hex 32 > .shed-sync/docker/owner.tmp",
     "chmod 444 .shed-sync/docker/owner.tmp",
     "mv .shed-sync/docker/owner.tmp .shed-sync/docker/owner",
+    "cd ..",
+    'mv -nT "$stage" shed-tool',
+    'test ! -e "$stage"',
+    "cd shed-tool",
     ...start,
     ")",
   ];
-  return { tag, release, compose: commands.join("\n") };
+  const dockerGuide =
+    "https://github.com/overiit/shed-tool/blob/" +
+    tag +
+    "/docs/docker.md#back-up-and-upgrade";
+  return { tag, release, dockerGuide, compose: commands.join("\n") };
 }

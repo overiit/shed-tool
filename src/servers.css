@@ -1220,6 +1220,12 @@
 .hostGuide label input {
   min-width: 0;
 }
+.hostGuide .setupValues {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 10px;
+  font-size: 12px;
+}
 .hostGuide .setupSnippet {
   display: flex;
   align-items: flex-start;

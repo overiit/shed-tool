@@ -56,6 +56,14 @@ await browserFixture("join-browser", async (p, open, origin) =>
       assert.equal(await p.locator(".setupSnippet").count(), 0);
     }
     await domain.fill("https://SYNC.example.org/");
+    await button("Copy release tag");
+    const tag = await p.evaluate(() => window.copied);
+    await button("Copy build variable");
+    assert.equal(
+      await p.evaluate(() => window.copied),
+      "SHED_VERSION=" + tag.slice(1),
+    );
+    await snap("host-source");
     await button("Set up domain");
     await button("Copy Coolify domain");
     assert.equal(
