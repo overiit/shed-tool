@@ -13,6 +13,7 @@ import {
   mkdtempSync,
   realpathSync,
   existsSync,
+  lstatSync,
   statSync,
   rmSync,
 } from "node:fs";
@@ -99,7 +100,11 @@ export const runGitProcess = (
       if (size > max) halt("Git output exceeded the limit");
       else chunks.push(data);
     });
-    proc.stderr.resume();
+    let lfs = false;
+    proc.stderr.on("data", (data: Buffer) => {
+      if (file === "git" && !lfs && /git-lfs|lfs smudge/i.test(data.toString()))
+        lfs = true;
+    });
     proc.once("error", (err) => {
       issue = err.message;
     });
@@ -117,13 +122,22 @@ export const runGitProcess = (
       clearTimeout(drain);
       clearTimeout(timer);
       signal?.removeEventListener("abort", abort);
-      const stdout = Buffer.concat(chunks).toString().trim();
+      const output = Buffer.concat(chunks).toString();
+      const stdout = args.includes("-z") ? output : output.trim();
       if (issue || code !== 0)
         reject(
-          Object.assign(Error(issue || "Git failed"), {
-            stdout,
-            status: issue ? undefined : code,
-          }),
+          Object.assign(
+            Error(
+              issue ||
+                (lfs
+                  ? "Git LFS could not load an asset. Check the runner's Git LFS installation, remote access and pushed objects."
+                  : "Git failed"),
+            ),
+            {
+              stdout,
+              status: issue ? undefined : code,
+            },
+          ),
         );
       else resolve(stdout);
     });
@@ -330,6 +344,7 @@ async function runJob(
   timeout: number,
   sender: string,
   accounts: ReturnType<typeof runnerAccounts>,
+  reuse: boolean,
 ) {
   const controller = new AbortController();
   const limit = timeout ? AbortSignal.timeout(timeout * 1000) : null;
@@ -449,19 +464,50 @@ async function runJob(
     await prepareGit("worktree", "add", "--detach", "--", root, work.head);
     signal.throwIfAborted();
     note("Checking the workspace files");
-    let snapshot = await workerGit(worker, root, "runnerSnapshot", {}, signal);
-    if (work.patch)
-      snapshot = await workerGit(
-        worker,
-        root,
-        "runnerApply",
-        {
-          ...snapshot,
-          patch: work.patch,
-        },
-        signal,
+    const checkoutGit = (...args: string[]) =>
+      runGitProcess("git", args, root, undefined, signal);
+    if (work.kind === "action") {
+      const flags = await checkoutGit("ls-files", "-v", "-z");
+      if (/(?:^|\0)[Sa-z] /.test(flags))
+        throw Error(
+          "Builds need a complete checkout. Pair a full clone without sparse checkout, skip-worktree or assume-unchanged flags.",
+        );
+    }
+    async function cleanAction() {
+      if (work.kind !== "action" || work.patch) return false;
+      const state = await checkoutGit(
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.untrackedCache=false",
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=normal",
+        "--ignore-submodules=none",
       );
-    if (snapshot.tree !== work.tree)
+      if (state) return false;
+      const [head, tree] = (
+        await checkoutGit("rev-parse", "HEAD", "HEAD^{tree}")
+      ).split(/\r?\n/);
+      return head === work.head && tree === work.tree;
+    }
+    const snapshot = work.patch
+      ? await workerGit(
+          worker,
+          root,
+          "runnerApply",
+          {
+            head: work.head,
+            tree: await checkoutGit("rev-parse", "HEAD^{tree}"),
+            patch: work.patch,
+          },
+          signal,
+        )
+      : (await cleanAction())
+        ? work
+        : await workerGit(worker, root, "runnerSnapshot", {}, signal);
+    if (snapshot.head !== work.head || snapshot.tree !== work.tree)
       throw Error(
         "Workspace snapshot differs on runner. Check LFS and line endings.",
       );
@@ -469,12 +515,11 @@ async function runJob(
     signal.throwIfAborted();
     async function ignored(path: string, before: boolean) {
       try {
-        await runGitProcess(
-          "git",
-          ["check-ignore", "--", path, ...(before ? [path + "/"] : [])],
-          root,
-          undefined,
-          signal,
+        await checkoutGit(
+          "check-ignore",
+          "--",
+          path,
+          ...(before ? [path + "/"] : []),
         );
       } catch (e) {
         signal.throwIfAborted();
@@ -488,21 +533,50 @@ async function runJob(
       await freshOutput(root, output);
       await ignored(output, true);
     }
+    if (work.kind === "action") {
+      const assets = await checkoutGit(
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        "--",
+        ":(attr:filter=lfs)",
+      );
+      if (assets) note("Checking Git LFS assets");
+      for (const name of assets.split("\0")) {
+        signal.throwIfAborted();
+        if (!name) continue;
+        const path = join(root, name);
+        const stat = lstatSync(path, { throwIfNoEntry: false });
+        if (!stat?.isFile() || stat.size > 1024) continue;
+        if (
+          /^version https:\/\/(?:git-lfs\.github\.com|hawser\.github\.com)\/spec\/v1\r?\n(?:ext-.*\n)*oid sha256:[a-f0-9]{64}\r?\nsize [0-9]+\s*$/.test(
+            readFileSync(path, "utf8"),
+          )
+        )
+          throw Error(
+            "Git LFS content is missing on this runner. Push large files, check LFS downloads and exclusions on the runner and retry.",
+          );
+      }
+    }
     retain = true;
     if (work.kind === "action") note("Running " + work.action);
     const started = Date.now();
     const result = await execute(work, worker, root, actions, signal, event);
     signal.throwIfAborted();
     note("Checking for changes");
-    const changes = await workerGit(
-      worker,
-      root,
-      "runnerSnapshot",
-      {
-        baseTree: work.tree,
-      },
-      signal,
-    );
+    const changes = (await cleanAction())
+      ? { patch: "" }
+      : await workerGit(
+          worker,
+          root,
+          "runnerSnapshot",
+          {
+            baseTree: work.tree,
+          },
+          signal,
+        );
     if (work.request?.readOnly && changes.patch)
       throw Error(
         "Read-only agent modified the runner workspace. No changes were applied.",
@@ -526,7 +600,7 @@ async function runJob(
           signal,
         );
         console.log("Prepared ZIP:", zip);
-        result.build = await sendBuild(zip, config, id, signal, note);
+        result.build = await sendBuild(zip, config, id, signal, note, reuse);
         result.text =
           work.action +
           " finished in " +
@@ -928,6 +1002,7 @@ export async function runRunner(argv: string[]) {
             timeout,
             response.sender,
             accounts,
+            response.reuse === true,
           );
           if (v.once) break;
         } else await delay(800);
