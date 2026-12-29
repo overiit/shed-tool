@@ -81,7 +81,9 @@ await desktop("current-version", async (app) => {
     .click();
   await btn("Enter a command");
   await label("Action name").fill("Release");
-  await label("Shell command").fill("echo shipped > ready.txt && exit 2");
+  await label("Shell command").fill(
+    "echo shipped > ready.txt && echo Checking release assets && echo SAMPLE_TOKEN=sensitive-example && echo Missing kitchen texture && exit 2",
+  );
   await btn("Save shortcut");
   assert(!existsSync(join(repo, "ready.txt")));
   await title("Run and build options");
@@ -93,8 +95,47 @@ await desktop("current-version", async (app) => {
   await inline.getByText("Build failed").waitFor();
   await btn("Hide");
   await snap("test-and-build");
+  const before = await p.locator(".feed article").count();
+  await title("Review run report");
+  const summary = await label("Run report text").inputValue();
+  assert.match(summary, /Release[\s\S]*Branch: main[\s\S]*Exit code: 2/);
+  assert.equal(await p.getByLabel("Output to include").count(), 0);
+  await p.getByLabel("Include recent output").check();
+  await snap("run-report");
+  await btn("Cancel");
+  assert.equal(await p.locator(".composer .draftFile").count(), 0);
   await inline.getByText("Build failed").click();
-  await btn("Hide");
+  await p
+    .locator(".terminalPanel:visible")
+    .getByTitle("Review this run")
+    .click();
+  await p.getByLabel("Include recent output").check();
+  const output = label("Output to include");
+  assert.match(await output.inputValue(), /Missing kitchen texture/);
+  assert.doesNotMatch(
+    await output.inputValue(),
+    /sensitive-example|SAMPLE_TOKEN|AppData/,
+  );
+  await output.fill("Missing kitchen texture");
+  await btn("Attach to chat");
+  const file = p.locator(".composer .draftFile").getByText(/run-report-.*txt/);
+  await file.waitFor();
+  assert.equal(await p.locator(".feed article").count(), before);
+  await file.click();
+  await p
+    .locator("dialog")
+    .getByText(/Missing kitchen texture/)
+    .first()
+    .waitFor();
+  assert.doesNotMatch(
+    await p.locator("dialog[open]").last().innerText(),
+    /Checking release assets/,
+  );
+  await p.keyboard.press("Escape");
+  await p
+    .locator(".composer .draftFile")
+    .getByTitle(/Remove run-report-/)
+    .click();
   await inline.getByRole("button", { name: "Stop", exact: true }).click();
   await inline.getByText(/^Stopped/).waitFor();
   await inline.getByText("Tests passed").click();
@@ -122,6 +163,13 @@ await desktop("current-version", async (app) => {
   await title("Run and build options");
   await btn("Open in terminal");
   await p.locator(".terminalTabs:visible").getByText(/Shell/).waitFor();
+  assert.equal(
+    await p
+      .locator(".terminalPanel:visible")
+      .getByTitle("Review this run")
+      .count(),
+    0,
+  );
   console.log(
     "Newest reply only, explicit command approval, run, stop, build, workspace terminal passed",
   );
@@ -232,6 +280,13 @@ func _ready():
     .getByText(/^Stopped/)
     .waitFor();
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  await title("Review run report");
+  assert.match(
+    await label("Run report text").inputValue(),
+    /Playtest[\s\S]*Stopped/,
+  );
+  await snap("game-report");
+  await btn("Cancel");
   await p.evaluate(() => {
     const key = Object.keys(localStorage).find((name) =>
       name.startsWith("shed.play."),

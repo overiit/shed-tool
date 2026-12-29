@@ -9,6 +9,7 @@ import {
   GitBranch,
   ListChecks,
   CircleAlert,
+  FileText,
 } from "lucide-react";
 import { Pop } from "./controls";
 import { WorkspaceTools } from "./Preferences";
@@ -126,6 +127,7 @@ export function useCurrentVersion({
   activate,
   stop,
   more,
+  report,
 }: {
   root: string;
   project: string;
@@ -148,6 +150,7 @@ export function useCurrentVersion({
   activate: (id: string) => void;
   stop: (t: TerminalTab) => void;
   more: () => void;
+  report?: () => void;
 }) {
   const { saved, lapsed, stored, invalid } = shortcuts(root, items, project);
   const game = godot !== undefined;
@@ -438,6 +441,12 @@ export function useCurrentVersion({
           </button>
         );
       })}
+      {report && (
+        <button className="runLog" title="Review run report" onClick={report}>
+          <FileText />
+          Run report
+        </button>
+      )}
     </section>
   );
   return {
