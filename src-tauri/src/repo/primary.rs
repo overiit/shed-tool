@@ -1,6 +1,10 @@
 use super::*;
+use crate::agents::Job;
 use sha2::{Digest, Sha256};
+use std::collections::VecDeque;
 use std::fs;
+use std::sync::Mutex;
+use std::time::Duration;
 use tempfile::TempDir;
 
 fn local(root: &Path) -> Command {
@@ -151,25 +155,74 @@ fn small_blob(meta: &str) -> Option<&str> {
         .then_some(hash)
 }
 
-fn fetch_assets(main: &Path, remote: &str, sha: &str) -> Result<()> {
+fn fetch_assets(main: &Path, remote: &str, sha: &str, job: Option<&Job>) -> Result<()> {
     let empty = tempfile::tempdir().map_err(err)?;
-    bytes(
-        local(main)
-            .arg("-c")
-            .arg(format!("core.hooksPath={}", empty.path().display()))
-            .args([
-                "-c",
-                "lfs.fetchrecentalways=false",
-                "lfs",
-                "fetch",
-                "--include=",
-                "--exclude=",
-                remote,
-                sha,
-            ]),
-    )
+    let mut cmd = local(main);
+    cmd.arg("-c")
+        .arg(format!("core.hooksPath={}", empty.path().display()))
+        .args([
+            "-c",
+            "lfs.fetchrecentalways=false",
+            "lfs",
+            "fetch",
+            "--include=",
+            "--exclude=",
+            remote,
+            sha,
+        ]);
+    if job.is_some() {
+        shared::timed(cmd, Duration::from_secs(1800), job).map(|_| ())
+    } else {
+        bytes(&mut cmd).map(|_| ())
+    }
     .map_err(|e| format!("Could not download Git LFS assets. {}", reason(&e)))?;
     Ok(())
+}
+
+static EARLY: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+
+pub(super) fn cancel(id: &str) -> Result<Value> {
+    let mut pending = EARLY.lock().map_err(|_| "Download unavailable")?;
+    if !Job::cancel(&format!("preview:{id}")) && id.len() <= 128 {
+        pending.push_front(id.into());
+        pending.truncate(64);
+    }
+    Ok(Value::Null)
+}
+
+fn begin(id: &str) -> Result<Job> {
+    let mut pending = EARLY.lock().map_err(|_| "Download unavailable")?;
+    if let Some(i) = pending.iter().position(|key| key == id) {
+        pending.remove(i);
+        return Err("Download cancelled.".into());
+    }
+    Job::register(&format!("preview:{id}"))
+}
+
+fn review_guard(id: &str) -> Result<Job> {
+    for _ in 0..20 {
+        if let Ok(job) = Job::register(id) {
+            return Ok(job);
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    Err("A review is already downloading for this branch. Wait a moment and try again.".into())
+}
+
+fn preview_error(e: String) -> String {
+    match shared::issue(&e) {
+        "cancelled" => "Download cancelled.",
+        "refs" => "Git could not update the test copy. Check again.",
+        "auth" => "Git could not authenticate. Check your account and repository access.",
+        "storage" => "Git could not save the version. Check disk space and file permissions.",
+        "timeout" => "Git took too long to respond. Check your connection and try again.",
+        "offline" => {
+            "Could not verify the pushed version. Check your connection to the Git server."
+        }
+        "missing" => "This branch is not on the Git server. Ask your teammate to push it first.",
+        _ => "Could not verify the pushed version. Check Git access and try again.",
+    }
+    .into()
 }
 
 fn shared_tip(main: &Path, args: &Value, name: &str, op: &str) -> Result<Value> {
@@ -178,52 +231,43 @@ fn shared_tip(main: &Path, args: &Value, name: &str, op: &str) -> Result<Value> 
         return Err("Connect this project to Git before testing a teammate's branch.".into());
     }
     let tracking = format!("refs/remotes/{remote}/{name}");
+    let pin = format!(
+        "refs/shed/preview/{}",
+        hex::encode(Sha256::digest(&tracking))
+    );
+    let job = args["id"].as_str().map(begin).transpose()?;
+    let _guard = (op != "prepare")
+        .then(|| review_guard(&format!("review:{}:{}", main.display(), pin)))
+        .transpose()?;
     let current = if op == "sharedPreview" {
-        let (source, pushed) = shared::check_tip(main, name, &remote, 600, true);
-        match source {
-            "live" => {
-                let sha = pushed.ok_or("Download failed. Check the branch again.")?;
-                tip(main, &sha, true)?
-            }
-            "refs" => {
-                return Err("The branch changed or Git could not update it. Check again.".into())
-            }
-            "auth" => {
-                return Err(
-                    "Git could not authenticate. Check your account and repository access.".into(),
-                )
-            }
-            "storage" => {
-                return Err(
-                    "Git could not save the version. Check disk space and file permissions.".into(),
-                )
-            }
-            "timeout" => {
-                return Err(
-                    "Git took too long to respond. Check your connection and try again.".into(),
-                )
-            }
-            "offline" => {
-                return Err(
-                    "Could not verify the pushed version. Check your connection to the Git server."
-                        .into(),
-                )
-            }
-            "missing" => {
-                return Err(
-                    "This branch is not on the Git server. Ask your teammate to push it first."
-                        .into(),
-                )
-            }
-            _ => {
-                return Err(
-                    "Could not verify the pushed version. Check Git access and try again.".into(),
-                )
-            }
-        }
+        let empty = tempfile::tempdir().map_err(err)?;
+        let mut cmd = local(main);
+        cmd.arg("-c")
+            .arg(format!("core.hooksPath={}", empty.path().display()))
+            .args([
+                "fetch",
+                "--no-tags",
+                "--no-recurse-submodules",
+                "--no-prune",
+                "--no-write-fetch-head",
+                "--refmap=",
+                "--",
+                &remote,
+                &format!("+refs/heads/{name}:{pin}"),
+            ]);
+        shared::timed(cmd, Duration::from_secs(600), job.as_ref()).map_err(|e| {
+            let url = remote_address(main, &remote);
+            format!(
+                "{} Source: {} ({}).",
+                preview_error(e),
+                remote,
+                url.as_str().unwrap_or("address hidden")
+            )
+        })?;
+        tip(main, &pin, true)?
     } else {
         let sha = field(args, "sha")?;
-        let approved = tip(main, &tracking, false)?;
+        let approved = tip(main, &pin, false)?;
         if args["approved"] != true
             || args["remote"] == true
             || args["tracking"] != tracking
@@ -232,7 +276,7 @@ fn shared_tip(main: &Path, args: &Value, name: &str, op: &str) -> Result<Value> 
             return Err("The shared version changed. Check the branch again.".into());
         }
         if op == "primaryAssets" {
-            fetch_assets(main, &remote, sha)?;
+            fetch_assets(main, &remote, sha, job.as_ref())?;
             tip(main, sha, true)?
         } else if op == "prepare" {
             approved
@@ -294,7 +338,7 @@ pub(super) fn info(root: &Path, args: &Value, op: &str) -> Result<Value> {
         if args["approved"] != true || args["tracking"] != dest || selected["sha"] != sha {
             return Err("The version changed. Review it again before downloading.".into());
         }
-        fetch_assets(&main, remote, sha)?;
+        fetch_assets(&main, remote, sha, None)?;
         return info(root, args, "primaryInfo");
     }
     if fetch {

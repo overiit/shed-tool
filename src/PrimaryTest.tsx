@@ -21,6 +21,20 @@ type Info = {
 };
 export const previewTitle = "Test primary version";
 
+function DownloadStatus({ assets }: { assets: boolean }) {
+  const [seconds, tick] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => tick((t) => t + 1), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <small role="status">
+      {assets ? "Downloading Git LFS assets" : "Downloading pushed version"} /{" "}
+      {seconds}s / {assets ? 30 : 10} min limit
+    </small>
+  );
+}
+
 export function PrimaryTest({
   root,
   branch,
@@ -56,6 +70,7 @@ export function PrimaryTest({
   const [before, setBefore] = useState(prepare || "");
   const [pin, setPin] = useState(false);
   const mounted = useRef(false);
+  const request = useRef<string | undefined>(undefined);
   useEffect(() => {
     let active = true;
     mounted.current = true;
@@ -63,19 +78,35 @@ export function PrimaryTest({
     setError("");
     setStatus("");
     setBusy(fromTeam ? "Checking pushed version..." : "Reading commits...");
-    git<Info>(root, fromTeam ? "sharedPreview" : "primaryInfo", { branch })
-      .then((data) => {
-        if (active) setInfo(data);
+    queueMicrotask(() => {
+      if (!active) return;
+      const id = (request.current = fromTeam ? crypto.randomUUID() : undefined);
+      git<Info>(root, fromTeam ? "sharedPreview" : "primaryInfo", {
+        branch,
+        id,
       })
-      .catch((e) => {
-        if (active) setError(String(e));
-      })
-      .finally(() => {
-        if (active) setBusy("");
-      });
+        .then((data) => {
+          if (active) setInfo(data);
+        })
+        .catch((e) => {
+          if (active) setError(String(e));
+        })
+        .finally(() => {
+          if (active) {
+            request.current = undefined;
+            setBusy("");
+          }
+        });
+    });
     return () => {
       active = false;
       mounted.current = false;
+      if (request.current) {
+        void git(root, "cancelPreview", { id: request.current }).catch(
+          () => {},
+        );
+        request.current = undefined;
+      }
     };
   }, [root, branch, fromTeam, attempt]);
   const tracking = info?.tracking;
@@ -112,8 +143,10 @@ export function PrimaryTest({
     setStatus("");
     setError("");
     try {
+      const id = (request.current = fromTeam ? crypto.randomUUID() : undefined);
       const data = await git<Info>(root, "primaryAssets", {
         branch,
+        id,
         tracking,
         sha: tip.sha,
         remote,
@@ -133,6 +166,7 @@ export function PrimaryTest({
     } catch (e) {
       setError(String(e));
     } finally {
+      request.current = undefined;
       setBusy("");
     }
   }
@@ -197,6 +231,7 @@ export function PrimaryTest({
           " at " +
           tip.sha.slice(0, 10) +
           " on this device? Only run trusted code. It can download files, change saves and access other folders.\n\n" +
+          (shared ? (info?.address || "Git address hidden") + "\n\n" : "") +
           steps,
       ))
     )
@@ -246,7 +281,11 @@ export function PrimaryTest({
           Your current workspace stays open. Local edits and installed
           dependencies are left out.
         </p>
-        {(busy || status) && <small role="status">{busy || status}</small>}
+        {busy && shared ? (
+          <DownloadStatus key={busy} assets={!!info} />
+        ) : (
+          (busy || status) && <small role="status">{busy || status}</small>
+        )}
         {error && <p role="alert">{error}</p>}
         {info && tip && (
           <>
@@ -281,7 +320,9 @@ export function PrimaryTest({
                         /{" "}
                         {new Date(Number(commit.date) * 1000).toLocaleString()}
                       </small>
-                      {shared && info.address && <small>{info.address}</small>}
+                      {shared && (
+                        <small>{info.address || "Git address hidden"}</small>
+                      )}
                       <strong>{commit.title}</strong>
                       <code>{commit.sha.slice(0, 10)}</code>
                     </span>
@@ -396,7 +437,9 @@ export function PrimaryTest({
           </button>
         )}
         <div className="grow" />
-        <button onClick={close}>Cancel</button>
+        <button onClick={close}>
+          {busy && shared ? "Cancel download" : "Cancel"}
+        </button>
         <button
           className="primary"
           disabled={

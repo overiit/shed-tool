@@ -37,6 +37,13 @@ await browserFixture("feedback-browser", async (a, open, origin) =>
     const click = (name) =>
       b.getByRole("button", { name, exact: true }).click();
     assert.deepEqual(await b.evaluate(() => window.calls), []);
+    await b.evaluate(() => (window.pending = true));
+    await click("Test pushed version");
+    await b.waitForFunction(() => window.pendingPreview);
+    await b.getByText(/Downloading pushed version.*10 min limit/).waitFor();
+    await click("Cancel download");
+    await b.waitForFunction(() => window.cancelled);
+    await b.evaluate(() => (window.pending = false));
     await click("Test pushed version");
     await b.getByText(/reported a different commit/).waitFor();
     await b.getByText(/Downloaded from origin\/lighting/).waitFor();
