@@ -85,6 +85,23 @@ await browserFixture("join-browser", async (p, open, origin) =>
     );
     await p.getByText("16 GiB free").waitFor();
     await snap("download-folder");
+    await p.evaluate(() => {
+      window.download = (path) => {
+        window.savedPath = path;
+        throw Error("Folder exists");
+      };
+      window.suggest = (name) => "/home/robin/Projects/" + name + "-2";
+    });
+    await click("Download and open");
+    await p.waitForFunction(() =>
+      document
+        .querySelector('input[aria-label="Local checkout"]')
+        ?.value.endsWith("/film-2"),
+    );
+    assert.equal(
+      await p.evaluate(() => window.savedPath),
+      "/home/robin/Projects/film",
+    );
     await click("I have the folder");
     await p.evaluate(() => {
       window.suggest = (name) =>
@@ -98,6 +115,10 @@ await browserFixture("join-browser", async (p, open, origin) =>
     await p.evaluate(() => window.finishLocation());
     await p.waitForTimeout(100);
     assert.equal(await label("Local checkout").inputValue(), "/games/movie");
+    await p.evaluate(() => {
+      delete window.suggest;
+      delete window.download;
+    });
     await close();
     await p.setViewportSize({ width: 490, height: 680 });
     await p.locator("button.compactProject").waitFor();

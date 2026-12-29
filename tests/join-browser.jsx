@@ -47,6 +47,9 @@ mockIPC(
           checkpoints: [],
           stashes: [],
         };
+      case "git/download":
+        if (window.download) return window.download(data.root);
+        throw Error("Unexpected download");
       case "git/cloneFolder":
         if (window.suggest) return window.suggest(data.args.name);
         return "/home/robin/Projects/" + data.args.name;

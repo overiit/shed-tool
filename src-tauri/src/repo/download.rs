@@ -43,9 +43,11 @@ pub(super) fn suggest(home: &Path, name: &str) -> Option<PathBuf> {
     }
     let stem = name.split('.').next()?.to_ascii_uppercase();
     let reserved = matches!(stem.as_str(), "CON" | "PRN" | "NUL" | "AUX")
-        || (stem.len() == 4
+        || (stem.chars().count() == 4
             && (stem.starts_with("COM") || stem.starts_with("LPT"))
-            && stem.as_bytes()[3].is_ascii_digit());
+            && stem.ends_with([
+                '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '\u{b9}', '\u{b2}', '\u{b3}',
+            ]));
     let name = if name.is_empty()
         || name.len() > 96
         || name.starts_with(['.', '-', ' '])
@@ -454,7 +456,17 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path();
         for name in [
-            "..", ".git", "a/b", r"a\b", "COM1", "Aux.log", "ABC.", "x:y", "",
+            "..",
+            ".git",
+            "a/b",
+            r"a\b",
+            "COM1",
+            "COM\u{b9}",
+            "LPT\u{b2}.txt",
+            "Aux.log",
+            "ABC.",
+            "x:y",
+            "",
         ] {
             assert_eq!(suggest(home, name), Some(home.join("checkout")));
         }

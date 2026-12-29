@@ -115,7 +115,7 @@ export function Servers({
     [include, share] = useState(false),
     [creating, create] = useState(false),
     [name, rename] = useState(ws ? leaf(ws.key) : "");
-  const proposed = useSuggestedFolder(
+  const { proposed, refresh } = useSuggestedFolder(
     clone && selected && chosen === undefined
       ? selected.repo || slug(selected.name, [])
       : "",
@@ -322,7 +322,7 @@ export function Servers({
             "This project is already linked. Open its saved folder below.",
           );
         pick(row);
-        folder(destination.folder);
+        folder(destination.folder || undefined);
         copy(destination.download);
         return;
       }
@@ -363,18 +363,29 @@ export function Servers({
       !repositoryOptions(row.repo).some((option) => option.url === checkout)
     )
       throw Error("Unsupported Git remote. Open a local checkout instead.");
-    if (download) {
+    if (checkout || download) {
+      const suggested = proposed === local;
+      folder(local);
       try {
-        if (
-          !(await installCopy(
-            { ...host!, url: target },
-            row,
-            download,
-            local,
-            setTransfer,
-          ))
-        )
-          return;
+        if (checkout) await transfer.download(local, checkout);
+        else if (download) {
+          if (
+            !(await installCopy(
+              { ...host!, url: target },
+              row,
+              download,
+              local,
+              setTransfer,
+            ))
+          )
+            return;
+        }
+      } catch (error) {
+        if (suggested) {
+          refresh();
+          folder(undefined);
+        }
+        throw error;
       } finally {
         setTransfer(undefined);
       }
@@ -406,7 +417,6 @@ export function Servers({
       )
         return;
     }
-    if (checkout) await transfer.download(local, checkout);
     try {
       await link(
         local,

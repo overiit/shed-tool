@@ -9,7 +9,10 @@ function projectName(remote: string) {
   const name = leaf(remote.trim()).replace(/\.git$/i, "");
   return /^[\p{L}\p{N}_][\p{L}\p{N}_ .-]*$/u.test(name) &&
     !name.endsWith(".") &&
-    !/^(?:con|prn|nul|aux|com\d|lpt\d)(?:\.|$)/i.test(name)
+    !name.endsWith(" ") &&
+    !/^(?:con|prn|nul|aux|(?:com|lpt)[0-9\u00b9\u00b2\u00b3])(?:\.|$)/i.test(
+      name,
+    )
     ? name
     : "checkout";
 }
@@ -17,6 +20,7 @@ export function downloadFolder(parent: string, remote: string) {
   return parent.replace(/[\\/]$/, "") + "/" + projectName(remote);
 }
 export function useSuggestedFolder(remote: string) {
+  const [attempt, retry] = useState(0);
   const [suggestion, set] = useState<{ remote: string; path: string }>();
   useEffect(() => {
     if (!remote) {
@@ -32,8 +36,14 @@ export function useSuggestedFolder(remote: string) {
     return () => {
       live = false;
     };
-  }, [remote]);
-  return suggestion?.remote === remote ? suggestion.path : "";
+  }, [remote, attempt]);
+  return {
+    proposed: suggestion?.remote === remote ? suggestion.path : "",
+    refresh() {
+      set(undefined);
+      retry((n) => n + 1);
+    },
+  };
 }
 
 export function useDownload(path: string, shown: boolean) {
