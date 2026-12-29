@@ -186,7 +186,8 @@ fn selection(root: &Path, args: &Value, scope: &Value) -> Result<Value> {
     Ok(json!({"token":hex::encode(stamp.finalize()),"files":rows}))
 }
 
-fn known_tips(root: &Path, remote: &str) -> Result<Vec<String>> {
+fn known_tips(root: &Path, remote: &str, history: &shared::History<'_>) -> Result<Vec<String>> {
+    history.stage("Checking the default branch")?;
     let known = query(
         root,
         &[
@@ -195,12 +196,9 @@ fn known_tips(root: &Path, remote: &str) -> Result<Vec<String>> {
             &format!("refs/remotes/{remote}"),
         ],
     )?;
-    if known.is_empty() {
-        return Ok(vec![]);
-    }
     let mut cmd = git(root);
     cmd.args(["ls-remote", "--", remote, "HEAD", "refs/heads/*"]);
-    let actual = shared::timed(cmd, Duration::from_secs(12), None)
+    let actual = shared::timed(cmd, Duration::from_secs(12), history.job)
         .map_err(|_| "Could not verify branch history. Check Git again.")?;
     let tips = actual
         .lines()
@@ -222,35 +220,36 @@ fn known_tips(root: &Path, remote: &str) -> Result<Vec<String>> {
         })
     {
         if revision(root, head).is_err() {
-            let mut fetch = git(root);
-            fetch.args([
-                "fetch",
-                "--no-tags",
-                "--no-prune",
-                "--no-recurse-submodules",
-                "--no-write-fetch-head",
-                "--refmap=",
-                "--",
-                remote,
-                "HEAD",
-            ]);
-            shared::timed(fetch, Duration::from_secs(90), None)
-                .map_err(|_| "Could not check the default branch. Check Git again.")?;
+            shared::fetch_history(root, remote, "HEAD", Some(history))?;
         }
         bases.push(revision(root, head).map_err(|_| MOVED)?);
     }
     Ok(bases)
 }
 
-fn commits(root: &Path, head: &str, bases: &[String]) -> Result<Value> {
-    let log = |args: &[&str]| {
+fn commits(
+    root: &Path,
+    head: &str,
+    bases: &[String],
+    check: &shared::History<'_>,
+) -> Result<Value> {
+    let log = |args: &[&str]| -> Result<String> {
         let mut cmd = git(root);
         cmd.arg("log").args(args).arg(head);
         if !bases.is_empty() {
             cmd.arg("--not").args(bases);
         }
-        text(cmd.arg("--"))
+        cmd.arg("--");
+        shared::timed(cmd, Duration::from_secs(1800), check.job).map_err(|error| {
+            if error == "timeout" {
+                "History check exceeded 30 minutes. Check the repository and try again."
+            } else {
+                "Could not read Git history. Check the repository and try again."
+            }
+            .into()
+        })
     };
+    check.stage("Finding commits")?;
     let history = log(&["--max-count=5001", "--no-decorate", "--format=%H%x00%s"])?;
     if history.lines().count() > 5000 {
         return Err("More than 5,000 commits need review. Ask the project owner to verify the Git address and publish the initial history first.".into());
@@ -260,6 +259,7 @@ fn commits(root: &Path, head: &str, bases: &[String]) -> Result<Value> {
         .filter_map(|line| line.split_once('\0'))
         .map(|(id, title)| json!({"id":id,"title":title}))
         .collect::<Vec<_>>();
+    check.stage("Checking changed files")?;
     let files = log(&[
         "--no-ext-diff",
         "--no-textconv",
@@ -280,9 +280,16 @@ fn commits(root: &Path, head: &str, bases: &[String]) -> Result<Value> {
     Ok(json!({"commits":commits,"files":files}))
 }
 
-fn review(root: &Path, scope: &Value) -> Result<Value> {
+fn review(
+    root: &Path,
+    scope: &Value,
+    history: &shared::History<'_>,
+    preflight: bool,
+) -> Result<Value> {
+    history.stage("Checking the Git server")?;
     let name = &scope["branch"];
-    let remote = shared::run(root, "sharedRevision", &json!({"name":name}))?;
+    let remote =
+        shared::run_with_history(root, "sharedRevision", &json!({"name":name}), Some(history))?;
     if remote["local"] != scope["head"] || remote["remote"] != scope["remote"] {
         return Err(CHANGED.into());
     }
@@ -293,10 +300,18 @@ fn review(root: &Path, scope: &Value) -> Result<Value> {
         Some("auth")=>return Err("Git access was denied. Check your account and repository permissions, then try again.".into()),
         _=>return Err("Cannot verify the latest team version. Check your connection and Git address, then retry.".into()),
     };
+    if preflight {
+        return Ok(json!({"state":state}));
+    }
     let mut summary = match state {
-        "new" => commits(root, head, &known_tips(root, field(scope, "remote")?)?)?,
-        "ahead" => commits(root, head, &[target.ok_or(MOVED)?.to_owned()])?,
-        "behind" => commits(root, target.ok_or(MOVED)?, &[head.to_owned()])?,
+        "new" => commits(
+            root,
+            head,
+            &known_tips(root, field(scope, "remote")?, history)?,
+            history,
+        )?,
+        "ahead" => commits(root, head, &[target.ok_or(MOVED)?.to_owned()], history)?,
+        "behind" => commits(root, target.ok_or(MOVED)?, &[head.to_owned()], history)?,
         _ => json!({"commits":[],"files":[]}),
     };
     summary["state"] = json!(state);
@@ -305,13 +320,24 @@ fn review(root: &Path, scope: &Value) -> Result<Value> {
     Ok(summary)
 }
 
-pub(super) fn run(root: &Path, op: &str, args: &Value) -> Result<Value> {
+pub(super) fn run(
+    root: &Path,
+    op: &str,
+    args: &Value,
+    emit: &dyn Fn(&str, Option<u8>),
+) -> Result<Value> {
     let job = if op == "sendPush" {
         let id = field(args, "id")?;
         if !id.starts_with("send-") || id.len() > 100 {
             return Err("Invalid push ID.".into());
         }
         Some(primary::begin(id).map_err(|_| "Push did not start. Check the branch again.")?)
+    } else if op == "sendReview" && args.get("id").is_some() {
+        let id = field(args, "id")?;
+        if !id.starts_with("history-") || id.len() > 100 {
+            return Err("Invalid check ID.".into());
+        }
+        Some(primary::begin(id).map_err(|_| shared::CHECK_STOPPED)?)
     } else {
         None
     };
@@ -351,7 +377,15 @@ pub(super) fn run(root: &Path, op: &str, args: &Value) -> Result<Value> {
         let remote = field(&s, "remote")?;
         let head = field(&s, "head")?;
         if op == "sendReview" {
-            return review(root, &s);
+            let history = shared::History {
+                job: job.as_ref(),
+                emit,
+            };
+            let result = review(root, &s, &history, args["preflight"] == true);
+            if history.job.is_some_and(|job| job.stopped()) {
+                return Err(shared::CHECK_STOPPED.into());
+            }
+            return result;
         }
         let live = shared::remote_head(root, remote, name)
             .map_err(|_| "Cannot reach the Git remote. Check your connection.")?;

@@ -51,9 +51,21 @@ const scope = () => ({
 });
 let relation = "";
 let interrupt = false;
+let hold = false,
+  pending;
 const ops = [];
 function request({ service, op, args }) {
   assert.equal(service, "git");
+  if (op === "cancelPreview") {
+    assert.equal(args.id, pending.id);
+    if (pending.failFirstStop) {
+      pending.failFirstStop = false;
+      throw Error("Stop failed");
+    }
+    pending.finish({ state: "ahead" });
+    pending = undefined;
+    return;
+  }
   assert.equal(args.branch, branch);
   ops.push(op);
   if (op === "sendInspect") return scope();
@@ -73,6 +85,12 @@ function request({ service, op, args }) {
     return head();
   }
   if (op === "sendReview") {
+    assert.match(args.id, /^history-/);
+    if (hold)
+      return new Promise(
+        (finish) =>
+          (pending = { id: args.id, preflight: !!args.preflight, finish }),
+      );
     const range =
       relation === "behind"
         ? head() + ".." + pushed()
@@ -222,12 +240,40 @@ try {
     await snap("send-files");
     await click("Review commit");
     assert.equal(head(), base);
+    async function stopReview(action, preflight) {
+      hold = true;
+      await click(action);
+      await button("Stop check").waitFor();
+      for (let i = 0; !pending && i < 100; i++) await p.waitForTimeout(20);
+      assert.equal(pending?.preflight, preflight);
+      await p.evaluate(async (id) => {
+        await window.progress(id, 37);
+        await window.progress("history-other", 99);
+      }, pending.id);
+      await p.getByText("Downloading history 37%").waitFor();
+      if (!preflight) {
+        await snap("send-history");
+        pending.failFirstStop = true;
+        await click("Stop check");
+        await p.getByText(/Try stopping again/).waitFor();
+      }
+      await click("Stop check");
+      await p.getByText(/History check stopped/).waitFor();
+      assert.equal(pending, undefined);
+      hold = false;
+      assert.equal(pushed(), base);
+      await click("Return to review");
+    }
+    await stopReview("Save and check Git", true);
+    assert.equal(head(), base);
+    assert(!ops.includes("sendCommit"));
     await click("Commit locally");
     await button("Check Git").waitFor();
     assert.notEqual(head(), base);
     assert.equal(pushed(), base);
     assert.equal(git("diff", "--cached", "--name-only"), draft);
-    assert.equal(ops.includes("sendReview"), false);
+    assert.equal(ops.filter((op) => op === "sendReview").length, 1);
+    await stopReview("Check Git", false);
     await click("Check Git");
     await button("Push to Git").waitFor();
     await p.getByText(scene, { exact: true }).waitFor();
@@ -359,6 +405,17 @@ try {
       run(repo, "push");
     };
     advance("Night");
+    const previousMain = head();
+    git("switch", "-c", "patio");
+    git("config", "user.email", "player@example.test");
+    git("config", "user.name", "Player");
+    writeFileSync(join(active, "patio.gd"), "patio");
+    git("add", "patio.gd");
+    git("commit", "-m", "Add patio lights");
+    assert.equal(
+      git("ls-remote", "--heads", "--", "origin", "refs/heads/patio"),
+      "",
+    );
     const tip = git("ls-remote", "--", "origin", "HEAD", "refs/heads/*")
       .split("\n")
       .find((line) => line.endsWith("\tHEAD"))
@@ -366,6 +423,7 @@ try {
     assert.equal(tip, pushed());
     git(
       "fetch",
+      "--progress",
       "--no-tags",
       "--no-prune",
       "--no-recurse-submodules",
@@ -376,7 +434,12 @@ try {
       "HEAD",
     );
     assert.equal(git("rev-parse", "--verify", tip + "^{commit}"), tip);
-    assert.equal(git("rev-parse", "origin/" + branch), head());
+    assert.equal(git("rev-parse", "origin/" + branch), previousMain);
+    assert.equal(
+      git("log", "--format=%s", head(), "--not", tip, "--"),
+      "Add patio lights",
+    );
+    git("switch", branch);
     assert.equal(git("log", "--format=%s", head(), "--not", tip, "--"), "");
     git("fetch", "origin");
     relation = "behind";

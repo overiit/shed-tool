@@ -13,7 +13,11 @@ import { SendRevision } from "../src/SendRevision";
 import { sharedTrees } from "../src/SharedWorkspaces";
 
 const app = createRoot(document.getElementById("root"));
-window.__TAURI_INTERNALS__ = { invoke: (_, req) => window.request(req) };
+import { mockIPC } from "@tauri-apps/api/mocks";
+import { emit } from "@tauri-apps/api/event";
+mockIPC((_, req) => window.request(req), { shouldMockEvents: true });
+window.progress = (id, percent) =>
+  emit("clone-progress", { id, stage: "Downloading history", percent });
 let index = 0;
 window.setup = (mode = "normal") => {
   const project = {

@@ -280,7 +280,7 @@ pub(super) fn receive(
                     return Err(if stopped {
                         CANCELLED
                     } else if expired {
-                        "The test download reached its four hour limit. Fetch this branch in Git before trying again."
+                        "The Git download reached its four hour limit. Fetch this branch in Git before trying again."
                     } else if stalled {
                         STALLED
                     } else {
