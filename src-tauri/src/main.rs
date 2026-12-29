@@ -33,6 +33,20 @@ async fn request(
             Err("Stop the private server in Settings > Host sync before updating.".into())
         }
         "updates" => update::run(&app, &op, args).map_err(|e| e.to_string()),
+        "git" if op == "download" => {
+            let id = args["id"].as_str().ok_or("Missing download ID")?;
+            repo::download::start(
+                &root,
+                args["url"].as_str().ok_or("Missing Git address")?,
+                id,
+                |stage, percent| {
+                    let _ = app.emit(
+                        "clone-progress",
+                        serde_json::json!({"id":id,"stage":stage,"percent":percent}),
+                    );
+                },
+            )
+        }
         "git" => repo::run(&root, &op, args),
         "assets" => assets::run(&app, &root, &op, args),
         "pty" => app
