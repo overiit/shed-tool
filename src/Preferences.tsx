@@ -5,6 +5,7 @@ import {
   Terminal,
   Gamepad2,
   Archive,
+  ChartColumn,
   Boxes,
   Database,
   Folder,
@@ -32,6 +33,7 @@ import type { Attachment } from "./media";
 const sections = [
   ["Settings", Settings2, "Personal"],
   ["AI accounts", Plug],
+  ["Usage history", ChartColumn],
   ["Updates", Download],
   ["Change license", ShieldCheck],
   ["Project setup", LayoutGrid, "Project"],

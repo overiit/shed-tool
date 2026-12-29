@@ -133,7 +133,8 @@ All server members can discover projects. Use separate servers for separate trus
 
 - **Share project > Share a playtest** uploads a ZIP of an exported game or app. Send the expiring link to testers. They need neither Shed nor a server key. Revoke the link from the same panel.
 - **Team sync > Server diagnostics** checks reachability, version compatibility, authentication, active storage, runner availability and the local queue. Copy a redacted report for troubleshooting.
-- **Settings > AI accounts > Usage and cost** shows project token totals, cached input and costs by workspace, period and model. Expand a model to set local USD rates per million tokens. CLI-reported costs take precedence. Missing prices stay unpriced. Reports include synced conversations and are not an account invoice.
+- **Settings > Usage history** starts with this project's local Shed conversations. Choose a recent project or all projects, then filter by workspace, provider, model, date range and source. Click a chart bar to inspect its dates. Runner jobs and shared history are separate from local usage. Older synced reports with unknown origin count as shared. Copied and synchronized reports count once across projects.
+- Expand a model to set local USD rates per million tokens. CLI-reported costs take precedence. Estimates use the current rates for historical reports. Missing prices stay unpriced. These totals describe the conversations saved in Shed and may differ from your provider invoice.
 
 The bottom-right corner shows your Shed version. Open it for **Team sync**. Each connection checks the server's supported protocol range independently. An incompatible server pauses transfers for that connection. Update the indicated side and reconnect to resume pending work. Upgrade older servers that predate version negotiation before connecting new clients. Back up the data directory before upgrades.
 
