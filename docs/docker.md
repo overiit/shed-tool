@@ -49,6 +49,20 @@ Check preflight with `curl -i -X OPTIONS -H "Origin: http://tauri.localhost" -H 
 
 If a deployment still asks for `.shed-sync/docker/owner`, verify the deployed commit and reload the Compose definition from Git. Remove any saved owner file mount. The base file requires no local bind mounts. Plain `docker compose up` for a standalone Linux host [automatically merges](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/) `compose.override.yaml`, which provides the local key file and loopback port below. Explicit `-f compose.yaml` uses the named data volume and optional runtime key.
 
+## A private playtest on two computers
+
+If both devices already use the same Tailscale network, you can try Shed without deploying a public server. In **Settings > Host sync**, start the private server, open its projects and share a test repository. Choose **Invite to server**.
+
+On the computer hosting Shed, check `tailscale serve status`. Only proceed if the HTTPS endpoint is free and the network policy permits the intended devices. Follow [Tailscale Serve setup](https://tailscale.com/docs/reference/tailscale-cli/serve) to enable HTTPS. The hostname can appear in public certificate logs. In a separate terminal, use the command shown under **How can another computer connect?** For example, with the default port run
+
+```sh
+tailscale serve http://127.0.0.1:4320
+```
+
+Paste the HTTPS address it prints into **Public server address**. Keep Shed and the terminal running. Create a one-time invitation and send it privately. Everyone who joins can access all projects on this server. Each teammate needs their own Git access or a copy of the project.
+
+Press Ctrl+C in that terminal before stopping Shed. Check `tailscale serve status` again so the port cannot forward to a different application. This does not revoke issued keys. Remove unwanted keys in Team sync.
+
 ## Standalone Linux host
 
 In Shed, open **Settings / Host sync / Team server**. Select Docker Compose to copy a first-install command that saves the version in a private .env file. After a build failure, use **Resume after a build failure** from the original directory. For upgrades, change SHED_VERSION in that .env to match the new tag. Keep COMPOSE_PROJECT_NAME unchanged so Docker finds the original data.

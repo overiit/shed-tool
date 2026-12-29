@@ -4,6 +4,7 @@ import { confirmAction } from "./confirm";
 import { connectionError, VersionCheck } from "./ConnectionCheck";
 import { base, invitationAddress, localAddress } from "./hosts";
 import { GrantReceipt, memberScope, type Grant } from "./Invitation";
+import { PrivateAccess } from "./PrivateAccess";
 import { Storage } from "./Storage";
 import { Diagnostics, Playtests } from "./ServerTools";
 import { describeVersion, compatible } from "../sync/version";
@@ -321,7 +322,10 @@ export function OwnerTools({
                     device.
                   </small>
                 ) : (
-                  domainField
+                  <>
+                    {domainField}
+                    <PrivateAccess server={client.config.url} />
+                  </>
                 )}
               </>
             ) : (
@@ -787,11 +791,7 @@ export function Team({
               </p>
               <div className="row">
                 <button onClick={() => setLeaving(false)}>Cancel</button>
-                <button
-                  className="outline"
-                  disabled={locked}
-                  onClick={leave}
-                >
+                <button className="outline" disabled={locked} onClick={leave}>
                   Confirm disconnect
                 </button>
               </div>
