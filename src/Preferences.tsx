@@ -219,44 +219,51 @@ export function ShareGuide({
   );
 }
 export function WorkspaceTools({
+  compact,
   godot,
   launch,
   close,
 }: {
   godot?: string;
   launch: (mode: string, path?: string) => unknown;
-  close: () => void;
+  close?: () => void;
+  compact?: boolean;
 }) {
   const open = (mode: string, path?: string) => () => {
-    close();
+    close?.();
     launch(mode, path);
   };
+  const tools = [
+    ["folder", "Open workspace folder", Folder],
+    ...(godot !== undefined
+      ? [["godot", "Open in Godot", Gamepad2] as const]
+      : []),
+    ...(!compact || godot === undefined
+      ? [["editor", "Open in editor", CodeXml] as const]
+      : []),
+    ["terminal", "Open in terminal", Terminal],
+  ] as const;
   return (
     <>
-      {godot !== undefined && (
-        <button onClick={open("godot", godot)}>
-          <Gamepad2 />
-          Open in Godot
+      {tools.map(([mode, label, Icon]) => (
+        <button
+          type="button"
+          key={mode}
+          aria-label={label}
+          title={compact ? label : undefined}
+          onClick={open(mode, mode === "godot" ? godot : undefined)}
+        >
+          <Icon />
+          {!compact && label}
         </button>
-      )}
-      <button onClick={open("folder")}>
-        <Folder />
-        Open workspace folder
-      </button>
-      <button onClick={open("editor")}>
-        <CodeXml />
-        Open in editor
-      </button>
-      <button onClick={open("terminal")}>
-        <Terminal />
-        Open in terminal
-      </button>
+      ))}
     </>
   );
 }
 
 export function LaunchMenu({
   standalone,
+  quiet,
   trusted,
   running,
   items,
@@ -266,6 +273,7 @@ export function LaunchMenu({
   more,
 }: {
   standalone?: boolean;
+  quiet?: boolean;
   trusted?: (item: Entry) => boolean;
   running: (item: Entry) => boolean;
   items: Entry[];
@@ -291,7 +299,7 @@ export function LaunchMenu({
     <Pop
       title="Project actions"
       label={(standalone ?? godot === undefined) ? "Actions" : null}
-      cls="primary launchMenu"
+      cls={quiet ? "outline launchMenu" : "primary launchMenu"}
     >
       {(close) => (
         <div className="launchList">

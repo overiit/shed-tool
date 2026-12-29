@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Hammer,
   FlaskConical,
@@ -320,10 +320,23 @@ export function useCurrentVersion({
       </button>
     );
   };
+  const [visible, show] = useState(false);
+  const observeRun = useCallback((element: HTMLDivElement | null) => {
+    if (!element) return;
+    const observer = new IntersectionObserver(
+      (entries) => show(entries.at(-1)!.intersectionRatio >= 0.85),
+      { root: element.closest(".feed"), threshold: 0.85 },
+    );
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      show(false);
+    };
+  }, []);
   const buildLabel = game ? "Build full game" : "Build app";
   const inline = (
     <section className="playCurrent" aria-label="Current version">
-      <div className="launch row">
+      <div className="launch row" ref={observeRun}>
         {control(true)}
         <Pop
           title="Run and build options"
@@ -442,6 +455,7 @@ export function useCurrentVersion({
   );
   return {
     inline,
+    visible,
     running: !!(job || builder || testing),
     button: game || saved.run || lapsed || job ? control(false) : null,
     saved,
