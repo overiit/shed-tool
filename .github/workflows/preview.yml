@@ -149,3 +149,6 @@ jobs:
           node tests/provider-setup.mjs
           node tests/presence-review.mjs
           node tests/workspace-start.mjs
+          node tests/runner-check.mjs
+          node tests/send-revision.mjs
+          node sync/browser.mjs

@@ -15,7 +15,8 @@ function request(op: string, version?: string) {
 export function useUpdates() {
   const cancelled = useRef(false);
   const [auto, setAuto] = useState(
-      localStorage.getItem("autoUpdates") !== "off",
+      (localStorage.getItem("autoUpdates") ??
+        (APP_VERSION.endsWith("+local") ? "off" : "on")) === "on",
     ),
     [release, set] = useState<Release>(),
     [error, fail] = useState(""),

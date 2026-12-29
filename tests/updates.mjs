@@ -1,6 +1,13 @@
 import { browserFixture } from "./browser-fixture.mjs";
 import assert from "node:assert/strict";
 await browserFixture("updates", async (page) => {
+  if (await page.getByText(/Shed .*\+local/).count())
+    assert.equal(
+      await page
+        .getByLabel("Check GitHub for updates every six hours")
+        .isChecked(),
+      false,
+    );
   await page.getByText("Check for updates", { exact: true }).click();
   const install = page.getByText(/Install and restart/);
   await page.evaluate(() => (window.pause = true));
