@@ -10,6 +10,7 @@ import {
   Files,
   Copy,
   FileCode,
+  ExternalLink,
   GitBranch,
   GitCommitHorizontal,
   GitMerge,
@@ -23,15 +24,18 @@ import {
 import { Pop } from "./controls";
 import { Modal, Resize } from "./ui";
 import {
+  call,
   git,
   leaf,
   primaryBranch as primary,
   type Repo,
   type Commit,
 } from "./native";
+import { githubLinks, pullDraft, type PullSummary } from "./github";
 import { searchPath } from "./search";
 
 type Props = {
+  workspaceTitle?: string;
   activeRoots?: string[];
   running?: boolean;
   focusCommit?: string;
@@ -130,6 +134,46 @@ function useQuery<T>(
   return result?.key === key ? result : { key };
 }
 
+function publishedBranch(r: Repo) {
+  return r.upstream.startsWith(r.remote + "/")
+    ? r.upstream.slice(r.remote.length + 1)
+    : r.branch;
+}
+
+function useGithub(r: Repo, branch = publishedBranch(r), remote = r.remote) {
+  const project = useQuery<string>(r.root, remote ? "github" : "", {
+    remote,
+  }).value;
+  return project ? githubLinks(project, branch) : undefined;
+}
+
+function web(root: string, url: string) {
+  return call("assets", root, "web", { path: url });
+}
+
+function WebLink({
+  root,
+  url,
+  label,
+  notify,
+}: {
+  root: string;
+  url: string;
+  label: string;
+  notify: Props["notify"];
+}) {
+  return (
+    <button
+      type="button"
+      title={label}
+      onClick={() => web(root, url).catch((error) => notify(String(error)))}
+    >
+      <ExternalLink />
+      {label}
+    </button>
+  );
+}
+
 function useCommands(
   props: Props,
   success?: (op: Operation, pr?: PullRequest) => void,
@@ -179,6 +223,7 @@ function FileSearch({
 }
 
 function OperationDialog({
+  workspaceTitle,
   activeRoots = [],
   running,
   repo: r,
@@ -197,8 +242,8 @@ function OperationDialog({
   const { op } = intent;
   const [busy, wait] = useState(false),
     [error, fail] = useState("");
-  const [message, setMessage] = useState(""),
-    [body, setBody] = useState("");
+  const [editedTitle, setMessage] = useState<string>(),
+    [editedBody, setBody] = useState<string>();
   const [name, setName] = useState(intent.name || ""),
     [query, setQuery] = useState("");
   const [paths, select] = useState(
@@ -215,16 +260,60 @@ function OperationDialog({
     { rev },
     r.head,
   );
+  const head = publishedBranch(r);
+  const [toParent, targetParent] = useState(false);
+  const isPull = op === "createPr" || op === "mergePr";
+  const github = useQuery<string | null>(r.root, isPull ? "github" : "", {
+    remote: r.remote,
+  });
+  const parent = useQuery<string | null>(
+    r.root,
+    isPull &&
+      r.remote !== "upstream" &&
+      r.branches.some((b) => b.remote && b.name.startsWith("upstream/"))
+      ? "github"
+      : "",
+    { remote: "upstream" },
+  );
+  const fork = github.value && parent.value && parent.value !== github.value;
+  const cross = fork && toParent;
+  const remote = cross ? "upstream" : r.remote;
+  const project = cross ? parent.value : github.value;
   const pulls = useQuery<PullRequest[]>(
     r.root,
-    op === "mergePr" ? "prList" : "",
-    intent.id ? { branch: r.branch } : {},
+    op === "mergePr" || op === "createPr" ? "prList" : "",
+    {
+      remote,
+      branch: intent.id || op === "createPr" ? head : undefined,
+    },
   );
+  const links =
+    project && github.value
+      ? githubLinks(project, head, github.value)
+      : undefined;
+  const draft = useQuery<PullSummary>(
+    r.root,
+    op === "createPr" && rev ? "prDraft" : "",
+    { base: rev, remote },
+    r.head,
+  );
+  const defaults =
+    op === "createPr"
+      ? pullDraft(r.branch, workspaceTitle, draft.value)
+      : { title: "", body: "" };
+  const message = editedTitle ?? defaults.title;
+  const body = editedBody ?? defaults.body;
+  const browser = op === "createPr" && links && !!pulls.error;
+  const createUrl = links?.create(rev, message, body);
+  const longDraft = !!createUrl && createUrl.length > 2000;
   const selectedPr = pulls.value?.find((p) => String(p.number) === id);
   const cleanup = ["pruneWorkspace", "deleteBranch"].includes(op);
   const maintenance = cleanup || op === "switchBranch";
   const fields = {
     rev,
+    remote,
+    branch: head,
+    headOwner: cross ? github.value?.split("/")[0] : undefined,
     message,
     paths,
     id,
@@ -266,7 +355,13 @@ function OperationDialog({
           : op === "branch" || op === "worktree"
             ? !name.trim()
             : op === "createPr"
-              ? !message.trim() || !rev
+              ? !message.trim() ||
+                !rev ||
+                (!pulls.error && !pulls.value) ||
+                (!!pulls.error &&
+                  github.value === undefined &&
+                  !github.error) ||
+                (!draft.value && !draft.error)
               : op === "lfsTrack"
                 ? !message.trim()
                 : op === "stashApply"
@@ -297,6 +392,15 @@ function OperationDialog({
     fail("");
     wait(true);
     try {
+      if (browser && createUrl) {
+        if (longDraft) await navigator.clipboard.writeText(body);
+        await web(
+          r.root,
+          longDraft ? links.create(rev, message, "") : createUrl,
+        );
+        notify("Finish creating the pull request on GitHub.");
+        return;
+      }
       const result = await git<{ text?: string; path?: string }>(
         r.root,
         op,
@@ -422,6 +526,21 @@ function OperationDialog({
             separate folder next to the primary workspace.
           </p>
         )}
+        {fork && (
+          <label>
+            Target repository
+            <select
+              value={remote}
+              onChange={(e) => {
+                targetParent(e.target.value === "upstream");
+                setId("");
+              }}
+            >
+              <option value={r.remote}>{github.value}</option>
+              <option value="upstream">{parent.value}</option>
+            </select>
+          </label>
+        )}
         {(op === "merge" ||
           op === "rebase" ||
           op === "branch" ||
@@ -517,11 +636,68 @@ function OperationDialog({
             <label>
               Description
               <textarea
+                rows={7}
                 value={body}
                 onChange={(e) => setBody(e.target.value)}
               />
             </label>
-            <p>Uses GitHub CLI and your local sign-in.</p>
+            {browser && longDraft && (
+              <p>
+                The description is too long for a link. Continuing will copy it
+                to your clipboard. Paste it on GitHub.
+              </p>
+            )}
+            {draft.error && (
+              <p role="status">
+                Could not compare commits. You can still edit the description.
+              </p>
+            )}
+            {browser ? (
+              <p>
+                Review and submit this draft in your browser. For in-app
+                submission, install GitHub CLI and sign in with gh auth login.
+              </p>
+            ) : (
+              <p>{pulls.error || "Uses GitHub CLI and your local sign-in."}</p>
+            )}
+            <div className="row wrap">
+              {links && (
+                <WebLink
+                  root={r.root}
+                  url={links.branch}
+                  label="View branch"
+                  notify={notify}
+                />
+              )}
+              {links && (
+                <WebLink
+                  root={r.root}
+                  url={links.pull(
+                    pulls.value?.find(
+                      (pr) => !pr.isCrossRepository && pr.baseRefName === rev,
+                    )?.number,
+                  )}
+                  label="View pull requests"
+                  notify={notify}
+                />
+              )}
+              {!browser && !longDraft && createUrl && rev && (
+                <WebLink
+                  root={r.root}
+                  url={createUrl}
+                  label="Draft on GitHub"
+                  notify={notify}
+                />
+              )}
+              {browser && (
+                <WebLink
+                  root={r.root}
+                  url="https://cli.github.com/"
+                  label="Get GitHub CLI"
+                  notify={notify}
+                />
+              )}
+            </div>
           </>
         )}
         {op === "mergePr" && (
@@ -530,6 +706,18 @@ function OperationDialog({
               Merge a published pull request on GitHub. Pull the target branch
               afterward.
             </p>
+            {links && (
+              <WebLink
+                root={r.root}
+                url={selectedPr ? links.pull(selectedPr.number) : links.pulls}
+                label={
+                  selectedPr
+                    ? "Open PR #" + selectedPr.number
+                    : "Open pull requests on GitHub"
+                }
+                notify={notify}
+              />
+            )}
             {pulls.value ? (
               <div className="scChoices">
                 {pulls.value.map((p) => (
@@ -659,7 +847,7 @@ function OperationDialog({
             Cancel
           </button>
           <button className="primary" disabled={blocked}>
-            {busy ? "Working..." : button}
+            {busy ? "Working..." : browser ? "Continue on GitHub" : button}
           </button>
         </footer>
       </form>
@@ -670,6 +858,8 @@ function OperationDialog({
 
 export function GitActions(props: Props) {
   const { repo: r, navigate } = props;
+  const head = publishedBranch(r);
+  const links = useGithub(r);
   const changed = !!r.changes.length;
   const blocked = !!r.operation || r.changes.some(conflict);
   const [prOpened, remember] = useState("");
@@ -684,7 +874,7 @@ export function GitActions(props: Props) {
       op === "mergePr" &&
       pr &&
       !pr.isCrossRepository &&
-      pr.headRefName === r.branch
+      pr.headRefName === head
     ) {
       localStorage.setItem(mergedKey, r.head);
       remember("merged:" + ref);
@@ -693,6 +883,7 @@ export function GitActions(props: Props) {
   const canRequest =
     !!r.branch &&
     !!r.upstream &&
+    head !== primary(r) &&
     r.branch !== primary(r) &&
     !!r.remote &&
     !r.ahead &&
@@ -700,13 +891,13 @@ export function GitActions(props: Props) {
   const prs = useQuery<PullRequest[]>(
     r.root,
     canRequest && !changed && !blocked ? "prList" : "",
-    { branch: r.branch },
+    { branch: head, remote: r.remote },
     r,
   );
   const published = prs.value?.find(
     (p) =>
       !p.isCrossRepository &&
-      p.headRefName === r.branch &&
+      p.headRefName === head &&
       p.baseRefName === primary(r),
   );
   const rows = [
@@ -793,6 +984,40 @@ export function GitActions(props: Props) {
               <History />
               Commit history
             </button>
+            {links && (
+              <>
+                <WebLink
+                  root={r.root}
+                  url={links.repo}
+                  label="Open repository on GitHub"
+                  notify={props.notify}
+                />
+                {r.branch && (
+                  <WebLink
+                    root={r.root}
+                    url={links.branch}
+                    label="Open branch on GitHub"
+                    notify={props.notify}
+                  />
+                )}
+                <WebLink
+                  root={r.root}
+                  url={
+                    published
+                      ? links.pull(published.number)
+                      : canRequest
+                        ? links.pull()
+                        : links.pulls
+                  }
+                  label={
+                    published
+                      ? "Open PR #" + published.number
+                      : "Open pull requests"
+                  }
+                  notify={props.notify}
+                />
+              </>
+            )}
             {rows.map(({ op, icon: Icon, enabled }) => (
               <button
                 key={op}
@@ -1117,6 +1342,7 @@ function lanes(commits: Commit[]) {
 }
 
 function Branches({
+  notify,
   activeRoots = [],
   focusCommit,
   repo: r,
@@ -1174,6 +1400,21 @@ function Branches({
     (branch.remote
       ? branch.name.slice(branch.name.indexOf("/") + 1)
       : branch.name);
+  const remote = branch?.remote ? branch.name.split("/")[0] : r.remote;
+  const links = useGithub(
+    r,
+    target && target !== r.branch ? target : publishedBranch(r),
+    remote,
+  );
+  const prs = useQuery<PullRequest[]>(
+    r.root,
+    links && target ? "prList" : "",
+    { remote, branch: target },
+    r.head,
+  );
+  const pr = prs.value?.find(
+    (item) => !item.isCrossRepository && item.headRefName === target,
+  );
   const tree = r.worktrees.find((t) => t.branch === target);
   const localExists = r.branches.some((b) => !b.remote && b.name === target);
   const secondary = r.worktrees[0]?.path !== r.root;
@@ -1343,6 +1584,30 @@ function Branches({
             </button>
           )}
         </div>
+        {links && (
+          <div className="row wrap">
+            <WebLink
+              root={r.root}
+              url={links.repo}
+              label="Repository on GitHub"
+              notify={notify}
+            />
+            {(target || r.branch) && (
+              <WebLink
+                root={r.root}
+                url={links.branch}
+                label="View branch"
+                notify={notify}
+              />
+            )}
+            <WebLink
+              root={r.root}
+              url={target ? links.pull(pr?.number) : links.pulls}
+              label={pr ? "Open PR #" + pr.number : "Pull requests"}
+              notify={notify}
+            />
+          </div>
+        )}
         {branch?.remote && localExists && (
           <p>
             A local branch already exists. Opening its workspace preserves local
@@ -1395,6 +1660,14 @@ function Branches({
             <div className="row">
               <code>{commit.id.slice(0, 10)}</code>
               <strong className="grow">{commit.message}</strong>
+              {links && (
+                <WebLink
+                  root={r.root}
+                  url={links.commit(commit.id)}
+                  label="View commit"
+                  notify={notify}
+                />
+              )}
               <button
                 className="outline"
                 disabled={

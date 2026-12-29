@@ -31,7 +31,8 @@ fn search_dirs() -> Vec<PathBuf> {
                 dirs.push(PathBuf::from(appdata).join("npm"));
             }
             if let Some(programs) = std::env::var_os("ProgramFiles") {
-                dirs.push(PathBuf::from(programs).join("nodejs"));
+                dirs.push(PathBuf::from(&programs).join("nodejs"));
+                dirs.push(PathBuf::from(programs).join("GitHub CLI"));
             }
         }
     }

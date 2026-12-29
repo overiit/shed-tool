@@ -62,6 +62,8 @@ mockIPC(
         return "/home/robin/Projects/" + data.args.name;
       case "git/cloneSpace":
         return 17179869184;
+      case "git/github":
+        return null;
       case "git/remoteUrl":
         if (window.queryRemote) return window.queryRemote(data.root);
         return window.ssh

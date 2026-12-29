@@ -1950,6 +1950,7 @@ function Workbench({
       .map((x) => peer.nickname + " also changed " + x.path),
   );
   const gitProps = {
+    workspaceTitle: Object.hasOwn(p.titles, branch) ? p.titles[branch] : undefined,
     repo,
     page,
     running: projects.some((project) => project.jobs.has(root)),

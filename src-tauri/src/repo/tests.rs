@@ -94,6 +94,21 @@ fn primary_branch_order_is_independent_of_the_active_checkout() {
 }
 
 #[test]
+fn draft_compares_only_commits_after_target_and_ignores_local_edits() {
+    let (_temp, root) = repo();
+    save(&root, "README", "Initial");
+    query(&root, &["checkout", "-b", "feature/cook"]).unwrap();
+    save(&root, "recipe", "Set timer");
+    fs::write(root.join("README"), "unsaved").unwrap();
+    let draft = run(&root, "prDraft", json!({"remote":"origin","base":"main"})).unwrap();
+    assert_eq!(draft["subjects"], json!(["Set timer"]));
+    assert!(draft["summary"]
+        .as_str()
+        .unwrap()
+        .contains("1 file changed"));
+}
+
+#[test]
 fn fresh_names_skip_existing_refs_without_changing_them() {
     let (_temp, root) = repo();
     save(&root, "first", "First");

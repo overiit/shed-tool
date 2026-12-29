@@ -10,6 +10,8 @@ mod checkpoint;
 pub(crate) mod download;
 #[path = "repo/checks.rs"]
 mod checks;
+#[path = "repo/github.rs"]
+mod github;
 #[path = "repo/inspect.rs"]
 mod inspect;
 #[path = "repo/maintenance.rs"]
@@ -664,7 +666,13 @@ fn resolve(root: &Path, args: &Value) -> Result<String> {
 }
 
 fn pull_request(root: &Path, op: &str, args: &Value) -> Result<Value> {
-    let mut cmd = command("gh", root);
+    let gh = crate::agents::process::executable("gh").ok_or("GitHub CLI is not installed. Continue on GitHub, or install GitHub CLI and run gh auth login.")?;
+    let mut cmd = command(gh.to_str().ok_or("Invalid GitHub CLI path")?, root);
+    if let Some(remote) = args["remote"].as_str() {
+        if let Some(slug) = github::project(root, remote)?.as_str() {
+            cmd.env("GH_REPO", format!("github.com/{slug}"));
+        }
+    }
     cmd.arg("pr");
     match op {
         "prList" => {
@@ -686,6 +694,22 @@ fn pull_request(root: &Path, op: &str, args: &Value) -> Result<Value> {
                 "--body",
                 args["body"].as_str().unwrap_or(""),
             ]);
+            if let Some(head) = args["branch"].as_str() {
+                branch(root, head)?;
+                let owner = args["headOwner"].as_str().unwrap_or("");
+                if !owner
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                {
+                    return Err("Invalid GitHub owner".into());
+                }
+                let source = if owner.is_empty() {
+                    head.to_owned()
+                } else {
+                    format!("{owner}:{head}")
+                };
+                cmd.args(["--head", &source]);
+            }
             if let Some(base) = args["base"].as_str() {
                 branch(root, base)?;
                 cmd.args(["--base", base]);
@@ -834,6 +858,8 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
             }
             query(root, &["lfs", "track", pattern])?
         }
+        "github" => return github::project(root, field(&args, "remote")?),
+        "prDraft" => return github::draft(root, &args),
         "prList" | "createPr" | "mergePr" => return pull_request(root, op, &args),
         "checkpoint" => {
             return checkpoint::create(
