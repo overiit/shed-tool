@@ -100,13 +100,24 @@ pub(super) fn open(
     observed: Option<&str>,
     launch: impl FnOnce(&str) -> Result<(), String>,
 ) -> Result<(), String> {
+    open_if_live(
+        origin,
+        observed,
+        |addr| TcpStream::connect_timeout(addr, Duration::from_millis(300)).is_ok(),
+        launch,
+    )
+}
+
+fn open_if_live(
+    origin: &str,
+    observed: Option<&str>,
+    responds: impl FnMut(&SocketAddr) -> bool,
+    launch: impl FnOnce(&str) -> Result<(), String>,
+) -> Result<(), String> {
     let targets = addresses(origin)
         .filter(|_| observed == Some(origin))
         .ok_or("This terminal no longer advertises that local server.")?;
-    if !targets
-        .iter()
-        .any(|addr| TcpStream::connect_timeout(addr, Duration::from_millis(300)).is_ok())
-    {
+    if !targets.iter().any(responds) {
         return Err(
             "The local server is not responding. Check its output or wait for it to start.".into(),
         );
@@ -220,7 +231,19 @@ mod tests {
         })
         .unwrap();
         assert!(launched);
-        drop(listener);
-        assert!(open(&url, Some(&url), |_| panic!()).is_err());
+        let mut probes = 0;
+        let error = open_if_live(
+            &url,
+            Some(&url),
+            |target| {
+                assert_eq!(*target, listener.local_addr().unwrap());
+                probes += 1;
+                false
+            },
+            |_| panic!(),
+        )
+        .unwrap_err();
+        assert_eq!(probes, 1);
+        assert!(error.contains("not responding"));
     }
 }
