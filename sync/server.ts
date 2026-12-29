@@ -286,9 +286,10 @@ export function startSync(env: Env) {
         const clientVersion = req.headers.get("X-Shed-Version");
         const runner =
           path.startsWith("runners/") &&
-          ["redeem", "next", "ack", "progress", "finish"].includes(
-            path.slice(8),
-          );
+          (path.startsWith("runners/parts/") ||
+            ["redeem", "next", "ack", "progress", "finish"].includes(
+              path.slice(8),
+            ));
         if (runner && (!offered || !validRelease(clientVersion)))
           return error(
             "Update this runner to a versioned release of Shed.",
@@ -328,8 +329,42 @@ export function startSync(env: Env) {
             if (!key) throw new Failure(401, "Invalid or revoked key.");
             return key;
           };
+          const upload = async (
+            id: string,
+            part: boolean,
+            valid: () => unknown,
+            done?: (size: number) => void,
+          ) => {
+            if (uploading >= 4 || files.busy || store.busy(id))
+              return error("Storage is busy. Retry shortly.", 429);
+            uploading++;
+            try {
+              const bytes = new Uint8Array(await req.arrayBuffer());
+              if (!valid()) return error("Upload authorization expired.", 403);
+              if (bytes.byteLength > (part ? 8388608 : MAX_FILE))
+                return error("File too large.", 413);
+              if (hash(bytes) !== id)
+                return error("File checksum mismatch.", 422);
+              if (!registry.query("SELECT 1 FROM files WHERE id=?").get(id))
+                await files.write(id, bytes);
+              if (part) store.record(project.id, id, bytes.byteLength);
+              else {
+                if (!valid())
+                  return error("Upload authorization expired.", 403);
+                addFile(id, bytes.byteLength);
+              }
+              if (!valid()) return error("Upload authorization expired.", 403);
+              done?.(bytes.byteLength);
+              return out({ id, size: bytes.byteLength }, 201);
+            } finally {
+              uploading--;
+            }
+          };
           if (path === "runners" || path.startsWith("runners/"))
             return await runners.handle({
+              uploadPart: (id, valid, done) => upload(id, true, valid, done),
+              createLink: builds.create,
+              download: (build) => builds.downloadBuild(build, headers),
               path,
               req,
               authorized,
@@ -615,28 +650,7 @@ export function startSync(env: Env) {
             }
             if (method === "PUT") {
               if (!part && found) return out({ id, size: found.size });
-              if (uploading >= 4 || files.busy || store.busy(id))
-                return error("Storage is busy. Retry shortly.", 429);
-              uploading++;
-              try {
-                const bytes = new Uint8Array(await req.arrayBuffer());
-                authorized();
-                if (bytes.byteLength > (part ? 8388608 : MAX_FILE))
-                  return error("File too large.", 413);
-                if (hash(bytes) !== id)
-                  return error("File checksum mismatch.", 422);
-                if (!registry.query("SELECT 1 FROM files WHERE id=?").get(id))
-                  await files.write(id, bytes);
-                if (part) store.record(project.id, id, bytes.byteLength);
-                else {
-                  authorized();
-                  addFile(id, bytes.byteLength);
-                }
-                authorized();
-                return out({ id, size: bytes.byteLength }, 201);
-              } finally {
-                uploading--;
-              }
+              return await upload(id, part, authorized);
             }
           }
           return error("Unknown endpoint.", 404);

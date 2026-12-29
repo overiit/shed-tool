@@ -1,10 +1,25 @@
 import { createRoot } from "react-dom/client";
+import { Modal } from "../src/ui";
 import { Runner } from "../src/Runner";
 import { newChat } from "../src/state";
 import type { Workspace } from "../src/session";
 import type { Device } from "../sync/runner-api";
 const ws = {
-  client: { config: { url: location.origin, key: "fixture" } },
+  session: { owner: true },
+  p: {
+    entries: [
+      {
+        id: "build",
+        type: "action",
+        title: "Build Windows",
+        body: "./scripts/export.ps1 windows",
+      },
+    ],
+  },
+  client: {
+    keys: async () => [],
+    config: { url: location.origin, key: "fixture" },
+  },
   jobs: new Map(),
   targets: new Map([["/topic", { id: "mac", actions: [] }]]),
   send: async (
@@ -19,11 +34,13 @@ const ws = {
   },
 };
 createRoot(document.getElementById("root")!).render(
-  <Runner
-    ws={ws as unknown as Workspace}
-    chat={newChat("topic")}
-    root="/topic"
-    projectRoot="/main"
-    launch={(args) => (document.body.dataset.args = JSON.stringify(args))}
-  />,
+  <Modal title="Runners" close={() => {}}>
+    <Runner
+      ws={ws as unknown as Workspace}
+      chat={newChat("restaurant-lighting")}
+      root="/topic"
+      projectRoot="/main"
+      launch={(args) => (document.body.dataset.args = JSON.stringify(args))}
+    />
+  </Modal>,
 );

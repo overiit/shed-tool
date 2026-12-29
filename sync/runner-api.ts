@@ -13,10 +13,19 @@ export type Device = {
   approved: boolean;
   seen: number;
   actions: string[];
+  busy?: boolean;
+  builds?: string[];
   access: string;
   release?: string;
   protocol?: number;
   compatible?: boolean;
+};
+export type RunnerBuild = {
+  id: string;
+  name: string;
+  revision: string;
+  bytes: number;
+  expires: number;
 };
 export type Snapshot = { head: string; tree: string; patch: string };
 export type RunnerJob = Snapshot & {
@@ -60,4 +69,21 @@ export async function runnerCall<T = any>(
       : 10000,
   );
   return response.json();
+}
+
+export function outputPath(input: string) {
+  const parts = input.split(/[\\/]/);
+  if (
+    parts.some(
+      (part) =>
+        !part ||
+        part.trim() !== part ||
+        /[<>:"|?*\x00-\x1f]/.test(part) ||
+        part.endsWith(".") ||
+        /^(?:\.git|\.env|\.shed)(?:$|\.)/i.test(part) ||
+        /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(part),
+    )
+  )
+    throw Error("Use a relative build path, such as build/windows.");
+  return parts.join("/");
 }

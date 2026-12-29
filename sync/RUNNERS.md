@@ -4,7 +4,7 @@ Start with two checkouts of the same project. Git and the relevant tools (Codex,
 Claude Code, Godot, a compiler) must be installed on the runner. Sign in to the
 agent CLI on that computer. Keep the runner and agent executables together.
 
-1. Connect the desktop app to your sync server. In Runners, choose Pair a device.
+1. Connect the desktop app to your sync server. In **Runners > Set up**, choose **Pair a device**.
 2. On the runner, use the displayed command with the checkout path and one-time
    code. For a first test, add an action to show the checkout status.
 
@@ -14,8 +14,9 @@ agent CLI on that computer. Keep the runner and agent executables together.
 
 3. Match the ID printed in the terminal with the ID in Runners. Approve access
    for the owner alone or also one trusted member key. Codes expire in ten minutes.
-4. Choose Use runner for the current workspace. Send an agent request as usual
-   or select a configured action. Follow progress and stop work from the chat.
+4. Choose **Use runner** for agent requests from this workspace. To run just
+   one build or test, click its name on a ready device. Your chat stays on
+   the original computer. Follow progress and stop work from chat.
 5. Check the returned files in Changes and playtest locally. Select This computer
    to go back to local execution. Disconnecting resets device selections.
 
@@ -27,6 +28,53 @@ Set `SHED_GIT_TIMEOUT_SECONDS` to change the ten minute per-command Git timeout.
 `--state-dir DIR` to override the default private credential directory
 `~/.shed/runners`. Keep that directory outside the checkout. Revoke a device
 from Runners to cancel jobs and invalidate its credential.
+
+## Bring a build back from a runner
+
+On the build computer, stop any existing runner. In **Runners > Set up**,
+choose **Add command** or pick a project action. Review its exact command.
+Enter the new output folder or ZIP, relative to the project root. Add this
+path to `.gitignore` so build files stay out of source changes. Leave output
+blank for tests that only need logs. Start the paired runner to save the
+list on that computer. The desktop replaces only commands with matching
+names. Removing a new row leaves saved actions alone. Choose **Clear saved
+actions** explicitly to remove all commands on the next start.
+
+The CLI equivalent for a project with an export script is
+
+```sh
+shed-runner --server https://sync.example.org --repo "/path/to/project" --action "Build=sh scripts/export.sh" --output "Build=build/linux"
+```
+
+Use the full server address including its project path. On Windows,
+`--action "Build=./scripts/export.ps1 windows"` invokes PowerShell. Other
+Windows commands use cmd.exe. Linux and macOS commands use /bin/sh.
+Supplying `--action` replaces saved commands and output paths. Include
+`--merge-actions` to replace only matching names. Omit both
+flags to reuse them. Use `--clear-actions` to remove them all.
+
+After a successful build, Shed packages the specified folder or uploads
+the specified ZIP in verified 8 MiB parts. The runner needs space for a
+temporary ZIP. Keep folders below 4 GiB and 65,535 files. Provide your own
+ZIP up to 8 GiB for larger exports. Use a new destination containing only
+files you intend to send. Links and special files in folders are rejected.
+For app bundles that rely on symlinks, create a ZIP in your build script.
+Check prebuilt archives for secrets and unsafe paths yourself.
+
+The person who started the build and the server owner can find it under
+**Runners > Recent builds** for up to 24 hours. Removing access to the runner
+also removes that person's access to its builds. **Download ZIP** uses your
+account. Webviews without streaming file access support private downloads
+up to 512 MiB. **Create link** gives access to anyone with the link for one
+day. Copy it to download in another browser.
+Revoke it early in **Share a playtest**. No public link exists until you
+create one. Removing a private build leaves existing playtest links active.
+
+If delivery fails, the runner returns the source changes separately. Check
+the runner terminal for the retained checkout and prepared ZIP. You can
+retry that ZIP using **Share a playtest** on the runner computer. After
+recovering the files, remove the temporary checkout with Git and delete
+its temporary ZIP. Retained workspaces are never deleted automatically.
 
 ## Matching versions
 
@@ -101,8 +149,8 @@ workspaces concurrently. It checks out the caller's commit in a temporary
 detached worktree, fetching origin if necessary. Push the base commit first
 or copy the Git history to the runner. The caller's changes are applied and
 the resulting tree hash must match before execution. Use consistent Git LFS
-and line-ending settings. Ignored build output stays on the runner and is
-removed with the temporary worktree.
+and line-ending settings. The runner removes ignored output with the temporary
+worktree unless you have configured a build output above.
 
 After the job, Shed returns a binary Git patch against that exact snapshot.
 Changed local files block application. Review the attached patch instead.
@@ -112,8 +160,6 @@ are bounded to about 4 MiB per job. Missing heartbeats expire a job after one
 minute. Work is never automatically repeated. If delivery fails, check the
 runner terminal for a retained worktree before retrying.
 
-Ignored outputs such as build directories stay on the runner and are removed with the temporary checkout. Save exports separately if needed.
-
 If the desktop exits during a job, reconnect to the same server and open the interrupted message. Choose **Cancel runner job** to stop a job still running, or **Retrieve runner result** to collect a completed reply, previews and patch for review. This does not apply the patch automatically.
 
 Previous tool summaries accompany remote chats. Raw earlier command output stays on the client. If a stopped job left edits, the runner prints its retained checkout path. Inspect it using `git worktree list` and commit or copy any needed changes before removing the checkout with `git worktree remove PATH`.
@@ -122,7 +168,7 @@ Previous tool summaries accompany remote chats. Raw earlier command output stays
 
 Build the debug worker with `cargo build --manifest-path src-tauri/Cargo.toml --bin shed-agent`.
 Run `bun test sync/runners.test.ts` for enrollment, access, cancellation, log
-pagination, concurrent devices and Git patch round trips. Set `SHED_WORKER`
+pagination, concurrent devices, archived builds, retries and Git patch round trips. Set `SHED_WORKER`
 to use another worker binary. On Windows this also runs a fixture provider.
 Use `bun tests/runner.ts --live` only to exercise an authenticated local Codex
 session. It uses a disposable repository and consumes real provider usage.

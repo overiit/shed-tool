@@ -223,6 +223,65 @@ const failure = (err: unknown) =>
 const delay = (attempt: number) =>
   Math.min(30000, 500 * 2 ** Math.min(attempt, 6)) + Math.random() * 200;
 
+export async function uploadBuild(
+  file: Pick<File, "name" | "size" | "slice">,
+  url: string,
+  key: string,
+  upload: AbortSignal,
+  progress: (percent: number) => void,
+  retry?: (attempt: number) => void,
+) {
+  const chunk = 8 * 1024 * 1024;
+  if (
+    !file.size ||
+    file.size > chunk * 1024 ||
+    !file.name.toLowerCase().endsWith(".zip")
+  )
+    throw Error("Choose a ZIP archive up to 8 GiB.");
+  const signature = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+  if (
+    signature[0] !== 80 ||
+    signature[1] !== 75 ||
+    signature[2] !== 3 ||
+    signature[3] !== 4
+  )
+    throw Error("Invalid or empty ZIP archive.");
+  const parts: string[] = [];
+  for (let i = 0; i < file.size; i += chunk) {
+    upload.throwIfAborted();
+    const block = file.slice(i, i + chunk);
+    const id = await hash(await block.arrayBuffer());
+    for (let attempt = 0; ; attempt++) {
+      upload.throwIfAborted();
+      try {
+        const ack = await request(
+          url + id,
+          { method: "PUT", body: block },
+          key,
+          upload,
+          120000,
+        );
+        if ((await ack.json()).id !== id)
+          throw new HttpError(422, "Upload verification failed.");
+        break;
+      } catch (e) {
+        const transient =
+          e instanceof HttpError
+            ? e.code === 408 || e.code === 429 || e.code >= 500
+            : e instanceof Error;
+        if (!transient || attempt >= 9 || upload.aborted) throw e;
+        retry?.(attempt + 1);
+        await pause(upload, Math.min(8000, delay(attempt)));
+      }
+    }
+    parts.push(id);
+    progress(Math.floor((100 * (i + block.size)) / file.size));
+  }
+  upload.throwIfAborted();
+  const name = file.name.slice(-150).replace(/[^-a-zA-Z0-9_. ()+]/g, "_");
+  return { name, parts };
+}
+
 export class SyncClient {
   readonly config: Config;
   readonly profile: Profile;
@@ -724,55 +783,13 @@ export class SyncClient {
     signal: AbortSignal,
     progress: (n: number) => void,
   ) {
-    const chunk = 8 * 1024 * 1024;
-    if (
-      !file.size ||
-      file.size > chunk * 1024 ||
-      !file.name.toLowerCase().endsWith(".zip")
-    )
-      throw Error("Choose a ZIP archive up to 8 GiB.");
-    const signature = new Uint8Array(await file.slice(0, 4).arrayBuffer());
-    if (
-      signature[0] !== 80 ||
-      signature[1] !== 75 ||
-      signature[2] !== 3 ||
-      signature[3] !== 4
-    )
-      throw Error("Invalid or empty ZIP archive.");
-    const parts: string[] = [];
-    const upload = AbortSignal.any([signal, this.signal]);
-    for (let i = 0; i < file.size; i += chunk) {
-      upload.throwIfAborted();
-      const block = file.slice(i, i + chunk);
-      const id = await hash(await block.arrayBuffer());
-      for (let attempt = 0; ; attempt++) {
-        upload.throwIfAborted();
-        try {
-          const ack = await request(
-            this.base + this.scope + "parts/" + id,
-            { method: "PUT", body: block },
-            this.config.key,
-            upload,
-            120000,
-          );
-          if ((await ack.json()).id !== id)
-            throw Error("Upload verification failed.");
-          break;
-        } catch (e) {
-          const transient =
-            e instanceof HttpError
-              ? e.code === 408 || e.code === 429 || e.code >= 500
-              : e instanceof TypeError ||
-                (e instanceof DOMException && e.name === "TimeoutError");
-          if (!transient || attempt >= 5 || upload.aborted) throw e;
-          await pause(upload, delay(attempt));
-        }
-      }
-      parts.push(id);
-      progress(Math.floor((100 * (i + block.size)) / file.size));
-    }
-    upload.throwIfAborted();
-    const name = file.name.slice(-150).replace(/[^-a-zA-Z0-9_. ()+]/g, "_");
+    const { name, parts } = await uploadBuild(
+      file,
+      this.base + this.scope + "parts/",
+      this.config.key,
+      AbortSignal.any([signal, this.signal]),
+      progress,
+    );
     const { token, id } = await this.json<{ token: string; id: string }>(
       "playtests",
       "POST",
