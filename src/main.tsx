@@ -36,7 +36,7 @@ import {
 import { ProjectStart, type Invitation } from "./ProjectStart";
 import { Servers, type LinkProject } from "./Servers";
 import { remember, base as serverBase } from "./hosts";
-import { queueIdentity, sameLink } from "../sync/client";
+import { connectProject } from "./reconnect";
 import { storedConfig } from "./state";
 import { LocalHost, restoreLocalHost, hostStarted } from "./LocalHost";
 import { Accounts } from "./Accounts";
@@ -244,10 +244,10 @@ function guardFileDrop(e: React.DragEvent) {
 function App() {
   const [redeeming, lockInvite] = useState(false);
   const [directory, showDirectory] = useState<boolean | Invitation>(false);
-  const link: LinkProject = async (path, clone, config, include) => {
+  const link: LinkProject = async (path, clone, config, include, profileId) => {
     await choose(
-      path,
-      clone ? "clone" : "open",
+      profileId || path,
+      profileId ? "profile" : clone ? "clone" : "open",
       clone || undefined,
       true,
       undefined,
@@ -353,8 +353,14 @@ function App() {
       throw Error(
         "Launch the desktop build with bun start to access projects.",
       );
+    const active = joining && ready?.ws.id === path ? ready.ws : undefined;
     const saved =
-      op === "profile" ? recent().find((p) => p.id === path) : undefined;
+      op === "profile"
+        ? recent().find((p) => p.id === path) ||
+          (active && { id: active.id, path: active.key, title: leaf(active.key) })
+        : undefined;
+    if (joining && op === "profile" && !saved)
+      throw Error("The saved project changed. Reopen Server projects.");
     let repo = await git<Repo>(
       saved?.path || path,
       op === "profile" ? "open" : op,
@@ -403,44 +409,19 @@ function App() {
     }
     if (joining) {
       const { config, include } = joining;
-      const prior = ws.p.config;
-      if (prior && !sameLink(prior, config))
-        throw Error(
-          "This repository is linked to another project. Disconnect it under Team sync first.",
-        );
       const local = include ? ready?.ws : undefined;
       if (include && (!local || local.key !== key || local.p.config))
         throw Error("Reopen the local project before sharing its tasks.");
-      const last = prior || ws.p.previousLink;
-      if (last && !sameLink(last, config))
-        throw Error("Choose the original server and project to reconnect.");
-      const queueId = prior ? await queueIdentity(prior) : last?.queueId;
-      if (
-        last &&
-        prior?.key !== config.key &&
-        !(await confirmAction(
-          "Reconnect this project as " +
-            config.nickname +
-            " on " +
-            new URL(config.url).host +
-            "? " +
-            (queueId && last.deviceId
-              ? "Pending changes and attachments will be sent under the new key. Use a key issued to you."
-              : "This older profile lacks queue information. Previously queued uploads may not be recovered automatically.") +
-            " Other projects keep their existing connection.",
-        ))
-      )
-        throw new DOMException("Project connection unchanged.", "AbortError");
-      if (prior) prior.queueId = queueId;
-      await ws.connect({
-        ...prior,
-        ...config,
-        deviceId: last?.deviceId || uuid(),
-        queueId,
-      });
+      await connectProject(
+        ws,
+        config,
+        saved ? "open" : "link",
+        saved?.title || leaf(key),
+      );
       cache.current.set(id, ws);
       await ws.flush(true);
-      notify("Linked " + leaf(key) + " to " + ws.session?.project.name);
+      if (!saved)
+        notify("Linked " + leaf(key) + " to " + ws.session?.project.name);
     }
     if (
       resume &&
@@ -2727,7 +2708,7 @@ function Workbench({
             throw Error(
               "Use Server projects to open a different project separately.",
             );
-          await ws.connect(config);
+          await connectProject(ws, config, "settings", projectTitle);
           selectProject(ws);
           if (ws.p.config) await remember(ws.p.config, explicitKey);
         }}

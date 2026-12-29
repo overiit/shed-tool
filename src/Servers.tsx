@@ -46,6 +46,7 @@ export type LinkProject = (
   clone: string,
   config: Config,
   include: boolean,
+  profileId?: string,
 ) => Promise<void>;
 export function Servers({
   lockInvite,
@@ -87,6 +88,7 @@ export function Servers({
     [rows, list] = useState<DirectoryProject[]>([]),
     [url, address] = useState(""),
     [selected, pick] = useState<DirectoryProject>(),
+    [localRow, chooseLocal] = useState<string>(),
     [path, folder] = useState(""),
     [clone, copy] = useState(false),
     [transport, selectTransport] = useState(""),
@@ -128,10 +130,7 @@ export function Servers({
   }, [selected, host]);
   const skipped =
     ws?.p.entries.filter(
-      (e) =>
-        !e.deleted &&
-        e.sharedProject &&
-        ["task", "doc"].includes(e.type),
+      (e) => !e.deleted && e.sharedProject && ["task", "doc"].includes(e.type),
     ).length || 0;
   const origin = remotes[current] || "";
   const matching = (repo: string) =>
@@ -214,6 +213,7 @@ export function Servers({
     }
   }
   async function load(h: Host, save = false) {
+    chooseLocal(undefined);
     ready(false);
     manageRow(undefined);
     archiveList(undefined);
@@ -872,15 +872,48 @@ export function Servers({
                 </p>
               )}
               {visible.map((row) => {
-                const saved = recent.find(
-                  (ref) =>
-                    ref.server === host.url &&
-                    ref.projectId === row.id &&
-                    !ref.offline,
+                const profiles = recent.filter(
+                  (ref) => ref.server === host.url && ref.projectId === row.id,
                 );
+                const saved =
+                  profiles.find((ref) => ref.id === ws?.id) ||
+                  profiles.find((ref) => !ref.offline) ||
+                  profiles[0];
                 const local = matching(row.repo)[0];
                 const linked =
                   config?.projectId === row.id && base(config.url) === host.url;
+                const different = linked && config.key !== host.key;
+                const chooseAnother = () => {
+                  share(false);
+                  selectTransport("");
+                  pick(row);
+                  folder(local || "");
+                  copy(!local && !!row.repo);
+                  fail("");
+                };
+                const openSaved = (existing: Pick<ProjectRef, "path" | "id">) =>
+                  void run(async () => {
+                    try {
+                      await link(
+                        existing.path,
+                        "",
+                        {
+                          ...host,
+                          url: projectUrl(host.url, row.path),
+                          projectId: row.id,
+                        },
+                        false,
+                        existing.id,
+                      );
+                    } catch (e) {
+                      if (!(
+                        e instanceof DOMException && e.name === "AbortError"
+                      ))
+                        chooseLocal(row.id);
+                      throw e;
+                    }
+                  });
+                const multiple = profiles.length > 1;
                 return (
                   <div key={row.id}>
                     <div className="row directoryItem">
@@ -888,32 +921,40 @@ export function Servers({
                         disabled={busy}
                         className="serverProject"
                         onClick={() => {
-                          if (linked && manage) return manage();
-                          if (saved)
-                            return void run(() => openProject(saved.id));
-                          share(false);
-                          selectTransport("");
-                          pick(row);
-                          folder(local || "");
-                          copy(!local && !!row.repo);
-                          fail("");
+                          if (multiple || saved?.offline)
+                            return chooseLocal(
+                              localRow === row.id ? undefined : row.id,
+                            );
+                          if (linked && !different && manage) return manage();
+                          const existing =
+                            linked && ws ? { path: ws.key, id: ws.id } : saved;
+                          if (existing) return openSaved(existing);
+                          chooseAnother();
                         }}
                       >
                         <GitBranch />
                         <span className="grow">
                           <strong>{row.name}</strong>
-                          <small>{row.repo || "No Git remote"}</small>
+                          <small>
+                            {multiple
+                              ? profiles.length + " folders"
+                              : saved?.path || row.repo || "No Git remote"}
+                          </small>
                         </span>
                         <small>
-                          {linked
-                            ? "Linked"
-                            : saved
-                              ? "Open"
-                              : local
-                                ? "Link project"
-                                : row.repo
-                                  ? "Download"
-                                  : "Add folder"}
+                          {multiple || saved?.offline
+                            ? "Choose folder"
+                            : different
+                              ? "Choose sign-in"
+                              : linked
+                                ? "Linked"
+                                : saved
+                                  ? "Open"
+                                  : local
+                                    ? "Link project"
+                                    : row.repo
+                                      ? "Download"
+                                      : "Add folder"}
                         </small>
                         <ArrowRight />
                       </button>
@@ -931,6 +972,27 @@ export function Servers({
                         </button>
                       )}
                     </div>
+                    {localRow === row.id && (
+                      <div className="folderMatches">
+                        {profiles.map((ref) => (
+                          <button
+                            key={ref.id}
+                            className="serverProject"
+                            disabled={busy}
+                            onClick={() => openSaved(ref)}
+                          >
+                            <FolderOpen />
+                            <span className="grow">
+                              <small>{ref.path}</small>
+                            </span>
+                            {ref.offline ? "Reconnect" : "Open"}
+                          </button>
+                        ))}
+                        <button disabled={busy} onClick={chooseAnother}>
+                          Choose another folder
+                        </button>
+                      </div>
+                    )}
                     {edit === row.id && loaded && (
                       <form
                         className="directoryEdit"

@@ -38,6 +38,8 @@ Complete unmatched `owner.key.*.tmp` files can belong to a different database. K
 
 ## Manage server projects
 
+Each checkout keeps its own sign-in. Editing a saved server key does not switch every project. When you open a project with a different key from **Server projects**, choose **Keep project sign-in** or **Use server sign-in**. A replacement key must connect to the original project before Shed changes the link. Confirm only a key issued to you. Pending edits and attachments resume under that key. If the server is unreachable, keep working under the existing sign-in and retry when online.
+
 Before upgrading to a server with archiving, stop the server and back up the complete data directory plus remote media. The first launch migrates the project table. Downgrading that database is unsupported. Older binaries ignore archives and may expose paused projects or fail to create new projects. To roll back, restore the pre-upgrade backup and matching media while stopped. Changes made after the backup will be absent.
 
 In **Server projects**, owners can open the menu next to a shared project to rename or archive it. Names and Git remotes remain reserved while archived. If the current folder matches an archive, choose **Restore** to reuse the existing project instead of sharing it again. Renaming a project changes its display name only. Project IDs, connection addresses, local folders, Git remotes and history stay the same.
@@ -192,7 +194,7 @@ Use `PUT parts/<sha256>` for a playtest chunk. Send the raw bytes in the request
 
 | Method and path | Request and result |
 | --- | --- |
-| POST events | Append one JSON event, at most 1 MiB. Returns `{seq}`. Retry with the identical serialized body and ID. Conflicting reuse returns 409. |
+| POST events | Append one JSON event, at most 1 MiB. Returns `{seq}`. Retry with the identical serialized body and ID. An exact retry in the same project returns the original receipt and keeps the original author, even after key rotation. Conflicting reuse returns 409. |
 | GET events?after=0 | Returns `{events,more,revision,peers?,projectName?}` in increasing server sequence, up to 100 events. Each row has `seq` and server `created`. |
 | POST presence | Send `{deviceId,nickname,branch,thread?,typing?,x?,y?,files?}`. Coordinates are fractions from 0 to 1. Send heartbeats every 10 seconds. Profiles expire after about 30 seconds. |
 | DELETE presence/:deviceId | Clear this device's presence. |

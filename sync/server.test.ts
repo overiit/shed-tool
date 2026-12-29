@@ -398,6 +398,40 @@ const event = {
   payload: { text: "Hello" },
 };
 
+test("lost receipts survive a new sign-in without changing the sender or project", async () => {
+  init();
+  const first = await request("keys", "POST", { label: "First" });
+  const second = await request("keys", "POST", { label: "Next" });
+  const route = scope + "events";
+  const receipt = await request(route, "POST", event, first.key);
+  await request("keys/" + first.id, "DELETE");
+  expect((await call(route, "POST", event, first.key)).status).toBe(401);
+  expect(await request(route, "POST", event, second.key)).toEqual(receipt);
+  for (const change of [
+    { deviceId: "another" },
+    { nickname: "Other" },
+    { thread: "test" },
+    { branch: "other" },
+    { kind: "task" },
+    { payload: { text: "Hello", secret: false } },
+    { extra: "field" },
+  ])
+    expect(
+      (await call(route, "POST", { ...event, ...change }, second.key)).status,
+    ).toBe(409);
+  const other = await request("projects", "POST", { name: "Other" });
+  const elsewhere = "projects/" + other.id + "/events";
+  expect((await call(elsewhere, "POST", event, second.key)).status).toBe(201);
+  for (const [path, key, label] of [
+    [route, first, "First"],
+    [elsewhere, second, "Next"],
+  ]) {
+    const { events } = await request(path);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ ...event, keyId: key.id, label });
+  }
+});
+
 test("membership is stamped by the server even when device IDs match", async () => {
   init();
   const grant = await request("keys", "POST", { label: "Studio" });
