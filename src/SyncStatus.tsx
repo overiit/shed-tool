@@ -1,4 +1,4 @@
-import { inReviewScope } from "./edit-review";
+import { inReviewScope, savedText } from "./edit-review";
 import { useState, useEffect } from "react";
 import { Cloud, CloudOff, CloudAlert, Users } from "lucide-react";
 import { compatible } from "../sync/version";
@@ -378,11 +378,7 @@ export function SyncStatus({
               )}
               <p>Push Git commits separately to share project files.</p>
               {error && <p role="alert">{error}</p>}
-              {p.beforeReview?.some(
-                (r) =>
-                  r.sharedProject ===
-                  (p.config?.projectId ?? p.previousLink?.projectId),
-              ) && (
+              {savedText(p) && (
                 <button
                   onClick={() => {
                     close();

@@ -301,6 +301,16 @@ await browserFixture("overlap", async (a, open, origin) =>
     assert(
       !(await a.evaluate(() => window.entries().some((r) => r.needsReview))),
     );
+    await a.getByTitle("Sync status").click();
+    await btn("Text before updates").click();
+    await btn("Clear saved text").click();
+    await btn("Continue").click();
+    await a.getByTitle("Sync status").click();
+    assert.equal(await btn("Text before updates").count(), 0);
+    assert.deepEqual(
+      await a.evaluate(async () => (await window.restore()).backup),
+      [],
+    );
     assert(payloads.length > 0);
     assert(
       !payloads.some((p) =>

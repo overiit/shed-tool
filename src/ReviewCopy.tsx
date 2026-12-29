@@ -1,4 +1,4 @@
-import { inReviewScope, copyText as label } from "./edit-review";
+import { clearText, inReviewScope, copyText as label } from "./edit-review";
 import { confirmAction } from "./confirm";
 import { useState, useRef, useEffect } from "react";
 import { ArrowUpRight, Check } from "lucide-react";
@@ -189,7 +189,8 @@ export function ReviewCopy({
       } finally {
         setSaving(false);
       }
-      if (!valid() || blocked()) return rollback();
+      if (!valid() || blocked() || ws.p.beforeReview !== history)
+        return rollback();
       const draft = ws.entryDraft(original);
       for (const key of chosen) draft[key] = label(copy, key);
       if (!draft.title.trim() || ws.edit(draft) !== true) {
@@ -384,8 +385,11 @@ export function BeforeReview({
     <Modal title="Text before updates" close={close}>
       <section className="copyReview">
         <p>
-          The last ten replacements on this device. Select text to copy it back
-          into a task or document.
+          {rows?.length
+            ? "The last ten replacements on this device. Select text to copy it back into a task or document."
+            : "No replacements saved yet."}{" "}
+          Shed also keeps recent task and document text on this device to
+          compare overlapping edits.
         </p>
         {notice && <small role="status">{notice}</small>}
         {rows?.map((row, i) => (
@@ -415,6 +419,26 @@ export function BeforeReview({
           </details>
         ))}
       </section>
+      <footer className="row">
+        <button
+          onClick={async () => {
+            if (
+              project &&
+              (await confirmAction(
+                "Clear previous text and comparison history for this project on this device? Some future edits may need manual review. Current tasks and documents will stay unchanged.",
+              ))
+            ) {
+              clearText(ws.p, project);
+              ws.save();
+              close();
+            }
+          }}
+        >
+          Clear saved text
+        </button>
+        <span className="grow" />
+        <button onClick={close}>Close</button>
+      </footer>
     </Modal>
   );
 }

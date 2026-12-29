@@ -1,6 +1,7 @@
 import {
   noReview,
   rememberText,
+  forgetText,
   reviewFlags,
   clearPending,
 } from "./edit-review";
@@ -759,6 +760,10 @@ export class Workspace {
             pendingEvent: undefined,
             awaitingEcho: false,
             localOnly: prior.localOnly || prior.awaitingEcho,
+            sharedProject:
+              prior.localOnly || prior.awaitingEcho
+                ? undefined
+                : prior.sharedProject,
           };
           if (!this.p.entries.some((e) => e.id === copy.id)) {
             Object.assign(
@@ -784,7 +789,8 @@ export class Workspace {
         };
         return prior.baseRevision === revision ? undefined : id;
       }
-      if (prior) this.rememberEdit(prior);
+      if (row.deleted) forgetText(this.p, row.id, prior?.sharedProject);
+      else if (prior) this.rememberEdit(prior);
       upsert(this.p.entries, row);
       target = prior || row;
     }
@@ -834,6 +840,7 @@ export class Workspace {
       } else if (!remote.deleted) {
         this.notify("Kept the newer shared version of " + remote.title);
       }
+      if (remote.deleted) forgetText(this.p, local.id, remote.sharedProject);
       Object.assign(local, remote);
       this.restoreMedia(client, local);
     }
@@ -1194,13 +1201,17 @@ export class Workspace {
           : prior?.revision;
       }
       if (!copy) {
-        if (prior) this.rememberEdit(prior);
+        if (row.deleted) forgetText(this.p, row.id, prior?.sharedProject);
+        else if (prior) this.rememberEdit(prior);
         Object.assign(row, reviewFlags(this.p, row, prior));
       }
       row.revision = uuid();
     }
     const privateCopy =
-      copy || (!shareCopy && !!prior?.reviewSource && !prior.sharedProject);
+      copy ||
+      (!shareCopy &&
+        !!prior?.reviewSource &&
+        (!prior.sharedProject || !!prior.localOnly));
     row.sharedProject = privateCopy
       ? undefined
       : (this.client?.config.projectId ??

@@ -1,4 +1,4 @@
-import type { Entry, Project } from "./state";
+import type { Entry, Project, TextVersion } from "./state";
 
 export const noReview = {
   needsReview: undefined,
@@ -15,22 +15,62 @@ function versionKey(project: string, id: string) {
   return JSON.stringify([project, id]);
 }
 
+type Bases = NonNullable<Project["reviewBases"]>;
+const budgets = new WeakMap<
+  Bases,
+  { used: number; sizes: Map<string, number> }
+>();
+
+function size(rows: TextVersion[]) {
+  return rows.reduce((sum, r) => sum + r.title.length + r.body.length, 0);
+}
+
+function budget(versions: Bases) {
+  const cached = budgets.get(versions);
+  if (cached) return cached;
+  const index = { used: 0, sizes: new Map<string, number>() };
+  for (const [key, rows] of Object.entries(versions)) {
+    const chars = size(rows);
+    index.used += chars;
+    index.sizes.set(key, chars);
+  }
+  budgets.set(versions, index);
+  return index;
+}
+
+function remove(versions: Bases, key: string) {
+  const index = budget(versions);
+  index.used -= index.sizes.get(key) ?? 0;
+  index.sizes.delete(key);
+  delete versions[key];
+}
+
 export function rememberText(p: Project, row: Entry) {
   const { id, revision, title, body, sharedProject, updated } = row;
   if (
     !revision ||
     !sharedProject ||
     row.deleted ||
+    row.localOnly ||
     title.length + body.length > 128000 ||
     (row.type !== "task" && row.type !== "doc")
   )
     return;
   const versions = (p.reviewBases ??= {});
   const key = versionKey(sharedProject, id);
+  const previous = versions[key];
+  remove(versions, key);
   versions[key] = [
     { id, revision, title, body, sharedProject, updated },
-    ...(versions[key] || []).filter((r) => r.revision !== revision),
+    ...(previous || []).filter((r) => r.revision !== revision),
   ].slice(0, 5);
+  const index = budget(versions);
+  const chars = size(versions[key]);
+  index.used += chars;
+  index.sizes.set(key, chars);
+  while (index.used > 1_000_000 || index.sizes.size > 512) {
+    remove(versions, index.sizes.keys().next().value!);
+  }
 }
 
 export function copyText(row: Entry, field: "title" | "body") {
@@ -104,4 +144,27 @@ export function inReviewScope(row: Entry, p: Project) {
     (!row.reviewProject || row.reviewProject === project) &&
     (row.type === "task" || row.type === "doc")
   );
+}
+
+export function forgetText(p: Project, id: string, project?: string) {
+  if (project && p.reviewBases) remove(p.reviewBases, versionKey(project, id));
+}
+
+export function savedText(p: Project) {
+  const project = p.config?.projectId ?? p.previousLink?.projectId;
+  return (
+    !!project &&
+    (p.beforeReview?.some((r) => r.sharedProject === project) ||
+      Object.values(p.reviewBases ?? {}).some(
+        (rows) => rows[0]?.sharedProject === project,
+      ))
+  );
+}
+
+export function clearText(p: Project, project: string) {
+  p.beforeReview = p.beforeReview?.filter((r) => r.sharedProject !== project);
+  for (const [key, versions] of Object.entries(p.reviewBases ?? {})) {
+    if (versions[0]?.sharedProject === project && p.reviewBases)
+      remove(p.reviewBases, key);
+  }
 }

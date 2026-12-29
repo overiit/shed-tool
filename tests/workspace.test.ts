@@ -1,3 +1,4 @@
+import { rememberText, clearText } from "../src/edit-review";
 import { Workspace } from "../src/session";
 import { totals, cost } from "../src/usage";
 import { MessageStream } from "../sync/stream";
@@ -609,4 +610,90 @@ test("discovered actions stay local through edits until shared", async () => {
   await ws["pending"];
   expect(sent).toBe(1);
   expect(p.entries[0].privateAction).toBeUndefined();
+});
+
+test("promoted suggestions keep local drafts private until shared with the same team", async () => {
+  const p = blank();
+  const ws = new Workspace(
+    "root",
+    p,
+    () => {},
+    () => {},
+  );
+  ws.save = () => {};
+  const uploads: unknown[] = [];
+  const client = (ws.client = {
+    config: { projectId: "team" },
+    profile: { deviceId: "me" },
+    publish: async (_: string, payload: unknown) => {
+      uploads.push(payload);
+      return "event";
+    },
+  } as unknown as NonNullable<Workspace["client"]>);
+  p.config = client.config;
+  const task = {
+    id: "idea",
+    type: "task" as const,
+    stage: "Suggested",
+    investigation: "chat",
+    title: "Check lighting",
+    body: "My private text",
+    localOnly: true,
+    revision: "offline",
+    sharedProject: "team",
+    updated: 0,
+    attachments: [],
+  };
+  p.entries.push(task);
+  ws["applyEvent"](client, {
+    kind: "entry",
+    deviceId: "peer",
+    seq: 2,
+    payload: {
+      ...task,
+      body: "Shared version",
+      stage: "To do",
+      revision: "published",
+      files: [],
+    },
+  } as unknown as Parameters<Workspace["applyEvent"]>[1]);
+  const copy = p.entries[1];
+  expect(copy.localOnly).toBe(true);
+  expect(copy.sharedProject).toBeUndefined();
+  ws.edit({ ...copy, stage: "Done" });
+  await ws["pending"];
+  expect(uploads.length).toBe(0);
+  p.config = { ...client.config, projectId: "other" };
+  expect(ws.shareLocal([copy.id])).toBe(0);
+  p.config = client.config;
+  expect(ws.shareLocal([copy.id])).toBe(1);
+  await ws["pending"];
+  expect(uploads.length).toBe(1);
+  expect(JSON.stringify(uploads)).not.toContain("reviewSource");
+});
+
+test("comparison history keeps shared revisions through offline edits and bounds total retained text", () => {
+  const p = blank();
+  const task = {
+    id: "task",
+    type: "doc" as const,
+    title: "Notes",
+    body: "x".repeat(100000),
+    revision: "shared",
+    sharedProject: "team",
+    updated: 0,
+    attachments: [],
+  };
+  rememberText(p, task);
+  for (let i = 0; i < 10; i++)
+    rememberText(p, { ...task, localOnly: true, revision: String(i) });
+  expect(
+    Object.values(p.reviewBases ?? {})
+      .flat()
+      .map((r) => r.revision),
+  ).toEqual(["shared"]);
+  for (let i = 0; i < 20; i++) rememberText(p, { ...task, id: String(i) });
+  expect(Object.keys(p.reviewBases ?? {})).toHaveLength(9);
+  clearText(p, "team");
+  expect(p.reviewBases).toEqual({});
 });
