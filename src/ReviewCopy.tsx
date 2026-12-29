@@ -75,17 +75,12 @@ export function ReviewCopy({
     close();
     go(row.type === "doc" ? "Docs" : "Tasks", row.id);
   };
-  const base = copy?.baseRevision
-    ? ws.recentEdits.get(copy.baseRevision)
-    : undefined;
-  const known =
-    base && base.sharedProject === project && base.id === original?.id
-      ? base
-      : undefined;
   const blocked = () => {
     if (!project || !original || !copy) return "The original is unavailable.";
     if (original.needsReview || inPool(original) || inPool(copy))
       return "Review suggestions or other outstanding copies separately.";
+    if (!copy.reviewFields)
+      return "There is no common revision on this device. Open the original to edit it manually.";
     if (!ws.readyToCopy || ws.client?.config.projectId !== project)
       return "Reconnect and wait for sync to finish before sharing edits.";
     for (const row of [original, copy]) {
@@ -164,8 +159,8 @@ export function ReviewCopy({
         );
         return;
       }
-    }
-    copy.needsReview = undefined;
+      copy.reviewPending = draft.revision;
+    } else copy.needsReview = undefined;
     ws.save();
     close();
   }
@@ -221,7 +216,8 @@ export function ReviewCopy({
                     const same =
                       original && copy && original[key] === label(copy, key);
                     const selected = row === copy && chosen.includes(key);
-                    const unchanged = known && known[key] === label(copy, key);
+                    const unchanged =
+                      copy.reviewFields && !copy.reviewFields.includes(key);
                     const empty = key === "title" && !label(row, key).trim();
                     return (
                       <div
@@ -241,7 +237,7 @@ export function ReviewCopy({
                             ) : unchanged ? (
                               <small>Older value</small>
                             ) : (
-                              editable &&
+                              (editable || selected) &&
                               !empty && (
                                 <button
                                   aria-pressed={selected}
@@ -274,6 +270,7 @@ export function ReviewCopy({
                 </article>
               ))}
             </div>
+            {original && reason && <p role="status">{reason}</p>}
             {changed ? (
               <div role="alert">
                 An edit arrived.{" "}
@@ -298,10 +295,6 @@ export function ReviewCopy({
               </p>
             ) : (
               <p>
-                {original && !editable && reason + " "}
-                {editable &&
-                  !known &&
-                  "No common revision is available. The copy may contain older text. "}
                 Keeping both clears this reminder on this device. Nothing is
                 deleted.
               </p>
@@ -338,7 +331,8 @@ export function BeforeReview({
   ws: Workspace;
   close: () => void;
 }) {
-  const project = ws.p.config?.projectId;
+  const project = ws.p.config?.projectId ?? ws.p.previousLink?.projectId;
+  const [notice, notify] = useState("");
   const rows = ws.p.beforeReview?.filter(
     (row) => project && row.sharedProject === project,
   );
@@ -349,6 +343,7 @@ export function BeforeReview({
           The last ten replacements on this device. Select text to copy it back
           into a task or document.
         </p>
+        {notice && <small role="status">{notice}</small>}
         {rows?.map((row, i) => (
           <details key={row.revision} open={i === 0}>
             <summary>
@@ -356,6 +351,22 @@ export function BeforeReview({
             </summary>
             <div className="compareField">
               <pre>{row.body}</pre>
+              <button
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(
+                      row.title + "\n\n" + row.body,
+                    );
+                    notify("Text copied.");
+                  } catch {
+                    notify(
+                      "Clipboard unavailable. Select the text to copy manually.",
+                    );
+                  }
+                }}
+              >
+                Copy title and description
+              </button>
             </div>
           </details>
         ))}

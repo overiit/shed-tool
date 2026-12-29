@@ -114,6 +114,8 @@ export type Entry = {
   handoffNote?: string;
   needsReview?: boolean;
   reviewSource?: string;
+  reviewFields?: ("title" | "body")[];
+  reviewPending?: string;
   pendingEvent?: string;
   awaitingEcho?: boolean;
   revision?: string;

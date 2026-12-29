@@ -50,6 +50,13 @@ await browserFixture("overlap", async (a, open, origin) =>
     assert.equal(await btn("Use title").count(), 0);
     await btn("Use description").click();
     await a.screenshot({ path: ".context/screens/compare-edits.png" });
+    await a.evaluate(() => window.pauseSync());
+    await a.getByText(/Reconnect and wait/).waitFor();
+    assert(await btn("Update original for team").isDisabled());
+    await btn("Use description").click();
+    assert(await btn("Keep both").isEnabled());
+    await a.evaluate(() => window.resumeSync());
+    await btn("Use description").click();
     await send(b, { baseRevision: head, title: "Check sunset visibility" });
     await btn("Review latest").waitFor();
     assert(await btn("Update original for team").isDisabled());
@@ -76,7 +83,9 @@ await browserFixture("overlap", async (a, open, origin) =>
       (id) => !window.entries().find((x) => x.id === id).awaitingEcho,
       id,
     );
-    const entries = await a.evaluate(() => window.restore());
+    const { entries, backup } = await a.evaluate(() => window.restore());
+    assert.equal(backup[0].body, "Check the restaurant at sunset.");
+    assert.deepEqual(entries.find((r) => r.id !== id).reviewFields, ["body"]);
     assert.equal(entries.length, 2);
     await a.getByTitle("Sync status").click();
     await btn("Text before updates").click();
@@ -94,6 +103,23 @@ await browserFixture("overlap", async (a, open, origin) =>
         () => window.entries().filter((r) => r.needsReview).length,
       ),
       1,
+    );
+    await a.keyboard.press("Escape");
+    await send(b, {
+      baseRevision: randomUUID(),
+      title: "Unavailable revision",
+    });
+    await a.waitForFunction(() => window.entries().length === 3);
+    await compare();
+    await a.getByText(/no common revision/).waitFor();
+    assert.equal(await btn("Use title").count(), 0);
+    await btn("Keep both").click();
+    assert.equal(
+      await a.evaluate(
+        async () =>
+          (await window.restore()).entries.filter((e) => e.needsReview).length,
+      ),
+      0,
     );
     console.log(
       "Concurrent edits, changed revision, selective update, peer delivery and saved review passed",

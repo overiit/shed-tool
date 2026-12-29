@@ -100,7 +100,10 @@ const collaborative = (row: Entry) =>
   row.type === "task" || row.type === "doc" || row.type === "license";
 export class Workspace {
   usageRevision = 0;
-  readonly recentEdits = new Map<string, import("./state").TextVersion>();
+  private readonly recentEdits = new Map<
+    string,
+    import("./state").TextVersion
+  >();
   private rememberEdit(row: Entry) {
     if (
       !row.revision ||
@@ -667,6 +670,16 @@ export class Workspace {
       }
       if (tracked && prior) {
         if (prior.revision === revision) {
+          for (const copy of this.p.entries) {
+            if (
+              copy.reviewSource === id &&
+              copy.reviewPending === revision &&
+              copy.sharedProject === client.config.projectId
+            ) {
+              copy.needsReview = undefined;
+              copy.reviewPending = undefined;
+            }
+          }
           delete this.p.deferredEntries?.["id:" + id];
           delete prior.pendingEvent;
           prior.sharedProject = client.config.projectId;
@@ -681,6 +694,10 @@ export class Workspace {
         (prior.updated > v.updated || (prior.updated === v.updated && mine))
       )
         return;
+      const base =
+        conflict && v.baseRevision
+          ? this.recentEdits.get(v.baseRevision)
+          : undefined;
       const row: Entry & RemoteRow = {
         id,
         pendingEvent: undefined,
@@ -692,6 +709,13 @@ export class Workspace {
         type: v.type,
         needsReview: conflict || prior?.needsReview,
         reviewSource: conflict ? v.id : prior?.reviewSource,
+        reviewFields:
+          base &&
+          base.id === v.id &&
+          base.sharedProject === client.config.projectId
+            ? (["title", "body"] as const).filter((k) => base[k] !== v[k])
+            : undefined,
+        reviewPending: undefined,
         title: v.title + (conflict ? " (conflict copy)" : ""),
         body: v.body,
         updated: v.updated,
@@ -953,6 +977,8 @@ export class Workspace {
         ...item,
         needsReview: undefined,
         reviewSource: undefined,
+        reviewFields: undefined,
+        reviewPending: undefined,
         ...delta?.payload,
         ...("role" in item &&
           this.p.chats.find((c) => c.id === item.thread)?.investigation && {
@@ -1134,6 +1160,8 @@ export class Workspace {
         this.rememberEdit(prior);
         row.needsReview = prior.needsReview;
         row.reviewSource = prior.reviewSource;
+        row.reviewFields = undefined;
+        row.reviewPending = undefined;
       }
       row.revision = uuid();
     }

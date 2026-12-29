@@ -39,6 +39,14 @@ window.editTask = (input) =>
     },
     { branch: "project" },
   );
+window.pauseSync = () => {
+  ws.status = "Offline";
+  ws.render();
+};
+window.resumeSync = () => {
+  ws.status = "Connected";
+  ws.render();
+};
 window.entries = () => project.entries;
 window.failSave = () => {
   const flush = ws.flush;
@@ -50,5 +58,6 @@ window.failSave = () => {
 window.restore = async () => {
   await ws.flush(true);
   const { load } = await import("../src/state");
-  return (await load(ws.id)).entries;
+  const p = await load(ws.id);
+  return { entries: p.entries, backup: p.beforeReview };
 };

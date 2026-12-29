@@ -384,19 +384,20 @@ export function SyncStatus({
               )}
               <p>Push Git commits separately to share project files.</p>
               {error && <p role="alert">{error}</p>}
-              {linked &&
-                p.beforeReview?.some(
-                  (r) => r.sharedProject === p.config?.projectId,
-                ) && (
-                  <button
-                    onClick={() => {
-                      close();
-                      showBackups(true);
-                    }}
-                  >
-                    Text before updates
-                  </button>
-                )}
+              {p.beforeReview?.some(
+                (r) =>
+                  r.sharedProject ===
+                  (p.config?.projectId ?? p.previousLink?.projectId),
+              ) && (
+                <button
+                  onClick={() => {
+                    close();
+                    showBackups(true);
+                  }}
+                >
+                  Text before updates
+                </button>
+              )}
               <div className="syncLinks">
                 <button onClick={() => open("Server projects")}>
                   Server projects
