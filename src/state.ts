@@ -106,6 +106,7 @@ export type Place = {
 };
 export type WorkspaceMode = "pinned" | "hidden" | "archived";
 export type Project = {
+  activity?: import("./catchup").Activity;
   teamTrees?: import("./SharedWorkspaces").Inventory[];
   recentTrees?: string[];
   suspendedPlaces?: Record<string, Place>;
