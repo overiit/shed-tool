@@ -126,6 +126,44 @@ try {
           online: true,
           actions: ["Profile"],
         },
+        {
+          id: "old",
+          name: "Backup PC",
+          platform: "win32 / x64",
+          scope: "actions",
+          approved: true,
+          online: false,
+          seen: Date.now() - 40000,
+          actions: ["Package demo"],
+        },
+        {
+          id: "paused",
+          name: "Empty PC",
+          platform: "linux / x64",
+          scope: "actions",
+          approved: true,
+          online: true,
+          actions: [],
+        },
+        {
+          id: "agents",
+          name: "Writing PC",
+          platform: "darwin / arm64",
+          scope: "agents",
+          approved: true,
+          online: true,
+          actions: ["Hidden action"],
+        },
+        {
+          id: "pending",
+          name: "Guest PC",
+          platform: "win32 / x64",
+          approved: false,
+          limit: "both",
+          online: false,
+          seen: Date.now() - 60000,
+          actions: [],
+        },
       ],
     }),
   );
@@ -166,9 +204,49 @@ try {
     0,
   );
   await shot("devices");
+  await p.getByText("Builds and tests only / 2 commands / 1 ZIP").waitFor();
+  await p.getByText("Agent work only").waitFor();
+  await p.getByText("Requests agents, builds and tests").waitFor();
+  await p.getByText("Offline / Needs approval").waitFor();
+  await p.getByText("No commands", { exact: true }).waitFor();
+  assert.equal(await p.getByText("Hidden action").count(), 0);
+  const reason = async (button) =>
+    button.evaluate(
+      (el) =>
+        document.getElementById(el.getAttribute("aria-describedby"))
+          ?.textContent,
+    );
+  const testCommand = p.getByRole("button", { name: /Run tests/ });
+  assert.match(await reason(testCommand), /Wait for the current job/);
+  assert.match(
+    await reason(p.getByRole("button", { name: /Package demo/ })),
+    /Restart the runner/,
+  );
+  const capabilities = p.getByLabel("Runner capability");
+  await capabilities.selectOption("zip");
+  assert.equal(await p.getByText("Check the project").count(), 0);
+  await p.getByText("Builds and tests only / 2 commands / 1 ZIP").waitFor();
+  await p.getByText("Build Windows", { exact: true }).waitFor();
+  await capabilities.selectOption("check");
+  assert.equal(await p.getByText("Build Windows").count(), 0);
+  await p.getByText("Check the project").waitFor();
+  await capabilities.selectOption("agent");
+  assert.equal(await p.getByText("Kitchen PC").count(), 0);
+  await capabilities.selectOption("all");
   assert(await p.getByRole("button", { name: /Run tests/ }).isDisabled());
   await p.evaluate(() => window.changeChat("running"));
-  await p.getByText(/Wait for the current job/).waitFor();
+  const expected = /Wait for the current job/;
+  await p.getByText(expected).first().waitFor();
+  const agentButton = p
+    .locator(".runnerCard")
+    .filter({ hasText: "Writing PC" })
+    .getByRole("button", { name: "Use runner" });
+  assert(await agentButton.isDisabled());
+  assert.match(await agentButton.getAttribute("title"), expected);
+  assert.match(
+    await reason(p.getByRole("button", { name: /Build Windows/ })),
+    expected,
+  );
   assert(await p.getByRole("button", { name: /Build Windows/ }).isDisabled());
   assert.equal(await p.locator("body").getAttribute("data-sent"), null);
   await p.evaluate(() => window.changeChat("team"));
@@ -219,6 +297,38 @@ try {
   await p.getByLabel("Playtest link").waitFor();
   await p.getByText("Set up", { exact: true }).click();
   await p.getByPlaceholder("Use this computer's name").fill("My PC");
+  const pair = p.getByRole("button", { name: "Pair this computer" });
+  assert(await pair.isDisabled());
+  assert.match(await reason(pair), /Add a build or test command/);
+  await p.getByText(/No Codex or Claude/).waitFor();
+  assert.equal(
+    await p.getByText(/Runner accounts on this computer/).count(),
+    0,
+  );
+  await shot("build-only");
+  await p.getByText("Add Git check", { exact: true }).click();
+  assert.equal(
+    await p.getByLabel("Command", { exact: true }).inputValue(),
+    "git status --short",
+  );
+  assert.equal(await p.locator("body").getAttribute("data-args"), null);
+  await pair.click();
+  await p.getByText("Continue", { exact: true }).click();
+  assert.equal(await p.locator("body").getAttribute("data-args"), null);
+  await p.getByText("Continue", { exact: true }).click();
+  await p.locator("body[data-args]").waitFor();
+  const paired = JSON.parse(await p.locator("body").getAttribute("data-args"));
+  assert.equal(paired[paired.indexOf("--allow") + 1], "actions");
+  assert.equal(
+    paired[paired.indexOf("--action") + 1],
+    "Check=git status --short",
+  );
+  assert(!paired.includes("--account"));
+  await p.getByLabel("New device can run").selectOption("agents");
+  assert(await pair.isDisabled());
+  await p.getByTitle("Remove action").click();
+  await p.getByText("Runner accounts on this computer").waitFor();
+  assert(await pair.isEnabled());
   await p.getByRole("button", { name: "Another device" }).click();
   await p.getByLabel("New device can run").selectOption("actions");
   await p.getByRole("button", { name: "Create pairing code" }).click();
@@ -253,6 +363,10 @@ try {
   await p.getByText(/No download\. Only logs/).waitFor();
   await p.getByLabel("Output folder").fill("../build");
   await p.getByText(/Use a relative build path/).waitFor();
+  assert(await pair.isDisabled());
+  assert(
+    await p.getByText("Restart a paired runner", { exact: false }).isDisabled(),
+  );
   await p.getByLabel("Output folder").fill("build/windows");
   await p.getByText(/The command must create/).waitFor();
   await p.getByText(/The command must create/).scrollIntoViewIfNeeded();

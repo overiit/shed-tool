@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Monitor, Server, Copy, Play } from "lucide-react";
 import { runnerCall, type Device } from "../sync/runner-api";
 import { runnerScopes, type RunnerScope } from "../sync/runner-scope";
@@ -40,38 +40,60 @@ export function Scope({
     </label>
   );
 }
-export function DeviceHelp({ device }: { device: Device }) {
+export function deviceStatus(device: Device, stale: boolean) {
+  if (stale)
+    return {
+      state: "Status unknown",
+      reason: "Check Team sync and refresh before running a job.",
+    };
   if (device.compatible === false)
-    return <small>Update Shed on this machine, then restart its runner.</small>;
+    return {
+      state: "Update runner",
+      reason: "Update Shed on this machine, then restart its runner.",
+    };
   if (!device.online)
-    return (
-      <small>
-        Last seen {new Date(device.seen).toLocaleString()}. Restart the runner
-        from the same checkout without a new code. Check its connection to the
-        sync server.
-      </small>
-    );
+    return {
+      state: device.approved ? "Offline" : "Offline / Needs approval",
+      reason:
+        "Last seen " +
+        new Date(device.seen).toLocaleString() +
+        ". Restart the runner from the same checkout without a new code. Check its connection to the sync server.",
+    };
   if (!device.approved)
-    return (
-      <small>
-        {scopeLabels[device.limit ?? "both"]}. Match the ID below with the
-        runner terminal.
-      </small>
-    );
+    return {
+      state: "Needs approval",
+      reason: "Match the ID below with the runner terminal before approving.",
+    };
   if (device.busy)
-    return (
-      <small>
-        This device is running another job. Wait for Ready or choose a different
-        computer.
-      </small>
-    );
+    return {
+      state: "Busy",
+      reason:
+        "Wait for the current job on this device to finish or choose another computer.",
+    };
   if (device.scope === "actions" && !device.actions.length)
-    return (
-      <small>
-        No commands configured. Restart with an action to build or test.
-      </small>
-    );
-  return <small>{scopeLabels[device.scope ?? "both"]}</small>;
+    return {
+      state: "No commands",
+      reason: "Restart this runner with a build or test command.",
+    };
+  return { state: "Ready", reason: "" };
+}
+
+export function deviceLabel(device: Device) {
+  if (!device.approved)
+    return "Requests " + scopeLabels[device.limit ?? "both"].toLowerCase();
+  const scope = device.scope;
+  if (scope === "agents") return "Agent work only";
+  const total = device.actions.length;
+  if (!total)
+    return scope === "actions"
+      ? "Builds and tests only"
+      : "Agent work allowed / No commands configured";
+  const zips = device.actions.filter((a) => device.builds?.includes(a)).length;
+  return [
+    scope === "actions" ? "Builds and tests only" : "Agent work allowed",
+    total + (total === 1 ? " command" : " commands"),
+    zips ? zips + (zips === 1 ? " ZIP" : " ZIPs") : "No ZIP",
+  ].join(" / ");
 }
 type Ticket = { code: string; expires: number };
 export function RunnerSetup({
@@ -84,12 +106,18 @@ export function RunnerSetup({
   busy,
   devices,
   review,
+  issue,
+  hasActions,
+  hasAccounts,
 }: {
   active: boolean;
   connection: Config;
   launch: boolean;
   owner: boolean;
-  children: ReactNode;
+  children: (scope: RunnerScope) => ReactNode;
+  issue: string;
+  hasActions: boolean;
+  hasAccounts: boolean;
   start: (scope?: RunnerScope, name?: string) => Promise<void>;
   busy: boolean;
   devices: Device[];
@@ -119,6 +147,16 @@ export function RunnerSetup({
     " --pair-stdin";
   const seconds = Math.max(0, Math.ceil(((ticket?.expires ?? 0) - now) / 1000));
   const blocked = busy || loading;
+  const reasonId = useId();
+  const pairIssue =
+    issue ||
+    (scope === "actions" && !hasActions
+      ? "Add a build or test command before pairing this computer."
+      : scope === "agents" && hasActions
+        ? "Remove drafted commands or choose Agents, builds and tests."
+        : scope === "actions" && hasAccounts
+          ? "Pairing for builds replaces saved account assignments. Unassign the pending accounts or choose Agents, builds and tests."
+          : "");
   useEffect(() => {
     if (!ticket) return;
     const timer = window.setInterval(() => tick(Date.now()), 1000);
@@ -179,6 +217,15 @@ export function RunnerSetup({
       {owner && (
         <Scope value={scope} onChange={setScope} label="New device can run" />
       )}
+      {owner && (
+        <p className="scopeNote">
+          {scope === "actions"
+            ? "Builds and tests only. Install Shed, Git and your build tools. No Codex or Claude login or installation needed."
+            : scope === "agents"
+              ? "Agent work only. Install Shed and Git and sign in to Codex or Claude Code on that device."
+              : "Commands run independently. For agent work, also sign in to Codex or Claude Code on that device."}
+        </p>
+      )}
       {!remote ? (
         <>
           {owner && (
@@ -199,11 +246,18 @@ export function RunnerSetup({
               />
             </label>
           )}
+          {children(scope)}
+          {(owner ? pairIssue : issue) && (
+            <small id={reasonId} role="status">
+              {owner ? pairIssue : issue}
+            </small>
+          )}
           <div className="row wrap">
             {owner && (
               <button
                 className="primary"
-                disabled={blocked}
+                disabled={blocked || !!pairIssue}
+                aria-describedby={pairIssue ? reasonId : undefined}
                 onClick={() => start(scope, name.trim())}
               >
                 <Play />
@@ -212,7 +266,8 @@ export function RunnerSetup({
             )}
             <button
               className="outline"
-              disabled={blocked}
+              disabled={blocked || !!issue}
+              aria-describedby={issue ? reasonId : undefined}
               onClick={() => start()}
             >
               Restart a paired runner here
@@ -220,9 +275,11 @@ export function RunnerSetup({
           </div>
           <small>
             Keep the terminal open. To finish pairing, match its ID in Devices
-            and approve it. A restart keeps the existing device limit.
+            and approve it. A restart keeps the existing device limit.{" "}
+            {owner &&
+              scope === "actions" &&
+              "To edit accounts for an existing agent runner, choose Agent work above."}
           </small>
-          {children}
         </>
       ) : (
         <>
@@ -244,10 +301,14 @@ export function RunnerSetup({
                 address.
               </p>
             )}
-            {scope === "actions" && (
+            {scope !== "agents" && (
               <small>
-                Replace the sample Check command with your build or test
-                command.
+                {scope === "actions"
+                  ? "Check runs Git status. Replace the sample action"
+                  : "Add a command"}{" "}
+                with --action "Build=YOUR-COMMAND". For a downloadable ZIP, also
+                add --output "Build=dist" and make sure the command creates a
+                new ignored dist folder.
               </small>
             )}
             <code>{command}</code>

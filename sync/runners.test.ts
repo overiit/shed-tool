@@ -608,6 +608,134 @@ test("parallel devices keep jobs separate and page logs before the final patch",
   }
   expect(warnings).toBe(1);
 }, 30000);
+test("a fresh builds-only runner pairs and returns a ZIP without Codex or Claude", async () => {
+  const owner = setup();
+  const repo = join(dir, "project");
+  mkdirSync(repo);
+  const git = (...args: string[]) =>
+    execFileSync("git", args, {
+      cwd: repo,
+      encoding: "utf8",
+      stdio: "pipe",
+    }).trim();
+  git("init");
+  writeFileSync(join(repo, ".gitignore"), "/release.zip\n");
+  writeFileSync(join(repo, "scene.txt"), "kitchen");
+  git("add", ".");
+  git(
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.com",
+    "commit",
+    "-m",
+    "Start",
+  );
+  const head = git("rev-parse", "HEAD"),
+    tree = git("rev-parse", "HEAD^{tree}");
+  const gitBin = Bun.which("git")!;
+  const path = win ? dirname(gitBin) : join(dir, "bin");
+  if (!win) {
+    mkdirSync(path);
+    symlinkSync(gitBin, join(path, "git"));
+  }
+  for (const cli of ["codex", "claude"])
+    expect(Bun.which(cli, { PATH: path })).toBeNull();
+  const unavailable = join(dir, "unused-worker.txt");
+  writeFileSync(unavailable, "This clean build must not invoke a worker.");
+  const { code } = await runnerCall(owner, "pair", {});
+  const proc = Bun.spawn(
+    [
+      process.execPath,
+      "sync/runner.ts",
+      "--server",
+      owner.url,
+      "--repo",
+      repo,
+      "--worker",
+      unavailable,
+      "--state-dir",
+      join(dir, "keys"),
+      "--pair-stdin",
+      "--allow",
+      "actions",
+      "--action",
+      "Export=git archive --format=zip --output=release.zip HEAD scene.txt",
+      "--output",
+      "Export=release.zip",
+      "--once",
+    ],
+    {
+      env: {
+        PATH: path,
+        HOME: dir,
+        USERPROFILE: dir,
+        TEMP: dir,
+        TMP: dir,
+        TMPDIR: dir,
+        SystemRoot: process.env.SystemRoot,
+        PATHEXT: process.env.PATHEXT,
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 22000,
+      stdin: new Blob([code + "\n"]),
+    },
+  );
+  try {
+    let device: Device | undefined;
+    for (let i = 0; i < 125 && !device; i++) {
+      await delay(100);
+      if (proc.exitCode !== null)
+        throw Error(await new Response(proc.stderr).text());
+      device = (await runnerCall<Device[]>(owner, ""))[0];
+    }
+    if (!device) throw Error("Runner did not register");
+    expect(device).toMatchObject({
+      approved: false,
+      limit: "actions",
+      scope: "actions",
+      actions: ["Export"],
+      builds: ["Export"],
+    });
+    await runnerCall(owner, "approve", { id: device.id });
+    const snapshot = { head, tree, patch: "", device: device.id };
+    await expect(
+      runnerCall(owner, "submit", {
+        ...snapshot,
+        id: crypto.randomUUID(),
+        kind: "agent",
+        request: { provider: "codex", prompt: "blocked" },
+      }),
+    ).rejects.toThrow("does not allow");
+    const id = crypto.randomUUID();
+    await runnerCall(owner, "submit", {
+      ...snapshot,
+      id,
+      kind: "action",
+      action: "Export",
+      expectsZip: true,
+    });
+    expect(await proc.exited).toBe(0);
+    const done = await runnerCall(owner, "status", { id });
+    expect(done.state, JSON.stringify(done)).toBe("done");
+    const zip = await request(
+      owner.url + "/v1/runners/download",
+      { method: "POST", body: JSON.stringify({ id }) },
+      owner.key,
+    );
+    expect(
+      new TextDecoder().decode(
+        unzipSync(new Uint8Array(await zip.arrayBuffer()))["scene.txt"],
+      ),
+    ).toBe("kitchen");
+    expect(git("status", "--short")).toBe("");
+  } finally {
+    if (proc.exitCode === null) proc.kill();
+    await proc.exited;
+  }
+}, 30000);
+
 const live = process.env.SHED_RUNNER_LIVE === "codex";
 const worker = resolve(
   process.env.SHED_WORKER ||
