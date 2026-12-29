@@ -1906,8 +1906,7 @@ function Workbench({
     review,
   };
   function panel(name: string, branch?: string) {
-    if (!p.config && (name === "Team work" || name === "Share project"))
-      return setModal("Server projects");
+    if (!p.config && name === "Team work") return setModal("Server projects");
     if (name === "Team work") {
       if (branch) revisitTeam((i) => i + 1);
       setModal("");
@@ -1943,6 +1942,15 @@ function Workbench({
     el?.focus();
     el?.click();
   }
+  const shareProject = (
+    <button
+      className="outline shareProject"
+      onClick={() => panel("Share project")}
+    >
+      <Users />
+      {page === "Team work" && ws.session?.owner ? "Invite to server" : "Share"}
+    </button>
+  );
   const switcher = (
     <Switcher
       project={ws.id}
@@ -2440,8 +2448,10 @@ function Workbench({
           Rename
         </button>
       </form>
-    ) : modal === "Server projects" ? (
+    ) : modal === "Server projects" ||
+      (!p.config && modal === "Share project") ? (
       <Servers
+        shareCurrent={modal === "Share project"}
         destination={destination}
         startingSetup={connecting}
         lockInvite={lock}
@@ -3337,7 +3347,10 @@ function Workbench({
                         <Search />
                         Search<small>Ctrl P</small>
                       </button>
-                      <div className="group">Project</div>
+                      <div className="group row">
+                        <span className="grow">Project</span>
+                        {shareProject}
+                      </div>
                       <button
                         className={"sidebtn " + (shelf ? "active" : "")}
                         onClick={() => (shelf ? setShelf(null) : go("Assets"))}
@@ -3654,18 +3667,11 @@ function Workbench({
                         data-tauri-drag-region=""
                         style={{ alignSelf: "stretch" }}
                       />
-                      <button
-                        className="outline"
-                        onClick={() => panel("Share project")}
-                      >
-                        <Users />
-                        {page === "Team work" && ws.session?.owner
-                          ? "Invite to server"
-                          : "Share"}
-                      </button>
+                      {!nav && shareProject}
                     </>
                   ) : (
                     <>
+                      {!nav && shareProject}
                       <button
                         title="Branch information"
                         className="title"
@@ -4455,7 +4461,13 @@ function Workbench({
               {overlay && (
                 <Modal
                   locked={!!reopening || locked}
-                  title={isPreference(modal) ? "Settings" : modal}
+                  title={
+                    isPreference(modal)
+                      ? "Settings"
+                      : !p.config && modal === "Share project"
+                        ? "Server projects"
+                        : modal
+                  }
                   close={close}
                   wide={
                     isPreference(modal) ||

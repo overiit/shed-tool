@@ -70,6 +70,7 @@ export type LinkProject = (
   profileId?: string,
 ) => Promise<void>;
 export function Servers({
+  shareCurrent = false,
   startingSetup,
   destination,
   lockInvite,
@@ -82,6 +83,7 @@ export function Servers({
   openProject,
   local,
 }: {
+  shareCurrent?: boolean;
   lockInvite?: (busy: boolean) => void;
   destination?: Destination;
   startingSetup?: Setup;
@@ -95,6 +97,7 @@ export function Servers({
   openProject: (id: string) => Promise<void>;
 }) {
   useServerNames();
+  const [direct, prepare] = useState(shareCurrent);
   const [hosts, setHosts] = useState<Host[]>([]),
     [host, select] = useState<Host>(),
     [incoming, offer] = useState(invitation),
@@ -381,6 +384,7 @@ export function Servers({
         show(true);
         return;
       }
+      if (shareCurrent && saved.length > 1) return;
       select(first);
       await load(first);
     });
@@ -558,17 +562,91 @@ export function Servers({
     folder(undefined);
   }
   const canShare = ws && !config && loaded && owner && !match && !savedMatch;
+  const decided =
+    direct &&
+    !busy &&
+    loaded &&
+    !!host &&
+    !!review &&
+    !form &&
+    !localMode &&
+    !guide;
+  const existing =
+    match &&
+    !recent.some(
+      (ref) => ref.server === host?.url && ref.projectId === match.id,
+    )
+      ? match
+      : undefined;
+  const reviewShare =
+    decided &&
+    !error &&
+    !selected &&
+    !config &&
+    !incoming &&
+    current &&
+    !review?.choices &&
+    origin != null;
+  useEffect(() => {
+    if (!decided) return;
+    prepare(false);
+    if (!reviewShare) return;
+    share(false);
+    if (existing) {
+      pick(existing);
+      folder(current);
+      copy(false);
+    } else if (canShare) {
+      create(true);
+    }
+  }, [decided, reviewShare, current, existing, canShare]);
+  function chooseServer(h?: Host) {
+    inviteTo(undefined);
+    offer(undefined);
+    localOnly(!h);
+    setup(false);
+    pick(undefined);
+    create(false);
+    show(false);
+    fail("");
+    search("");
+    if (h) {
+      select(h);
+      list([]);
+      void run(() => load(h));
+    }
+  }
+  if (direct && !host && !busy && !form && !localMode && hosts.length > 1)
+    return (
+      <section className="projectBrowser chooseDestination">
+        <div className="shareTarget">
+          <h3>Where do you want to share {leaf(current)}?</h3>
+          <p>
+            Choose a server to check for an existing team project. You can
+            review before sharing.
+          </p>
+        </div>
+        <ProjectLocations
+          hosts={hosts}
+          destinations
+          busy={busy}
+          add={add}
+          select={chooseServer}
+        />
+      </section>
+    );
+  const confirmShare = creating && !form && !localMode && !grant && !guide;
   return (
     <section
       className={
-        choosing
+        choosing || confirmShare
           ? "projectBrowser joinProject"
           : incoming
             ? "projectBrowser acceptingTeam"
             : "projectBrowser"
       }
     >
-      {!incoming && !choosing && (
+      {!incoming && !choosing && !confirmShare && (
         <ProjectLocations
           hosts={hosts}
           active={localMode ? "" : form ? undefined : host?.url}
@@ -578,26 +656,12 @@ export function Servers({
             offer(undefined);
             add();
           }}
-          select={(h) => {
-            inviteTo(undefined);
-            offer(undefined);
-            localOnly(!h);
-            setup(false);
-            pick(undefined);
-            create(false);
-            show(false);
-            fail("");
-            search("");
-            if (h) {
-              select(h);
-              list([]);
-              void run(() => load(h));
-            }
-          }}
+          select={chooseServer}
         />
       )}
       <section className="serverDirectory">
         {error && <p role="alert">{error}</p>}
+
         {busy && !transfer.active && (
           <small className="progressNotice" role="status">
             {bundle?.label || "Connecting..."}
@@ -763,8 +827,14 @@ export function Servers({
           </>
         ) : creating ? (
           <>
-            <h3>Share with server</h3>
-            <ServerIdentity url={host!.url} />
+            <div className="projectSource">
+              <Server />
+              <div>
+                <h3>Share with server</h3>
+                <ServerIdentity url={host!.url} />
+                <small dir="ltr">{current}</small>
+              </div>
+            </div>
             <label>
               Project name
               <input
@@ -788,7 +858,7 @@ export function Servers({
               </small>
             )}
             <SharingScope local remote={!!origin} />
-            <div className="row">
+            <div className="row joinActions">
               <button
                 className="primary"
                 disabled={busy || !name.trim()}

@@ -154,12 +154,14 @@ export function ServerHeading({
 }
 
 export function ProjectLocations({
+  destinations = false,
   hosts,
   active,
   select,
   busy,
   add,
 }: {
+  destinations?: boolean;
   hosts: Host[];
   active?: string;
   select: (host?: Host) => void;
@@ -177,14 +179,18 @@ export function ProjectLocations({
   }
   return (
     <nav className="projectLocations" aria-label="Project locations">
-      <button
-        disabled={busy}
-        aria-current={active === ""}
-        onClick={() => choose()}
-      >
-        <LaptopMinimal /> This computer
-      </button>
-      <small>Servers</small>
+      {!destinations && (
+        <>
+          <button
+            disabled={busy}
+            aria-current={active === ""}
+            onClick={() => choose()}
+          >
+            <LaptopMinimal /> This computer
+          </button>
+          <small>Servers</small>
+        </>
+      )}
       {hosts.length > 1 && (
         <input
           type="search"
@@ -220,6 +226,7 @@ export function ProjectLocations({
             <Server />
             <span>
               <bdi>{name || host}</bdi>
+              <small hidden={!destinations}>{h.nickname}</small>
               {name && <small dir="ltr">{host}</small>}
             </span>
           </button>
@@ -228,7 +235,7 @@ export function ProjectLocations({
       {!matches.length && filter && <span role="status">No servers found</span>}
       <button
         disabled={busy}
-        aria-current={active === undefined}
+        aria-current={!destinations && active === undefined}
         onClick={() => {
           search("");
           add();

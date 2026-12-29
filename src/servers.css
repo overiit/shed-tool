@@ -1433,3 +1433,50 @@
     gap: 6px;
   }
 }
+
+.shell .navscroll > .group button.shareProject {
+  font-size: 12px;
+  gap: 5px;
+  padding: 4px 7px;
+  color: var(--text);
+}
+.group .shareProject svg {
+  width: 13px;
+  height: 13px;
+}
+.shareTarget {
+  display: grid;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.shareTarget p {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.surfaceDialog:has(.chooseDestination) {
+  width: min(520px, 96vw);
+}
+.projectBrowser.chooseDestination {
+  display: block;
+  min-height: 0;
+  padding-top: 18px;
+}
+.chooseDestination .projectLocations {
+  display: flex;
+  flex-direction: column;
+  border: none;
+  max-height: none;
+  padding: 14px 0 0;
+}
+.chooseDestination .projectLocations button {
+  padding: 10px;
+  justify-content: flex-start;
+}
+.chooseDestination .projectLocations button span {
+  display: grid;
+}
+.chooseDestination .projectLocations button svg {
+  color: var(--accent);
+}
