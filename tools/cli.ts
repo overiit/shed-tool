@@ -29,7 +29,7 @@ shed sync [--data DIR] [--port N] [--host HOST] [--project NAME]
 shed runner --server URL --repo DIR [--pair CODE] [--action NAME=COMMAND]
 shed accounts                    Check local CLI sessions
 shed ask [--claude] [--read-only] [--subagents] [--model MODEL] [--effort LEVEL] PROMPT
-shed new TITLE                   Create a workspace from HEAD
+shed new TITLE                   Start from the local primary branch
 shed checkpoint [MESSAGE]        Save a reversible checkpoint
 shed restore ID                  Restore a checkpoint
 shed repo OP [JSON]              Use a native repository operation
@@ -213,9 +213,7 @@ async function main() {
         args.join(" "),
         repo("status", {}).branches.map((b: { name: string }) => b.name),
       );
-      return console.log(
-        JSON.stringify(repo("worktree", { name, base: "HEAD" })),
-      );
+      return console.log(JSON.stringify(repo("worktree", { name })));
     }
     const result =
       cmd === "repo"

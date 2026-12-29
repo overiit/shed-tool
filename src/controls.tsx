@@ -10,12 +10,14 @@ export function Pop({
   children,
   wide = false,
   cls = "",
+  tabIndex,
 }: {
   title: string;
   label: ReactNode;
   children: (close: () => void) => ReactNode;
   wide?: boolean;
   cls?: string;
+  tabIndex?: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   return (
@@ -23,6 +25,7 @@ export function Pop({
       <button
         type="button"
         className={cls}
+        tabIndex={tabIndex}
         aria-haspopup="dialog"
         title={title}
         aria-label={title}
