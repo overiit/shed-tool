@@ -1,5 +1,13 @@
 import { test, expect } from "bun:test";
-import { readFeedback, requestsFor, question } from "../src/feedback";
+import {
+  readFeedback,
+  requestsFor,
+  question,
+  prepareReview,
+  testFor,
+  shareResult,
+  resultText,
+} from "../src/feedback";
 import { type Message, blank, addChat } from "../src/state";
 import { Workspace } from "../src/session";
 const source: Message = {
@@ -71,4 +79,109 @@ test("requests require a shared source and matching connected project", () => {
   chat.privateChat = true;
   expect(ask()).toBe(false);
   expect(p.messages).toHaveLength(1);
+});
+
+const run = {
+  approved: true as const,
+  branch: "kitchen",
+  remote: false,
+  shared: true,
+  tracking: "refs/remotes/origin/kitchen",
+  sha: "f".repeat(40),
+};
+function setup() {
+  const p = blank();
+  const chat = addChat(p, "kitchen");
+  const ws = new Workspace(
+    "kitchen",
+    p,
+    () => {},
+    () => {},
+  );
+  p.messages.push({ ...source, thread: chat.id });
+  const request = { ...note, thread: chat.id };
+  p.messages.push(request);
+  ws.client = { config: { projectId: "team" } } as typeof ws.client;
+  p.config = ws.client!.config;
+  ws["caughtUp"] = ws.client;
+  ws.status = "Connected";
+  return { ws, chat, request, p };
+}
+test("a result must reference a specific request, source and valid full revision", () => {
+  const report = {
+    request: note.id,
+    tested: run.sha,
+    verdict: "Pass" as const,
+  };
+  const message = {
+    ...note,
+    id: "result",
+    text: resultText(report),
+    feedback: report,
+  };
+  expect(readFeedback({ ...report, log: "secret" })).toEqual(report);
+  for (const invalid of [
+    { ...report, verdict: "running" },
+    { ...report, tested: "abc" },
+    { ...report, close: note.id },
+    { ...report, tested: "0".repeat(40) },
+  ])
+    expect(readFeedback(invalid)).toBeUndefined();
+  expect(requestsFor([message, note, source])[0].latest).toEqual({
+    ...report,
+    by: note.author,
+  });
+  for (const change of [
+    { parent: "other" },
+    { thread: "other" },
+    { text: "Edited" },
+    { privateChat: true },
+    { branch: "dev" },
+  ])
+    expect(
+      requestsFor([note, source, { ...message, ...change }])[0].latest,
+    ).toBeUndefined();
+});
+test("launch is local to the connected team and cannot count future requests or private chats", () => {
+  const { ws, chat, p, request } = setup();
+  for (const change of [
+    { shared: false },
+    { tracking: undefined },
+    { branch: "main" },
+    { sha: "0".repeat(40) },
+  ])
+    expect(prepareReview(ws, { ...run, ...change })).toBeUndefined();
+  chat.privateChat = true;
+  expect(prepareReview(ws, run)).toBeUndefined();
+  chat.privateChat = false;
+  const started = prepareReview(ws, run);
+  expect(testFor(ws, request)).toBeUndefined();
+  const late = { ...request, id: "other" };
+  p.messages.push(late);
+  started!();
+  expect(testFor(ws, request)?.sha).toBe(run.sha);
+  expect(testFor(ws, late)).toBeUndefined();
+  ws.client = { ...ws.client } as typeof ws.client;
+  expect(testFor(ws, request)).toBeUndefined();
+});
+test("a new launch, closure or private switch invalidates an open confirmation", async () => {
+  for (const why of ["launch", "close", "private", "offline", "changed"]) {
+    const { ws, request, p, chat } = setup();
+    let called = false;
+    ws.postComment = () => {
+      called = true;
+      return false;
+    };
+    prepareReview(ws, run)!();
+    await shareResult(ws, request, "Pass", async () => {
+      if (why === "launch")
+        prepareReview(ws, { ...run, sha: "a".repeat(40) })!();
+      if (why === "close") p.messages.push({ ...close, thread: chat.id });
+      if (why === "private") chat.privateChat = true;
+      if (why === "offline") ws.status = "Offline";
+      if (why === "changed") request.text = "Changed";
+      return true;
+    });
+    expect(called).toBe(false);
+  }
 });
