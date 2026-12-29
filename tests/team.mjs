@@ -160,7 +160,7 @@ try {
     await label("Title").fill("Test a shared revision");
     await btn("Save");
     await p.locator("aside").getByText("Team work").first().click();
-    await p.locator(".oldRevisions > summary").click();
+    await p.locator(".teamView nav").getByText("Revisions").click();
     await btn("Revision notes");
     await label("Handoff note").fill("Test the kitchen with two controllers.");
     await btn("Share handoff");
@@ -176,15 +176,57 @@ try {
     await p.getByTitle("Collapse to side panel").waitFor();
     await p.getByText("Shared license note", { exact: true }).waitFor();
     await title("Close assets");
-    await p.locator("aside").getByText("Tasks").first().click();
+    await p.locator("aside").getByText("Team work").first().click();
+    await p.locator('[data-team-branch="main"]').click();
+    const team = p.locator(".teamPreview");
+    await team.locator(".pinImage img").first().waitFor();
+    await team.locator(".photoMarker").first().click();
+    await p
+      .locator(".discussionPane")
+      .getByText(/order counter/)
+      .first()
+      .waitFor();
+    assert(!(await team.innerText()).includes("SHED_CONTROLS"));
+    await p
+      .getByText(/Team sync shares workspace names/)
+      .waitFor({ state: "hidden", timeout: 15000 });
+    await snap("team-inspect");
+    await title("Close notes");
+    await team.locator(".teamReply").first().click();
+    const reply = p.getByPlaceholder("Reply to teammates only");
+    await reply.fill("I will check this on the Steam Deck.");
+    const comment = p.waitForRequest(
+      (r) =>
+        r.url().endsWith("/events") && r.postData()?.includes("Steam Deck"),
+    );
+    await p.locator(".discussionPane button.primary").click();
+    assert.equal(
+      JSON.parse((await comment).postData()).payload.role,
+      "comment",
+    );
+    await p
+      .locator(".threadMsg")
+      .getByText(/Steam Deck/)
+      .waitFor();
+    await snap("team-reply");
+    await title("Close thread");
+    await p.setViewportSize({ width: 560, height: 740 });
+    await snap("team-compact");
+    await btn("All workspaces");
+    await p.locator('[data-team-branch="main"]').click();
+    await team.locator(".teamReply").first().click();
+    await reply.waitFor();
+    await title("Close thread");
+    await p.setViewportSize({ width: 1360, height: 840 });
+    await p.locator(".navscroll").getByText("Tasks").first().click();
     await p.getByText("Test a shared revision").waitFor();
     await p.locator("aside").getByText("Team work").first().click();
-    await p.locator(".oldRevisions > summary").click();
+    await p.locator(".teamView nav").getByText("Revisions").click();
     await p
       .getByText("Test the kitchen with two controllers.", { exact: true })
       .waitFor();
     const share = p
-      .locator("dialog button")
+      .locator(".oldRevisions button")
       .filter({ hasText: sha.slice(0, 8) })
       .first();
     await share.click();
@@ -193,7 +235,7 @@ try {
     await btn("Cancel");
     assert(!git("branch", "--list", "main-review").trim());
     renameSync(origin, origin + ".offline");
-    await p.locator(".oldRevisions > summary").click();
+    await p.locator(".teamView nav").getByText("Revisions").click();
     await share.click();
     await p.getByText(/Cannot reach origin/).waitFor();
     await p.evaluate(() => {
@@ -218,12 +260,13 @@ try {
     await p
       .locator(".answer strong")
       .filter({ hasText: "Image checked." })
+      .last()
       .waitFor();
     await p
       .locator(".feed article img")
       .first()
       .evaluate((el) => el.decode());
-    await btn("Add choices to chat");
+    await p.getByText("Add choices to chat", { exact: true }).last().click();
     assert.match(await a.label("Message").inputValue(), /Brightness = 1/);
     await snap("offline-handoff");
     const count = await p.locator(".feed article").count();
@@ -283,6 +326,9 @@ try {
       await p
         .locator(".sharedSpace")
         .filter({ hasText: "main-review" })
+        .click();
+      await p
+        .locator(".teamDetail")
         .getByRole("button", { name: "Check version" })
         .click();
       await p.locator(".revisionCompare").waitFor();

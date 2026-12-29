@@ -31,7 +31,7 @@ type Props = {
   title: (tree: Tree) => string;
   open: (path: string, thread?: string) => void;
   hide: (path: string) => void;
-  panel: (name: string) => void;
+  panel: (name: string, branch?: string) => void;
   actions: (t: Tree) => Action[];
 };
 export function focusWorkspaceSearch() {
@@ -372,7 +372,7 @@ export function WorkspaceList({
             key={teamKey(name)}
             {...tab(teamKey(name))}
             title={name + " / " + [...t.names].join(", ")}
-            onClick={() => panel("Team work")}
+            onClick={() => panel("Team work", name)}
           >
             <Users />
             <strong>{t.title}</strong>
