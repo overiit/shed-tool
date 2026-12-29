@@ -606,13 +606,6 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
                     "https://{}/{path}",
                     authority.rsplit('@').next().unwrap_or_default()
                 )
-            } else if let Some(ssh) = url.strip_prefix("ssh://git@") {
-                let (host, path) = ssh.split_once('/').unwrap_or_default();
-                if host.contains(':') {
-                    url.clone()
-                } else {
-                    format!("git@{host}:{path}")
-                }
             } else {
                 url
             };

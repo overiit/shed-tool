@@ -430,6 +430,12 @@ export function Servers({
                 </button>
               )}
             </div>
+            {clone && !source && (
+              <p role="alert">
+                This address cannot be downloaded here. Get a local copy with
+                Git and choose I have the folder.
+              </p>
+            )}
             {clone && options.length > 1 && (
               <label>
                 Download using

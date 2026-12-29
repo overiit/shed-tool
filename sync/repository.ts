@@ -19,14 +19,19 @@ function parseRemote(remote: string) {
   const value = Number(match[3] || (https ? 443 : 22));
   if (value < 1 || value > 65535) return;
   const port = value === (https ? 443 : 22) ? "" : ":" + value;
-  const path = match[5].replace(/\/+$/, "");
-  return { host, https, port, path };
+  const absolute = !!match[4] && match[5].startsWith("/");
+  const path = match[5].replace(/\/+$/, "").slice(absolute ? 1 : 0);
+  return { host, https, port, path, absolute };
 }
 
 export function repositoryId(remote: string) {
   const parts = parseRemote(remote);
   if (!parts) return "";
-  const { host, port, https } = parts;
+  const githubSsh =
+    !parts.https && parts.host === "ssh.github.com" && parts.port === ":443";
+  const { https, absolute } = parts;
+  const host = githubSsh ? "github.com" : parts.host;
+  const port = githubSsh ? "" : parts.port;
   const path = parts.path.replace(/\.git$/, "");
   if (
     !path ||
@@ -34,7 +39,7 @@ export function repositoryId(remote: string) {
   )
     return "";
   return (
-    (port && !https ? "ssh://" : "") +
+    (absolute ? "absolute:" : port && !https ? "ssh://" : "") +
     host +
     port +
     "/" +
@@ -47,7 +52,7 @@ export function repositoryOptions(repo: string) {
   if (!parts || !repositoryId(repo)) return [];
   const { host, port, path, https } = parts;
   const own = { label: https ? "HTTPS" : "SSH", url: repo };
-  if (port) return [own];
+  if (port || parts.absolute) return [own];
   const alternate = https
     ? { label: "SSH", url: "git@" + host + ":" + path }
     : { label: "HTTPS", url: "https://" + host + "/" + path };

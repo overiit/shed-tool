@@ -5,6 +5,16 @@ import {
   matchingFolders,
 } from "../sync/repository";
 test("Git protocols keep distinct ports and never leak credentials", () => {
+  const absolute = "git@host:/srv/git/demo.git";
+  expect(repositoryOptions(absolute)).toEqual([
+    { url: absolute, label: "SSH" },
+  ]);
+  expect(repositoryId(absolute)).not.toBe(
+    repositoryId("git@host:srv/git/demo.git"),
+  );
+  expect(repositoryId("ssh://git@ssh.github.com:443/a/b.git")).toBe(
+    "github.com/a/b",
+  );
   const repo = "https://studio.example.com/games/Cafe.git";
   const ssh = "ssh://git@studio.example.com/games/Cafe.git";
   expect(repositoryId(repo)).toBe(repositoryId(ssh));
