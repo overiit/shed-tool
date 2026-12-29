@@ -134,6 +134,18 @@ are uploaded. A slow or unavailable storage check switches to normal uploads
 for the rest of the job. Older servers receive the complete build. No build folder,
 agent credentials or working files are shared between jobs.
 
+A connected idle runner can wait up to two seconds on its existing outbound
+request. Submitting a job wakes the runner so it can request work with fresh
+authorization. Older runners and servers keep polling as before. For a build
+without local edits, the runner checks Git status, checkout flags and the list
+of LFS files in parallel. Each retry still starts with a fresh worktree.
+
+Run `bun tests/runner-preparation.ts` with Git LFS installed to measure job
+pickup, checkout, checks and total time through the runner's completion
+message. The test pairs a local runner to a disposable server, runs a tiny
+command on a project with 1,024 small files and one 16 MiB LFS file, then
+retries failed builds and verifies a missing LFS file blocks the command.
+
 To measure transfers with Git LFS installed, build the local shed-agent
 binary or set SHED_WORKER to its path. Run
 `bun tests/runner-performance.ts`. This creates a disposable 24 MiB export
