@@ -658,7 +658,14 @@ export async function runRunner(argv: string[]) {
   const url = endpoint(v.server);
   const repo = realpathSync(v.repo);
   const top = await git(repo, "rev-parse", "--show-toplevel").catch(() => "");
-  if (!top || relative(realpathSync(top), repo) !== "")
+  const identity = statSync(repo, { bigint: true });
+  function sameRoot(path: string) {
+    if (relative(realpathSync(path), repo) === "") return true;
+    if (!windows || !identity.ino) return false;
+    const other = statSync(path, { bigint: true });
+    return other.dev === identity.dev && other.ino === identity.ino;
+  }
+  if (!top || !sameRoot(top))
     throw Error("Select the root folder of a Git checkout.");
   const worker = resolve(
     v.worker ||
@@ -672,12 +679,11 @@ export async function runRunner(argv: string[]) {
   let ancestor = directory;
   while (!existsSync(ancestor) && dirname(ancestor) !== ancestor)
     ancestor = dirname(ancestor);
-  const storage = relative(
-    repo,
-    resolve(realpathSync(ancestor), relative(ancestor, directory)),
-  );
-  if (storage.split(/[\\/]/)[0] !== ".." && !isAbsolute(storage))
-    throw Error("Keep the runner key directory outside the Git checkout.");
+  for (let parent = realpathSync(ancestor); ; parent = dirname(parent)) {
+    if (sameRoot(parent))
+      throw Error("Keep the runner key directory outside the Git checkout.");
+    if (dirname(parent) === parent) break;
+  }
   const filename = join(
     directory,
     createHash("sha256")
