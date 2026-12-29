@@ -248,6 +248,7 @@ export function Catalog({
   const [q, Q] = useState(""),
     [edit, E] = useState<Entry>(),
     [selected, S] = useState(focus);
+  const [boardFilter, filterBoard] = useState("");
   const list = ws.p.taskView === "list";
   const search = useRef<HTMLInputElement>(null);
   function changeView(view: "board" | "list") {
@@ -356,6 +357,8 @@ export function Catalog({
         </div>
       ) : task ? (
         <TaskBoard
+          filter={boardFilter}
+          setFilter={filterBoard}
           focusSearch={() => search.current?.focus()}
           ws={ws}
           rows={rows}
@@ -421,6 +424,15 @@ export function Catalog({
           ws={ws}
           preview={preview}
           save={(e, removed) => {
+            if (
+              task &&
+              (boardFilter || q) &&
+              !ws.p.entries.some((row) => row.id === e.id)
+            ) {
+              filterBoard("");
+              Q("");
+              ws.notify?.("Cleared filters to show the new task.");
+            }
             ws.edit(e, removed);
             S(e.id);
             E(undefined);

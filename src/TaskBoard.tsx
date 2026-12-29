@@ -1,4 +1,4 @@
-import { useContext, useRef, useState } from "react";
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Ellipsis, Paperclip, Plus } from "lucide-react";
 import { Pop } from "./controls";
 import { RightClick } from "./Navigation";
@@ -61,6 +61,15 @@ function Marker({ index }: { index: number }) {
   );
 }
 
+function mark(card: HTMLElement, active: boolean) {
+  for (const button of card.querySelectorAll<HTMLButtonElement>(
+    ":scope > button",
+  )) {
+    const stop = active ? 0 : -1;
+    if (button.tabIndex !== stop) button.tabIndex = stop;
+  }
+}
+
 export function TaskBoard({
   rows,
   ws,
@@ -69,12 +78,16 @@ export function TaskBoard({
   edit,
   start,
   filtered,
+  filter,
+  setFilter,
   focusSearch,
 }: {
   rows: Entry[];
   ws: Workspace;
   list: boolean;
   filtered: boolean;
+  filter: string;
+  setFilter: (value: string) => void;
   focusSearch: () => void;
   create: (stage: string) => void;
   edit: (task: Entry) => void;
@@ -82,13 +95,13 @@ export function TaskBoard({
 }) {
   const menu = useContext(RightClick);
   const board = useRef<HTMLDivElement>(null);
-  const [drag, dragging] = useState<string>();
+  const drag = useRef<HTMLElement | null>(null);
   const [over, highlight] = useState<string>();
   const [status, announce] = useState("");
   const [compact, density] = useState(
     () => localStorage.getItem("taskCompact") === "true",
   );
-  const [filter, setFilter] = useState("");
+
   const branches = [
     ...new Set(rows.flatMap((r) => (r.branch ? [r.branch] : []))),
   ].sort();
@@ -131,9 +144,228 @@ export function TaskBoard({
       });
   };
   const reset = () => {
-    dragging(undefined);
+    if (drag.current) delete drag.current.dataset.dragging;
+    drag.current = null;
     highlight(undefined);
   };
+  const rendered = useMemo(
+    () =>
+      groups.map((tasks, index) => {
+        const lane = lanes[index];
+        return tasks.map((task, offset) => {
+          const body = compact ? "" : summary(task.body);
+          const updated = new Date(task.updated);
+          const cover =
+            !list &&
+            !compact &&
+            task.attachments.find((item) => kind(item) === "Image");
+          const actions = [
+            { name: "Edit task", run: () => edit(task) },
+            {
+              name: task.thread ? "Continue work" : "Start in new workspace",
+              run: () => start(task),
+            },
+            ...lanes
+              .filter((l) => l !== lane)
+              .map((l) => ({
+                name: "Move to " + l,
+                laneIndex: lanes.indexOf(l),
+                run: () => move(task, l, true),
+              })),
+            {
+              name: "Remove task",
+              run: async () => {
+                const { revision, updated } = task;
+                if (!(await confirmRemoveTask())) return;
+                const current = ws.p.entries.find(
+                  (item) => item.id === task.id,
+                );
+                if (!current || current.deleted) return;
+                if (
+                  current.revision !== revision ||
+                  current.updated !== updated
+                ) {
+                  ws.notify("This task changed. Review it before removing.");
+                  return;
+                }
+                ws.edit({ ...current, deleted: true });
+              },
+            },
+          ];
+          return (
+            <div
+              key={task.id}
+              className="taskCard"
+              onKeyDown={(event) => {
+                if (event.key !== "Escape") return;
+                const popup = event.currentTarget.querySelector<HTMLElement>(
+                  ".shedPop:popover-open",
+                );
+                if (!popup) return;
+                event.preventDefault();
+                event.stopPropagation();
+                popup.hidePopover();
+                event.currentTarget
+                  .querySelector<HTMLButtonElement>(".boardItem")
+                  ?.focus();
+              }}
+              onContextMenu={(e) => menu(e, actions)}
+            >
+              <button
+                type="button"
+                className="boardItem"
+                draggable
+                data-task={task.id}
+                tabIndex={offset === 0 ? 0 : -1}
+                aria-keyshortcuts="Shift+F10 Shift+ArrowLeft Shift+ArrowRight"
+                aria-label={task.title}
+                aria-description={[
+                  lane,
+                  task.creator,
+                  task.branch,
+                  task.attachments.length &&
+                    task.attachments.length + " attachments",
+                  Number.isFinite(+updated) && date.format(updated),
+                ]
+                  .filter(Boolean)
+                  .join(", ")}
+                onKeyDown={(event) => {
+                  if (event.altKey || event.ctrlKey || event.metaKey) return;
+                  const { key, shiftKey } = event;
+                  const step =
+                    key === "ArrowLeft" ? -1 : key === "ArrowRight" ? 1 : 0;
+                  if (step) {
+                    if (shiftKey) {
+                      const destination = lanes[index + step];
+                      if (destination && !event.repeat)
+                        move(task, destination, true);
+                    } else {
+                      let next = index + step;
+                      while (groups[next] && !groups[next].length) next += step;
+                      if (groups[next]) focusLane(next, offset);
+                    }
+                  } else if (shiftKey && key === "F10") {
+                    const parent = event.currentTarget.parentElement;
+                    parent
+                      ?.querySelector<HTMLButtonElement>(".taskMenu")
+                      ?.click();
+                    parent
+                      ?.querySelector<HTMLButtonElement>(".shedPop button")
+                      ?.focus();
+                  } else if (
+                    !shiftKey &&
+                    (key === "ArrowUp" || key === "ArrowDown")
+                  ) {
+                    const step = key === "ArrowDown" ? 1 : -1;
+                    if (list) {
+                      const items = cards();
+                      items[items.indexOf(event.currentTarget) + step]?.focus();
+                    } else focusLane(index, Math.max(0, offset + step));
+                  } else if (!shiftKey && (key === "Home" || key === "End")) {
+                    focusLane(index, key === "Home" ? 0 : tasks.length - 1);
+                  } else return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                }}
+                onDragStart={(e) => {
+                  e.dataTransfer.setData(mime, task.id);
+                  e.dataTransfer.effectAllowed = "move";
+                  drag.current = e.currentTarget.parentElement;
+                  if (drag.current) drag.current.dataset.dragging = "true";
+                }}
+                onDragEnd={reset}
+                onClick={() => edit(task)}
+              >
+                {cover && (
+                  <div className="taskCover">
+                    <PreviewImage item={cover} />
+                  </div>
+                )}
+                <strong>{task.title}</strong>
+                {!compact && body && <span className="taskBlurb">{body}</span>}
+                <small className="taskLinks">
+                  {task.creator && (
+                    <span title="Created by">{task.creator}</span>
+                  )}{" "}
+                  {task.branch && !task.thread && (
+                    <span title={task.branch}>{task.branch}</span>
+                  )}
+                  {task.attachments.length > 0 && (
+                    <span title="Attachments">
+                      <Paperclip />
+                      {task.attachments.length}
+                    </span>
+                  )}
+                  {Number.isFinite(updated.valueOf()) && (
+                    <time
+                      dateTime={updated.toISOString()}
+                      title={"Last updated " + updated.toLocaleString()}
+                    >
+                      {date.format(updated)}
+                    </time>
+                  )}
+                </small>
+              </button>
+              {task.thread && (
+                <button
+                  className="taskContinue"
+                  tabIndex={-1}
+                  aria-label={"Continue work on " + task.title}
+                  title={"Continue work on " + task.title}
+                  onClick={() => start(task)}
+                >
+                  <span>
+                    {task.branch ? "Chat / " + task.branch : "Open chat"}
+                  </span>
+                  <svg
+                    aria-hidden
+                    viewBox="0 0 16 16"
+                    stroke="currentColor"
+                    fill="none"
+                    strokeWidth="1.6"
+                  >
+                    <path d="M2 8h11m-5-5 5 5-5 5" />
+                  </svg>
+                </button>
+              )}
+              <Pop
+                cls="taskMenu"
+                tabIndex={-1}
+                title={"Task actions for " + task.title}
+                label={<Ellipsis />}
+              >
+                {(close) =>
+                  actions.map((action) => (
+                    <button
+                      key={action.name}
+                      onClick={() => {
+                        close();
+                        action.run();
+                      }}
+                    >
+                      {"laneIndex" in action && (
+                        <Marker index={action.laneIndex} />
+                      )}
+                      {action.name}
+                    </button>
+                  ))
+                }
+              </Pop>
+            </div>
+          );
+        });
+      }),
+    [rows, scope, compact, list, ws, menu, edit, start, focusSearch],
+  );
+  useLayoutEffect(() => {
+    for (const lane of board.current?.querySelectorAll("section") ?? []) {
+      const active =
+        lane.querySelector<HTMLElement>(".taskCard:focus-within") ??
+        lane.querySelector<HTMLElement>(".taskCard");
+      for (const row of lane.querySelectorAll<HTMLElement>(".taskCard"))
+        mark(row, row === active);
+    }
+  }, [rendered]);
   return (
     <>
       {!!rows.length && (
@@ -205,6 +437,15 @@ export function TaskBoard({
       <div
         data-compact={compact}
         ref={board}
+        onFocusCapture={(e) => {
+          const row = e.target.closest<HTMLElement>(".taskCard");
+          if (!row) return;
+          const previous = row.parentElement?.querySelector<HTMLElement>(
+            '.taskCard:has(.boardItem[tabindex="0"])',
+          );
+          if (previous && previous !== row) mark(previous, false);
+          mark(row, true);
+        }}
         className={"grow board taskBoard" + (list ? " listBoard" : "")}
         aria-label={list ? "Task list" : "Task board"}
       >
@@ -258,192 +499,7 @@ export function TaskBoard({
                   <Plus />
                 </button>
               </header>
-              {tasks.map((task, offset) => {
-                const body = summary(task.body);
-                const updated = new Date(task.updated);
-                const cover =
-                  !list &&
-                  !compact &&
-                  task.attachments.find((item) => kind(item) === "Image");
-                const actions = [
-                  { name: "Edit task", run: () => edit(task) },
-                  {
-                    name: task.thread
-                      ? "Continue work"
-                      : "Start in new workspace",
-                    run: () => start(task),
-                  },
-                  ...lanes
-                    .filter((l) => l !== lane)
-                    .map((l) => ({
-                      name: "Move to " + l,
-                      laneIndex: lanes.indexOf(l),
-                      run: () => move(task, l, true),
-                    })),
-                  {
-                    name: "Remove task",
-                    run: async () => {
-                      if (await confirmRemoveTask())
-                        ws.edit({ ...task, deleted: true });
-                    },
-                  },
-                ];
-                return (
-                  <div
-                    key={task.id}
-                    className="taskCard"
-                    data-dragging={drag === task.id}
-                    onContextMenu={(e) => menu(e, actions)}
-                  >
-                    <button
-                      type="button"
-                      className="boardItem"
-                      draggable
-                      data-task={task.id}
-                      aria-label={task.title}
-                      aria-description={
-                        lane +
-                        ". Arrows to browse. Shift and left or right to move. Shift and F10 for actions."
-                      }
-                      onKeyDown={(event) => {
-                        if (event.altKey || event.ctrlKey || event.metaKey)
-                          return;
-                        const { key, shiftKey } = event;
-                        const step =
-                          key === "ArrowLeft"
-                            ? -1
-                            : key === "ArrowRight"
-                              ? 1
-                              : 0;
-                        if (step) {
-                          if (shiftKey) {
-                            const destination = lanes[index + step];
-                            if (destination) move(task, destination, true);
-                          } else {
-                            let next = index + step;
-                            while (groups[next] && !groups[next].length)
-                              next += step;
-                            if (groups[next]) focusLane(next, offset);
-                          }
-                        } else if (shiftKey && key === "F10") {
-                          const parent = event.currentTarget.parentElement;
-                          parent
-                            ?.querySelector<HTMLButtonElement>(".taskMenu")
-                            ?.click();
-                          parent
-                            ?.querySelector<HTMLButtonElement>(
-                              ".shedPop button",
-                            )
-                            ?.focus();
-                        } else if (
-                          !shiftKey &&
-                          (key === "ArrowUp" || key === "ArrowDown")
-                        ) {
-                          const step = key === "ArrowDown" ? 1 : -1;
-                          if (list) {
-                            const items = cards();
-                            items[
-                              items.indexOf(event.currentTarget) + step
-                            ]?.focus();
-                          } else focusLane(index, Math.max(0, offset + step));
-                        } else if (
-                          !shiftKey &&
-                          (key === "Home" || key === "End")
-                        ) {
-                          focusLane(
-                            index,
-                            key === "Home" ? 0 : tasks.length - 1,
-                          );
-                        } else return;
-                        event.preventDefault();
-                        event.stopPropagation();
-                      }}
-                      onDragStart={(e) => {
-                        e.dataTransfer.setData(mime, task.id);
-                        e.dataTransfer.effectAllowed = "move";
-                        dragging(task.id);
-                      }}
-                      onDragEnd={reset}
-                      onClick={() => edit(task)}
-                    >
-                      {cover && (
-                        <div className="taskCover">
-                          <PreviewImage item={cover} />
-                        </div>
-                      )}
-                      <strong>{task.title}</strong>
-                      {!compact && body && (
-                        <span className="taskBlurb">{body}</span>
-                      )}
-                      <small className="taskLinks">
-                        {task.creator && (
-                          <span title="Created by">{task.creator}</span>
-                        )}{" "}
-                        {task.branch && !task.thread && (
-                          <span title={task.branch}>{task.branch}</span>
-                        )}
-                        {task.attachments.length > 0 && (
-                          <span title="Attachments">
-                            <Paperclip />
-                            {task.attachments.length}
-                          </span>
-                        )}
-                        {Number.isFinite(updated.valueOf()) && (
-                          <time
-                            dateTime={updated.toISOString()}
-                            title={"Last updated " + updated.toLocaleString()}
-                          >
-                            {date.format(updated)}
-                          </time>
-                        )}
-                      </small>
-                    </button>
-                    {task.thread && (
-                      <button
-                        className="taskContinue"
-                        aria-label={"Continue work on " + task.title}
-                        title={"Continue work on " + task.title}
-                        onClick={() => start(task)}
-                      >
-                        <span>
-                          {task.branch ? "Chat / " + task.branch : "Open chat"}
-                        </span>
-                        <svg
-                          aria-hidden
-                          viewBox="0 0 16 16"
-                          stroke="currentColor"
-                          fill="none"
-                          strokeWidth="1.6"
-                        >
-                          <path d="M2 8h11m-5-5 5 5-5 5" />
-                        </svg>
-                      </button>
-                    )}
-                    <Pop
-                      cls="taskMenu"
-                      title={"Task actions for " + task.title}
-                      label={<Ellipsis />}
-                    >
-                      {(close) =>
-                        actions.map((action) => (
-                          <button
-                            key={action.name}
-                            onClick={() => {
-                              close();
-                              action.run();
-                            }}
-                          >
-                            {"laneIndex" in action && (
-                              <Marker index={action.laneIndex} />
-                            )}
-                            {action.name}
-                          </button>
-                        ))
-                      }
-                    </Pop>
-                  </div>
-                );
-              })}
+              {rendered[index]}
               <button
                 className={"laneCreate" + (!tasks.length ? " vacant" : "")}
                 onClick={() => create(lane)}

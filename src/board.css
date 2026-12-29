@@ -222,6 +222,9 @@
     background 0.15s,
     box-shadow 0.15s;
 }
+.laneMarker[data-stage="0"] {
+  --stage: var(--muted);
+}
 .laneMarker[data-stage="1"],
 .taskBoard > section[data-stage="1"] {
   --stage: var(--accent);
@@ -432,6 +435,18 @@
 .taskBoard[data-compact="true"]:not(.listBoard) .boardItem {
   gap: 0;
   padding: 9px 10px;
+}
+.taskBoard[data-compact="true"]:not(.listBoard) .taskCard:has(.taskContinue) {
+  contain-intrinsic-block-size: auto 78px;
+}
+.taskBoard[data-compact="true"]:not(.listBoard)
+  .taskCard:has(.taskContinue)
+  .boardItem {
+  padding-bottom: 35px;
+}
+.taskBoard[data-compact="true"]:not(.listBoard) .taskContinue {
+  min-height: 24px;
+  bottom: 5px;
 }
 .taskBoard[data-compact="true"] .taskCard {
   margin-bottom: 4px;

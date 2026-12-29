@@ -78,6 +78,11 @@ await desktop("board-density", async ({ p, btn, title, snap, restart }) => {
       mobile: false,
     });
   await size(1440, 940);
+  assert.equal(
+    await p.locator('.taskCard .boardItem[tabindex="0"]').count(),
+    4,
+  );
+  assert((await p.locator('.taskCard > button[tabindex="0"]').count()) <= 12);
   await snap("board-busy");
   const task = p.locator(".boardItem").first();
   await task.press("ArrowRight");
@@ -91,6 +96,17 @@ await desktop("board-density", async ({ p, btn, title, snap, restart }) => {
   await p.keyboard.press("Shift+F10");
   await p.locator(".shedPop button:focus").waitFor();
   await p.keyboard.press("Escape");
+  await p.locator("[data-task=card1]:focus").waitFor();
+  await p.keyboard.down("Shift");
+  await p.keyboard.down("ArrowRight");
+  await p.locator("section[data-stage='2'] [data-task=card1]:focus").waitFor();
+  await p.keyboard.down("ArrowRight");
+  await p.keyboard.up("ArrowRight");
+  await p.keyboard.up("Shift");
+  await p
+    .locator("section[data-stage='2'] [data-task=card1]:focus")
+    .press("Shift+ArrowLeft");
+  await p.locator("section[data-stage='1'] [data-task=card1]:focus").waitFor();
   await title("Compact tasks");
   await snap("board-dense");
   await size(580, 790);
@@ -113,6 +129,13 @@ await desktop("board-density", async ({ p, btn, title, snap, restart }) => {
   await p.locator(".listBoard").waitFor();
   await snap("board-narrow-list");
   assert(await fits());
+  await size(390, 790);
+  await snap("board-phone");
+  assert(await fits());
+  await btn("New task");
+  await p.getByLabel("Title", { exact: true }).fill("Add ambient lighting");
+  await btn("Save");
+  await p.locator('.boardItem[aria-label="Add ambient lighting"]').waitFor();
   await p.locator(".taskContinue").first().click();
   await p.locator(".composer textarea").waitFor();
   await p.locator(".taskBoard").waitFor({ state: "detached" });
