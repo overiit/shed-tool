@@ -18,7 +18,7 @@ export function describeRun(
   checking: boolean,
 ): RunDetails {
   return {
-    branch: chat.branch,
+    branch: checking ? "unverified" : repo.branch || "detached",
     revision: checking ? "" : repo.head,
     changed: checking ? undefined : repo.changes.length,
     started: Date.now(),
@@ -36,8 +36,10 @@ export function canReport(tab: TerminalTab, chat: Chat) {
   );
 }
 
-const secretLine =
-  /(?:password|passwd|passphrase|authorization|set-cookie|cookie|secret|token|api[ _-]?key|owner[ _-]?key|access[ _-]?key|private[ _-]?key|credential|bearer\s+|x-auth|[?&]sig=|:\/\/[^/\s]+@|\b(?:sk-|gh[pousr]_|github_pat_|AKIA|ASIA|xox[baprs]-|eyJ)[\w.-]{8,}|[A-Za-z0-9+/_=-]{32,})/i;
+const assignment =
+  /(?:pass(?:word|wd|phrase)?|pwd|authorization|cookie|secret|token|(?:api|owner|access|private|secret)[ _-]?key|credentials?|x-auth|[?&]sig)["']?\s*[:=]/i;
+const credential =
+  /(?:bearer\s+|--(?:password|pass|token|api-key|secret)\s+|private key-----|:\/\/[^/\s]+@|\b(?:sk-|gh[pousr]_|github_pat_|AKIA|ASIA|xox[baprs]-|eyJ)[\w.-]{8,})/i;
 const hidden = "[line removed]";
 export function redactLine(value: string, root: string) {
   let line = value
@@ -53,9 +55,20 @@ export function redactLine(value: string, root: string) {
       .replaceAll("/", "[\\\\/]");
     line = line.replace(new RegExp(path, "gi"), "<workspace>");
   }
-  if (secretLine.test(line)) return hidden;
+  if (
+    assignment.test(line) ||
+    credential.test(line) ||
+    line
+      .split(/\s+/)
+      .some(
+        (word) =>
+          /^[A-Za-z0-9+_=-]{32,}$/.test(word) &&
+          !/^(?:[\da-f]{40}|[\da-f]{64}|[-_=]+)$/i.test(word),
+      )
+  )
+    return hidden;
   return line.replace(
-    /(?:[a-z]:[\\/]users|[\\/](?:home|users))[\\/][^\\/\r\n]+/gi,
+    /(?:[A-Za-z]:[\\/][Uu]sers|\/(?:home|Users))[\\/][^\\/\s:]+/g,
     "~",
   );
 }
@@ -79,12 +92,23 @@ export function logTail(term: Terminal, root: string, command?: string) {
       /^(Microsoft Windows \[Version |\(c\) Microsoft Corporation\.|Process exited with code )/i.test(
         wrapped,
       ) ||
-      (command && wrapped.includes(command))
+      (command &&
+        i < 6 &&
+        (wrapped.trim() === command.trim() ||
+          wrapped.trim().endsWith(">" + command.trim())))
     ) {
       wrapped = "";
       continue;
     }
-    const safe = wrapped.length >= 8192 ? hidden : redactLine(wrapped, root);
+    const previous =
+      i > 0 ? buffer.getLine(i - 1)?.translateToString(true) || "" : "";
+    const splitKey =
+      (assignment.test(previous) && /[:=]\s*$/.test(previous)) ||
+      (!assignment.test(previous) &&
+        !assignment.test(wrapped) &&
+        assignment.test(previous.slice(-32) + wrapped.slice(0, 32)));
+    const safe =
+      wrapped.length >= 8192 || splitKey ? hidden : redactLine(wrapped, root);
     wrapped = "";
     if (lines.length >= 60 || size + safe.length > 6000) {
       lines.unshift("[earlier output omitted]");

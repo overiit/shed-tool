@@ -82,7 +82,9 @@ await desktop("current-version", async (app) => {
   await btn("Enter a command");
   await label("Action name").fill("Release");
   await label("Shell command").fill(
-    "echo shipped > ready.txt && echo Checking release assets && echo SAMPLE_TOKEN=sensitive-example && echo Missing kitchen texture && exit 2",
+    "echo shipped > ready.txt && echo Checking release assets && echo SAMPLE_TOKEN=sensitive-example && echo " +
+      " ".repeat(120) +
+      "DB_PASS=sensitive-example && echo SyntaxError: Unexpected token && echo Missing kitchen texture && exit 2",
   );
   await btn("Save shortcut");
   assert(!existsSync(join(repo, "ready.txt")));
@@ -112,6 +114,7 @@ await desktop("current-version", async (app) => {
   await p.getByLabel("Include recent output").check();
   const output = label("Output to include");
   assert.match(await output.inputValue(), /Missing kitchen texture/);
+  assert.match(await output.inputValue(), /SyntaxError: Unexpected token/);
   assert.doesNotMatch(
     await output.inputValue(),
     /sensitive-example|SAMPLE_TOKEN|AppData/,

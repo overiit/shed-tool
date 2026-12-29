@@ -94,6 +94,7 @@ export function Shell({
   ended: (code: number, launchFailed?: boolean) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  const instance = useRef<Terminal | null>(null);
   useEffect(() => {
     const node = host.current!,
       term = new Terminal({
@@ -117,7 +118,7 @@ export function Shell({
       call("pty", root, op, { id, ...data });
     term.loadAddon(fit);
     term.open(node);
-    if (report) report.read = () => logTail(term, root, command);
+    instance.current = term;
     fit.fit();
     let stopped = false,
       finished = false,
@@ -198,10 +199,18 @@ export function Shell({
       stopped = true;
       off?.();
       obs.disconnect();
-      if (report) delete report.read;
+      instance.current = null;
       term.dispose();
       void send("close").catch(() => {});
     };
-  }, [id, root, command, program, report]);
+  }, [id, root, command, program]);
+  useEffect(() => {
+    if (!report) return;
+    report.read = () =>
+      instance.current ? logTail(instance.current, root, command) : "";
+    return () => {
+      delete report.read;
+    };
+  }, [report, root, command]);
   return <div ref={host} className="pty" />;
 }

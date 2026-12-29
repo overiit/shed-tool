@@ -21,6 +21,7 @@ function output(lines: string[], wrapped: number[] = []) {
 
 test("run logs redact credentials, home paths, command echoes and control characters", () => {
   const lines = [
+    "echo sensitive",
     "SAMPLE_TOK",
     "EN=sensitive",
     "Authorization: Basic sensitive",
@@ -28,15 +29,36 @@ test("run logs redact credentials, home paths, command echoes and control charac
     ["-----BEGIN", "PRIVATE", "KEY-----"].join(" "),
     "a".repeat(55),
     "api key: sensitive",
-    "echo sensitive",
+    "DB_PASS=sensitive",
+    "DB_PASS=",
+    "sensitive",
+    "PASSW",
+    "ORD=sensitive",
     "Model updated",
   ];
-  const value = logTail(output(lines, [1]), root, "echo sensitive");
+  const value = logTail(output(lines, [2]), root, "echo sensitive");
   expect(value).not.toContain("sensitive");
   expect(value).toContain("Model updated");
   expect(redactLine(root + "\\level.ts", root)).toBe("<workspace>\\level.ts");
   expect(redactLine("/home/example/data", root)).toBe("~/data");
   expect(redactLine("Hello\u202eworld", root)).toBe("Helloworld");
+});
+test("keeps actionable diagnostics, route names and branch labels", () => {
+  const lines = [
+    "SyntaxError: Unexpected token",
+    "make: *** [all] Error 2",
+    "GET /users/42 500 Internal Error",
+    "fix/token-refresh",
+    "/opt/build/very-long-installation-directory-name",
+    "b".repeat(40),
+    "=".repeat(55),
+  ];
+  expect(logTail(output(["make", ...lines]), root, "make")).toBe(
+    lines.join("\n"),
+  );
+  expect(redactLine("/home/bob: permission denied", root)).toBe(
+    "~: permission denied",
+  );
 });
 test("tail skips partial lines and preserves only bounded output", () => {
   const lines = Array.from(

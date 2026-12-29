@@ -82,8 +82,8 @@ export function RunReport({
         {draft.include && (
           <>
             <small>
-              Up to 60 lines. Check for personal data and secrets the filter
-              missed.
+              Review up to 60 lines. Remove private data and passwords yourself.
+              Filtering can miss secrets, especially across lines.
             </small>
             <textarea
               aria-label="Output to include"
