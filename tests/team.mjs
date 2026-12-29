@@ -27,17 +27,26 @@ try {
   const connect = async ({ p, btn, label }, nickname, invite) => {
     await btn("Settings");
     await btn("Team sync");
+    await btn("Open Server projects");
     await label("Server address").fill(url);
     const method = invite ? "Invitation code" : "API key";
     await btn(method);
     await label(method).fill(invite || key);
     await label("Nickname").fill(nickname);
-    await p.getByLabel(/I trust this server/).check();
     if (!invite) {
-      await btn("Choose project");
+      await btn("Connect server");
+      await btn("Share with server");
       await label("Project name").fill("Kitchen");
-      await btn("Create and connect");
-    } else await btn("Connect");
+      await btn("Share project");
+    } else {
+      await btn("Accept invitation");
+      await btn("I have the folder");
+      await btn("Link and open");
+      await btn("Continue");
+    }
+    await p.locator("dialog[open]").waitFor({ state: "hidden" });
+    await btn("Settings");
+    await btn("Team sync");
     await p
       .locator("dialog")
       .getByText("Connected", { exact: true })
@@ -54,6 +63,11 @@ try {
     git("push", "-u", "origin", "main");
     sha = git("rev-parse", "HEAD").trim();
     await title("Refresh");
+    await connect(a, "Alice");
+    await btn("Disconnect");
+    await btn("Confirm disconnect");
+    await p.getByText("Sync is paused", { exact: true }).waitFor();
+    await p.keyboard.press("Escape");
     await label("Message").fill("Check the shared image @dish");
     await p.locator(".refMenu button").first().click();
     await p
@@ -81,7 +95,18 @@ try {
     await p.locator("dialog textarea[name=body]").fill("Shared license note");
     await btn("Save record");
     await title("Close assets");
-    await connect(a, "Alice");
+    await btn("Settings");
+    await btn("Team sync");
+    await p.getByText("Reconnect without a project list").click();
+    await label("API key").fill(key);
+    await label("Nickname").fill("Alice");
+    await p.getByLabel("Share my cursor").check();
+    await p.getByLabel(/Show teammates my unsent/).check();
+    const filenames = p.getByLabel(/Share changed filenames/);
+    assert(!(await filenames.isChecked()));
+    await filenames.check();
+    await btn("Review sign-in");
+    await btn("Continue");
     await p.getByText("Share local changes", { exact: false }).click();
     await p.getByLabel(/dish.png \(license/).check();
     await btn("Share selected");

@@ -295,6 +295,9 @@ export function ConnectServer({
           </small>
         </>
       )}
+      {!replace && !rejected && !redeemed && (
+        <small>Shed saves your sign-in on this device.</small>
+      )}
       <div className="row">
         {replace ? (
           <button className="primary" disabled={!draft.trim()}>

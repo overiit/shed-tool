@@ -353,6 +353,16 @@ export function Servers({
     (p) =>
       (p.id !== emptyRoot || config?.projectId === p.id) && matchesFilter(p),
   );
+  const savedLink = config || ws?.p.previousLink;
+  const connection =
+    manage &&
+    !form &&
+    savedLink?.projectId &&
+    base(savedLink.url) === host?.url && (
+      <button className="outline" disabled={busy || issuing} onClick={manage}>
+        {config ? "Manage project sync" : "Open sync settings"}
+      </button>
+    );
   return (
     <section
       className={incoming ? "projectBrowser acceptingTeam" : "projectBrowser"}
@@ -1132,11 +1142,7 @@ export function Servers({
             </>
           )
         )}
-        {manage && !localMode && !form && !creating && !selected && (
-          <button className="outline" onClick={manage}>
-            {config ? "Manage project sync" : "Advanced connection"}
-          </button>
-        )}
+        {!localMode && !creating && !selected && connection}
       </section>
     </section>
   );
