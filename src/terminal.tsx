@@ -87,7 +87,7 @@ export function useTerminalPool() {
         }
         ended={(exit, launchFailed, log, metadata, stopped) => {
           t.review?.exited(exit, stopped);
-          if (!stopped) checks.finished(t.id, exit, log || "", metadata);
+          checks.finished(t.id, exit, log || "", metadata, stopped);
           t.project.changedRoots.add(t.root);
           update((prev) =>
             prev.map((row) =>

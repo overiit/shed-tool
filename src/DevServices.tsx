@@ -50,10 +50,16 @@ export function useChecks(tabs: TerminalTab[]) {
       throw Error("The shortcut changed. Review it before running this check.");
     return { revision, signature: await signature(saved) };
   }
-  function finished(id: string, code: number, log: string, input?: CheckInput) {
+  function finished(
+    id: string,
+    code: number,
+    log: string,
+    input?: CheckInput,
+    stopped?: boolean,
+  ) {
     const tab = current.current.find((t) => t.id === id);
     const kind = tab?.shortcut;
-    if (!tab || tab.stopped || !kind || kind === "run") return;
+    if (!tab || (stopped ?? tab.stopped) || !kind || kind === "run") return;
     if (input && tab.checkProject && (kind === "test" || kind === "build")) {
       try {
         recordCheck(tab.checkProject, tab.root, kind, {
