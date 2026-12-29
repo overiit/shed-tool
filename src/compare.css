@@ -43,6 +43,55 @@
 .fileCompare .versionSides section {
   min-width: 0;
 }
+.fileCompare .versionLabel {
+  min-width: 0;
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+}
+.fileCompare .versionLabel small + small {
+  border-left: 1px solid var(--stroke);
+  padding-left: 8px;
+}
+.assetReferences {
+  border-top: 1px solid var(--stroke);
+  padding-top: 10px;
+}
+.assetReferences summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.fileCompare .assetReferences summary small {
+  display: inline;
+  margin-left: 6px;
+  font-weight: 400;
+}
+.assetReferences[open] summary {
+  margin-bottom: 8px;
+}
+.assetReferences ul {
+  max-height: 24vh;
+  overflow: auto;
+  padding: 0;
+  margin: 4px 0;
+  list-style: none;
+}
+.assetReferences li {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.assetReferences li button {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+  height: auto;
+  padding: 6px;
+  font-size: inherit;
+}
+.assetReferences li + li {
+  border-top: 1px solid var(--stroke);
+}
 .fileCompare .revisionBar .row span {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -104,6 +153,9 @@
 .fileCompare .listenRow {
   flex-wrap: wrap;
 }
+.fileCompare .compareAction > small.grow:not(:empty) {
+  flex: 1 1 180px;
+}
 .fileCompare :is(.compareAction, .listenRow) button[aria-pressed="true"] {
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
@@ -154,6 +206,9 @@
   cursor: ew-resize;
 }
 @container (max-width:620px) {
+  .fileCompare .compareAction > small.grow:not(:empty) {
+    flex-basis: 100%;
+  }
   .fileCompare .versionSides {
     grid-template-columns: minmax(0, 1fr);
     gap: 10px;
