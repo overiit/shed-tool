@@ -261,6 +261,31 @@
   padding: 0;
   border: 0;
 }
+.projectSetup .setupChoice {
+  margin: 12px 0;
+}
+.projectSetup .setupOptions {
+  max-height: min(40vh, 350px);
+  overflow: auto;
+  margin-bottom: 12px;
+}
+.projectSetup .setupOptions .prefLine {
+  align-items: flex-start;
+  padding: 10px 6px;
+}
+.projectSetup .setupOptions code {
+  padding: 4px 8px;
+  min-height: 0;
+  border-radius: 4px;
+  color: var(--accent);
+  font-size: 12px;
+}
+.projectSetup .setupOptions small {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  white-space: pre-wrap;
+  font-family: monospace;
+}
 .projectSetup .prefLine:hover {
   color: var(--accent);
 }
