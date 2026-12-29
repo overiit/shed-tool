@@ -132,6 +132,8 @@ import {
   type Program,
 } from "./terminal";
 import { GitActions, GitPage } from "./Git";
+import { RunReport } from "./RunReport";
+import { describeRun, canReport } from "./run-report";
 import {
   useCurrentVersion,
   ChooseShortcut,
@@ -1545,6 +1547,17 @@ function Workbench({
     };
   }, [modal, root]);
   const localTerms = terms.filter((t) => t.root === root);
+  const [reportId, selectReport] = useState("");
+  const reports =
+    page === "New workspace"
+      ? []
+      : localTerms
+          .filter((t) => canReport(t, chat))
+          .sort((a, b) => b.finished! - a.finished!);
+  function reviewRun(id: string) {
+    selectReport(id);
+    setModal("Review run report");
+  }
   const term =
     localTerms.find((t) => t.id === selectedTerms[root]) ?? localTerms.at(-1);
   function activate(id: string) {
@@ -1560,7 +1573,14 @@ function Workbench({
     setModal("");
     if (cmd || !term || create) {
       const id = uuid();
-      terminals.start(ws, { id, root, cmd, name, shortcut });
+      terminals.start(ws, {
+        id,
+        root,
+        cmd,
+        name,
+        shortcut,
+        report: cmd && name ? describeRun(repo, chat, !!checking) : undefined,
+      });
       activate(id);
       return id;
     }
@@ -1615,7 +1635,16 @@ function Workbench({
   }
   function program(name: string, program: Program) {
     const id = uuid();
-    terminals.start(ws, { id, root, name, program });
+    terminals.start(ws, {
+      id,
+      root,
+      name,
+      program,
+      report:
+        program.name === "play"
+          ? describeRun(repo, chat, !!checking)
+          : undefined,
+    });
     activate(id);
     setModal("");
   }
@@ -1898,6 +1927,7 @@ function Workbench({
     branch,
     items: entries,
     tabs: localTerms,
+    report: reports.length ? () => reviewRun(reports[0].id) : undefined,
     godot,
     ready: readyToPlay,
     setup: (slot) => {
@@ -2074,6 +2104,19 @@ function Workbench({
       ) : (
         <p>This suggestion is no longer pending.</p>
       )
+    ) : modal === "Review run report" ? (
+      <RunReport
+        runs={reports}
+        initial={reportId}
+        chat={chat}
+        shared={!!p.config && !chat.privateChat}
+        close={close}
+        attach={(file) => {
+          close();
+          setTermOpen(false);
+          attach(file);
+        }}
+      />
     ) : modal === "Commands" ? (
       <Commands
         close={close}
@@ -3994,6 +4037,14 @@ function Workbench({
                         <Plus />
                       </button>
                       <div className="grow" />
+                      {reports.includes(session) && (
+                        <button
+                          title="Review this run"
+                          onClick={() => reviewRun(session.id)}
+                        >
+                          Run report
+                        </button>
+                      )}
                       {(session.cmd || session.program) &&
                         session.exit == null && (
                           <button
