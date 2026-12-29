@@ -15,7 +15,7 @@ struct Session {
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     killer: Option<Box<dyn ChildKiller + Send + Sync>>,
     pid: Option<u32>,
-    origin: Arc<Mutex<Option<String>>>,
+    origins: Arc<Mutex<Vec<String>>>,
 }
 impl Drop for Session {
     fn drop(&mut self) {
@@ -187,18 +187,27 @@ impl Terminals {
                 .map_err(|e| e.to_string())?
                 .get(&id)
                 .ok_or("This terminal has closed.")?
-                .origin
+                .origins
                 .clone();
-            let latest = observed.lock().map_err(|e| e.to_string())?.clone();
-            services::open(origin, latest.as_deref(), |address| {
+            let current = observed
+                .lock()
+                .map_err(|e| e.to_string())?
+                .iter()
+                .any(|url| url == origin);
+            services::open(origin, current.then_some(origin), |address| {
                 let sessions = self.sessions.lock().map_err(|e| e.to_string())?;
                 if !sessions
                     .get(&id)
-                    .is_some_and(|s| Arc::ptr_eq(&s.origin, &observed))
-                    || observed.lock().map_err(|e| e.to_string())?.as_deref() != Some(address)
+                    .is_some_and(|s| Arc::ptr_eq(&s.origins, &observed))
+                    || !observed
+                        .lock()
+                        .map_err(|e| e.to_string())?
+                        .iter()
+                        .any(|url| url == address)
                 {
                     return Err("The terminal or address changed. Check the latest output.".into());
                 }
+                drop(sessions);
                 open::that_detached(address).map_err(|_| "Could not open your browser.".to_string())
             })?;
             return Ok(Value::Null);
@@ -266,7 +275,7 @@ impl Terminals {
             let mut child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
             drop(pair.slave);
             let token = Arc::downgrade(&writer);
-            let origin = Arc::new(Mutex::new(None));
+            let origins = Arc::new(Mutex::new(Vec::new()));
             let mut detector = args["program"].is_null().then(services::Detector::default);
             sessions.insert(
                 id.clone(),
@@ -275,7 +284,7 @@ impl Terminals {
                     writer,
                     killer: Some(child.clone_killer()),
                     pid: child.process_id(),
-                    origin: origin.clone(),
+                    origins: origins.clone(),
                 },
             );
             drop(sessions);
@@ -289,11 +298,15 @@ impl Terminals {
                     if n == 0 {
                         break;
                     }
-                    if let Some(address) = detector.as_mut().and_then(|d| d.feed(&buf[..n])) {
-                        if let Ok(mut previous) = origin.lock() {
-                            if previous.as_deref() != Some(&address) {
-                                *previous = Some(address.clone());
-                                let _ = sink.emit("pty", json!({"id":channel,"origin":address}));
+                    if let Some(d) = detector.as_mut() {
+                        if d.feed(&buf[..n]).is_some() {
+                            if let Ok(mut previous) = origins.lock() {
+                                if *previous != d.origins {
+                                    previous.clone_from(&d.origins);
+                                    drop(previous);
+                                    let _ =
+                                        sink.emit("pty", json!({"id":channel,"origins":d.origins}));
+                                }
                             }
                         }
                     }

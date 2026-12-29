@@ -5,6 +5,7 @@ use std::time::Duration;
 
 #[derive(Default)]
 pub(super) struct Detector {
+    pub(super) origins: Vec<String>,
     line: Vec<u8>,
     overflow: bool,
     string: bool,
@@ -30,6 +31,12 @@ impl Detector {
             if b == b'\n' {
                 if !self.overflow {
                     if let Some(value) = announced(&self.line) {
+                        if !self.origins.contains(&value) {
+                            if self.origins.len() == 8 {
+                                self.origins.remove(0);
+                            }
+                            self.origins.push(value.clone());
+                        }
                         found = Some(value);
                     }
                 }
@@ -52,13 +59,13 @@ fn announced(line: &[u8]) -> Option<String> {
         return None;
     }
     let clean = COLOR
-        .get_or_init(|| Regex::new(r"\x1b\[(?:[0-9;:]*m|\?25[lh]|[0-9]*K)").unwrap())
+        .get_or_init(|| Regex::new(r"\x1b\[(?:[0-9;:]*[mABCDEFGHJKXf]|\?25[lh])").unwrap())
         .replace_all(line, b"" as &[u8]);
     let line = std::str::from_utf8(&clean)
         .ok()?
-        .trim_end_matches(['\r', ' ', '\t']);
+        .trim_end_matches(['\r', ' ', '\t', '.', ';', ',', ')']);
     let pattern = ADDRESS
-        .get_or_init(|| Regex::new(r"(?i)(?:^|[ \t])(?P<origin>https?://[^\s/]+)/?$").unwrap());
+        .get_or_init(|| Regex::new(r"(?i)(?:^|[ \t(])(?P<origin>https?://[^\s/]+)/?$").unwrap());
     let capture = pattern.captures(line.as_bytes())?.name("origin")?;
     let prefix = &line[..capture.start()];
     if prefix.chars().any(|c| c.is_control() && c != '\t') || prefix.contains("://") {
@@ -130,6 +137,37 @@ mod tests {
         assert_eq!(server.feed(b"?token=hidden\n"), None);
     }
     #[test]
+    fn multi_server_output_and_restarts() {
+        let mut detector = Detector::default();
+        detector.feed(
+            b"\x1b[3;2HLocal: http://localhost:5173/\x1b[11X\nAPI (http://127.0.0.1:3100).\n",
+        );
+        detector.feed(b"Ready at http://localhost:5173.\n");
+        assert_eq!(
+            detector.origins,
+            ["http://localhost:5173", "http://127.0.0.1:3100"]
+        );
+        for port in 4000..4010 {
+            detector.feed(format!("Local: http://localhost:{port}\n").as_bytes());
+        }
+        assert_eq!(detector.origins.len(), 8);
+        assert_eq!(detector.origins[0], "http://localhost:4002");
+    }
+
+    #[test]
+    fn ipv6_only_localhost() {
+        let Ok(socket) = std::net::TcpListener::bind("[::1]:0") else {
+            return;
+        };
+        let url = format!("http://localhost:{}", socket.local_addr().unwrap().port());
+        open(&url, Some(&url), |target| {
+            assert_eq!(target, url);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
     fn never_expose_private_or_external_links() {
         let mut server = Detector::default();
         for url in [
@@ -137,6 +175,7 @@ mod tests {
             "http://localhost:65536",
             "http://localhost:03000",
             "http://localhost:3001/?token=x",
+            "(http://localhost:3001?token=x).",
             "http://127.0.0.1:5173/#debug",
             "http://user:pass@localhost:3001",
             "http://[::1]:3000@public.invalid",

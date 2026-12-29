@@ -36,7 +36,7 @@ export type TerminalTab = {
   shortcut?: Shortcut;
   finished?: number;
   launchFailed?: boolean;
-  origin?: string;
+  origins?: string[];
 };
 export function useTerminalPool() {
   const [tabs, update] = useState<TerminalTab[]>([]);
@@ -57,12 +57,17 @@ export function useTerminalPool() {
         command={t.cmd}
         program={t.program}
         preview={t.preview}
-        service={(origin) =>
+        service={(origins) =>
           update((prev) =>
             prev.map((row) =>
-              row.id === t.id && row.exit == null ? { ...row, origin } : row,
+              row.id === t.id && row.exit == null ? { ...row, origins } : row,
             ),
           )
+        }
+        saveLog={
+          t.shortcut && t.shortcut !== "run"
+            ? (log) => checks.attach(t, log)
+            : undefined
         }
         ended={(exit, launchFailed, log) => {
           checks.finished(t.id, exit, log || "");
@@ -100,6 +105,7 @@ export async function stopTerminal({ root, id, preview }: TerminalTab) {
   await call("pty", root, "stop", { id });
 }
 export function Shell({
+  saveLog,
   service,
   id,
   root,
@@ -113,7 +119,8 @@ export function Shell({
   command?: string;
   program?: Program;
   preview?: PrimaryRun;
-  service?: (origin: string) => void;
+  service?: (origins: string[]) => void;
+  saveLog?: (log: string) => void;
   ended: (code: number, launchFailed?: boolean, log?: string) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -146,6 +153,7 @@ export function Shell({
       ready = false,
       off: (() => void) | undefined;
     let visible = false;
+    let draining = false;
     let cancelled = false;
     if (preview)
       preparing.set(id, () => {
@@ -167,9 +175,9 @@ export function Shell({
       for (let i = Math.max(0, buffer.length - 100); i < buffer.length; i++) {
         const row = buffer.getLine(i);
         if (!row) continue;
-        if (row.isWrapped && lines.length)
-          lines[lines.length - 1] += row.translateToString(true);
-        else lines.push(row.translateToString(true));
+        const text = row.translateToString(!buffer.getLine(i + 1)?.isWrapped);
+        if (row.isWrapped && lines.length) lines[lines.length - 1] += text;
+        else lines.push(text);
       }
       if (lines[0]?.startsWith("Microsoft Windows") && command) {
         const prompt = lines.findIndex((line) =>
@@ -183,22 +191,27 @@ export function Shell({
       off = await listen<{
         id: string;
         data: number[];
-        origin?: string;
+        origins?: string[];
         closed?: boolean;
         warning?: string;
         exit?: number;
       }>("pty", ({ payload: e }) => {
         if (e.id === id) {
-          if (e.origin) service?.(e.origin);
+          if (e.origins) service?.(e.origins);
           else if (e.closed) {
             if (e.warning) term.writeln("\r\n" + e.warning);
             ready = false;
             finished = true;
+            draining = !!saveLog && e.exit !== 0;
+            ended(e.exit ?? -1, false, draining ? tail() : "");
             term.writeln(
               "\r\nProcess exited with code " + (e.exit ?? "unknown"),
               () => {
-                if (!stopped)
-                  ended(e.exit ?? 1, false, e.exit === 0 ? "" : tail());
+                if (draining) {
+                  draining = false;
+                  saveLog?.(tail());
+                  if (stopped) term.dispose();
+                }
               },
             );
           } else term.write(new Uint8Array(e.data));
@@ -264,7 +277,7 @@ export function Shell({
       stopped = true;
       off?.();
       obs.disconnect();
-      term.dispose();
+      if (!draining) term.dispose();
       void send("close").catch(() => {});
     };
   }, [id, root, command, program, preview]);

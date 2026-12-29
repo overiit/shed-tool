@@ -32,6 +32,7 @@ await desktop("dev-services", async ({ p, label, title, btn, repo, snap }) => {
       "   clearInterval(timer);",
       '   process.stdout.write("Local: \\u001b[32mhttp://127.");',
       '   setTimeout(()=>console.log(address.slice(11)+"/\\u001b[0m"),120);',
+      '   const second=setInterval(()=>{if(fs.existsSync("second")){clearInterval(second);const api=require("node:http").createServer((req,res)=>res.end("Orders"));api.listen(0,"127.0.0.1",()=>{const address="http://127.0.0.1:"+api.address().port;fs.writeFileSync("api",address);console.log("API ("+address+").");});}},100);',
       '   const stop=setInterval(()=>{if(fs.existsSync("finish")){clearInterval(stop);app.close(()=>fs.writeFileSync("offline","yes"));}},100);',
       " },100);",
       " setInterval(()=>{},20000);",
@@ -40,7 +41,7 @@ await desktop("dev-services", async ({ p, label, title, btn, repo, snap }) => {
   );
   writeFileSync(
     file("test.cjs"),
-    'if(!require("node:fs").existsSync("fixed")) {console.error("Recipe total did not match"); process.exit(5)}',
+    'if(!require("node:fs").existsSync("fixed")) {console.log("Checking recipes\\n".repeat(1500));console.clear();console.error("Recipe total did not match"); process.exitCode=5}',
   );
   await title("Refresh");
   await delay(1100);
@@ -99,6 +100,15 @@ await desktop("dev-services", async ({ p, label, title, btn, repo, snap }) => {
   await failed.waitFor({ state: "detached" });
   await p.locator(".playCurrent").getByText("Tests passed").waitFor();
   await btn("Hide");
+  await title("Run and build options");
+  await btn("Review test command");
+  await label("Shell command").fill("ping -n 40 127.0.0.1");
+  await btn("Save shortcut");
+  await btn("Test");
+  await p.locator(".playCurrent").getByText("Stop tests").click();
+  await p.locator(".playCurrent").getByText("Tests: stopped").waitFor();
+  assert.equal(await failed.count(), 0);
+  await btn("Hide");
   const build = async () => {
     await title("Run and build options");
     await p
@@ -132,6 +142,17 @@ await desktop("dev-services", async ({ p, label, title, btn, repo, snap }) => {
     .getByText(/local server is not responding/)
     .first()
     .waitFor();
+  writeFileSync(file("second"), "yes");
+  await title("Open local server");
+  const choices = p.locator(".launchList:visible .serviceLink");
+  assert.equal(await choices.count(), 2);
+  const api = readFileSync(file("api"), "utf8");
+  assert.equal(await (await fetch(api)).text(), "Orders");
+  assert.deepEqual(await choices.allTextContents(), [
+    url.slice(7),
+    api.slice(7),
+  ]);
+  await p.keyboard.press("Escape");
   await p
     .locator(".playCurrent")
     .getByRole("button", { name: "Stop", exact: true })

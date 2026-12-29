@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CircleAlert, ExternalLink } from "lucide-react";
 import { call } from "./native";
@@ -16,6 +16,11 @@ type Failure = {
   log: string;
 };
 type Results = Map<string, Failure>;
+const excerpt = (log: string, root: string) =>
+  log
+    .replace(/https?:\/\/[^\s]+/gi, "[URL]")
+    .replaceAll(root, ".")
+    .replaceAll(root.replaceAll("/", "\\"), ".");
 
 export function useChecks(tabs: TerminalTab[]) {
   const [results] = useState(
@@ -42,15 +47,21 @@ export function useChecks(tabs: TerminalTab[]) {
               : "Build failed",
         code,
         time: Date.now(),
-        log: log
-          .replace(/https?:\/\/[^\s]+/gi, "[URL]")
-          .replaceAll(tab.root, ".")
-          .replaceAll(tab.root.replaceAll("/", "\\"), "."),
+        log: excerpt(log, tab.root),
       });
     project.set(tab.root, checks);
     results.set(tab.project, project);
   }
-  return { finished, results };
+  function attach(tab: TerminalTab, log: string) {
+    const item = results
+      .get(tab.project)
+      ?.get(tab.root)
+      ?.get(tab.shortcut || "");
+    if (item?.id !== tab.id) return;
+    item.log = excerpt(log, tab.root);
+    tab.project.render();
+  }
+  return { finished, results, attach };
 }
 
 function ServiceLink({
@@ -58,11 +69,11 @@ function ServiceLink({
   notify,
   close,
 }: {
-  tab: TerminalTab;
+  tab: TerminalTab & { origin: string };
   notify: (message: string) => void;
   close?: () => void;
 }) {
-  const origin = tab.origin!;
+  const origin = tab.origin;
   const label = origin.replace(/^https?:\/\//, "");
   return (
     <button
@@ -96,11 +107,18 @@ export function DevServices({
   notify: (message: string) => void;
 }) {
   const [selected, select] = useState<Failure>();
+  const output = useRef<HTMLPreElement>(null);
+  useEffect(() => {
+    const node = output.current;
+    if (node) node.scrollTop = node.scrollHeight;
+  }, [selected, selected?.log]);
   const live = Array.from(
     new Map(
       tabs
-        .filter((t) => t.origin && !t.stopped && t.exit == null)
-        .map((t) => [t.origin, t]),
+        .filter((t) => t.origins && !t.stopped && t.exit == null)
+        .flatMap((t) =>
+          t.origins!.map((origin) => [origin, { ...t, origin }] as const),
+        ),
     ).values(),
   );
   const failures = Array.from(checks?.values() || []);
@@ -112,7 +130,12 @@ export function DevServices({
           {(close) => (
             <div className="launchList">
               {live.map((t) => (
-                <ServiceLink key={t.id} tab={t} close={close} notify={notify} />
+                <ServiceLink
+                  key={t.origin}
+                  tab={t}
+                  close={close}
+                  notify={notify}
+                />
               ))}
             </div>
           )}
@@ -148,7 +171,7 @@ export function DevServices({
             <small>
               Exit {selected.code} / {new Date(selected.time).toLocaleString()}
             </small>
-            <pre className="recentOutput">
+            <pre ref={output} className="recentOutput">
               {selected.log || "No output was captured."}
             </pre>
             <small>

@@ -96,7 +96,7 @@ When reviewing an action, choose a workspace shortcut and **Save shortcut** to a
 
 When a running terminal prints a local web address such as `http://localhost:5173/`, click the address in the status bar to open it. Shed checks the port only after your click. It accepts plain HTTP or HTTPS addresses on localhost, 127.0.0.1 and [::1] with ports from 1024 to 65535. It skips credentials, paths, query strings and fragments. The address shows what a terminal printed. A different program may be using the same port.
 
-Click **Tests failed** or **Build failed** in the status bar to reopen the output without stopping your app. After closing the terminal tab, a short excerpt stays in memory for that workspace. A successful rerun, **Dismiss result** or quitting Shed clears it. These excerpts are never synced.
+Click **Tests failed** or **Build failed** in the status bar to reopen the output without stopping your app. After closing the terminal tab, a short excerpt stays in memory for that workspace. URLs and the workspace path are hidden, but other sensitive output can remain. A successful rerun, **Dismiss result** or quitting Shed clears it. These excerpts are never synced.
 
 ### Command line
 
