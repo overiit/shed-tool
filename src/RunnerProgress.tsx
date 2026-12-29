@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Check, PackageOpen, Server, X } from "lucide-react";
 import { confirmAction } from "./confirm";
 import { deviceOS } from "./runner-client";
 import { RecentBuilds } from "./RunnerBuilds";
+import { buildHelp } from "./build-help";
+import { CopyAction } from "./chat-actions";
 import type { Message } from "./state";
 import type { Workspace } from "./session";
 
@@ -53,10 +55,12 @@ export function RunnerProgress({
   message,
   ws,
   root,
+  open,
 }: {
   message: Message;
   ws: Workspace;
   root: string;
+  open?: (page: "Runners" | "Changes" | "Files") => void;
 }) {
   const job = message.remoteAction!;
   const working = message.state === "working";
@@ -72,6 +76,25 @@ export function RunnerProgress({
     job.contact === "retrying" || (!!job.checked && now - job.checked > 10000);
   const delayed = serverLost || (age != null && age > 10000);
   const status = actionStatus(message, now);
+  const guidance = useMemo(
+    () => buildHelp(message),
+    [
+      message,
+      message.state,
+      message.text,
+      message.events.length,
+      message.runnerOrigin,
+      job.contact,
+      job.stage,
+      job.artifact,
+    ],
+  );
+  const page =
+    guidance?.destination === "files"
+      ? "Files"
+      : guidance?.destination === "changes"
+        ? "Changes"
+        : "Runners";
   const steps = job.zip
     ? ["Prepare", "Build", "Package", "Upload", "Finish"]
     : ["Prepare", "Run", "Finish"];
@@ -185,6 +208,23 @@ export function RunnerProgress({
                   : null}
           </small>
         )
+      )}
+      {guidance && (
+        <section aria-label="Next step" className="buildGuidance">
+          <strong>{guidance.title}</strong>
+          <p>{guidance.advice}</p>
+          <div className="row wrap">
+            {open && (
+              <button className="outline" onClick={() => open(page)}>
+                Open {page}
+              </button>
+            )}
+            <CopyAction
+              label="Copy guidance without logs"
+              text={guidance.title + "\n" + guidance.advice}
+            />
+          </div>
+        </section>
       )}
       {job.artifact &&
         (different ? (

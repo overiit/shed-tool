@@ -58,6 +58,13 @@ export function DeviceHelp({ device }: { device: Device }) {
         runner terminal.
       </small>
     );
+  if (device.busy)
+    return (
+      <small>
+        This device is running another job. Wait for Ready or choose a different
+        computer.
+      </small>
+    );
   if (device.scope === "actions" && !device.actions.length)
     return (
       <small>

@@ -27,6 +27,23 @@
 .runnerProgress > button {
   justify-self: start;
 }
+.runnerProgress .buildGuidance {
+  display: grid;
+  gap: 7px;
+  padding: 12px;
+  background: var(--side);
+  border: 1px solid var(--stroke);
+  border-radius: var(--curve);
+}
+.runnerProgress .buildGuidance p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.55;
+  user-select: text;
+}
+.runnerSettings fieldset small[data-invalid="true"] {
+  color: var(--error, #ee9388);
+}
 .runnerProgress ol {
   display: flex;
   gap: 4px;
