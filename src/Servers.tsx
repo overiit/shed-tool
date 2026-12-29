@@ -15,7 +15,7 @@ import {
   ServerIdentity,
 } from "./ProjectLocations";
 import { saveServerName, useServerNames } from "./server-labels";
-import { HostGuide } from "./HostGuide";
+import { HostGuide, type Setup } from "./HostGuide";
 import { LocalHost } from "./LocalHost";
 import type { Invitation } from "./ProjectStart";
 import { ConnectServer } from "./ConnectServer";
@@ -68,7 +68,7 @@ export type LinkProject = (
   profileId?: string,
 ) => Promise<void>;
 export function Servers({
-  startingUrl,
+  startingSetup,
   destination,
   lockInvite,
   invitation,
@@ -82,7 +82,7 @@ export function Servers({
 }: {
   lockInvite?: (busy: boolean) => void;
   destination?: Destination;
-  startingUrl?: string;
+  startingSetup?: Setup;
   invitation?: Invitation;
   local: () => void;
   ws?: Workspace;
@@ -99,6 +99,7 @@ export function Servers({
     [issuing, setIssuing] = useState(false),
     [grant, inviteTo] = useState<{ target: DirectoryProject; host: string }>(),
     [guide, setup] = useState(false),
+    [details, rememberSetup] = useState<Setup>(),
     [localMode, localOnly] = useState(false),
     [form, show] = useState(false),
     [busy, wait] = useState(false),
@@ -320,9 +321,10 @@ export function Servers({
     search("");
     return data;
   }
-  function prepareConnection(server: string) {
+  function prepareConnection(details: Setup) {
+    rememberSetup(details);
     setup(false);
-    address(server);
+    address(details.server);
     show(true);
     fail("");
   }
@@ -337,8 +339,8 @@ export function Servers({
       const location = config || ws?.p.previousLink;
       const requested = sessionStorage.getItem("openHost");
       sessionStorage.removeItem("openHost");
-      if (startingUrl) {
-        prepareConnection(startingUrl);
+      if (startingSetup) {
+        prepareConnection(startingSetup);
         return;
       }
       if (destination) {
@@ -491,6 +493,7 @@ export function Servers({
     }
   }
   const add = () => {
+    rememberSetup(undefined);
     localOnly(false);
     setup(false);
     show(true);
@@ -627,10 +630,20 @@ export function Servers({
             >
               Back to sign-in
             </button>
-            <HostGuide connect={prepareConnection} />
+            <HostGuide initial={details} connect={prepareConnection} />
           </>
         ) : form ? (
           <>
+            {details && details.server === url && !incoming && (
+              <button
+                className="backToProjects"
+                type="button"
+                disabled={busy}
+                onClick={() => setup(true)}
+              >
+                Back to setup
+              </button>
+            )}
             <ConnectServer
               key={incoming ? "invite" : url}
               initial={{

@@ -11,6 +11,7 @@ await browserFixture("join-browser", async (p, open, origin) =>
     const snap = (name) =>
       p.screenshot({ path: ".context/screens/" + name + ".png" });
     const requests = [];
+    let fail = true;
     await p.route("https://sync.example.org/**", async (route) => {
       const req = route.request();
       requests.push({
@@ -18,6 +19,7 @@ await browserFixture("join-browser", async (p, open, origin) =>
         credential: req.headers().authorization,
         method: req.method(),
       });
+      if (fail) return route.abort("failed");
       const { pathname, search } = new URL(req.url());
       const res = await route.fetch({
         url: new URL(pathname + search, url).href,
@@ -63,6 +65,12 @@ await browserFixture("join-browser", async (p, open, origin) =>
     assert.equal(requests.length, 0);
     await snap("host-coolify");
     await button("Check server");
+    const signIn = p.getByRole("button", { name: "Continue to sign-in" });
+    assert.equal(await signIn.count(), 0);
+    await button("Check connection");
+    await p.locator(".hostGuide [data-result=issue]").waitFor();
+    assert.equal(await signIn.count(), 0);
+    fail = false;
     await button("Check connection");
     await p.getByText(/is compatible. Access is still unchecked/).waitFor();
     assert(
@@ -83,6 +91,13 @@ await browserFixture("join-browser", async (p, open, origin) =>
         !text.includes(key),
     );
     await snap("host-compose");
+    await p.getByText("Resume after a build failure").click();
+    await button("Copy resume commands");
+    const resume = await p.evaluate(() => window.copied);
+    assert(
+      resume.includes("test -s .shed-sync/docker/owner") &&
+        !resume.includes("openssl"),
+    );
     await button("Set up domain");
     await button("Copy Caddy site");
     assert.equal(
@@ -90,6 +105,18 @@ await browserFixture("join-browser", async (p, open, origin) =>
       "sync.example.org {\n    reverse_proxy 127.0.0.1:4320\n}",
     );
     await button("Check server");
+    assert.equal(await signIn.count(), 0);
+    await button("Check connection");
+    await button("Continue to sign-in");
+    await button("Back to setup");
+    assert.equal(await domain.inputValue(), "https://sync.example.org");
+    assert.equal(
+      await p
+        .getByRole("button", { name: "Docker Compose" })
+        .getAttribute("aria-pressed"),
+      "true",
+    );
+    await button("Check connection");
     await button("Continue to sign-in");
     await label("Server address").waitFor();
     assert.equal(

@@ -3,31 +3,15 @@ import { Check, Copy } from "lucide-react";
 import { APP_VERSION } from "../sync/version";
 import { VersionCheck } from "./ConnectionCheck";
 import { localAddress } from "./hosts";
+import {
+  repository,
+  installServer,
+  dockerGuide,
+  resumeServer,
+} from "./hosting";
 
-const repository = "https://github.com/overiit/shed-tool.git";
-const tag = /^\d+\.\d+\.\d+$/.test(APP_VERSION) ? "v" + APP_VERSION : undefined;
-const compose = [
-  "(",
-  "set -eu",
-  "git clone " + (tag ? "--branch " + tag + " " : "") + repository,
-  "cd shed-tool",
-  ...(tag
-    ? ['export SHED_VERSION="' + APP_VERSION + '"']
-    : [
-        "git fetch --tags",
-        "release=$(git tag --sort=-v:refname | grep -Ex 'v[0-9]+[.][0-9]+[.][0-9]+' | head -n 1)",
-        'test -n "$release" && git switch --detach "$release" || exit 1',
-        'export SHED_VERSION="${release#v}"',
-      ]),
-  "umask 077",
-  "install -d -m 700 .shed-sync/docker",
-  "openssl rand -hex 32 > .shed-sync/docker/owner",
-  "chmod 444 .shed-sync/docker/owner",
-  "docker compose up -d --build --wait",
-  "curl -fsS http://127.0.0.1:4320/v1/version",
-  ")",
-].join("\n");
-
+const { tag, compose } = installServer(APP_VERSION);
+export type Setup = { server: string; method: string };
 function hostname(input: string) {
   const host = input
     .trim()
@@ -86,10 +70,16 @@ function Snippet({ name, text }: { name: string; text: string }) {
   );
 }
 
-export function HostGuide({ connect }: { connect: (url: string) => void }) {
-  const [domain, set] = useState("");
-  const [step, go] = useState(0);
-  const [method, choose] = useState("Coolify");
+export function HostGuide({
+  connect,
+  initial,
+}: {
+  connect: (setup: Setup) => void;
+  initial?: Setup;
+}) {
+  const [domain, set] = useState(initial?.server || "");
+  const [step, go] = useState(initial ? 2 : 0);
+  const [method, choose] = useState(initial?.method || "Coolify");
   const host = hostname(domain);
   const server = host ? "https://" + host : "";
   const coolify = method === "Coolify";
@@ -176,13 +166,32 @@ export function HostGuide({ connect }: { connect: (url: string) => void }) {
                 <p>
                   Use a private shell with Docker Compose, Git, curl and
                   OpenSSL. Run once in a directory without a shed-tool folder.
-                  Existing servers need the upgrade guide.
+                  For existing servers, use the backup and upgrade guide below.
                 </p>
+                {!tag && (
+                  <p>
+                    This preview installs the latest stable release. Verify
+                    compatibility before connecting.
+                  </p>
+                )}
                 <Snippet name="setup commands" text={compose} />
                 <p>
                   Keep the generated key from shed-tool/.shed-sync/docker/owner
                   private. Back up the data volume and this key separately.
                 </p>
+                <details>
+                  <summary>Resume after a build failure</summary>
+                  <p>
+                    From the same directory, reuse your saved owner key and
+                    release. If setup failed before saving them, inspect the
+                    folder before retrying.
+                  </p>
+                  <Snippet name="resume commands" text={resumeServer} />
+                </details>
+                <details>
+                  <summary>Backup and upgrade guide</summary>
+                  <Snippet name="guide link" text={dockerGuide} />
+                </details>
               </div>
             ))}
           {step === 1 &&
@@ -229,14 +238,19 @@ export function HostGuide({ connect }: { connect: (url: string) => void }) {
                 Use only a trusted proxy. Check that HTTPS also protects the
                 connection from Cloudflare to your host before sending a key.
               </small>
-              <VersionCheck address={server} directory onCheck={() => {}} />
-              <button
-                type="button"
-                className="primary"
-                onClick={() => connect(server)}
-              >
-                Continue to sign-in
-              </button>
+              <VersionCheck address={server} directory onCheck={() => {}}>
+                <small>
+                  Use the private owner key as the API key. Keep it out of team
+                  messages.
+                </small>
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => connect({ server, method })}
+                >
+                  Continue to sign-in
+                </button>
+              </VersionCheck>
             </section>
           )}
         </>

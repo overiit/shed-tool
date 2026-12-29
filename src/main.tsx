@@ -40,7 +40,7 @@ import {
   isPreference,
 } from "./Preferences";
 import { ProjectStart, type Invitation } from "./ProjectStart";
-import { HostGuide } from "./HostGuide";
+import { HostGuide, type Setup } from "./HostGuide";
 import { Servers, type LinkProject } from "./Servers";
 import type { Destination } from "./AvailableProjects";
 import { remember, base as serverBase } from "./hosts";
@@ -1918,7 +1918,7 @@ function Workbench({
   };
   const pages = ["Tasks", "Docs", "Team work"];
   const [destination, setDestination] = useState<Destination>();
-  const [connecting, startConnection] = useState<string>();
+  const [connecting, startConnection] = useState<Setup>();
   const [hosting, showHosting] = useState(false);
   useEffect(() => {
     if (modal !== "Server projects") startConnection(undefined);
@@ -2455,7 +2455,7 @@ function Workbench({
       (modal === "Share project" && !p.config) ? (
       <Servers
         destination={destination}
-        startingUrl={connecting}
+        startingSetup={connecting}
         lockInvite={lock}
         recent={recent()}
         ws={ws}
@@ -2665,8 +2665,8 @@ function Workbench({
         </div>
         {hosting ? (
           <HostGuide
-            connect={(url) => {
-              startConnection(url);
+            connect={(setup) => {
+              startConnection(setup);
               panel("Server projects");
             }}
           />

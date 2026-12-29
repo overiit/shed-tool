@@ -37,6 +37,7 @@ jobs:
           bun-version: 1.3.14
       - run: bun install --frozen-lockfile
       - run: node tests/docker.mjs
+      - run: bun tests/install-server.mjs
 
   published:
     name: Scan published Windows downloads
@@ -129,6 +130,7 @@ jobs:
           node tests/board-browser.mjs
           node tests/updates.mjs
           node tests/join-browser.mjs
+          node tests/host-guide.mjs
           node tests/invite-recovery.mjs
           node tests/project-directory.mjs
           node tests/preview-saves.mjs

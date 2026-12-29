@@ -51,6 +51,8 @@ If a deployment still asks for `.shed-sync/docker/owner`, verify the deployed co
 
 ## Standalone Linux host
 
+In Shed, open **Settings / Host sync / Team server**. Select Docker Compose to copy a first-install command that saves the version in a private .env file. After a build failure, use **Resume after a build failure** from the original directory. For upgrades, change SHED_VERSION in that .env to match the new tag. Keep COMPOSE_PROJECT_NAME unchanged so Docker finds the original data.
+
 ### Get the server files
 
 Use a **Shed source checkout** on your server. The game repository stays on contributors' machines. The binary downloads do not contain the Compose configuration. Install [Docker Engine with the Compose plugin](https://docs.docker.com/engine/install/), Git, OpenSSL and curl first. Use an account that can run Docker.
