@@ -53,7 +53,7 @@ async function update() {
   }
 }
 
-function workspace(url: string, path?: string) {
+export function workspace(url: string, path?: string) {
   if (
     !path ||
     !/^(?:https?:\/\/asset\.localhost|asset:\/\/localhost)\//i.test(url)

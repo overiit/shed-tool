@@ -12,7 +12,7 @@ RUN bun build sync/server.ts --target=bun --outfile=server.js && bun server.js -
 
 FROM runtime
 WORKDIR /app
-RUN mkdir /data && chown bun:bun /data && chmod 700 /data
+RUN mkdir /data /backup && chown bun:bun /data /backup && chmod 700 /data /backup
 COPY --from=build /build/server.js ./
 ENV SHED_DATA=/data SHED_HOST=0.0.0.0 SHED_PORT=4320
 USER bun

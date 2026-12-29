@@ -21,9 +21,13 @@ let root: string, scope: string;
 function init(extra: Record<string, string> = {}, timeout?: number) {
   root = mkdtempSync(join(tmpdir(), "shed-test-"));
   dirs.push(root);
-  return serve(extra, timeout);
+  return serve(extra, undefined, timeout);
 }
-function serve(extra: Record<string, string> = {}, timeout?: number) {
+function serve(
+  extra: Record<string, string> = {},
+  sessionHash?: string,
+  timeout?: number,
+) {
   current = startSync(
     {
       SHED_DATA: root,
@@ -31,6 +35,7 @@ function serve(extra: Record<string, string> = {}, timeout?: number) {
       SHED_PORT: "0",
       ...extra,
     },
+    sessionHash,
     timeout,
   );
   servers.push(current);
@@ -68,6 +73,22 @@ async function request(
   if (!res.ok) throw Error(data.error);
   return data;
 }
+test("managed sessions release the backup lock on failed login and expire on restart", async () => {
+  init();
+  await servers.pop()!.close();
+  const token = crypto.randomUUID();
+  const session = createHash("sha256").update(token).digest("hex");
+  expect(() => serve({ SHED_OWNER_KEY: crypto.randomUUID() }, session)).toThrow(
+    "credential",
+  );
+  serve({}, session);
+  expect((await request("session", "GET", undefined, token)).owner).toBe(true);
+  await servers.pop()!.close();
+  serve();
+  expect((await call("session", "GET", undefined, token)).status).toBe(401);
+  expect((await request("session")).owner).toBe(true);
+});
+
 const profile = {
   branch: "feature/new",
   nickname: "Robin",

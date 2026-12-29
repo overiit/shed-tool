@@ -846,7 +846,7 @@ export class Workspace {
     if (!this.client) throw Error("Connect to a project first.");
     const selected = new Set(ids);
     const rows = this.localEntries().filter((e) => selected.has(e.id));
-    for (const row of rows) this.edit({ ...row });
+    for (const row of rows) this.edit({ ...row, privateAction: undefined });
     return rows.length;
   };
   edit = (row: Entry & RemoteRow, removed?: ReadonlySet<Attachment>) => {
@@ -854,6 +854,12 @@ export class Workspace {
     const prior: (Entry & RemoteRow) | undefined = this.p.entries.find(
       (e) => e.id === row.id,
     );
+    if (row.type === "action" && row.privateAction && !row.sharedProject) {
+      row.updated = Date.now();
+      upsert(this.p.entries, row);
+      this.save();
+      return;
+    }
     if (collaborative(row)) {
       if (
         prior &&

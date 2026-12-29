@@ -1,5 +1,6 @@
 import { remotePattern, repositoryId } from "./repository";
 import { Database } from "bun:sqlite";
+import { backupCommand, lockData } from "./backup";
 import {
   VERSION,
   APP_VERSION,
@@ -13,7 +14,20 @@ import { RunnerRoutes } from "./runners";
 import { playtests, buildStore } from "./playtests";
 import { createStorage } from "./storage";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import {
+  mkdirSync,
+  lstatSync,
+  readFileSync,
+  chmodSync,
+  closeSync,
+  fsyncSync,
+  linkSync,
+  openSync,
+  unlinkSync,
+  writeFileSync,
+  existsSync,
+} from "node:fs";
+import { createInterface } from "node:readline";
 import { join, resolve } from "node:path";
 import {
   MAX_EVENT,
@@ -90,13 +104,31 @@ async function body(req: Request, limit = MAX_EVENT) {
   throw new Failure(400, "Expected a JSON object.");
 }
 
-export function startSync(env: Env, uploadTimeout = 180000) {
+export function startSync(
+  env: Env,
+  sessionHash?: string,
+  uploadTimeout = 180000,
+) {
   const root = resolve(env.SHED_DATA || ".shed-sync");
   if (env.SHED_OWNER_KEY && !/^[\x21-\x7e]{24,256}$/.test(env.SHED_OWNER_KEY))
     throw Error(
       "SHED_OWNER_KEY must have 24 to 256 printable ASCII characters without spaces.",
     );
-  mkdirSync(root, { recursive: true });
+  const release = lockData(root);
+  try {
+    return serve(env, root, release, sessionHash, uploadTimeout);
+  } catch (e) {
+    release();
+    throw e;
+  }
+}
+function serve(
+  env: Env,
+  root: string,
+  release: () => void,
+  sessionHash: string | undefined,
+  uploadTimeout: number,
+) {
   const origins = env.SHED_ORIGINS?.split(",").map((s) => s.trim()) || defaults;
   Database.MAX_QUERY_CACHE_SIZE = Math.max(Database.MAX_QUERY_CACHE_SIZE, 128);
   const db = new Database(join(root, "shed.sqlite"), {
@@ -120,6 +152,14 @@ export function startSync(env: Env, uploadTimeout = 180000) {
     "SELECT id,label,owner FROM keys WHERE digest=?",
   );
   const owner = db.query("SELECT id FROM keys WHERE owner=1").get();
+  if (
+    sessionHash &&
+    owner &&
+    !keyLookup.get(hash(env.SHED_OWNER_KEY || ""))?.owner
+  ) {
+    db.close();
+    throw new HostFailure("credential");
+  }
   if (!owner || env.SHED_OWNER_KEY) {
     const token = env.SHED_OWNER_KEY || issue();
     db.query(
@@ -424,7 +464,9 @@ export function startSync(env: Env, uploadTimeout = 180000) {
           const digest = hash(token.slice(7));
           const authorized = () => {
             const key = token.startsWith("Bearer ")
-              ? keyLookup.get(digest)
+              ? keyLookup.get(
+                  sessionHash === digest ? hash(env.SHED_OWNER_KEY!) : digest,
+                )
               : null;
             if (!key) throw new Failure(401, "Invalid or revoked key.");
             if (blocked() && !(linkAdmin && key.owner))
@@ -924,15 +966,116 @@ export function startSync(env: Env, uploadTimeout = 180000) {
       await server.stop(true);
       await sweeping;
       for (const scoped of scopes.values()) scoped.close();
-      await files.close();
-      db.clearQueryCache();
-      db.close();
+      try {
+        await files.close();
+      } finally {
+        try {
+          db.clearQueryCache();
+          db.close();
+        } finally {
+          release();
+        }
+      }
     },
   };
 }
-if (import.meta.main) {
+class HostFailure extends Error {}
+
+function createOwnerKey(path: string) {
+  const pending = path + ".tmp";
+  if (existsSync(pending) && lstatSync(pending).isFile()) unlinkSync(pending);
+  const file = openSync(pending, "wx", 0o600);
+  try {
+    writeFileSync(file, randomBytes(32).toString("hex"));
+    fsyncSync(file);
+  } finally {
+    closeSync(file);
+  }
+  linkSync(pending, path);
+  unlinkSync(pending);
+}
+async function managedServer() {
+  const input = createInterface({ input: process.stdin });
+  const lines = input[Symbol.asyncIterator]();
+  const first = await lines.next();
+  const login = /^start ([a-f0-9]{64})$/.exec(first.value ?? "");
+  if (!login) throw Error();
+  const folder = process.env.SHED_DATA;
+  const port = Number(process.env.SHED_PORT);
+  if (!folder || !Number.isInteger(port) || port < 1024 || port > 65535)
+    throw Error();
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const path = join(folder, "owner.key");
+  if (!existsSync(path)) {
+    if (existsSync(join(folder, "shed.sqlite")))
+      throw new HostFailure("credential");
+    createOwnerKey(path);
+  }
+  let info = lstatSync(path);
+  if (info.nlink === 2 && existsSync(path + ".tmp")) {
+    const pending = lstatSync(path + ".tmp");
+    if (
+      pending.isFile() &&
+      pending.ino === info.ino &&
+      pending.dev === info.dev
+    ) {
+      unlinkSync(path + ".tmp");
+      info = lstatSync(path);
+    }
+  }
+  if (!info.isFile() || info.nlink !== 1) throw new HostFailure("permissions");
+  if (info.size !== 64) throw new HostFailure("credential");
+  if (process.platform !== "win32" && info.mode & 0o077) {
+    chmodSync(path, 0o600);
+    if (lstatSync(path).mode & 0o077) throw new HostFailure("permissions");
+  }
+  const key = readFileSync(path, "utf8");
+  if (!/^[a-f0-9]{64}$/.test(key)) throw new HostFailure("credential");
+  const service = startSync(
+    {
+      SHED_DATA: folder,
+      SHED_HOST: "127.0.0.1",
+      SHED_PORT: String(port),
+      SHED_OWNER_KEY: key,
+    },
+    hash(login[1]),
+  );
+  console.log("ready " + service.server.port + " " + hash(key));
+  await lines.next();
+  await service.close();
+}
+if (import.meta.main && process.argv.slice(2).includes("--managed")) {
+  managedServer()
+    .then(() => process.exit(0))
+    .catch((e) => {
+      console.log(
+        e instanceof HostFailure
+          ? e.message
+          : e?.code === "EADDRINUSE"
+            ? "busy"
+            : "failed",
+      );
+      process.exit(1);
+    });
+} else if (import.meta.main) {
   if (process.argv.slice(2).includes("--version")) {
     console.log("Shed sync " + APP_VERSION + " / protocol " + PROTOCOL);
+    process.exit(0);
+  }
+  if (process.argv.length > 2) {
+    try {
+      backupCommand(
+        process.argv.slice(2),
+        process.env.SHED_DATA || ".shed-sync",
+      );
+    } catch (e) {
+      console.error(
+        e instanceof Error && e.constructor === Error
+          ? e.message
+          : "Backup operation failed. Check paths, permissions, free space and database integrity.",
+      );
+      process.exit(1);
+    }
     process.exit(0);
   }
   const { server } = startSync(process.env);

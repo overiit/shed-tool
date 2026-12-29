@@ -149,7 +149,7 @@ pub(super) fn check_collisions<'a>(
     Ok(())
 }
 
-fn clean(path: &Path, removing: bool) -> Result<()> {
+pub(super) fn clean(path: &Path, removing: bool) -> Result<()> {
     if let Some(op) = status::operation(path)? {
         return Err(format!("Finish the pending {op} first."));
     }
