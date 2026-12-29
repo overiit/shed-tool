@@ -177,7 +177,7 @@ test("a new host starts from zero even when its first packet arrives early", asy
   try {
     await ws.connect({ ...p.config!, url: "https://other.example" });
     await batch;
-    expect(start).toHaveBeenCalledWith(0, undefined, false);
+    expect(start).toHaveBeenCalledWith(0, undefined, false, undefined);
     expect(p.lastSeq).toBe(1);
     expect(p.entries.find((row) => row.id === "first")?.title).toBe("Door");
     expect(p.entries[0]).toMatchObject({
