@@ -586,7 +586,10 @@ export class Workspace {
         if (v.append) {
           prior.text += v.text;
           prior.events = prior.events.concat(v.events);
-          if (v.events.some((event: EventLine) => event.type === "usage"))
+          if (
+            v.state !== prior.state ||
+            v.events.some((event: EventLine) => event.type === "usage")
+          )
             this.usageRevision++;
           prior.state = v.state;
           return;
@@ -1618,6 +1621,7 @@ export class Workspace {
       : saved.failed || (wasFailed && !m.investigationRequest)
         ? "failed"
         : "done";
+    this.usageRevision++;
     this.finishInvestigation(m, saved.concepts);
     this.publish(m);
     this.save();
@@ -2035,6 +2039,7 @@ export class Workspace {
       clearTimeout(tail);
       release?.();
       if (job.stop || m.state === "working") m.state = "interrupted";
+      this.usageRevision++;
       if (m.remoteAction) {
         if (m.remoteAction.stage === "local") delete m.runnerOrigin;
         m.remoteAction.ended = Date.now();

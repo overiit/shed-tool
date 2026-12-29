@@ -75,6 +75,36 @@ add(0, 0, 14, "local", "sonnet", 8530, 1390, 0.12);
 add(1, 0, 10, "runner", "sonnet", 18730, 4160, 0.25);
 add(2, 0, 9, "shared", "gpt-5.3-codex", 5210, 1830);
 add(3, 0, 18, "local", "sensitive", 50, 90);
+if (window.multiple) {
+  const latest = messages.at(-5);
+  latest.state = "interrupted";
+  latest.events.push(
+    {
+      type: "usage",
+      id: latest.id,
+      text: "Claude Code usage",
+      usage: {
+        model: "sonnet",
+        input_tokens: 7200,
+        cache_creation_input_tokens: 3000,
+        cache_read_input_tokens: 11500,
+        output_tokens: 2100,
+        internal: "omit-me",
+      },
+    },
+    {
+      type: "usage",
+      id: latest.id,
+      text: "Usage",
+      usage: {
+        model: "gpt-5.3-codex",
+        input_tokens: 5400,
+        cached_input_tokens: 6500,
+        output_tokens: 310,
+      },
+    },
+  );
+}
 Promise.all([
   ...messages
     .slice(-5)

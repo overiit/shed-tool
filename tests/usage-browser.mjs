@@ -1,6 +1,6 @@
 import { browserFixture } from "./browser-fixture.mjs";
 import assert from "node:assert/strict";
-await browserFixture("usage-browser", async (page, _open, origin) => {
+await browserFixture("usage-browser", async (page, open, origin) => {
   const source = page.getByLabel("Usage source");
   const period = page.getByLabel("Usage period");
   const stats = page.locator(".usageStats");
@@ -107,5 +107,54 @@ await browserFixture("usage-browser", async (page, _open, origin) => {
     await stats.textContent(),
     /Private draft|local-draft|sensitive/,
   );
+  const extra = await open(() => {
+    window.multiple = true;
+  });
+  extra.on("request", (r) => {
+    if (
+      ![origin + "/geist.woff2", origin + "/geist-mono.woff2"].includes(r.url())
+    )
+      network.push(r.url());
+  });
+  const summary = extra.locator(".usageStats");
+  await extra.getByLabel("Usage period").selectOption("1");
+  await summary.getByText("Known tokens").waitFor();
+  await summary.getByText(/1 specialist report/).waitFor();
+  const specialist = extra
+    .locator(".serverTool")
+    .filter({ hasText: "Claude Code / sonnet" });
+  await specialist.locator("summary").first().click();
+  for (const label of ["Input", "Cache read", "Output"])
+    await specialist.getByLabel(label, { exact: true }).fill("1");
+  const cost = extra.locator(".usageGrid strong").last();
+  assert.equal(await cost.textContent(), "$0.12");
+  await specialist.getByLabel("Cache write").fill("2");
+  assert.equal(await cost.textContent(), "$0.1468");
+  await extra
+    .locator(".usageGrid")
+    .evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await extra.mouse.move(0, 0);
+  await extra
+    .locator("dialog")
+    .screenshot({ path: ".context/screens/usage-cache.png" });
+  await specialist.locator("summary").first().click();
+  await extra.locator(".usageBars button[aria-disabled=false]").first().click();
+  const conversation = extra.locator(".usageConversation").first();
+  await conversation.locator("summary").first().click();
+  await conversation.getByText(/Specialist .* Interrupted/).waitFor();
+  await conversation.getByText("Incomplete token counts").waitFor();
+  await extra
+    .locator(".usageGrid")
+    .evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await extra.mouse.move(0, 0);
+  await extra
+    .locator("dialog")
+    .screenshot({ path: ".context/screens/usage-specialist.png" });
+  assert.doesNotMatch(
+    await summary.textContent(),
+    /omit-me|hidden transcript|Private draft|sensitive/,
+  );
+  await extra.setViewportSize({ width: 430, height: 680 });
+  assert(await summary.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
   assert.deepEqual(network, []);
 });

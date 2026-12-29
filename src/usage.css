@@ -102,6 +102,9 @@
 .usageChart .series1 {
   background: #80adcc;
 }
+.usageChart .series3 {
+  background: #c5a6c2;
+}
 .usageChart .series2 {
   background: #95bc93;
 }
@@ -134,7 +137,11 @@
 .usageEmpty p {
   margin: 8px 0 14px;
 }
+.usageStats .usageRates:has(> label:nth-child(4)) {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
 @media (max-width: 740px) {
+  .usageStats .usageRates:has(> label:nth-child(4)),
   .usageStats .usageFilters,
   .usageStats .usageGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
