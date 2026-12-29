@@ -1108,3 +1108,48 @@
 .threadMsg p {
   overflow-wrap: anywhere;
 }
+
+.connectedProject {
+  padding: 10px 18px;
+  flex: none;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--side);
+}
+.connectedProject > svg {
+  color: var(--accent);
+  flex: none;
+}
+.connectedProject .grow {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.connectedProject strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.connectedProject small {
+  color: var(--muted);
+}
+.connectedProject button {
+  flex: none;
+}
+@media (max-width: 760px) {
+  .connectedProject {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 7px;
+    padding: 9px 12px;
+  }
+  .connectedProject > svg {
+    display: none;
+  }
+  .connectedProject button:last-child {
+    grid-area: 1/2;
+  }
+  .connectedProject button:first-of-type {
+    justify-self: start;
+  }
+}

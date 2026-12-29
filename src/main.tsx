@@ -270,7 +270,7 @@ function App() {
       ws: Workspace;
       repo: Repo;
       opened: number;
-      reviewLocal?: boolean;
+      linked?: { include: boolean };
     }>(),
     [note, setNote] = useState(""),
     [, invalidate] = useState(0);
@@ -432,13 +432,6 @@ function App() {
       );
       cache.current.set(id, ws);
       await ws.flush(true);
-      if (!saved)
-        notify(
-          "Connected " +
-            (ws.session?.project.name || leaf(key)) +
-            " on " +
-            projectLabel({ id, path: key, server: serverBase(config.url) }),
-        );
     }
     if (
       resume &&
@@ -480,7 +473,7 @@ function App() {
       ws: workspace,
       repo,
       opened: (prev?.opened ?? 0) + 1,
-      reviewLocal: joining?.include,
+      linked: joining && !saved ? { include: joining.include } : undefined,
     }));
   }
   useEffect(() => {
@@ -571,7 +564,7 @@ function App() {
                 throw Error("An agent started. Try again when it finishes.");
             }}
             initial={ready.repo}
-            reviewLocal={ready.reviewLocal}
+            linked={ready.linked}
             ws={ready.ws}
             choose={choose}
           />
@@ -589,7 +582,7 @@ function App() {
 }
 function Workbench({
   returnTo,
-  reviewLocal,
+  linked,
   removeProject,
   link,
   terminals,
@@ -601,7 +594,7 @@ function Workbench({
   choose,
 }: {
   returnTo?: ReturnPoint;
-  reviewLocal?: boolean;
+  linked?: { include: boolean };
   removeProject: (path: string) => Promise<void>;
   link: LinkProject;
   terminals: ReturnType<typeof useTerminalPool>;
@@ -627,8 +620,9 @@ function Workbench({
     [item, setItem] = useState(p.place?.item),
     [teamVisit, revisitTeam] = useState(0),
     [runnerCommand, setRunnerCommand] = useState(""),
+    [showConnection, showLinked] = useState(!!linked),
     [modal, setModal] = useState(() =>
-      reviewLocal
+      linked?.include
         ? "Copy local work"
         : !p.config &&
             !localStorage.getItem("setup." + ws.key) &&
@@ -3757,6 +3751,55 @@ function Workbench({
                     </>
                   )}
                 </header>
+                {showConnection && p.config && ws.session && (
+                  <section
+                    className="connectedProject row"
+                    aria-label="Project connected"
+                  >
+                    <Users />
+                    <div className="grow">
+                      <strong role="status">
+                        {ws.session.project.name} is shared on{" "}
+                        {projectLabel({
+                          id: ws.id,
+                          path: ws.key,
+                          server: serverBase(p.config.url),
+                        })}
+                      </strong>
+                      <small>
+                        New team chats and tasks sync here. Use Git to share
+                        file changes.
+                      </small>
+                    </div>
+                    {ws.session.owner ? (
+                      <button
+                        className="primary"
+                        onClick={() => {
+                          showLinked(false);
+                          panel("Share project");
+                        }}
+                      >
+                        Invite to server
+                      </button>
+                    ) : (
+                      <button
+                        className="outline"
+                        onClick={() => {
+                          showLinked(false);
+                          go("Team work");
+                        }}
+                      >
+                        View team work
+                      </button>
+                    )}
+                    <button
+                      title="Dismiss connection notice"
+                      onClick={() => showLinked(false)}
+                    >
+                      <X />
+                    </button>
+                  </section>
+                )}
                 {showWorkspaceTabs && (
                   <div className="treeNav row">
                     {sections.map((s, i) => {
