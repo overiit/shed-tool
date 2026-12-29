@@ -14,6 +14,7 @@
 !sync/protocol.ts
 !sync/repository.ts
 !sync/release.ts
+!sync/runner-check.ts
 !sync/runner-scope.ts
 !sync/runners.ts
 !sync/storage.ts
