@@ -44,15 +44,17 @@ async function run(restart) {
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
   });
-  const exit = once(server, "exit");
-  let log = "";
-  for (const stream of [server.stdout, server.stderr])
-    stream.on("data", (chunk) => (log += chunk));
+  const closed = once(server, "close");
+  let log = "",
+    stderr = "",
+    failed = true;
+  server.stdout.on("data", (chunk) => (log += chunk));
+  server.stderr.on("data", (chunk) => (stderr += chunk));
   const lines = createInterface({ input: server.stdout });
   try {
     const [line] = await Promise.race([
       once(lines, "line", { signal: AbortSignal.timeout(20000) }),
-      exit.then(() => {
+      closed.then(() => {
         throw Error("Server failed to start");
       }),
     ]);
@@ -120,15 +122,40 @@ async function run(restart) {
         content,
       );
     }
+    failed = false;
   } finally {
     lines.close();
-    if (server.exitCode === null) {
-      server.kill();
-      await exit;
+    if (server.exitCode === null) server.kill();
+    await closed;
+    if (failed && stderr) {
+      const causes = [
+        "EACCES",
+        "EPERM",
+        "EEXIST",
+        "ENOSPC",
+        "ENOENT",
+        "EADDRINUSE",
+        "ENOTSUP",
+        "EXDEV",
+        "SQLITE_BUSY",
+        "SQLITE_FULL",
+        "SQLITE_IOERR",
+        "Cannot install the private owner.key",
+        "Cannot set the server owner key",
+        "Data folder is busy",
+      ].filter((label) => stderr.includes(label));
+      console.error(
+        "Server stderr (redacted)",
+        causes.join(", ") || "Unknown startup error",
+      );
     }
     if (key)
-      assert(!log.includes(key), "Credential appeared in startup output.");
-    if (!restart && !bucket && key) assert(log.includes("owner.key"));
+      assert(
+        !log.includes(key) && !stderr.includes(key),
+        "Credential appeared in startup output.",
+      );
+    if (!restart && !bucket && key)
+      assert(log.includes(join(data, "owner.key")));
   }
 }
 try {

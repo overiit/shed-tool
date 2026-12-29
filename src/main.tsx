@@ -2603,7 +2603,8 @@ function Workbench({
           </label>
           <p>
             Open http://127.0.0.1:{port} for setup instructions. New servers save
-            owner.key in this server folder. Keep it private. Use an HTTPS
+            owner.key in this server folder. Keep it private. To stop the server,
+            return to this project and close its Sync terminal. Use an HTTPS
             reverse proxy for remote access.
           </p>
           <button

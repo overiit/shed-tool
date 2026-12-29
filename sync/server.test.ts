@@ -6,11 +6,15 @@ import {
   readFileSync,
   writeFileSync,
   existsSync,
+  linkSync,
+  readdirSync,
+  renameSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { startSync } from "./server";
+import { setupOwner } from "./owner";
 import { invitationAddress, localAddress } from "../src/hosts";
 import { VERSION, compatible, serverHeaders } from "./version";
 import { ProtocolError, SyncClient, checkServer, directory } from "./client";
@@ -174,6 +178,86 @@ test("a new server refuses to overwrite an existing owner file or use it for fir
   );
   expect(readFileSync(path, "utf8") === owner).toBe(true);
 });
+test("a restart promotes only a staged key matching the committed owner", async () => {
+  const generated = { SHED_OWNER_KEY: "" };
+  init(generated);
+  const path = join(root, "owner.key");
+  const key = readFileSync(path, "utf8");
+  await servers.pop()!.close();
+  const planted = "d".repeat(64);
+  const fake = path + "." + crypto.randomUUID() + ".tmp";
+  const pending = path + "." + crypto.randomUUID() + ".tmp";
+  writeFileSync(fake, planted, { mode: 0o600 });
+  renameSync(path, pending);
+  writeFileSync(path, planted, { mode: 0o600 });
+  expect(serve(generated).generatedOwner).toBe(false);
+  expect((await call("session", "GET", undefined, planted)).status).toBe(401);
+  expect(readFileSync(path, "utf8") === planted).toBe(true);
+  expect(existsSync(pending)).toBe(true);
+  await servers.pop()!.close();
+  rmSync(path);
+  expect(serve(generated).generatedOwner).toBe(true);
+  expect(existsSync(fake) || existsSync(pending)).toBe(false);
+  expect(readFileSync(path, "utf8") === key).toBe(true);
+  expect((await call("session", "GET", undefined, planted)).status).toBe(401);
+  expect((await request("session", "GET", undefined, key)).owner).toBe(true);
+});
+for (const failure of ["insert", "link", "cleanup"]) {
+  test(
+    "first boot survives a failed " + failure + " and a restart",
+    async () => {
+      init();
+      await servers.pop()!.close();
+      const db = new Database(join(root, "shed.sqlite"));
+      const path = join(root, "owner.key");
+      const staged = () =>
+        readdirSync(root).filter(
+          (name) => name.startsWith("owner.key.") && name.endsWith(".tmp"),
+        );
+      try {
+        db.exec("DELETE FROM keys");
+        if (failure === "insert")
+          db.exec(
+            "CREATE TRIGGER reject_owner BEFORE INSERT ON keys BEGIN SELECT RAISE(ABORT,'disk full'); END;",
+          );
+        const create = () =>
+          setupOwner(db, root, undefined, {
+            link:
+              failure === "link"
+                ? () => {
+                    throw Object.assign(Error(), { code: "ENOTSUP" });
+                  }
+                : linkSync,
+            remove: () => {
+              throw Object.assign(Error(), { code: "EBUSY" });
+            },
+          });
+        if (failure === "cleanup") expect(create()).toBe(true);
+        else {
+          expect(create).toThrow(
+            failure === "link" ? /ENOTSUP.*SHED_OWNER_KEY/ : /Cannot install/,
+          );
+          expect(
+            db.query("SELECT id FROM keys WHERE owner=1").get(),
+          ).toBeNull();
+          expect(existsSync(path)).toBe(false);
+        }
+        db.exec("DROP TRIGGER IF EXISTS reject_owner");
+      } finally {
+        db.close();
+      }
+      expect(staged()).toHaveLength(1);
+      const prior = readFileSync(join(root, staged()[0]), "utf8");
+      serve({ SHED_OWNER_KEY: "" });
+      expect(staged()).toHaveLength(0);
+      const active = readFileSync(path, "utf8");
+      expect(active === prior).toBe(failure === "cleanup");
+      expect((await request("session", "GET", undefined, active)).owner).toBe(
+        true,
+      );
+    },
+  );
+}
 test("owner copies stay scoped, pinned and removable", async () => {
   init();
   const second = await request("projects", "POST", { name: "Side project" });

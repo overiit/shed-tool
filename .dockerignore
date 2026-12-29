@@ -3,6 +3,7 @@
 !bun.lock
 !src-tauri/tauri.conf.json
 !sync/server.ts
+!sync/owner.ts
 !sync/backup.ts
 !sync/welcome.ts
 !sync/welcome.html

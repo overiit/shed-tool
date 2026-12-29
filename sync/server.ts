@@ -14,18 +14,15 @@ import {
 import { RunnerRoutes } from "./runners";
 import { playtests, buildStore } from "./playtests";
 import { createStorage } from "./storage";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
+import { hash, setupOwner, stageOwner } from "./owner";
 import {
   mkdirSync,
   lstatSync,
   readFileSync,
   chmodSync,
-  closeSync,
-  fsyncSync,
   linkSync,
-  openSync,
   unlinkSync,
-  writeFileSync,
   existsSync,
 } from "node:fs";
 import { createInterface } from "node:readline";
@@ -49,8 +46,6 @@ import {
 
 type Env = Record<string, string | undefined>;
 type Member = { id: string; label: string; owner: number };
-const hash = (bytes: string | Uint8Array) =>
-  createHash("sha256").update(bytes).digest("hex");
 const issue = () => "shed_" + randomBytes(32).toString("base64url");
 const defaults = [
   "http://tauri.localhost",
@@ -155,31 +150,20 @@ function serve(
   const keyLookup = db.query<Member, [string]>(
     "SELECT id,label,owner FROM keys WHERE digest=?",
   );
-  const owner = db.query("SELECT id FROM keys WHERE owner=1").get();
   if (
     sessionHash &&
-    owner &&
+    db.query("SELECT id FROM keys WHERE owner=1").get() &&
     !keyLookup.get(hash(env.SHED_OWNER_KEY || ""))?.owner
   ) {
     db.close();
     throw new HostFailure("credential");
   }
-  const generatedOwner = !owner && !env.SHED_OWNER_KEY;
-  if (generatedOwner || env.SHED_OWNER_KEY) {
-    try {
-      const token =
-        env.SHED_OWNER_KEY || createOwnerKey(join(root, "owner.key"));
-      db.query(
-        "INSERT INTO keys VALUES('owner','Owner',?,1) ON CONFLICT(id) DO UPDATE SET digest=excluded.digest",
-      ).run(hash(token));
-    } catch {
-      db.close();
-      throw Error(
-        generatedOwner
-          ? "Cannot create a private owner.key. Check the data folder for an existing key and verify write access and hard link support. No existing key was replaced."
-          : "Cannot set the server owner key. Check write access and use a unique secret.",
-      );
-    }
+  let generatedOwner;
+  try {
+    generatedOwner = setupOwner(db, root, env.SHED_OWNER_KEY);
+  } catch (e) {
+    db.close();
+    throw e;
   }
   const grant = (label: string, key = issue()) => {
     const id = randomUUID();
@@ -1121,24 +1105,17 @@ function serve(
 }
 class HostFailure extends Error {}
 
-function createOwnerKey(path: string, managed = false) {
-  const token = randomBytes(32).toString("hex");
-  const pending = path + (managed ? "" : "." + randomUUID()) + ".tmp";
-  if (managed && existsSync(pending) && lstatSync(pending).isFile())
-    unlinkSync(pending);
-  const file = openSync(pending, "wx", 0o600);
+function createOwnerKey(path: string) {
+  const pending = path + ".tmp";
+  if (existsSync(pending) && lstatSync(pending).isFile()) unlinkSync(pending);
+  stageOwner(pending);
   try {
-    try {
-      writeFileSync(file, token);
-      fsyncSync(file);
-    } finally {
-      closeSync(file);
-    }
     linkSync(pending, path);
   } finally {
-    unlinkSync(pending);
+    try {
+      unlinkSync(pending);
+    } catch {}
   }
-  return token;
 }
 async function managedServer() {
   const input = createInterface({ input: process.stdin });
@@ -1155,7 +1132,7 @@ async function managedServer() {
   if (!existsSync(path)) {
     if (existsSync(join(folder, "shed.sqlite")))
       throw new HostFailure("credential");
-    createOwnerKey(path, true);
+    createOwnerKey(path);
   }
   let info = lstatSync(path);
   if (info.nlink === 2 && existsSync(path + ".tmp")) {
@@ -1230,9 +1207,10 @@ if (import.meta.main && process.argv.slice(2).includes("--managed")) {
   if (generatedOwner) {
     console.log(
       "Private owner key saved to " +
-        (process.env.SHED_DATA
-          ? "owner.key in the server data folder."
-          : ".shed-sync/owner.key."),
+        resolve(process.env.SHED_DATA || ".shed-sync", "owner.key").replace(
+          /[\x00-\x1f\x7f-\x9f]/g,
+          "?",
+        ),
     );
     console.log(
       "Open the server address for setup instructions. Save the key privately. Never send it to teammates.",

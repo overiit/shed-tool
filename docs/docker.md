@@ -16,6 +16,8 @@ cat /data/owner.key; echo
 
 If Terminal access is disabled or recorded, use a secret from your password manager as the private runtime variable `SHED_OWNER_KEY` and redeploy. Use a new random 64-character hexadecimal string. Container administrators can inspect runtime variables. Setting a different key rotates owner access. An older `owner.key` then holds a retired key. Keep the new one separately.
 
+After an interrupted setup, restart with the same volume. Shed finishes installing a staged key only if the database already holds its matching hash. If startup reports an existing key without a matching server, check the volume before proceeding. Never delete the database to reset access. When the filesystem does not support hard links, set `SHED_OWNER_KEY` privately instead of generating a key on the volume.
+
 ### Connect as owner
 
 Open your local project in Shed. Choose **Server projects**, then **Add server** if another one is already saved. Paste the HTTPS address without `:4320`, enter your nickname and select **API key**. Paste your private key in Shed and choose **Connect server**.

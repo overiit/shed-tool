@@ -143,6 +143,17 @@ try {
     let created = false;
     try {
       compose("build", "sync");
+      chmodSync(file, 0o600);
+      writeFileSync(file, "");
+      chmodSync(file, 0o444);
+      assert.throws(() =>
+        compose("up", "-d", "--wait", "--wait-timeout", "15"),
+      );
+      assert(compose("logs", "sync").includes("Empty owner secret"));
+      compose("down", "--volumes");
+      chmodSync(file, 0o600);
+      writeFileSync(file, key + "\n");
+      chmodSync(file, 0o444);
       hosted = true;
       compose("up", "-d", "--wait", "--wait-timeout", "120");
       const probe = () =>
@@ -165,6 +176,17 @@ try {
       assert(generatedProject);
       assert(!/[a-f0-9]{64}/.test(compose("logs", "sync")));
       compose("down");
+      compose(
+        "run",
+        "--rm",
+        "--no-deps",
+        "-T",
+        "--entrypoint",
+        "bun",
+        "sync",
+        "-e",
+        'import {renameSync} from "node:fs"; renameSync("/data/owner.key","/data/owner.key."+crypto.randomUUID()+".tmp")',
+      );
       compose("up", "-d", "--wait", "--wait-timeout", "120");
       assert.equal(probe(), generatedProject);
       compose("down");
