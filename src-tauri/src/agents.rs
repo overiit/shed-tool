@@ -47,13 +47,16 @@ fn cancel_all() -> bool {
     remaining.is_empty()
 }
 
-struct Job {
+pub(crate) struct Job {
     id: String,
     stop: Arc<AtomicBool>,
 }
 
 impl Job {
-    fn register(id: &str) -> Result<Self, String> {
+    pub(crate) fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Acquire)
+    }
+    pub(crate) fn register(id: &str) -> Result<Self, String> {
         if id.trim().is_empty() {
             return Err("Missing request ID".into());
         }
@@ -72,7 +75,7 @@ impl Job {
         })
     }
 
-    fn cancel(id: &str) -> bool {
+    pub(crate) fn cancel(id: &str) -> bool {
         let jobs = JOBS.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(stop) = jobs.get(id) {
             stop.store(true, Ordering::Release);

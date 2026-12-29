@@ -1,3 +1,4 @@
+import { useDownload, downloadFolder } from "./Download";
 import { UserRound, BriefcaseBusiness, ChevronRight } from "lucide-react";
 import { Composer } from "./chat";
 import { newChat, lanes } from "./state";
@@ -264,11 +265,17 @@ export function Projects({
     [op, O] = useState("open"),
     [busy, B] = useState(false),
     [error, E] = useState("");
+  const transfer = useDownload(path, op === "clone");
   async function submit(root: string, mode: string, resume = false) {
     B(true);
     E("");
     try {
-      await choose(root, mode, url, resume);
+      if (mode === "clone") {
+        await transfer.download(root.trim(), url.trim());
+        O("open");
+        U("");
+        await choose(root.trim(), "open", undefined, resume);
+      } else await choose(root, mode, undefined, resume);
     } catch (e) {
       E(String(e));
     } finally {
@@ -279,7 +286,12 @@ export function Projects({
     <div className="projectForm">
       <div className="seg row">
         {["open", "init", "clone"].map((mode, i) => (
-          <button key={mode} aria-pressed={mode === op} onClick={() => O(mode)}>
+          <button
+            key={mode}
+            disabled={busy}
+            aria-pressed={mode === op}
+            onClick={() => O(mode)}
+          >
             {["Open folder", "Create project", "Clone"][i]}
           </button>
         ))}
@@ -287,6 +299,8 @@ export function Projects({
       {op === "clone" && (
         <input
           aria-label="Git remote"
+          disabled={busy}
+          autoComplete="off"
           value={url}
           onChange={(e) => U(e.target.value)}
           placeholder="Git URL"
@@ -296,6 +310,7 @@ export function Projects({
         <input
           value={path}
           aria-label="Project folder"
+          disabled={busy}
           placeholder="Local folder"
           onKeyDown={(e) => {
             if (e.key === "Enter" && path && !busy) void submit(path, op);
@@ -304,31 +319,36 @@ export function Projects({
         />
         <button
           title="Choose folder"
+          disabled={busy}
           onClick={async () => {
             const folder = await open({ directory: true });
-            if (folder) P(folder);
+            if (folder)
+              P(op === "clone" ? downloadFolder(folder, url) : folder);
           }}
         >
           <FolderOpen />
         </button>
       </div>
+      {transfer.indicator}
       <small>
         Open only projects you trust. Git hooks, project tools and local agents
         can execute code on this machine.
       </small>
-      <button
-        className="primary"
-        disabled={busy || !path.trim() || (op === "clone" && !url)}
-        onClick={() => submit(path, op)}
-      >
-        {busy
-          ? "Opening..."
-          : op === "init"
-            ? "Create repository"
-            : op === "clone"
-              ? "Clone repository"
-              : "Open project"}
-      </button>
+      {!transfer.active && (
+        <button
+          className="primary"
+          disabled={busy || !path.trim() || (op === "clone" && !url.trim())}
+          onClick={() => submit(path, op)}
+        >
+          {busy
+            ? "Opening..."
+            : op === "init"
+              ? "Create repository"
+              : op === "clone"
+                ? "Clone repository"
+                : "Open project"}
+        </button>
+      )}
       {error && <p role="alert">{error}</p>}
       {recent.length > 0 && <h3>Recent projects</h3>}
       {recent.map((ref) => (

@@ -270,7 +270,6 @@ function Stories({
               more={() => N("Project picker")}
             />
             <LaunchMenu
-              playing={false}
               running={() => false}
               items={[
                 {
