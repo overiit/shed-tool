@@ -541,7 +541,8 @@ export function Servers({
     (p) => p.id !== emptyRoot || config?.projectId === p.id || p === match,
   );
   const visible = availableRows.filter(matchesFilter);
-  const choosing = !form && !localMode && !!selected;
+  const choosing =
+    !form && !localMode && !grant && !creating && !guide && !!selected;
   const matched =
     !clone && candidates.length === 1 && candidates.includes(path);
   function download() {
@@ -978,6 +979,9 @@ export function Servers({
                   ))}
                 </select>
                 {source.url !== selected.repo && <small>{source.url}</small>}
+                <small>
+                  Use the Git account that has access to this repository.
+                </small>
               </label>
             )}
             <ProjectFolder

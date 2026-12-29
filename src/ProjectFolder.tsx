@@ -58,26 +58,32 @@ export function ProjectFolder({
           {ready ? (
             <span>
               <FolderOpen />
-              Local folder
+              Local folder / <bdi>{leaf(path)}</bdi>
             </span>
           ) : clone ? (
             "Save to a new folder"
           ) : (
             "Project folder"
           )}
-          <div className="row">
-            <input
-              className="grow"
-              ref={input}
-              aria-label="Local checkout"
-              readOnly={ready}
-              title={path}
-              dir="ltr"
-              disabled={busy}
-              value={path}
-              onChange={(e) => folder(e.target.value)}
-            />
-            {!ready && (
+          {ready ? (
+            <output aria-label="Local checkout" dir="ltr">
+              {path}
+            </output>
+          ) : (
+            <div className="row">
+              <input
+                className="grow"
+                ref={input}
+                aria-label="Local checkout"
+                title={path}
+                dir="ltr"
+                disabled={busy}
+                value={path}
+                onChange={(e) => {
+                  edit(true);
+                  folder(e.target.value);
+                }}
+              />
               <button
                 title="Choose local folder"
                 disabled={busy}
@@ -88,8 +94,8 @@ export function ProjectFolder({
               >
                 <FolderOpen />
               </button>
-            )}
-          </div>
+            </div>
+          )}
         </label>
         {matched && candidates.length === 1 && (
           <div className="row">
@@ -100,7 +106,10 @@ export function ProjectFolder({
                 disabled={busy}
                 onClick={() => {
                   edit(true);
-                  requestAnimationFrame(() => input.current?.select());
+                  requestAnimationFrame(() => {
+                    input.current?.focus();
+                    input.current?.select();
+                  });
                 }}
               >
                 Change folder

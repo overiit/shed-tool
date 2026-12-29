@@ -1382,14 +1382,16 @@
 .serverDirectory .folderReady label {
   gap: 0;
 }
-.serverDirectory .folderReady input[readonly] {
-  text-overflow: ellipsis;
-  border: none;
-  padding: 0;
-  min-height: 24px;
-  background: none;
+.folderReady output {
+  overflow-wrap: anywhere;
+  user-select: text;
+  display: block;
+  line-height: 1.55;
   color: var(--text);
-  font-weight: 600;
+  font-size: 13px;
+}
+.folderReady bdi {
+  overflow-wrap: anywhere;
 }
 .folderReady .matchedFolder {
   font-size: 12px;
@@ -1417,8 +1419,7 @@
 .joinProject .sharingScope {
   border-bottom: none;
 }
-.joinProject .serverDirectory label,
-.joinProject .folderReady input[readonly] {
+.joinProject .serverDirectory label {
   margin: 0;
 }
 @media (max-width: 520px) {
