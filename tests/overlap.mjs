@@ -46,6 +46,8 @@ await browserFixture("overlap", async (a, open, origin) =>
     };
     const btn = (name) => a.getByRole("button", { name, exact: true });
     await compare();
+    await a.getByText("Older value", { exact: true }).waitFor();
+    assert.equal(await btn("Use title").count(), 0);
     await btn("Use description").click();
     await a.screenshot({ path: ".context/screens/compare-edits.png" });
     await send(b, { baseRevision: head, title: "Check sunset visibility" });
@@ -54,6 +56,16 @@ await browserFixture("overlap", async (a, open, origin) =>
     await btn("Review latest").click();
     await a.setViewportSize({ width: 460, height: 770 });
     await btn("Use description").click();
+    await a.evaluate(() => window.failSave());
+    await btn("Update original for team").click();
+    await a.getByText(/could not be saved on this device/).waitFor();
+    assert.equal(
+      await a.evaluate(
+        (id) => window.entries().find((x) => x.id === id).body,
+        id,
+      ),
+      "Check the restaurant at sunset.",
+    );
     await btn("Update original for team").click();
     await b.waitForFunction(
       ({ id, body }) =>
@@ -66,6 +78,11 @@ await browserFixture("overlap", async (a, open, origin) =>
     );
     const entries = await a.evaluate(() => window.restore());
     assert.equal(entries.length, 2);
+    await a.getByTitle("Sync status").click();
+    await btn("Text before updates").click();
+    await a
+      .getByText("Check the restaurant at sunset.", { exact: true })
+      .waitFor();
     assert.equal(
       entries.find((r) => r.id === id).title,
       "Check sunset visibility",

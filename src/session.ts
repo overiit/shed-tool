@@ -100,6 +100,29 @@ const collaborative = (row: Entry) =>
   row.type === "task" || row.type === "doc" || row.type === "license";
 export class Workspace {
   usageRevision = 0;
+  readonly recentEdits = new Map<string, import("./state").TextVersion>();
+  private rememberEdit(row: Entry) {
+    if (
+      !row.revision ||
+      !row.sharedProject ||
+      row.deleted ||
+      this.restricted(row) ||
+      row.body.length > 128000 ||
+      (row.type !== "task" && row.type !== "doc")
+    )
+      return;
+    if (this.recentEdits.size >= 16)
+      this.recentEdits.delete(this.recentEdits.keys().next().value!);
+    const { id, revision, title, body, sharedProject, updated } = row;
+    this.recentEdits.set(revision, {
+      id,
+      revision,
+      title,
+      body,
+      sharedProject,
+      updated,
+    });
+  }
   targets = new Map<string, Device>();
   client?: SyncClient;
   session?: Session;
@@ -727,6 +750,7 @@ export class Workspace {
         };
         return prior.baseRevision === revision ? undefined : id;
       }
+      if (prior) this.rememberEdit(prior);
       upsert(this.p.entries, row);
       target = prior || row;
     }
@@ -1106,12 +1130,11 @@ export class Workspace {
             : prior.baseRevision
           : prior?.revision;
       }
-      if (
-        !copy &&
-        prior?.needsReview &&
-        (prior.title !== row.title || prior.body !== row.body)
-      )
-        row.needsReview = undefined;
+      if (!copy && prior) {
+        this.rememberEdit(prior);
+        row.needsReview = prior.needsReview;
+        row.reviewSource = prior.reviewSource;
+      }
       row.revision = uuid();
     }
     row.sharedProject =

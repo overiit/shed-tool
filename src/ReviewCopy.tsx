@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef, useEffect } from "react";
 import { ArrowUpRight, Check } from "lucide-react";
 import { Modal } from "./ui";
 import type { Workspace } from "./session";
@@ -75,26 +75,46 @@ export function ReviewCopy({
     close();
     go(row.type === "doc" ? "Docs" : "Tasks", row.id);
   };
-  const ready = (row: Entry) =>
-    !!project &&
-    row.sharedProject === project &&
-    !row.awaitingEcho &&
-    !row.pendingEvent &&
-    !row.localOnly &&
-    !ws.missingCount(row) &&
-    ws.p.entryHeads?.["id:" + row.id] === row.revision &&
-    !inPool(row);
-  const editable = !!(
-    original &&
-    copy &&
-    ws.client?.connected &&
-    ws.client.config.projectId === project &&
-    ready(original) &&
-    ready(copy) &&
-    !original.needsReview
-  );
-  function apply() {
-    if (!copy || changed || !project) return;
+  const base = copy?.baseRevision
+    ? ws.recentEdits.get(copy.baseRevision)
+    : undefined;
+  const known =
+    base && base.sharedProject === project && base.id === original?.id
+      ? base
+      : undefined;
+  const blocked = () => {
+    if (!project || !original || !copy) return "The original is unavailable.";
+    if (original.needsReview || inPool(original) || inPool(copy))
+      return "Review suggestions or other outstanding copies separately.";
+    if (!ws.readyToCopy || ws.client?.config.projectId !== project)
+      return "Reconnect and wait for sync to finish before sharing edits.";
+    for (const row of [original, copy]) {
+      if (row.localOnly || row.sharedProject !== project)
+        return "Local text stays private. Review it in Team sync first.";
+      if (ws.missingCount(row))
+        return "Wait for attachments to finish downloading.";
+      if (
+        row.pendingEvent ||
+        row.awaitingEcho ||
+        !row.revision ||
+        ws.p.entryHeads?.["id:" + row.id] !== row.revision
+      )
+        return "Waiting for both revisions to sync.";
+    }
+    return "";
+  };
+  const reason = blocked();
+  const editable = !reason;
+  const [saving, setSaving] = useState(false);
+  const active = useRef(true);
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
+  function valid() {
+    if (!active.current || !copy || changed || !project) return false;
     const latest = readPair(ws, id);
     if (
       latest.copy !== copy ||
@@ -107,10 +127,35 @@ export function ReviewCopy({
         ])
     ) {
       ws.render();
-      return;
+      return false;
     }
+    return true;
+  }
+  async function apply() {
+    if (saving || !copy || !valid()) return;
     if (chosen.length) {
-      if (!original || !editable) return;
+      if (!original || blocked()) return;
+      const { id, revision, title, body, updated, sharedProject } = original;
+      const previous = ws.p.beforeReview;
+      const history = [
+        { id, revision, title, body, updated, sharedProject },
+        ...(previous || []).filter((r) => r.revision !== revision),
+      ].slice(0, 10);
+      setSaving(true);
+      warn("");
+      ws.p.beforeReview = history;
+      try {
+        await ws.flush(true);
+      } catch {
+        if (ws.p.beforeReview === history) ws.p.beforeReview = previous;
+        warn(
+          "The original could not be saved on this device. Nothing was shared.",
+        );
+        return;
+      } finally {
+        setSaving(false);
+      }
+      if (!valid() || blocked()) return;
       const draft = ws.entryDraft(original);
       for (const key of chosen) draft[key] = label(copy, key);
       if (!draft.title.trim() || ws.edit(draft) !== true) {
@@ -132,6 +177,7 @@ export function ReviewCopy({
         copy?.type === "doc" ? "Compare document edits" : "Compare task edits"
       }
       wide
+      locked={saving}
       close={close}
     >
       <section className="copyReview">
@@ -144,7 +190,9 @@ export function ReviewCopy({
                 ? editable
                   ? "Overlapping edits were saved separately. Select fields to update the original."
                   : "Overlapping edits were saved separately."
-                : "The original is unavailable. This copy is still editable."}
+                : copy.reviewSource
+                  ? "The original is unavailable. This copy is still editable."
+                  : "This older copy has no recorded original. You can open it separately."}
             </p>
             <div className="reviewRows">
               {rows.map((row) => (
@@ -158,6 +206,7 @@ export function ReviewCopy({
                           : "Saved copy"}
                     </strong>
                     <button
+                      disabled={saving}
                       onClick={() => open(row)}
                       title={row === original ? "Open original" : "Open copy"}
                     >
@@ -172,6 +221,7 @@ export function ReviewCopy({
                     const same =
                       original && copy && original[key] === label(copy, key);
                     const selected = row === copy && chosen.includes(key);
+                    const unchanged = known && known[key] === label(copy, key);
                     const empty = key === "title" && !label(row, key).trim();
                     return (
                       <div
@@ -188,12 +238,14 @@ export function ReviewCopy({
                             original &&
                             (same ? (
                               <small>Same</small>
+                            ) : unchanged ? (
+                              <small>Older value</small>
                             ) : (
                               editable &&
                               !empty && (
                                 <button
                                   aria-pressed={selected}
-                                  disabled={changed}
+                                  disabled={saving || changed}
                                   onClick={() =>
                                     select(
                                       selected
@@ -237,15 +289,19 @@ export function ReviewCopy({
               </div>
             ) : chosen.length ? (
               <p role="status">
-                Update the team {copy.type === "doc" ? "document" : "task"} with
-                the selected text. Both entries keep their own attachments,
-                status and links.
+                This replaces the full{" "}
+                {chosen
+                  .map((k) => (k === "body" ? "description" : k))
+                  .join(" and ")}{" "}
+                for everyone. Attachments and status stay separate. Find the
+                previous text in Sync status on this device.
               </p>
             ) : (
               <p>
-                {original &&
-                  !editable &&
-                  "Only fully synced tasks and documents can exchange text. "}
+                {original && !editable && reason + " "}
+                {editable &&
+                  !known &&
+                  "No common revision is available. The copy may contain older text. "}
                 Keeping both clears this reminder on this device. Nothing is
                 deleted.
               </p>
@@ -255,18 +311,55 @@ export function ReviewCopy({
         )}
       </section>
       <footer className="row">
-        <button onClick={close}>Close</button>
+        <button disabled={saving} onClick={close}>
+          Close
+        </button>
         <span className="grow" />
         {copy && (
           <button
             className="primary"
-            disabled={changed || !project || (!!chosen.length && !editable)}
+            disabled={
+              saving || changed || !project || (!!chosen.length && !editable)
+            }
             onClick={apply}
           >
             {chosen.length ? "Update original for team" : "Keep both"}
           </button>
         )}
       </footer>
+    </Modal>
+  );
+}
+
+export function BeforeReview({
+  ws,
+  close,
+}: {
+  ws: Workspace;
+  close: () => void;
+}) {
+  const project = ws.p.config?.projectId;
+  const rows = ws.p.beforeReview?.filter(
+    (row) => project && row.sharedProject === project,
+  );
+  return (
+    <Modal title="Text before updates" close={close}>
+      <section className="copyReview">
+        <p>
+          The last ten replacements on this device. Select text to copy it back
+          into a task or document.
+        </p>
+        {rows?.map((row, i) => (
+          <details key={row.revision} open={i === 0}>
+            <summary>
+              {row.title} / {new Date(row.updated).toLocaleString()}
+            </summary>
+            <div className="compareField">
+              <pre>{row.body}</pre>
+            </div>
+          </details>
+        ))}
+      </section>
     </Modal>
   );
 }

@@ -3,7 +3,7 @@ import { Cloud, CloudOff, CloudAlert, Users } from "lucide-react";
 import { compatible } from "../sync/version";
 import type { FailedItem } from "../sync/outbox";
 import type { Workspace } from "./session";
-import { ReviewCopy } from "./ReviewCopy";
+import { ReviewCopy, BeforeReview } from "./ReviewCopy";
 import { Pop } from "./controls";
 
 type Queue = {
@@ -81,6 +81,7 @@ export function SyncStatus({
 }) {
   const { client, session, status, p } = ws;
   const { queue, refresh } = useQueue(ws);
+  const [backups, showBackups] = useState(false);
   const [review, compare] = useState<string>();
   const [busy, wait] = useState(false);
   const [error, warn] = useState("");
@@ -383,6 +384,19 @@ export function SyncStatus({
               )}
               <p>Push Git commits separately to share project files.</p>
               {error && <p role="alert">{error}</p>}
+              {linked &&
+                p.beforeReview?.some(
+                  (r) => r.sharedProject === p.config?.projectId,
+                ) && (
+                  <button
+                    onClick={() => {
+                      close();
+                      showBackups(true);
+                    }}
+                  >
+                    Text before updates
+                  </button>
+                )}
               <div className="syncLinks">
                 <button onClick={() => open("Server projects")}>
                   Server projects
@@ -395,6 +409,7 @@ export function SyncStatus({
           );
         }}
       </Pop>
+      {backups && <BeforeReview ws={ws} close={() => showBackups(false)} />}
       {review && (
         <ReviewCopy
           key={review}

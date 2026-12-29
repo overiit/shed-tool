@@ -40,6 +40,13 @@ window.editTask = (input) =>
     { branch: "project" },
   );
 window.entries = () => project.entries;
+window.failSave = () => {
+  const flush = ws.flush;
+  ws.flush = () => {
+    ws.flush = flush;
+    return Promise.reject(Error("Storage unavailable"));
+  };
+};
 window.restore = async () => {
   await ws.flush(true);
   const { load } = await import("../src/state");

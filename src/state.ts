@@ -144,7 +144,12 @@ export type Place = {
   shelf?: "page" | "panel" | null;
 };
 export type WorkspaceMode = "pinned" | "hidden" | "archived";
+export type TextVersion = Pick<
+  Entry,
+  "id" | "revision" | "title" | "body" | "sharedProject" | "updated"
+>;
 export type Project = {
+  beforeReview?: TextVersion[];
   privateRuns?: Record<string, string>;
   activity?: import("./catchup").Activity;
   teamTrees?: import("./SharedWorkspaces").Inventory[];
