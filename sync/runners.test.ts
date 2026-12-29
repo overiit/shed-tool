@@ -269,6 +269,11 @@ test("build pairing reserves a single device and cannot grant agents", async () 
       limit: "actions",
     }),
   ).rejects.toThrow("expired");
+  expect(
+    (await runnerCall<Device[]>(owner, "")).some(
+      (d) => d.id === expired.deviceId,
+    ),
+  ).toBe(false);
 });
 test("idle runners wake for work and reauthenticate before receiving it", async () => {
   const owner = setup();

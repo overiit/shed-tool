@@ -164,9 +164,9 @@ export function RunnerSetup({
     if (arrived) {
       received(arrived.id);
       setTicket(undefined);
-      say("");
     }
-  }, [arrived]);
+    if (match) say("");
+  }, [arrived, match]);
   const reasonId = useId();
   const pairIssue =
     issue ||
@@ -204,6 +204,7 @@ export function RunnerSetup({
         const ttl = Number.isFinite(next.ttlMs)
           ? Math.min(next.ttlMs, 600000)
           : 600000;
+        received("");
         setTicket({
           code: next.code,
           deviceId: next.deviceId,

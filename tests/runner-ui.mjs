@@ -452,7 +452,59 @@ try {
   assert.equal(args[args.indexOf("--repo") + 1], "/main");
   assert(args.includes("Build Windows=build/windows"));
   assert(args.includes("--merge-actions"));
-  console.log("New runner action and stable restart path passed");
+  await p.getByRole("button", { name: "Another device" }).click();
+  await p.route("**/v1/runners/pair", (r) =>
+    r.fulfill({
+      headers,
+      json: { code: phrase, deviceId: "delayed", ttlMs: 600000 },
+    }),
+  );
+  await p.route("**/v1/runners/cancel-pair", (r) =>
+    r.fulfill({ headers, json: { removed: false } }),
+  );
+  await p.getByRole("button", { name: "Create pairing code" }).click();
+  await p.getByRole("button", { name: "Cancel code" }).click();
+  await p.getByText("Code used or expired. Review pending devices.").waitFor();
+  await p.route("**/v1/runners", (r) =>
+    r.fulfill({
+      headers,
+      json: [
+        {
+          id: "delayed",
+          name: "New workstation",
+          platform: "linux",
+          limit: "actions",
+          scope: "actions",
+          approved: false,
+          online: true,
+          actions: ["Check"],
+        },
+      ],
+    }),
+  );
+  await p.getByTitle("Refresh runners").click();
+  await p.getByRole("button", { name: "Review device" }).waitFor();
+  await p.getByRole("button", { name: "Pair another device" }).click();
+  assert.equal(
+    await p.getByText("Code used or expired. Review pending devices.").count(),
+    0,
+  );
+  await p.evaluate(() =>
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async () => {
+          throw Error("Unavailable");
+        },
+      },
+    }),
+  );
+  await p.getByRole("button", { name: "Copy template" }).click();
+  await p
+    .locator(".runnerGuide")
+    .first()
+    .getByText(/Clipboard unavailable/)
+    .waitFor();
+  console.log("New runner action, stable restart and pairing race passed");
 } finally {
   await browser.close();
 }
