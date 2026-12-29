@@ -98,6 +98,7 @@ export function Servers({
 }) {
   useServerNames();
   const [direct, prepare] = useState(shareCurrent);
+  const [guidance, explain] = useState("");
   const [hosts, setHosts] = useState<Host[]>([]),
     [host, select] = useState<Host>(),
     [incoming, offer] = useState(invitation),
@@ -588,7 +589,19 @@ export function Servers({
     !review?.choices &&
     origin != null;
   useEffect(() => {
+    if (direct && !busy && (incoming || error)) {
+      prepare(false);
+      return;
+    }
     if (!decided) return;
+    if (match && !existing)
+      explain("Already shared here. Open the linked project below.");
+    else if (!owner && !existing)
+      explain(
+        "Only the server owner can share a new project. Ask them to add this repository.",
+      );
+    else if (savedMatch)
+      explain("This project was archived. Restore it below to share again.");
     prepare(false);
     if (!reviewShare) return;
     share(false);
@@ -599,8 +612,23 @@ export function Servers({
     } else if (canShare) {
       create(true);
     }
-  }, [decided, reviewShare, current, existing, canShare]);
-  function chooseServer(h?: Host) {
+  }, [
+    direct,
+    busy,
+    incoming,
+    error,
+    decided,
+    reviewShare,
+    current,
+    existing,
+    canShare,
+    match,
+    savedMatch,
+    owner,
+  ]);
+  function chooseServer(h?: Host, fromPicker = false) {
+    explain("");
+    if (!fromPicker) prepare(false);
     inviteTo(undefined);
     offer(undefined);
     localOnly(!h);
@@ -616,9 +644,18 @@ export function Servers({
       void run(() => load(h));
     }
   }
-  if (direct && !host && !busy && !form && !localMode && hosts.length > 1)
+  if (
+    direct &&
+    !incoming &&
+    !host &&
+    !busy &&
+    !form &&
+    !localMode &&
+    hosts.length > 1
+  )
     return (
       <section className="projectBrowser chooseDestination">
+        {error && <p role="alert">{error}</p>}
         <div className="shareTarget">
           <h3>Where do you want to share {leaf(current)}?</h3>
           <p>
@@ -631,7 +668,7 @@ export function Servers({
           destinations
           busy={busy}
           add={add}
-          select={chooseServer}
+          select={(h) => chooseServer(h, true)}
         />
       </section>
     );
@@ -1144,6 +1181,7 @@ export function Servers({
                   <Settings2 />
                 </button>
               </ServerHeading>
+              {guidance && !busy && !error && <p role="status">{guidance}</p>}
               {reconnect && (
                 <div className="serverShare row">
                   <div className="grow">

@@ -32,6 +32,25 @@ await browserFixture("join-browser", (p, open, origin) =>
           if (r.method() === "GET") reads.push(address.host);
         }
       });
+      const member = await fetch(new URL("v1/keys", first.url), {
+        method: "POST",
+        headers: { authorization: "Bearer " + first.key },
+        body: JSON.stringify({ label: "Reviewer" }),
+      }).then((r) => r.json());
+      const reviewer = await open(() => {});
+      await reviewer.setViewportSize({ width: 860, height: 680 });
+      const press = (name) =>
+        reviewer.getByRole("button", { name, exact: true }).click();
+      await press("Share");
+      await reviewer
+        .getByLabel("Server address", { exact: true })
+        .fill(first.url);
+      await press("API key");
+      await reviewer.getByLabel("API key", { exact: true }).fill(member.key);
+      await reviewer.getByLabel("Nickname", { exact: true }).fill("Pat");
+      await press("Connect server");
+      await reviewer.getByText(/Only the server owner can share/).waitFor();
+      assert.equal(await reviewer.getByLabel("Project name").count(), 0);
       await button("Share");
       await connect(first);
       await label("Project name").waitFor();

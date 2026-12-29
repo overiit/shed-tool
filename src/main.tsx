@@ -1906,6 +1906,8 @@ function Workbench({
     review,
   };
   function panel(name: string, branch?: string) {
+    if (!p.config && name === "Share project")
+      return setModal("Share local project");
     if (!p.config && name === "Team work") return setModal("Server projects");
     if (name === "Team work") {
       if (branch) revisitTeam((i) => i + 1);
@@ -2448,10 +2450,10 @@ function Workbench({
           Rename
         </button>
       </form>
-    ) : modal === "Server projects" ||
-      (!p.config && modal === "Share project") ? (
+    ) : modal === "Server projects" || modal === "Share local project" ? (
       <Servers
-        shareCurrent={modal === "Share project"}
+        key={modal}
+        shareCurrent={modal === "Share local project"}
         destination={destination}
         startingSetup={connecting}
         lockInvite={lock}
@@ -4464,7 +4466,7 @@ function Workbench({
                   title={
                     isPreference(modal)
                       ? "Settings"
-                      : !p.config && modal === "Share project"
+                      : modal === "Share local project"
                         ? "Server projects"
                         : modal
                   }
