@@ -20,14 +20,14 @@ export function accepts(result: Result, repo: string) {
 
 const active = new Map<string, Promise<Result>>();
 const cache = new Map<string, Result>();
-function readRemote(path: string, fresh: boolean) {
+export function checkRemote(path: string, fresh = false) {
   const running = active.get(path);
   if (!fresh && running) return running;
   const saved = cache.get(path);
   if (!fresh && saved) return Promise.resolve(saved);
   cache.delete(path);
   const scan = Promise.resolve(running)
-    .then(() => git<string | { choices: string[] } | null>(path, "remoteUrl"))
+    .then(() => timedLookup(path))
     .then((value): Result => {
       if (value === "" || (typeof value === "string" && repositoryId(value)))
         return { url: value };
@@ -63,11 +63,7 @@ function readRemote(path: string, fresh: boolean) {
       return { url: null, problem };
     });
   active.set(path, scan);
-  const expires = window.setTimeout(() => {
-    if (active.get(path) === scan) active.delete(path);
-  }, 6500);
   void scan.then((result) => {
-    window.clearTimeout(expires);
     if (active.get(path) !== scan) return;
     active.delete(path);
     if (result.url !== null) {
@@ -79,19 +75,14 @@ function readRemote(path: string, fresh: boolean) {
   });
   return scan;
 }
-export async function checkRemote(path: string, fresh = false) {
+async function timedLookup(path: string) {
   let timer = 0;
   try {
     return await Promise.race([
-      readRemote(path, fresh),
-      new Promise<Result>((resolve) => {
+      git<string | { choices: string[] } | null>(path, "remoteUrl"),
+      new Promise<never>((_, reject) => {
         timer = window.setTimeout(
-          () =>
-            resolve({
-              url: null,
-              problem:
-                "This folder is taking too long to open. Make sure the drive is connected.",
-            }),
+          () => reject(Error("Git address lookup timed out.")),
           6000,
         );
       }),

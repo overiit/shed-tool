@@ -127,8 +127,6 @@ export function Servers({
       ? selected.repo || slug(selected.name, [])
       : "",
   );
-  const path = chosen ?? proposed;
-  const transfer = useDownload(path, !!selected && !!clone);
   const config = ws?.p.config;
   const current = ws?.key || "";
   const [available, setAvailable] = useState<ProjectCopy | null>();
@@ -190,6 +188,12 @@ export function Servers({
   const source = options.find((item) => item.url === transport) || options[0];
   const candidates = matching(selected?.repo || "");
   const firstMatch = candidates[0];
+  const automatic =
+    (!checking || firstMatch === current) && candidates.length === 1
+      ? firstMatch
+      : "";
+  const path = chosen ?? (clone ? proposed : automatic);
+  const transfer = useDownload(path, !!selected && !!clone);
   useEffect(() => {
     if (
       !selected ||
@@ -197,11 +201,7 @@ export function Servers({
       (selected.repo && checking && !firstMatch)
     )
       return;
-    folder(
-      (!checking || firstMatch === current) && candidates.length === 1
-        ? firstMatch
-        : undefined,
-    );
+    folder(undefined);
     copy(!firstMatch && !!selected.repo);
   }, [selected, clone, checking, firstMatch]);
   const sameRepo = (p: DirectoryProject) =>
@@ -863,7 +863,7 @@ export function Servers({
                 disabled={busy}
                 onClick={() => {
                   copy(false);
-                  folder(candidates[0] || current);
+                  folder(candidates.length ? automatic : current);
                 }}
               >
                 I have the folder
@@ -1245,7 +1245,9 @@ export function Servers({
                       </button>
                       {loaded && owner && !linked && (
                         <button
-                          title={"Invite to server, open " + row.name + " first"}
+                          title={
+                            "Invite to server, open " + row.name + " first"
+                          }
                           disabled={busy}
                           onClick={() => {
                             fail("");
@@ -1491,16 +1493,17 @@ function SharingScope({ local, remote }: { local: boolean; remote: boolean }) {
         <p>
           <b>This computer</b>
           <span>
-            Your local project keeps its chats and tasks. Both projects use the
-            same files and have separate chats. Copied items are independent.
+            Your local project keeps its chats and tasks. Both spaces use the
+            same files.
           </span>
         </p>
       )}
       <p>
         <b>Team</b>
         <span>
-          Members see new team chats, attachments, tasks, docs, workspace names,
-          branch names and commit IDs, even before you push.
+          Everyone on this server can see new team chats, agent activity,
+          attachments, tasks and docs. Messages and command output can include
+          local paths and personal information.
         </span>
       </p>
       <p>
@@ -1511,6 +1514,17 @@ function SharingScope({ local, remote }: { local: boolean; remote: boolean }) {
             : "Use a shared Git remote for ongoing code changes."}
         </span>
       </p>
+      <details>
+        <summary>What else is shared?</summary>
+        <span>
+          Members see workspace names, branches, commit IDs, actions, asset
+          license notes, shared preferences and presence, even before you push.
+          Filename, cursor and typing previews are optional. Sharing a revision
+          can include earlier messages and attachments. Use a private chat to
+          keep that conversation off the server. Shed saves the sign-in key on
+          this device to reconnect.
+        </span>
+      </details>
     </div>
   );
 }

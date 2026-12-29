@@ -23,7 +23,13 @@ fn collect(mut pipe: impl Read + Send + 'static) -> mpsc::Receiver<Result<String
 }
 
 fn inspect(root: &Path, args: &[&str], until: Instant) -> Result<String> {
-    let mut child = git(root).args(args).spawn().map_err(|_| FAILED)?;
+    let mut command = git(root);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let mut child = command.args(args).spawn().map_err(|_| FAILED)?;
     let output = collect(child.stdout.take().ok_or(FAILED)?);
     let errors = collect(child.stderr.take().ok_or(FAILED)?);
     loop {
@@ -45,10 +51,9 @@ fn inspect(root: &Path, args: &[&str], until: Instant) -> Result<String> {
             }
             Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
             _ => {
+                crate::agents::process::stop_tree(child.id());
                 let _ = child.kill();
-                std::thread::spawn(move || {
-                    let _ = child.wait();
-                });
+                let _ = child.wait();
                 return Err(TIMEOUT.into());
             }
         }

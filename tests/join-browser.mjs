@@ -142,6 +142,10 @@ await browserFixture("join-browser", async (a, open, origin) =>
             await label("Local checkout").inputValue(),
             "/studio/kitchen",
           );
+          await p.getByText("What else is shared?").click();
+          await p.getByText(/Members see workspace names/).waitFor();
+          await snap("sharing-scope");
+          await p.getByText("What else is shared?").click();
           await snap("folder-link");
           await btn("Link and open");
           await p.getByText(/This folder has several Git addresses/).waitFor();
@@ -202,7 +206,10 @@ await browserFixture("join-browser", async (a, open, origin) =>
           assert.equal(await p.locator(".taskCard").count(), 1);
           await p.keyboard.press("Control+Shift+o");
           await selected.getByText("Only me", { exact: true }).waitFor();
-          await p.locator(".chatVisibility strong").getByText("Only you").waitFor();
+          await p
+            .locator(".chatVisibility strong")
+            .getByText("Only you")
+            .waitFor();
           await snap("private-space");
           await p.keyboard.press("Escape");
           const revoked = await fetch(new URL("v1/keys/" + member.id, url), {
