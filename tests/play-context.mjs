@@ -15,8 +15,15 @@ await browserFixture("play-context", async (p) => {
     }
   };
   const setup = async (state) => {
-    await p.evaluate((s) => window.setup(s), state);
-    await p.waitForFunction(() => window.update);
+    await p.evaluate((s) => {
+      delete window.update;
+      window.setup(s);
+    }, state);
+    await p.waitForFunction(() => !!window.update);
+    if (!state?.empty) {
+      await inline.waitFor();
+      await p.locator(".top .launch > .primary:not(.launchMenu)").waitFor({ state: "hidden" });
+    }
   };
   const update = (patch) => p.evaluate((s) => window.update(s), patch);
   const calls = () => p.evaluate(() => window.calls);
