@@ -1599,8 +1599,7 @@ function Workbench({
       });
   }
   useEffect(() => {
-    if (modal === "AI accounts" || modal === "Usage history")
-      void refreshAccounts();
+    if (modal === "AI accounts") void refreshAccounts();
     return () => {
       accountVersion.current++;
     };
@@ -2546,6 +2545,11 @@ function Workbench({
       <>
         <UsageSummary
           revision={ws.usageRevision}
+          chats={p.chats}
+          workspaces={visible}
+          openChat={(target) =>
+            void jump({ ...target, page: "Chat" }).catch(fail)
+          }
           messages={p.messages}
           project={ws.id}
           projects={recent().map((ref) => ({

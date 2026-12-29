@@ -144,3 +144,131 @@
     float: none;
   }
 }
+
+.usageInspector {
+  border-block: 1px solid var(--line);
+}
+.usageInspector summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  padding: 12px 6px;
+}
+.usageInspector summary::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border: solid var(--muted);
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+}
+.usageInspector details[open] > summary::before,
+.usageInspector[open] > summary::before {
+  transform: rotate(135deg);
+}
+.usageInspector summary:hover {
+  background: var(--hover);
+}
+.usageInspector > summary {
+  font-weight: 550;
+}
+.usageInspector > summary small {
+  font-weight: 400;
+  margin-left: auto;
+  text-align: right;
+}
+.usageConversation {
+  border-top: 1px solid var(--line);
+}
+.usageName,
+.usageReport summary > span:first-child {
+  min-width: 0;
+}
+.usageCount {
+  margin-left: auto;
+  text-align: right;
+  max-width: 48%;
+}
+.usageOpen,
+.usageReport {
+  padding-inline: 24px;
+  background: var(--canvas);
+}
+.usageOpen {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-block: 10px;
+}
+.usageReport {
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.usageReport summary {
+  padding-inline: 0;
+}
+.usageReport[open] {
+  padding-bottom: 10px;
+}
+.usageInspector > button {
+  margin-block: 8px;
+}
+@media (max-width: 580px) {
+  .usageInspector summary {
+    padding: 10px 0;
+    gap: 8px;
+    align-items: flex-start;
+  }
+  .usageInspector summary::before {
+    margin-top: 5px;
+  }
+  .usageOpen,
+  .usageReport {
+    padding-inline: 10px;
+  }
+  .usageReport summary {
+    flex-wrap: wrap;
+  }
+  .usageReport .usageCount {
+    max-width: 100%;
+    margin-left: 14px;
+    text-align: left;
+  }
+}
+
+.usageBars[data-single="true"] {
+  height: 14px;
+  margin-top: 10px;
+  background: none;
+}
+.usageBars[data-single="true"] button {
+  flex-direction: row;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--line);
+}
+.usageBars[data-single="true"] button span {
+  height: 100%;
+  max-width: none;
+  border-radius: 0;
+}
+.usageBars[data-single="true"] button .noData {
+  background: none;
+}
+
+.usageBars button[aria-disabled="true"] .noData {
+  opacity: 0.22;
+}
+.usageBars button[data-unpriced="true"] .noData {
+  height: 6px;
+  background: repeating-linear-gradient(
+    135deg,
+    var(--muted) 0px,
+    var(--muted) 2px,
+    transparent 2px,
+    transparent 4px
+  );
+}

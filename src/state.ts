@@ -301,9 +301,13 @@ export async function storedConfig(key: string) {
   const record = await get<Index | Project>(projectKey(key), db);
   return record?.config || record?.previousLink;
 }
-export async function* messageBatches(key: string) {
+export async function* messageBatches(
+  key: string,
+  onChats?: (chats: Chat[]) => void,
+) {
   const data = await get<Index | Project>(projectKey(key), db);
   if (!data) return;
+  onChats?.(data.chats ?? []);
   if ("messages" in data) {
     yield data.messages;
     return;

@@ -1,12 +1,15 @@
-import type { Message } from "./state";
+import type { Chat, Message } from "./state";
 
-export type Source = "local" | "runner" | "shared";
+export type Source = "local" | "runner" | "shared" | "private";
+type Conversation = Pick<Chat, "branch" | "id" | "title" | "privateChat">;
 export type Report = {
   id: string;
   at: number;
   project: string;
   branch: string;
   provider: string;
+  thread?: string;
+  title?: string;
   key: string;
   source: Source;
   usage: Record<string, number>;
@@ -20,7 +23,26 @@ const fields = [
   "total_cost_usd",
 ] as const;
 
-export function reports(project: string, messages: Message[]) {
+function indexChats(chats: Conversation[]) {
+  return new Map(
+    chats.map((c) => [
+      c.id,
+      { branch: c.branch, title: c.title, privateChat: c.privateChat },
+    ]),
+  );
+}
+export function reports(
+  project: string,
+  messages: Message[],
+  chats: Conversation[] = [],
+) {
+  return scan(project, messages, indexChats(chats));
+}
+function scan(
+  project: string,
+  messages: Message[],
+  chats: ReturnType<typeof indexChats>,
+) {
   const result: Report[] = [];
   for (const m of messages) {
     if (
@@ -30,13 +52,18 @@ export function reports(project: string, messages: Message[]) {
       m.at > Date.now() + 86400000
     )
       continue;
+    const thread =
+      typeof m.thread === "string" && m.thread ? m.thread : undefined;
+    const chat = thread && chats.get(thread);
     const source =
-      m.usageSource ??
-      (m.runnerOrigin
-        ? "runner"
-        : m.sharedProject || m.live?.local === false
-          ? "shared"
-          : "local");
+      m.privateChat || (chat && chat.privateChat)
+        ? "private"
+        : (m.usageSource ??
+          (m.runnerOrigin
+            ? "runner"
+            : m.sharedProject || m.live?.local === false
+              ? "shared"
+              : "local"));
     let index = 0;
     for (const e of m.events) {
       if (e.type !== "usage" || !e.usage || typeof e.usage !== "object")
@@ -73,6 +100,11 @@ export function reports(project: string, messages: Message[]) {
       result.push({
         id,
         source,
+        thread,
+        title:
+          chat && chat.branch === m.branch && typeof chat.title === "string"
+            ? chat.title.slice(0, 128)
+            : undefined,
         provider,
         project,
         branch: m.branch,
@@ -87,15 +119,21 @@ export function reports(project: string, messages: Message[]) {
 
 export async function savedReports(
   path: string,
-  read: (key: string) => AsyncIterable<Message[]>,
+  read: (
+    key: string,
+    onChats: (chats: Conversation[]) => void,
+  ) => AsyncIterable<Message[]>,
   active: () => boolean,
 ) {
   for (let attempt = 0; ; attempt++) {
     const rows: Report[] = [];
     try {
-      for await (const batch of read(path)) {
+      let chats = indexChats([]);
+      for await (const batch of read(path, (values) => {
+        chats = indexChats(values);
+      })) {
         if (!active()) return [];
-        rows.push(...reports(path, batch));
+        rows.push(...scan(path, batch, chats));
       }
       return rows;
     } catch (error) {
@@ -106,16 +144,17 @@ export async function savedReports(
 
 export function deduplicate(rows: Report[], branch = "") {
   const seen = new Map<string, Report>();
-  const priority = { local: 2, runner: 1, shared: 0 };
+  const priority = { local: 2, runner: 1, shared: 0, private: 0 };
   for (const row of rows) {
     if (branch && row.branch !== branch) continue;
-    const was = seen.get(row.id);
+    const id = row.source === "private" ? "private:" + row.id : row.id;
+    const was = seen.get(id);
     if (
       !was ||
       priority[row.source] > priority[was.source] ||
       (priority[row.source] === priority[was.source] && prefer(row, was))
     )
-      seen.set(row.id, row);
+      seen.set(id, row);
   }
   return [...seen.values()].sort((a, b) => a.at - b.at);
 }
@@ -161,4 +200,43 @@ export function buckets(rows: Report[], from: string, to: string) {
     groups.push({ start, end, records });
   }
   return groups;
+}
+
+export function conversations(rows: Report[]) {
+  const groups = new Map<string, Report[]>();
+  for (const row of rows) {
+    const key = JSON.stringify([
+      row.project,
+      row.branch,
+      row.source === "private",
+      row.thread ?? null,
+      row.thread ? null : row.id,
+    ]);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(row);
+  }
+  return [...groups]
+    .map(([key, records]) => ({
+      key,
+      records: records.sort((a, b) => b.at - a.at),
+    }))
+    .sort((a, b) => b.records[0].at - a.records[0].at);
+}
+
+export function usageTarget(
+  row: Report,
+  project: string,
+  chats: Conversation[],
+  workspaces: { path: string; branch?: string | null }[],
+) {
+  if (!row.thread || row.project !== project) return;
+  const chat = chats.find((c) => c.id === row.thread);
+  if (
+    !chat ||
+    chat.branch !== row.branch ||
+    !!chat.privateChat !== (row.source === "private")
+  )
+    return;
+  const matching = workspaces.filter((w) => w.branch === chat.branch);
+  if (matching.length === 1) return { root: matching[0].path, thread: chat.id };
 }
