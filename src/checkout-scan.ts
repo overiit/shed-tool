@@ -26,25 +26,23 @@ function readRemote(path: string, fresh: boolean) {
   const saved = cache.get(path);
   if (!fresh && saved) return Promise.resolve(saved);
   cache.delete(path);
-  const scan = git<string | { choices: string[] } | null>(path, "remoteUrl")
+  const scan = Promise.resolve(running)
+    .then(() => git<string | { choices: string[] } | null>(path, "remoteUrl"))
     .then((value): Result => {
       if (value === "" || (typeof value === "string" && repositoryId(value)))
         return { url: value };
-      if (
-        value &&
-        typeof value === "object" &&
-        Array.isArray(value.choices) &&
-        value.choices.every(
+      if (value && typeof value === "object" && Array.isArray(value.choices)) {
+        const choices = value.choices.filter(
           (item) => typeof item === "string" && repositoryId(item),
-        )
-      )
+        );
         return {
           url: null,
-          choices: value.choices,
-          problem: value.choices.length
+          choices,
+          problem: choices.length
             ? "Choose which address teammates should use."
             : "This Git address cannot be shared. You can still share tasks and chats.",
         };
+      }
       return {
         url: null,
         problem:

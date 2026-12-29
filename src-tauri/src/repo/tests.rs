@@ -1247,6 +1247,9 @@ fn distinguish_missing_and_ambiguous_remotes() {
         .unwrap_err()
         .contains("root"));
     assert_eq!(address(), "");
+    query(&root, &["config", "remote.orphan.prune", "true"]).unwrap();
+    assert_eq!(address(), json!({"choices":[]}));
+    query(&root, &["config", "--unset", "remote.orphan.prune"]).unwrap();
     query(&root, &["remote", "add", "first", "file:///example"]).unwrap();
     assert_eq!(address(), json!({"choices":[]}));
     let url = "https://studio.example/game.git";
