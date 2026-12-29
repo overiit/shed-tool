@@ -43,6 +43,14 @@ import {
   type Snapshot,
 } from "./runner-api";
 
+export function sameDirectory(a: string, b: string) {
+  if (relative(realpathSync(a), realpathSync(b)) === "") return true;
+  if (!windows) return false;
+  const left = statSync(a, { bigint: true });
+  const right = statSync(b, { bigint: true });
+  return !!left.ino && left.ino === right.ino && left.dev === right.dev;
+}
+
 const help =
   "shed-runner --server URL --repo PATH [--pair-stdin] [--allow actions|agents|both] [--name NAME] [--action NAME=COMMAND] [--output NAME=PATH] [--clear-actions] [--account MEMBER_ID:codex=NAME] [--clear-accounts] [--worker PATH] [--timeout SECONDS] [--once]\nStart only on a trusted machine with an existing checkout. Runners dial out to sync. Each job runs in a disposable Git worktree with this user's permissions. Actions are defined here, never by the client. After pairing, confirm the runner ID in server settings. Repeat --action to offer build or test commands. Add --output for a new, ignored build folder or ZIP. Stop before changing actions. Use --allow actions for builds and tests without Codex or Claude. Keep the bundled shed-agent helper installed for Git changes. For agent work, repeat --account to replace all mappings for codex and claude. Sign in here using shed-agent --login codex --account NAME. Use owner for the server owner.";
 const windows = process.platform === "win32";
@@ -716,21 +724,7 @@ async function runJob(
       try {
         await git(repo, "worktree", "remove", "--force", "--force", "--", root);
       } catch {
-        const paths = await git(
-          repo,
-          "worktree",
-          "list",
-          "--porcelain",
-          "-z",
-        ).catch(() => null);
-        retain =
-          paths === null ||
-          paths
-            .split("\0")
-            .some(
-              (p) =>
-                p.startsWith("worktree ") && relative(root, p.slice(9)) === "",
-            );
+        retain = existsSync(root);
       }
     }
     if (retain) console.error("Workspace retained for recovery:", root);
@@ -836,7 +830,7 @@ export async function runRunner(argv: string[]) {
   const url = endpoint(v.server);
   const repo = realpathSync(v.repo);
   const top = await git(repo, "rev-parse", "--show-toplevel").catch(() => "");
-  if (!top || relative(realpathSync(top), repo) !== "")
+  if (!top || !sameDirectory(repo, top))
     throw Error("Select the root folder of a Git checkout.");
   const worker = resolve(
     v.worker ||
@@ -854,12 +848,11 @@ export async function runRunner(argv: string[]) {
   let ancestor = directory;
   while (!existsSync(ancestor) && dirname(ancestor) !== ancestor)
     ancestor = dirname(ancestor);
-  const storage = relative(
-    repo,
-    resolve(realpathSync(ancestor), relative(ancestor, directory)),
-  );
-  if (storage.split(/[\\/]/)[0] !== ".." && !isAbsolute(storage))
-    throw Error("Keep the runner key directory outside the Git checkout.");
+  for (let parent = realpathSync(ancestor); ; parent = dirname(parent)) {
+    if (sameDirectory(repo, parent))
+      throw Error("Keep the runner key directory outside the Git checkout.");
+    if (dirname(parent) === parent) break;
+  }
   const filename = join(
     directory,
     createHash("sha256")

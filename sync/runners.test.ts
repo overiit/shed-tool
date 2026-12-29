@@ -2,7 +2,7 @@ import { unzipSync, zipSync } from "fflate";
 import { downloadBuild, readPart } from "./artifact";
 import { archiveOutput, freshOutput } from "./runner-build";
 import { BUILD_CHUNK, hash, request, uploadBuild } from "./client";
-import { runGitProcess, runRunner } from "./runner";
+import { runGitProcess, runRunner, sameDirectory } from "./runner";
 import { Database } from "bun:sqlite";
 import { runnerAccounts } from "./runner-accounts";
 import { VERSION, serverHeaders } from "./version";
@@ -18,7 +18,6 @@ import {
   copyFileSync,
   statSync,
   linkSync,
-  realpathSync,
   symlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -733,6 +732,40 @@ test("parallel devices keep jobs separate and page logs before the final patch",
   }
   expect(warnings).toBe(1);
 }, 30000);
+test("runner rejects nested checkouts and aliased state folders", async () => {
+  const owner = setup();
+  const remote = join(dir, "runner");
+  mkdirSync(remote);
+  execFileSync("git", ["init", "-q"], { cwd: remote });
+  const nested = join(remote, "nested");
+  mkdirSync(nested);
+  await expect(
+    runRunner([
+      "--server",
+      owner.url,
+      "--repo",
+      nested,
+      "--worker",
+      process.execPath,
+      "--state-dir",
+      join(dir, "keys"),
+    ]),
+  ).rejects.toThrow("root folder");
+  const alias = join(dir, "alias");
+  symlinkSync(remote, alias, win ? "junction" : "dir");
+  await expect(
+    runRunner([
+      "--server",
+      owner.url,
+      "--repo",
+      remote,
+      "--worker",
+      process.execPath,
+      "--state-dir",
+      join(alias, "keys"),
+    ]),
+  ).rejects.toThrow("outside the Git checkout");
+});
 test("a fresh builds-only runner pairs and returns a ZIP without Codex or Claude", async () => {
   const owner = setup();
   const repo = join(dir, "project");
@@ -950,20 +983,6 @@ test.skipIf(!existsSync(worker))(
       "Start",
     );
     git(dir, "clone", local, remote);
-    const alias = join(dir, "alias");
-    symlinkSync(remote, alias, win ? "junction" : "dir");
-    await expect(
-      runRunner([
-        "--server",
-        owner.url,
-        "--repo",
-        remote,
-        "--worker",
-        worker,
-        "--state-dir",
-        join(alias, "keys"),
-      ]),
-    ).rejects.toThrow("outside the Git checkout");
     writeFileSync(join(local, "seed.txt"), "local edits\n");
     const operation = (op: string, input: object = {}) =>
       JSON.parse(
@@ -1213,11 +1232,7 @@ test.skipIf(!existsSync(worker))(
         .split("\n")
         .filter((x) => x.startsWith("worktree "))[1]
         ?.slice(9);
-      expect(
-        realpathSync(retained).startsWith(
-          realpathSync(dir) + (win ? "\\" : "/"),
-        ),
-      ).toBe(true);
+      expect(sameDirectory(dirname(dirname(retained)), dir)).toBe(true);
       expect(existsSync(join(retained, "release", "game.txt"))).toBe(true);
       git(remote, "worktree", "remove", "--force", retained);
       refuseBuild = false;
