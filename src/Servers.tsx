@@ -3,6 +3,8 @@ import type { ProjectRef } from "./projects";
 import { useEffect, useState } from "react";
 import { savedHosts, forgetHost, remember, base, type Host } from "./hosts";
 import { ProjectLocations } from "./ProjectLocations";
+import { LocalHost } from "./LocalHost";
+import type { Invitation } from "./ProjectStart";
 import { ConnectServer } from "./ConnectServer";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
@@ -44,6 +46,8 @@ export type LinkProject = (
   include: boolean,
 ) => Promise<void>;
 export function Servers({
+  lockInvite,
+  invitation,
   ws,
   recent,
   link,
@@ -52,6 +56,8 @@ export function Servers({
   openProject,
   local,
 }: {
+  lockInvite?: (busy: boolean) => void;
+  invitation?: Invitation;
   local: () => void;
   ws?: Workspace;
   recent: ProjectRef[];
@@ -62,6 +68,7 @@ export function Servers({
 }) {
   const [hosts, setHosts] = useState<Host[]>([]),
     [host, select] = useState<Host>(),
+    [incoming, offer] = useState(invitation),
     [localMode, localOnly] = useState(false),
     [form, show] = useState(false),
     [busy, wait] = useState(false),
@@ -217,8 +224,10 @@ export function Servers({
       setHosts(saved);
       const location = config || ws?.p.previousLink;
       const first =
-        saved.find((h) => location && h.url === base(location.url)) || saved[0];
-      if (!first) {
+        saved.find((h) => incoming && h.url === base(incoming.url)) ||
+        saved.find((h) => location && h.url === base(location.url)) ||
+        saved[0];
+      if (incoming || !first) {
         show(true);
         return;
       }
@@ -326,26 +335,34 @@ export function Servers({
       (p.id !== emptyRoot || config?.projectId === p.id) && matchesFilter(p),
   );
   return (
-    <section className="projectBrowser">
-      <ProjectLocations
-        hosts={hosts}
-        active={localMode ? "" : form ? undefined : host?.url}
-        busy={busy}
-        add={add}
-        select={(h) => {
-          localOnly(!h);
-          pick(undefined);
-          create(false);
-          show(false);
-          fail("");
-          search("");
-          if (h) {
-            select(h);
-            list([]);
-            void run(() => load(h));
-          }
-        }}
-      />
+    <section
+      className={incoming ? "projectBrowser acceptingTeam" : "projectBrowser"}
+    >
+      {!incoming && (
+        <ProjectLocations
+          hosts={hosts}
+          active={localMode ? "" : form ? undefined : host?.url}
+          busy={busy}
+          add={() => {
+            offer(undefined);
+            add();
+          }}
+          select={(h) => {
+            offer(undefined);
+            localOnly(!h);
+            pick(undefined);
+            create(false);
+            show(false);
+            fail("");
+            search("");
+            if (h) {
+              select(h);
+              list([]);
+              void run(() => load(h));
+            }
+          }}
+        />
+      )}
       <section className="serverDirectory">
         {error && <p role="alert">{error}</p>}
         {busy && !transfer.active && (
@@ -381,43 +398,77 @@ export function Servers({
             </button>
           </>
         ) : form ? (
-          <ConnectServer
-            key={url}
-            initial={{
-              url,
-              nickname: host?.nickname || config?.nickname || "",
-            }}
-            hosts={hosts}
-            busy={busy}
-            cancel={host ? () => show(false) : undefined}
-            submit={(connect, invited) =>
-              run(async () => {
-                const config = await connect();
-                const h = {
-                  url: base(config.url),
-                  nickname: config.nickname,
-                  key: config.key,
-                };
-                if (invited) {
-                  await remember(h, true);
-                  setHosts(await savedHosts());
-                  select(h);
-                  list([]);
-                  show(false);
-                }
-                const rows = await load(h, !invited);
-                const target =
-                  invited && rows.find((row) => row.id === config.projectId);
-                if (target) {
-                  const local = matching(target.repo)[0];
-                  selectTransport("");
-                  pick(target);
-                  folder(local || "");
-                  copy(!local && !!target.repo);
-                }
-              })
-            }
-          />
+          <>
+            <ConnectServer
+              key={incoming ? "invite" : url}
+              initial={{
+                url,
+                invitation: incoming,
+                nickname:
+                  hosts.find((h) => incoming && h.url === base(incoming.url))
+                    ?.nickname ||
+                  host?.nickname ||
+                  config?.nickname ||
+                  "",
+              }}
+              hosts={hosts}
+              busy={busy}
+              saved={(h) => {
+                offer(undefined);
+                select(h);
+                show(false);
+                list([]);
+                void run(() => load(h));
+              }}
+              cancel={host ? () => show(false) : undefined}
+              submit={(connect, invited) => {
+                if (invited) lockInvite?.(true);
+                void run(async () => {
+                  const config = await connect();
+                  const h = {
+                    url: base(config.url),
+                    nickname: config.nickname,
+                    key: config.key,
+                  };
+                  if (invited) {
+                    await remember(h, true);
+                    setHosts(await savedHosts());
+                    offer(undefined);
+                    select(h);
+                    list([]);
+                    show(false);
+                  }
+                  const rows = await load(h, !invited);
+                  const target =
+                    invited && rows.find((row) => row.id === config.projectId);
+                  if (target) {
+                    const local = matching(target.repo)[0];
+                    selectTransport("");
+                    pick(target);
+                    folder(local || "");
+                    copy(!local && !!target.repo);
+                  }
+                }).finally(() => {
+                  if (invited) lockInvite?.(false);
+                });
+              }}
+            />
+            {!url && !incoming && (
+              <details className="localHostSetup">
+                <summary>Host on this computer</summary>
+                <LocalHost
+                  compact
+                  disabled={busy}
+                  connect={async (h) => {
+                    await load(
+                      { ...h, nickname: config?.nickname || "You" },
+                      true,
+                    );
+                  }}
+                />
+              </details>
+            )}
+          </>
         ) : creating ? (
           <>
             <h3>Share with server</h3>

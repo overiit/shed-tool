@@ -10,6 +10,8 @@ import { EditorOpen } from "./code";
 import {
   X,
   FolderOpen,
+  Plus,
+  GitBranch,
   BookOpenText,
   LaptopMinimal,
   Server,
@@ -305,6 +307,7 @@ export function Projects({
             aria-pressed={mode === op}
             onClick={() => O(mode)}
           >
+            {[<FolderOpen />, <Plus />, <GitBranch />][i]}
             {["Open folder", "Create project", "Clone"][i]}
           </button>
         ))}
