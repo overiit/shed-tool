@@ -143,6 +143,8 @@ export class Workspace {
   }
   connect = async (config: Config) => {
     let status = "Connecting";
+    let activate!: () => void;
+    const installed = new Promise<void>((ready) => (activate = ready));
     const client = new SyncClient(config, {
       onRejected: (eventId) => {
         if (client !== this.client) return;
@@ -168,7 +170,10 @@ export class Workspace {
         this.failedMedia.clear();
         for (const row of failed) this.restoreMedia(client, row);
       },
-      onEvents: (events) => this.receive(client, events),
+      onEvents: async (events) => {
+        await installed;
+        await this.receive(client, events);
+      },
       onPeers: (peers) => {
         if (this.client === client) {
           this.peers = peers;
@@ -238,6 +243,7 @@ export class Workspace {
         throw e;
       }
     } finally {
+      activate();
       if (this.opening === client) this.opening = undefined;
     }
   };
@@ -263,17 +269,11 @@ export class Workspace {
     for (const e of events) {
       if (this.client !== client) return;
       if (e.seq <= this.p.lastSeq) continue;
+      let applied: string | undefined;
+      let previous: import("./SharedWorkspaces").SharedTree[] | undefined;
       if (e.kind === "workspaces" && validEvent(e) && inventory(e.payload)) {
-        const previous = this.p.teamTrees?.find(
-          (i) => i.device === e.deviceId,
-        )?.trees;
-        noteUpdate(
-          this.p.activity,
-          e,
-          client.profile.deviceId,
-          undefined,
-          previous,
-        );
+        previous =
+          this.p.teamTrees?.find((i) => i.device === e.deviceId)?.trees ?? [];
         this.p.teamTrees = [
           ...(this.p.teamTrees || []).filter((i) => i.device !== e.deviceId),
           {
@@ -301,12 +301,34 @@ export class Workspace {
         }
       } else if (e.kind === "message" || e.kind === "entry") {
         if (desktopEvent(e)) {
-          const applied = this.applyEvent(client, e);
-          noteUpdate(this.p.activity, e, client.profile.deviceId, applied);
+          applied = this.applyEvent(client, e);
         } else this.notify("Skipped invalid sync update " + e.seq);
       }
       if (this.client !== client) return;
       this.p.lastSeq = e.seq;
+      if (applied || previous) {
+        try {
+          const others = previous?.length
+            ? this.p.teamTrees?.flatMap((i) =>
+                i.device === e.deviceId || i.device === client.profile.deviceId
+                  ? []
+                  : i.trees,
+              )
+            : undefined;
+          noteUpdate(
+            this.p.activity,
+            e,
+            client.profile.deviceId,
+            applied,
+            previous,
+            others,
+          );
+        } catch {
+          this.notify(
+            "Skipped a team activity preview. The shared update was saved.",
+          );
+        }
+      }
       this.save();
     }
   }
@@ -541,7 +563,7 @@ export class Workspace {
           ...row,
           baseline: mine || prior.baseRevision === revision,
         };
-        return;
+        return prior.baseRevision === revision ? undefined : id;
       }
       upsert(this.p.entries, row);
       target = prior || row;

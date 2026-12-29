@@ -60,7 +60,9 @@ Select a task and choose **Start in new workspace**. The attached task holds its
 
 Team work lists shared workspaces and conversations. For an optional note on an exact pushed commit, right-click a workspace and choose **Revision notes**. Review the conversation before sharing earlier messages and attachments.
 
-After the initial sync, **Team work** shows the latest change per shared task, document, conversation, revision or workspace from other devices. Open a row to review it. **Mark all as seen** clears the count on this device. The most recent 50 items are kept locally for this project. **Draft activity summary request** opens a fresh read-only chat with teammate names, shared titles and statuses from the last day. Review the draft before sending it.
+After the initial sync, **Team work** shows the latest change per shared task, document, conversation, revision or workspace from other devices. Opening a row marks it as seen. **Mark all as seen** clears the count on this device. The most recent 50 items are kept locally for this project. **Draft activity summary request** opens a fresh read-only chat with delegation disabled. Its draft uses teammate names, shared titles and statuses from the last day. Review the draft before sending it.
+
+The activity list belongs to a server address and project ID. Open a different server through **Server projects** to start a separate profile. Queued uploads stay with the original address and key. Before changing the address of a server, let uploads finish and keep the original connection until you verify the new one.
 
 ## Install
 
