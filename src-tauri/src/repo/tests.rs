@@ -1285,6 +1285,9 @@ fn shared_test_only_prepares_the_pushed_version() {
     assert!(query(b, &["rev-parse", "--verify", "refs/heads/playtest"]).is_err());
     save(a, "scene", "new version");
     query(a, &["push", "origin", "playtest"]).unwrap();
+    query(b, &["fetch", "origin"]).unwrap();
+    let pinned = primary::prepare(b, &args).unwrap();
+    assert_eq!(load(&pinned.path().join("files"), "scene"), "shared");
     run(b, "sharedPreview", args.clone()).unwrap();
     assert!(primary::prepare(b, &args).is_err());
     query(a, &["push", "origin", "--delete", "playtest"]).unwrap();

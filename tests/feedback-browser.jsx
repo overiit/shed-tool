@@ -96,6 +96,14 @@ window.reportVersion = () =>
   );
 window.calls = [];
 mockIPC((cmd, { service, op, args }) => {
+  if (op === "cancelPreview") {
+    if (args.id === window.pendingPreview) {
+      window.cancelled = true;
+      window.finishPreview();
+      return true;
+    }
+    throw Error("Unknown request");
+  }
   if (
     cmd !== "request" ||
     service !== "git" ||
@@ -103,9 +111,16 @@ mockIPC((cmd, { service, op, args }) => {
     args.branch !== "lighting"
   )
     throw Error("Unexpected native call");
+  if (window.pending) {
+    window.pendingPreview = args.id;
+    return new Promise((_, reject) => {
+      window.finishPreview = () => reject("Download cancelled");
+    });
+  }
   window.calls.push(op);
   if (window.offline) throw Error("Cannot verify the pushed version");
   return {
+    address: "https://git.example.test/kitchen/dinner.git",
     tracking: "refs/remotes/origin/lighting",
     local: {
       sha: "a".repeat(40),
