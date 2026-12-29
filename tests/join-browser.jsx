@@ -9,8 +9,10 @@ const head = "b".repeat(40);
 localStorage.setItem("shed.mode", "personal");
 localStorage.setItem("autoUpdates", "off");
 localStorage.setItem("setup." + root, "done");
-localStorage.setItem("last", root);
-localStorage.setItem("projects", JSON.stringify([root]));
+if (!window.firstRun) {
+  localStorage.setItem("last", root);
+  localStorage.setItem("projects", JSON.stringify([root]));
+}
 window.isTauri = true;
 mockWindows("main");
 mockConvertFileSrc();

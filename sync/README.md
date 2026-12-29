@@ -58,11 +58,15 @@ Linked clients keep queued edits on the device and retry automatically after res
 ## Connect a team
 
 1. Open a local project and enter the server address, nickname and API key. Accept the sharing notice and choose **Choose project**. Select the corresponding project. Only the server owner can create one. A Git remote is optional. Reuse the server and key when opening other repositories. For runners, copy the exact project URL shown in Shed, including any `/p/<id>` suffix.
-2. As owner, choose a member label and create a 24-hour, one-time invitation. Send the address and code privately. The recipient chooses Invitation code. Alternatively issue a generated or custom member key. Invites create a member key when redeemed. Revoking a member key ends its future server access.
+2. As owner, choose a member label and create a 24-hour, one-time invitation. Send the link privately. Paste it on the **Open a project** screen or under **Server projects > Add server**. Check the destination, enter a nickname and accept. The link opens that project's folder choice, but the new member key grants access to the whole server. If acceptance is interrupted, choose **Retry invitation** in the same window within 10 minutes. For an unavailable link, request a replacement and choose **Use another invitation**. Ask the owner to revoke any unused sign-in first.
 3. Everyone with a valid key can read the entire project history, download its media and append updates. The server stamps events and presence with the key ID and label. Issue a separate key per person. Nicknames and device IDs remain self-declared. This is a trusted-team service. The server and storage provider can read shared content. Review agent transcripts, tool output and attachments for secrets. The desktop stores the API key locally in IndexedDB for reconnect. Cursor and unsent typing text each require opt-in.
 4. To transfer work, commit and push a branch through Git. Share the revision and selected conversation. This also sends earlier messages, replies, tool activity and attachments from that thread. Drafts and local checkpoint IDs stay local. Wait for the sync outbox to drain before signing off. Your teammate can fetch that branch, verify the revision, restore LFS files, open the conversation and run the project locally while your device is offline. Without a Git remote, transfer Git objects separately. This service cannot recover unpushed edits.
 5. To share older tasks, docs and licenses, open Team sync, expand Share local changes, select the records and choose Share selected. This includes attachments. The desktop does not automatically upload older local records on connect.
 6. The client queues events and media in IndexedDB. A queued upload survives a restart and resumes when the same origin, project, device ID and API key reconnect. Keep local site data and credentials until it drains. Network, authentication, rate limit and server failures retry in order. Permanent request errors such as HTTP 413 move to Rejected uploads in Team sync. Retry files before dependent messages, or discard the rejected uploads. Oversized files or events are rejected before enqueue. Disconnecting stops network activity and leaves unsent data on the device.
+
+### Recovering a lost invitation response
+
+For API clients, generate a fresh random 32-byte `claim` per invitation and encode it as 64 lowercase hex characters. Treat it as a secret. If the reply is lost, resend the same code and claim to the exact same server and project path within 10 minutes. Shed can return the original member key while it is active. The server stores a receipt digest, random salt and member and project IDs. It never saves the plaintext claim or member key. Never log the code, claim or response. A different claim cannot replay a consumed invitation. Older clients without claims and older servers without receipts require a replacement invitation if a response is lost.
 
 ## Start without a Git host
 
@@ -189,7 +193,7 @@ without headers are treated as protocol 1. Runners must send both headers.
 | POST storage/migrate | Owner sends `{target:"local"}` or `{target:"remote"}`. Returns 202 and storage status. A busy server returns 409. |
 | POST storage/cancel | Owner requests cancellation at the next transfer boundary. Returns storage status. |
 | DELETE storage/remote | Owner removes hosted credentials after migration to local storage. Returns storage status. |
-| POST join | Send `{code}` without a token. Returns `{project,path,id,key}` once. Persist the server-wide member key securely. |
+| POST join | Send `{code,claim?}` without a bearer token. Returns `{project,path,id,key}`. Persist the server-wide member key securely. |
 | POST invites | Owner sends `{label}` and receives `{code,expires}`. |
 | GET keys | Owner receives a list of member `{id,label}` records. |
 | POST keys | Owner sends `{label,key?}` and receives `{id,key}`. Omit the key to generate it. |

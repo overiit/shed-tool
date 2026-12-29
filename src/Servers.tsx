@@ -534,18 +534,24 @@ export function Servers({
                     key: config.key,
                   };
                   if (invited) {
-                    await remember(h, true);
                     setHosts(await savedHosts());
-                    offer(undefined);
-                    select(h);
-                    list([]);
-                    show(false);
                   }
                   const rows = await load(h, !invited);
+                  if (invited) offer(undefined);
                   const target =
-                    invited && rows.find((row) => row.id === config.projectId);
+                    invited &&
+                    rows.find(
+                      (row) =>
+                        row.id === config.projectId &&
+                        projectUrl(h.url, row.path) === config.url,
+                    );
+                  if (invited && config.projectId && !target)
+                    throw Error(
+                      "Your sign-in is saved. The invited project is unavailable. Ask the owner to check whether it was archived.",
+                    );
                   if (target) {
                     const local = matching(target.repo)[0];
+                    share(false);
                     selectTransport("");
                     pick(target);
                     folder(local || "");

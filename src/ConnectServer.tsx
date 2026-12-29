@@ -4,10 +4,12 @@ import {
   projectUrl,
   SyncClient,
   HttpError,
+  GatewayError,
+  InvitationError,
   directory,
   type Config,
 } from "../sync/client";
-import { base, parseInvite, type Host } from "./hosts";
+import { base, parseInvite, remember, type Host } from "./hosts";
 import { VersionCheck } from "./ConnectionCheck";
 
 export function ConnectServer({
@@ -34,12 +36,26 @@ export function ConnectServer({
   const [fromLink, linked] = useState(!!initial.invitation);
   const [error, fail] = useState("");
   const [redeemed, retain] = useState<Config>();
+  const [issue, report] = useState<InvitationError>();
+  const [replace, changeLink] = useState(false);
+  const [draft, setDraft] = useState("");
+  const rejected = issue?.retry === false;
+  function replacement(text: string) {
+    if (!text.includes("#invite=")) {
+      fail("Paste the full link, including the invitation code.");
+      return;
+    }
+    change(text);
+  }
   function change(value: string) {
+    report(undefined);
     clearError();
     fail("");
     try {
       const link = parseInvite(value);
       if (link) {
+        setDraft("");
+        changeLink(false);
         address(link.url);
         linked(true);
         useInvite(true);
@@ -50,12 +66,28 @@ export function ConnectServer({
       if (value !== url && secret) key("");
       address(value);
     } catch {
-      fail("Check the invitation and paste the full link.");
+      fail(
+        "This link looks incomplete. Paste the full invitation from the owner.",
+      );
+      linked(false);
+      address("");
       key("");
     }
   }
+  async function save(member: Config) {
+    try {
+      await remember(member, true);
+    } catch {
+      throw Error(
+        "Could not save your sign-in on this device. Check available disk space and retry in this window.",
+      );
+    }
+  }
   async function connect() {
-    if (redeemed) return redeemed;
+    if (redeemed) {
+      await save(redeemed);
+      return redeemed;
+    }
     const server = base(url);
     if (!invite)
       return { url: server, key: secret.trim(), nickname: nick.trim() };
@@ -63,43 +95,104 @@ export function ConnectServer({
     if (prior) {
       try {
         const { projects } = await directory(server, prior.key);
+        const target = projectUrl(url);
+        const directoryOnly = !fromLink && server === target;
         const existing = projects.find(
-          (row) => !!row.path && projectUrl(server, row.path) === url,
+          (row) =>
+            ((!!row.path || fromLink) &&
+              projectUrl(server, row.path) === target) ||
+            (!row.path && target === projectUrl(server, "/p/" + row.id)),
         );
-        if (existing)
-          return {
+        if (existing || directoryOnly) {
+          const current = {
             ...prior,
-            url,
-            projectId: existing.id,
+            url: existing ? projectUrl(server, existing.path) : server,
+            projectId: existing?.id,
             nickname: nick.trim(),
           };
+          await save(current);
+          return current;
+        }
         throw Error(
           "This project is missing from your saved server. Open the saved server or ask its owner for a new link. This invitation is unused.",
         );
       } catch (e) {
-        if (!(e instanceof HttpError && [401, 403].includes(e.code))) throw e;
+        if (
+          !(e instanceof HttpError) ||
+          e instanceof GatewayError ||
+          e.code !== 401
+        )
+          throw e;
       }
     }
-    const member = await SyncClient.join(url, secret.trim(), nick.trim());
-    retain(member);
-    return member;
+    try {
+      const member = await SyncClient.join(
+        url,
+        secret.trim(),
+        nick.trim(),
+        async (config) => {
+          retain(config);
+          report(undefined);
+          await save(config);
+        },
+      );
+      return member;
+    } catch (e) {
+      if (e instanceof InvitationError) report(e);
+      throw e;
+    }
   }
   const returning = fromLink && hosts.find((h) => h.url === base(url));
+  const savedAddress =
+    invite &&
+    !fromLink &&
+    hosts.some((h) => {
+      try {
+        return h.url === base(url);
+      } catch {
+        return false;
+      }
+    });
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
+        if (busy || rejected) return;
+        if (replace) return replacement(draft);
+        if (!secret.trim() || !nick.trim()) return;
         submit(connect, invite);
       }}
     >
-      {initial.invitation ? (
+      {replace ? (
+        <label>
+          New invitation link
+          <input
+            type="password"
+            autoComplete="off"
+            autoFocus
+            aria-label="New invitation link"
+            placeholder="Paste the full link from the owner"
+            value={draft}
+            onChange={(e) => {
+              fail("");
+              setDraft(e.target.value);
+            }}
+            onPaste={(e) => {
+              e.preventDefault();
+              replacement(e.clipboardData.getData("text/plain").trim());
+            }}
+          />
+        </label>
+      ) : initial.invitation ? (
         <div className="joinTarget">
           <strong>
             <bdi dir="ltr">{base(url)}</bdi>
           </strong>
-          <small>
-            Invitation recognized. Continue only if you trust this server.
-          </small>
+          {!issue && !redeemed && (
+            <small>
+              Invitation recognized. Continue only if you trust this server.
+            </small>
+          )}
         </div>
       ) : (
         <>
@@ -122,7 +215,7 @@ export function ConnectServer({
         </>
       )}
       {error && <p role="alert">{error}</p>}
-      {!error && !busy && !redeemed && (
+      {!replace && !error && !busy && !redeemed && !issue && (
         <VersionCheck
           key={url + invite}
           address={url}
@@ -142,7 +235,11 @@ export function ConnectServer({
           onChange={(e) => nickname(e.target.value)}
         />
       </label>
-      {returning ? (
+      {redeemed ? (
+        <small>
+          Invitation accepted. Retry loading the project with your new sign-in.
+        </small>
+      ) : replace || (issue && fromLink) ? null : returning ? (
         <small>
           Already connected. Shed will try your saved key first. If it still
           works, your invitation stays unused.
@@ -172,6 +269,7 @@ export function ConnectServer({
                 onClick={() => {
                   if (invite !== (i === 0)) {
                     clearError();
+                    report(undefined);
                     useInvite(i === 0);
                     key("");
                   }
@@ -193,30 +291,63 @@ export function ConnectServer({
             value={secret}
             onChange={(e) => {
               clearError();
+              report(undefined);
               key(e.target.value);
             }}
           />
           <small>
-            {invite
-              ? "Use a one-time invitation from the server owner."
-              : "You can find this key on your server or ask the owner for an invitation."}{" "}
+            {savedAddress
+              ? "Shed will use your saved sign-in if it still works. Your code will stay unused. Paste a full invitation link to open a specific project."
+              : invite
+                ? "Use a one-time invitation from the server owner."
+                : "You can find this key on your server or ask the owner for an invitation."}{" "}
             Nothing is shared until you link a project.
           </small>
         </>
       )}
       <div className="row">
-        <button
-          className="primary"
-          disabled={busy || !!error || !secret.trim() || !nick.trim()}
-        >
-          {redeemed
-            ? "Retry connection"
-            : invite
-              ? returning
-                ? "Continue"
-                : "Accept invitation"
-              : "Connect server"}
-        </button>
+        {replace ? (
+          <button className="primary" disabled={!draft.trim()}>
+            Check link
+          </button>
+        ) : (
+          !rejected && (
+            <button
+              className="primary"
+              disabled={
+                busy || replace || !!error || !secret.trim() || !nick.trim()
+              }
+            >
+              {redeemed
+                ? "Retry connection"
+                : issue?.retry
+                  ? "Retry invitation"
+                  : invite
+                    ? returning
+                      ? "Continue"
+                      : "Accept invitation"
+                    : "Connect server"}
+            </button>
+          )
+        )}
+        {!busy && (redeemed || (fromLink && issue)) && (
+          <button
+            type="button"
+            className={rejected ? "primary" : "outline"}
+            onClick={() => {
+              clearError();
+              fail("");
+              report(undefined);
+              retain(undefined);
+              key("");
+              address("");
+              linked(false);
+              changeLink(true);
+            }}
+          >
+            Use another invitation
+          </button>
+        )}
         {returning && !redeemed && (
           <button
             type="button"
