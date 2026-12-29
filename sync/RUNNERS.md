@@ -32,7 +32,7 @@ Choose a platform and select **Build a ZIP** for downloadable results. Review th
 
 Expand the setup check in the review to see what the device found. An approved build runner checks Git, Git LFS, its checkout marker, helper file, temporary folder access, and whether that folder has at least 2 GiB free. It looks up a recognized first command on PATH. It never runs project commands for this check. Custom scripts, tool versions, project dependencies, available commits and total space needed still require review. The check is advisory.
 
-The runner sends flags and recognized tool names with its existing poll, without arguments, absolute paths or exact disk sizes. Reports are visible to the owner and the member assigned to that device. The server keeps them in memory and stops displaying them within 20 seconds without a new report. Old servers and runners continue to work without a check. Nothing starts until you confirm **Run once**.
+The runner sends flags and recognized tool names with its existing poll, without arguments, absolute paths or exact disk sizes. Reports are visible to the owner and the member assigned to that device. The server keeps them in memory and stops sending them within 20 seconds without a new report. A review left open keeps the last result with a warning once it expires. Old servers and runners continue to work without a check. Nothing starts until you confirm **Run once**.
 
 Open **View build** on the finished job in chat, or search **Recent builds** by device, ZIP name or short commit ID. Save and inspect the ZIP before running anything from it.
 

@@ -112,6 +112,7 @@ await browserFixture("runner-check", async (p, open, origin) =>
         if (r.url().includes("/submit")) sent.push("job");
       });
       await p.setViewportSize({ width: 980, height: 940 });
+      await p.clock.install();
       await p.evaluate((c) => window.setup(c), config);
       const review = p.getByRole("dialog", { name: "Review runner command" });
       const action = async (name) => {
@@ -155,6 +156,11 @@ await browserFixture("runner-check", async (p, open, origin) =>
           .locator(".dialogbody")
           .evaluate((el) => el.clientWidth >= el.scrollWidth),
       );
+      await cancel();
+      const held = await action("Build for Apple");
+      await p.clock.fastForward(22000);
+      await held.getByText(/Earlier check/).waitFor();
+      assert.match(await held.innerText(), /xcodebuild/);
       await cancel();
       assert.equal(sent.length, 0);
       assert(!existsSync(marker));

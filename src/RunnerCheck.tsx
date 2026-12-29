@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { Device } from "../sync/runner-api";
 import { validCheck } from "../sync/runner-check";
 
-export function actionCheck(device: Device, action: string) {
+export function actionCheck(device: Device, action: string, review = false) {
   const { check, actions, checkUntil } = device;
   const index = actions.indexOf(action);
   if (
@@ -13,7 +13,7 @@ export function actionCheck(device: Device, action: string) {
     device.compatible === false ||
     index < 0 ||
     !checkUntil ||
-    Date.now() >= checkUntil ||
+    (!review && Date.now() >= checkUntil) ||
     !validCheck(check, actions.length)
   )
     return;
@@ -26,9 +26,7 @@ export function actionCheck(device: Device, action: string) {
   if (!check.temporary)
     issues.push("The temporary workspace folder needs write access.");
   if (check.disk === "low")
-    issues.push(
-      "Less than 2 GiB free for temporary files. Free space before building.",
-    );
+    issues.push("Less than 2 GiB free. Check how much space this task needs.");
   if (tool && !tool.found && (tool.name !== "git" || check.git))
     issues.push(
       tool.name === "xcodebuild" && !device.platform.startsWith("darwin")
@@ -44,12 +42,12 @@ export function actionCheck(device: Device, action: string) {
   if (!tool) notes.push("Custom command. Check its tools on the runner.");
   if (check.disk === "unknown") notes.push("Free space could not be checked.");
   const found = [
-    tool?.found && tool.name !== "git" && tool.name,
-    check.git && "Git",
-    check.lfs && "Git LFS",
+    tool?.found && tool.name !== "git" && tool.name + " on PATH",
+    check.git && "Git on PATH",
+    check.lfs && "Git LFS on PATH",
     check.helper && "helper file",
     check.checkout && "Git folder",
-    check.temporary && "writable temp folder",
+    check.temporary && "temp folder",
     check.disk === "ok" && "at least 2 GiB free",
   ]
     .filter(Boolean)
@@ -72,7 +70,8 @@ export function RunnerCheck({
     );
     return () => window.clearTimeout(timer);
   }, [device.checkUntil]);
-  const report = actionCheck(device, action);
+  const report = actionCheck(device, action, true);
+  const stale = Date.now() >= (device.checkUntil ?? 0);
   if (!report)
     return (
       <small>
@@ -85,15 +84,23 @@ export function RunnerCheck({
     <details
       className="runnerCheck"
       open={!!issues.length}
-      data-warning={!!issues.length}
+      data-warning={stale || !!issues.length}
     >
       <summary>
-        {issues.length
-          ? "Check the runner setup"
-          : notes.length
-            ? "Some requirements could not be checked"
-            : "Basic checks passed"}
+        {stale
+          ? "Earlier check, setup may have changed"
+          : issues.length
+            ? "Check the runner setup"
+            : notes.length
+              ? "Some requirements could not be checked"
+              : "Basic tools found"}
       </summary>
+      {stale && (
+        <small>
+          Reopen this review for a new check. The results below are from the
+          earlier connection.
+        </small>
+      )}
       {issues.map((issue) => (
         <p key={issue}>{issue}</p>
       ))}
@@ -102,8 +109,8 @@ export function RunnerCheck({
       ))}
       {found && <small>Found {found}.</small>}
       <small>
-        Shed looked for the first tool without running the command. Versions,
-        project dependencies, available commits and total space needed are
+        Shed looked for the first tool without running the command. Tool
+        versions, project dependencies, available commits and required space are
         unverified.
       </small>
     </details>
