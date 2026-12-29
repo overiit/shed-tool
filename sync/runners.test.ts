@@ -255,6 +255,7 @@ test("idle runners wake for work and reauthenticate before receiving it", async 
     (await runnerCall(runner, "next", { wait: true, checkVersion: 1 }))
       .pollAgain,
   ).toBeUndefined();
+  const revoking = performance.now();
   const revoked = wait();
   expect((await Promise.race(revoked)).pollAgain).toBeUndefined();
   await runnerCall(owner, "revoke", { id });
@@ -262,7 +263,7 @@ test("idle runners wake for work and reauthenticate before receiving it", async 
     approved: false,
     cancel: true,
   });
-
+  expect(performance.now() - revoking).toBeLessThan(1500);
   await expect(runnerCall(runner, "next", { wait: true })).rejects.toThrow(
     "revoked",
   );
