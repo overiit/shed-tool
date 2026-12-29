@@ -33,6 +33,36 @@ fn load(root: &Path, path: &str) -> String {
 }
 
 #[test]
+fn check_state_follows_saved_files_and_branches() {
+    let (_temp, root) = repo();
+    let state = || run(&root, "checkState", json!({})).unwrap();
+    assert_eq!(state()["head"], "");
+    save(&root, ".gitignore", "build/");
+    save(&root, "version", "v1");
+    let clean = state();
+    assert_eq!(clean["branch"], "main");
+    assert_eq!(clean["dirty"], 0);
+    fs::create_dir(root.join("build")).unwrap();
+    fs::write(root.join("build/output"), "ignored").unwrap();
+    assert_eq!(state(), clean);
+    fs::write(root.join("version"), "v2").unwrap();
+    let dirty = state();
+    assert_eq!(dirty["dirty"], 1);
+    fs::write(root.join("version"), "v3").unwrap();
+    assert_ne!(state(), dirty);
+    fs::write(root.join("version"), "v1").unwrap();
+    assert_eq!(state(), clean);
+    fs::write(root.join("new"), [0, 2, 4]).unwrap();
+    let new = state();
+    fs::write(root.join("new"), [0, 2, 5]).unwrap();
+    assert_ne!(state(), new);
+    fs::remove_file(root.join("new")).unwrap();
+    query(&root, &["switch", "-c", "test"]).unwrap();
+    assert_eq!(state()["head"], clean["head"]);
+    assert_ne!(state()["stamp"], clean["stamp"]);
+}
+
+#[test]
 fn primary_branch_order_is_independent_of_the_active_checkout() {
     let (_temp, root) = repo();
     save(&root, "item", "Main");

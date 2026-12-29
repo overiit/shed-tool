@@ -13,7 +13,7 @@ fn porcelain(root: &Path) -> Result<String> {
     )
 }
 
-fn parse_changes(raw: &str) -> Result<Vec<Value>> {
+pub(super) fn parse_changes(raw: &str) -> Result<Vec<Value>> {
     let mut files = vec![];
     let mut records = raw.split_terminator('\0');
     while let Some(record) = records.next() {

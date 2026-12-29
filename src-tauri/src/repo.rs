@@ -8,6 +8,8 @@ use std::process::{Command, Stdio};
 mod checkpoint;
 #[path = "repo/download.rs"]
 pub(crate) mod download;
+#[path = "repo/checks.rs"]
+mod checks;
 #[path = "repo/maintenance.rs"]
 mod maintenance;
 #[path = "repo/runner.rs"]
@@ -630,6 +632,7 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
     }
     let root = top.as_path();
     let value = match op {
+        "checkState" => return checks::state(root),
         "init" | "clone" | "status" | "open" => return status::info(root),
         "remoteUrl" => {
             let branch = query(root, &["branch", "--show-current"])?;
