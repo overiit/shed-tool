@@ -1,5 +1,7 @@
 #[path = "agents/accounts.rs"]
 pub(crate) mod accounts;
+#[path = "agents/connection.rs"]
+mod connection;
 #[path = "agents/context.rs"]
 mod context;
 #[path = "agents/delegation.rs"]
@@ -105,6 +107,8 @@ pub fn run(
         "stage" | "staged" | "unstage" => staging::run(root, op, args),
         "accounts" => accounts::manage(&args),
         "status" => Ok(process::status(accounts::selected()?)),
+        "providerStatus" => connection::status(&args),
+        "connectionTest" => connection::check(&args),
         "cancel" => Ok(json!({"cancelled":Job::cancel(args["id"].as_str().unwrap_or_default())})),
         "run" | "title" => {
             let mut req: Request =

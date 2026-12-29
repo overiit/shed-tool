@@ -210,6 +210,43 @@
 .prefBody section {
   min-width: 0;
 }
+.setupAccounts {
+  margin: 12px 0;
+}
+.providerSetup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  border-top: 1px solid var(--line);
+  padding: 16px 0 6px;
+  overflow-wrap: anywhere;
+}
+.providerSetup button {
+  white-space: normal;
+}
+.providerSetup strong {
+  font-size: 15px;
+}
+.providerSetup span[role="status"] {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  color: var(--accent);
+}
+.providerSetup span[role="status"].connected {
+  color: var(--text);
+}
+.providerSetup summary {
+  cursor: pointer;
+  color: var(--hint);
+}
+.providerSetup p {
+  margin: 0;
+}
+.providerProfile select {
+  max-width: 100%;
+}
 .prefLine {
   display: flex;
   align-items: center;

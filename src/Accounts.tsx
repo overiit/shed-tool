@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
-import { Plus, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Plus, X, Check, ExternalLink } from "lucide-react";
 import { call } from "./native";
 import { Shell, type Program } from "./terminal";
 import { uuid } from "./state";
-import { confirmAction } from "./confirm";
+import { confirmAction, chooseAction } from "./confirm";
 import { validProfile, type ProviderName } from "../sync/runner-accounts";
 import type { AccessKey } from "../sync/client";
 
@@ -23,13 +23,352 @@ function options(items: string[]) {
   ));
 }
 
-export function Accounts({
+const guides = {
+  codex: "https://developers.openai.com/codex/cli/",
+  claude: "https://code.claude.com/docs/en/quickstart",
+};
+type State = {
+  profile: string;
+  installed: boolean;
+  version: string;
+  loggedIn: boolean;
+  authChecked: boolean;
+  missingFlags: string[] | null;
+  testMessage?: string;
+};
+function ProviderSetup({
   root,
+  provider,
+  profile,
+  locked,
+  sign,
   refresh,
+  testing,
+  addProfile,
+  children,
 }: {
   root: string;
+  provider: ProviderName;
+  profile: string;
+  locked: boolean;
+  sign: (op: string) => void;
   refresh: () => void;
+  testing: (value: boolean) => void;
+  addProfile: () => void;
+  children: React.ReactNode;
 }) {
+  const [state, set] = useState<State>();
+  const [warning, warn] = useState("");
+  const [pending, test] = useState(false);
+  const [expired, reauthenticate] = useState(false);
+  const [stopping, stop] = useState(false);
+  const [passed, pass] = useState(false);
+  const alive = useRef(false);
+  const check = useRef("");
+  const name = names[provider];
+  async function cancel() {
+    const id = check.current;
+    if (!id) return;
+    for (const delay of [0, 150, 500]) {
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+      if (check.current !== id) return;
+      const result = await call<{ cancelled: boolean }>(
+        "agent",
+        root,
+        "cancel",
+        { id },
+      ).catch(() => undefined);
+      if (result?.cancelled) return;
+    }
+    if (alive.current && check.current === id) {
+      stop(false);
+      warn("Could not stop the request. Waiting for the provider.");
+    }
+  }
+  useEffect(() => {
+    let current = true;
+    alive.current = true;
+    call<State>("agent", root, "providerStatus", { provider })
+      .then((s) => {
+        if (current && s.profile === profile) set(s);
+        else if (current) warn("The active profile changed. Check again.");
+      })
+      .catch(() => {
+        if (current)
+          warn(
+            "Cannot check this profile. Close any other sign-in windows and check again.",
+          );
+      });
+    return () => {
+      current = false;
+      alive.current = false;
+      void cancel();
+    };
+  }, [root, profile, provider]);
+  const unavailable = state && !state.installed;
+  const updated = state?.missingFlags?.length;
+  const blocked = provider === "claude" && !!updated && !state?.testMessage;
+  const ready = state?.loggedIn && state.installed;
+  const connected = ready && !blocked && !expired;
+  const incomplete =
+    state?.installed && (!state.authChecked || !state.missingFlags);
+  const reason = !state
+    ? warning
+      ? "Check failed"
+      : "Checking..."
+    : unavailable
+      ? "Tool unavailable"
+      : blocked
+        ? "Update required"
+        : expired
+          ? "Check sign-in"
+          : !state.authChecked
+            ? "Sign-in unknown"
+            : !ready
+              ? "Sign in needed"
+              : passed
+                ? "Reply received"
+                : "Signed in";
+  const guide = async () => {
+    try {
+      await call("assets", root, "web", { path: guides[provider] });
+    } catch {
+      warn("Open this page in your browser: " + guides[provider]);
+    }
+  };
+  async function send() {
+    if (!state || locked || !ready || !state.testMessage || check.current)
+      return;
+    const text =
+      "Use " +
+      name +
+      " / " +
+      label(profile) +
+      " on this computer? This sends one request to the provider and may use your plan allowance or incur charges.\n\n" +
+      state.testMessage +
+      "\n\nShed uses an empty folder without project files or chat history. The reply is not added to your chat or shared with teammates.";
+    if (
+      (await chooseAction("Send test message?", text, "Send test message")) !==
+        "accept" ||
+      !alive.current ||
+      check.current
+    )
+      return;
+    const id = (check.current = "check-" + uuid());
+    test(true);
+    testing(true);
+    reauthenticate(false);
+    pass(false);
+    warn("");
+    try {
+      const result = await call<{
+        received?: boolean;
+        cancelled?: boolean;
+        error?: string;
+        signIn?: boolean;
+      }>("agent", root, "connectionTest", {
+        provider,
+        profile,
+        id,
+        approved: true,
+        message: state.testMessage,
+      });
+      if (check.current === id) {
+        pass(!!result.received);
+        reauthenticate(!!result.signIn);
+        warn(
+          result.cancelled
+            ? "Test stopped. The provider may have received the message."
+            : result.error || "",
+        );
+      }
+    } catch (e) {
+      if (check.current === id) warn(String(e));
+    } finally {
+      check.current = "";
+      if (alive.current) {
+        stop(false);
+        test(false);
+        testing(false);
+      }
+    }
+  }
+  const showHelp = unavailable || updated || incomplete;
+  return (
+    <section aria-label={name} className="providerSetup">
+      <div className="row wrap">
+        <strong className="grow">{name}</strong>
+        <span role="status" className={connected ? "connected" : ""}>
+          {connected && <Check size={15} />}
+          {reason}
+        </span>
+      </div>
+      {state?.version && <small>{state.version}</small>}
+      {unavailable ? (
+        <p>
+          Open the official guide and install the command line tool for your
+          computer. A desktop app alone may not include it. Return here and
+          check again. If it is still missing, restart Shed.
+        </p>
+      ) : blocked ? (
+        <p>
+          This Claude Code version cannot run in Shed. Update it using the
+          guide, then check again.
+        </p>
+      ) : state?.installed && !state.authChecked ? (
+        <p>
+          Could not verify the current sign-in. Check the tool installation and
+          try again.
+        </p>
+      ) : state && !ready ? (
+        <p>
+          Sign in through {name} and follow the browser instructions. Keep
+          sign-in codes private.
+        </p>
+      ) : null}
+      {updated ? (
+        <details>
+          <summary>
+            {blocked
+              ? "Missing features"
+              : state?.testMessage
+                ? "Update recommended for some features"
+                : "Update to enable connection testing"}
+          </summary>
+          <small>Missing options: {state?.missingFlags?.join(", ")}</small>
+        </details>
+      ) : incomplete && state?.authChecked ? (
+        <small>
+          Could not verify which options are supported. Update the tool or check
+          again.
+        </small>
+      ) : null}
+      {state && (
+        <div className="row wrap">
+          {showHelp ? (
+            <button
+              className={unavailable ? "primary" : "outline"}
+              onClick={guide}
+            >
+              <ExternalLink />
+              {name} setup guide
+            </button>
+          ) : null}
+          {state.installed && !ready && state.authChecked && !blocked && (
+            <button
+              className="primary"
+              disabled={locked}
+              onClick={() => sign("login")}
+            >
+              Sign in
+            </button>
+          )}
+          {state.installed && !blocked && (!state.authChecked || expired) && (
+            <button
+              className="outline"
+              disabled={locked}
+              onClick={async () => {
+                if (
+                  (await confirmAction(
+                    "Sign in again with " +
+                      name +
+                      " / " +
+                      label(profile) +
+                      "? This may change the account used by other apps on this computer.",
+                  )) &&
+                  alive.current
+                )
+                  sign("login");
+              }}
+            >
+              Sign in again
+            </button>
+          )}
+          {pending ? (
+            <button
+              disabled={stopping}
+              onClick={() => {
+                stop(true);
+                warn("");
+                void cancel();
+              }}
+            >
+              Stop test
+            </button>
+          ) : (
+            ready &&
+            state.testMessage && (
+              <button className="outline" disabled={locked} onClick={send}>
+                Test connection
+              </button>
+            )
+          )}
+          <button disabled={locked} onClick={refresh}>
+            Check again
+          </button>
+        </div>
+      )}
+      {!state && warning && (
+        <button disabled={locked} onClick={refresh}>
+          Check again
+        </button>
+      )}
+      {pending && !warning && (
+        <small role="status">
+          {stopping
+            ? "Stopping test..."
+            : "Waiting for " + name + " to reply..."}
+        </small>
+      )}
+      {passed && (
+        <small role="status">
+          {name} replied. Choose it in the chat model menu to start working.
+        </small>
+      )}
+      {warning && <small role="alert">{warning}</small>}
+      <div className="row wrap providerProfile">
+        {children}
+        <button
+          type="button"
+          disabled={locked || !state?.installed}
+          onClick={addProfile}
+        >
+          <Plus /> Add profile
+        </button>
+        {ready && (
+          <button
+            disabled={locked}
+            onClick={async () => {
+              if (
+                (await confirmAction(
+                  "Sign out of " +
+                    name +
+                    " for " +
+                    label(profile) +
+                    " on this computer? Other apps using this profile will also be signed out.",
+                )) &&
+                alive.current
+              )
+                sign("logout");
+            }}
+          >
+            Sign out
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+export function Accounts({ root }: { root: string }) {
+  const [attempt, retry] = useState(0);
+  const [testing, setTesting] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const refresh = () => {
+    setLoading(true);
+    setAdd(undefined);
+    retry((i) => i + 1);
+  };
   const [accounts, setAccounts] = useState<Profiles>();
   const [add, setAdd] = useState<ProviderName>();
   const [name, setName] = useState("");
@@ -37,19 +376,27 @@ export function Accounts({
   const [busy, setBusy] = useState(false);
   const [login, setLogin] = useState<Program & { id: string }>();
   const [done, setDone] = useState<number>();
+  const authPanel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (login) authPanel.current?.scrollIntoView({ block: "nearest" });
+  }, [login]);
   useEffect(() => {
     let current = true;
+    setError("");
     list(root)
       .then((profiles) => {
         if (current) setAccounts(profiles);
       })
       .catch((e) => {
         if (current) setError(String(e));
+      })
+      .finally(() => {
+        if (current) setLoading(false);
       });
     return () => {
       current = false;
     };
-  }, [root]);
+  }, [root, attempt]);
   async function select(
     provider: ProviderName,
     profile: string,
@@ -62,7 +409,6 @@ export function Accounts({
       setAdd(undefined);
       setName("");
       if (create) start(provider, profile, "login");
-      else refresh();
     } catch (e) {
       setError(String(e));
     } finally {
@@ -73,22 +419,34 @@ export function Accounts({
     setDone(undefined);
     setLogin({ id: uuid(), name: "auth", args: [provider, profile, op] });
   }
-  const locked = busy || !!login;
+  const locked = loading || busy || !!login || testing;
   return (
     <section style={{ display: "grid", gap: 10 }}>
-      <strong>Accounts on this computer</strong>
-      <small>
-        New local requests use these profiles across projects. System CLI uses
-        your existing sign-in. Named profiles have separate settings and
-        sessions. Runners use their own mappings.
-      </small>
+      <p>
+        Connect one agent to get started. Shed checks local tools and sign-in
+        without sending a message. Choose an existing sign-in or add a separate
+        profile. These choices apply across projects on this computer.
+      </p>
+      {!accounts && !error && <small>Checking local profiles...</small>}
       {accounts &&
         providers.map((provider) => {
           const profile = accounts.active[provider];
           return (
             <div key={provider}>
-              <div className="row wrap">
-                <strong>{names[provider]}</strong>
+              <ProviderSetup
+                key={JSON.stringify([provider, profile, attempt])}
+                root={root}
+                provider={provider}
+                profile={profile}
+                locked={locked}
+                sign={(op) => start(provider, profile, op)}
+                refresh={refresh}
+                testing={setTesting}
+                addProfile={() => {
+                  setName("");
+                  setAdd(provider);
+                }}
+              >
                 <select
                   className="grow"
                   style={{ width: "auto" }}
@@ -99,44 +457,7 @@ export function Accounts({
                 >
                   {options(accounts[provider])}
                 </select>
-                <button
-                  type="button"
-                  className="outline"
-                  disabled={locked}
-                  onClick={() => start(provider, profile, "login")}
-                >
-                  Sign in
-                </button>
-                <button
-                  type="button"
-                  disabled={locked}
-                  onClick={() => {
-                    setName("");
-                    setAdd(provider);
-                  }}
-                >
-                  <Plus />
-                  Add profile
-                </button>
-                <button
-                  type="button"
-                  disabled={locked}
-                  onClick={async () => {
-                    if (
-                      await confirmAction(
-                        "Sign out of " +
-                          names[provider] +
-                          " for " +
-                          label(profile) +
-                          " on this computer? Other apps using this profile will also be signed out.",
-                      )
-                    )
-                      start(provider, profile, "logout");
-                  }}
-                >
-                  Sign out
-                </button>
-              </div>
+              </ProviderSetup>
               {add === provider && (
                 <div>
                   <label>
@@ -177,7 +498,7 @@ export function Accounts({
           );
         })}
       {login && (
-        <div>
+        <div ref={authPanel}>
           <div className="row">
             <strong className="grow">
               {login.args[0]} / {label(login.args[1])}
@@ -223,7 +544,14 @@ export function Accounts({
           )}
         </div>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p role="alert">
+          {error}{" "}
+          <button disabled={locked} onClick={refresh}>
+            Check again
+          </button>
+        </p>
+      )}
     </section>
   );
 }

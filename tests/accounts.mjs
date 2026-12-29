@@ -33,6 +33,13 @@ await desktop("accounts", async ({ p, btn, snap, tmp }) => {
         document.querySelectorAll(".prefBody select")[i].value === "personal",
       index,
     );
+    const section = area.getByRole("region", {
+      name: index ? "Claude Code" : "Codex",
+      exact: true,
+    });
+    await section.getByRole("button", { name: "Test connection" }).click();
+    await btn("Send test message");
+    await section.getByText("Reply received").waitFor();
   }
   await snap("accounts");
   console.log("Two isolated CLI fixture profiles per provider completed");
