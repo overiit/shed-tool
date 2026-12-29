@@ -209,23 +209,13 @@ fn review_guard(id: &str) -> Result<Job> {
     Err("A review is already downloading for this branch. Wait a moment and try again.".into())
 }
 
-fn preview_error(e: String) -> String {
-    match shared::issue(&e) {
-        "cancelled" => "Download cancelled.",
-        "refs" => "Git could not update the test copy. Check again.",
-        "auth" => "Git could not authenticate. Check your account and repository access.",
-        "storage" => "Git could not save the version. Check disk space and file permissions.",
-        "timeout" => "Git took too long to respond. Check your connection and try again.",
-        "offline" => {
-            "Could not verify the pushed version. Check your connection to the Git server."
-        }
-        "missing" => "This branch is not on the Git server. Ask your teammate to push it first.",
-        _ => "Could not verify the pushed version. Check Git access and try again.",
-    }
-    .into()
-}
-
-fn shared_tip(main: &Path, args: &Value, name: &str, op: &str) -> Result<Value> {
+fn shared_tip(
+    main: &Path,
+    args: &Value,
+    name: &str,
+    op: &str,
+    emit: &dyn Fn(&str, Option<u8>),
+) -> Result<Value> {
     let remote = status::remote(main, name)?;
     if remote.is_empty() || remote.starts_with(['-', '.']) {
         return Err("Connect this project to Git before testing a teammate's branch.".into());
@@ -246,6 +236,7 @@ fn shared_tip(main: &Path, args: &Value, name: &str, op: &str) -> Result<Value> 
             .arg(format!("core.hooksPath={}", empty.path().display()))
             .args([
                 "fetch",
+                "--progress",
                 "--no-tags",
                 "--no-recurse-submodules",
                 "--no-prune",
@@ -255,15 +246,18 @@ fn shared_tip(main: &Path, args: &Value, name: &str, op: &str) -> Result<Value> 
                 &remote,
                 &format!("+refs/heads/{name}:{pin}"),
             ]);
-        shared::timed(cmd, Duration::from_secs(600), job.as_ref()).map_err(|e| {
-            let url = remote_address(main, &remote);
-            format!(
-                "{} Source: {} ({}).",
-                preview_error(e),
-                remote,
-                url.as_str().unwrap_or("address hidden")
-            )
-        })?;
+        download::receive(cmd, job.as_ref(), emit, Some(Duration::from_secs(600))).map_err(
+            |e| {
+                let url = remote_address(main, &remote);
+                format!(
+                    "Could not verify the pushed version. {} Source: {} ({}).",
+                    e,
+                    remote,
+                    url.as_str().unwrap_or("address hidden")
+                )
+            },
+        )?;
+        emit("Checking project files", None);
         tip(main, &pin, true)?
     } else {
         let sha = field(args, "sha")?;
@@ -288,6 +282,15 @@ fn shared_tip(main: &Path, args: &Value, name: &str, op: &str) -> Result<Value> 
 }
 
 pub(super) fn info(root: &Path, args: &Value, op: &str) -> Result<Value> {
+    info_with_progress(root, args, op, &|_, _| {})
+}
+
+pub(super) fn info_with_progress(
+    root: &Path,
+    args: &Value,
+    op: &str,
+    emit: &dyn Fn(&str, Option<u8>),
+) -> Result<Value> {
     let fetch = op == "primaryFetch";
     let assets = op == "primaryAssets";
     let inspect = op != "prepare";
@@ -295,7 +298,7 @@ pub(super) fn info(root: &Path, args: &Value, op: &str) -> Result<Value> {
     let name = field(args, "branch")?;
     branch(&main, name)?;
     if op == "sharedPreview" || args["shared"] == true {
-        return shared_tip(&main, args, name, op);
+        return shared_tip(&main, args, name, op, emit);
     }
     let reference = format!("refs/heads/{name}");
     if query(&main, &["symbolic-ref", "-q", "HEAD"])

@@ -40,7 +40,13 @@ await browserFixture("feedback-browser", async (a, open, origin) =>
     await b.evaluate(() => (window.pending = true));
     await click("Test pushed version");
     await b.waitForFunction(() => window.pendingPreview);
-    await b.getByText(/Downloading pushed version.*10 min limit/).waitFor();
+    await b.getByText("Downloading history 56%").waitFor();
+    await b.getByText(/Stops after 10 min/).waitFor();
+    assert.equal(
+      await b.getByLabel("Download progress").getAttribute("value"),
+      "56",
+    );
+    await b.screenshot({ path: ".context/screens/transfer-progress.png" });
     await click("Cancel download");
     await b.waitForFunction(() => window.cancelled);
     await b.evaluate(() => (window.pending = false));

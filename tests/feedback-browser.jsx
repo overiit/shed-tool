@@ -5,6 +5,7 @@ import { blank } from "../src/state";
 import { SharedWorkspaces } from "../src/SharedWorkspaces";
 import { PrimaryTest } from "../src/PrimaryTest";
 import { Modal } from "../src/ui";
+import { emit } from "@tauri-apps/api/event";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { Discussion } from "../src/chat";
 
@@ -98,40 +99,53 @@ window.reportVersion = () =>
     { branch: "project" },
   );
 window.calls = [];
-mockIPC((cmd, { service, op, args }) => {
-  if (op === "cancelPreview") {
-    if (args.id === window.pendingPreview) {
-      window.cancelled = true;
-      window.finishPreview();
-      return true;
+mockIPC(
+  (cmd, { service, op, args }) => {
+    if (op === "cancelPreview") {
+      if (args.id === window.pendingPreview) {
+        window.cancelled = true;
+        window.finishPreview();
+        return true;
+      }
+      throw Error("Unknown request");
     }
-    throw Error("Unknown request");
-  }
-  if (
-    cmd !== "request" ||
-    service !== "git" ||
-    op !== "sharedPreview" ||
-    args.branch !== "lighting"
-  )
-    throw Error("Unexpected native call");
-  if (window.pending) {
-    window.pendingPreview = args.id;
-    return new Promise((_, reject) => {
-      window.finishPreview = () => reject("Download cancelled");
-    });
-  }
-  window.calls.push(op);
-  if (window.offline) throw Error("Cannot verify the pushed version");
-  return {
-    address: "https://git.example.test/kitchen/dinner.git",
-    tracking: "refs/remotes/origin/lighting",
-    local: {
-      sha: "a".repeat(40),
-      title: "Adjust evening lights",
-      date: "1780000000",
-      projects: ["."],
-      missing: 0,
-      size: 0,
-    },
-  };
-});
+    if (
+      cmd !== "request" ||
+      service !== "git" ||
+      op !== "sharedPreview" ||
+      args.branch !== "lighting"
+    )
+      throw Error("Unexpected native call");
+    if (window.pending) {
+      window.pendingPreview = args.id;
+      void emit("clone-progress", {
+        id: args.id,
+        stage: "Downloading history",
+        percent: 56,
+      });
+      void emit("clone-progress", {
+        id: "another",
+        stage: "Checking project files",
+        percent: 98,
+      });
+      return new Promise((_, reject) => {
+        window.finishPreview = () => reject("Download cancelled");
+      });
+    }
+    window.calls.push(op);
+    if (window.offline) throw Error("Cannot verify the pushed version");
+    return {
+      address: "https://git.example.test/kitchen/dinner.git",
+      tracking: "refs/remotes/origin/lighting",
+      local: {
+        sha: "a".repeat(40),
+        title: "Adjust evening lights",
+        date: "1780000000",
+        projects: ["."],
+        missing: 0,
+        size: 0,
+      },
+    };
+  },
+  { shouldMockEvents: true },
+);

@@ -652,6 +652,15 @@ fn pull_request(root: &Path, op: &str, args: &Value) -> Result<Value> {
 }
 
 pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
+    run_with_progress(root, op, args, &|_, _| {})
+}
+
+pub fn run_with_progress(
+    root: &Path,
+    op: &str,
+    args: Value,
+    emit: &dyn Fn(&str, Option<u8>),
+) -> Result<Value> {
     if op == "cancelUsage" {
         return storage::cancel(field(&args, "id")?);
     }
@@ -681,7 +690,7 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
         "bundlePreview" | "bundleExport" => return bundle::prepare(root, op, &args),
         "checkState" => return checks::state(root),
         "primaryInfo" | "primaryFetch" | "primaryAssets" | "sharedPreview" => {
-            return primary::info(root, &args, op)
+            return primary::info_with_progress(root, &args, op, emit)
         }
         "init" | "clone" | "status" | "open" => return status::info(root),
         "remoteUrl" => {

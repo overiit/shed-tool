@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Download, Play, GitBranch } from "lucide-react";
+import { onTransfer, type Progress } from "./Download";
 import { git } from "./native";
 import { confirmAction } from "./confirm";
 import type { PrimaryRun, Program } from "./terminal";
@@ -21,17 +22,37 @@ type Info = {
 };
 export const previewTitle = "Test primary version";
 
-function DownloadStatus({ assets }: { assets: boolean }) {
+function DownloadStatus({
+  assets,
+  progress,
+}: {
+  assets: boolean;
+  progress?: Progress;
+}) {
   const [seconds, tick] = useState(0);
   useEffect(() => {
     const timer = setInterval(() => tick((t) => t + 1), 1000);
     return () => clearInterval(timer);
   }, []);
   return (
-    <small role="status">
-      {assets ? "Downloading Git LFS assets" : "Downloading pushed version"} /{" "}
-      {seconds}s / {assets ? 30 : 10} min limit
-    </small>
+    <div className="downloadPanel">
+      <strong role="status">
+        {progress?.stage ||
+          (assets
+            ? "Downloading Git LFS assets"
+            : "Downloading pushed version")}
+        {progress?.percent != null && " " + progress.percent + "%"}
+      </strong>
+      <progress
+        aria-label="Download progress"
+        max={100}
+        value={progress?.percent ?? undefined}
+      />
+      <small>
+        {seconds}s elapsed /{" "}
+        {assets ? "30 min limit" : "Stops after 10 min without Git activity"}
+      </small>
+    </div>
   );
 }
 
@@ -69,6 +90,7 @@ export function PrimaryTest({
   const [cmd, edit] = useState(run || "");
   const [before, setBefore] = useState(prepare || "");
   const [pin, setPin] = useState(false);
+  const [progress, report] = useState<Progress>();
   const mounted = useRef(false);
   const request = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -78,9 +100,19 @@ export function PrimaryTest({
     setError("");
     setStatus("");
     setBusy(fromTeam ? "Checking pushed version..." : "Reading commits...");
-    queueMicrotask(() => {
+    report(undefined);
+    queueMicrotask(async () => {
       if (!active) return;
       const id = (request.current = fromTeam ? crypto.randomUUID() : undefined);
+      const unlisten = id
+        ? await onTransfer((event) => {
+            if (active && request.current === event.id) report(event);
+          }).catch(() => undefined)
+        : undefined;
+      if (!active) {
+        unlisten?.();
+        return;
+      }
       git<Info>(root, fromTeam ? "sharedPreview" : "primaryInfo", {
         branch,
         id,
@@ -92,6 +124,7 @@ export function PrimaryTest({
           if (active) setError(String(e));
         })
         .finally(() => {
+          unlisten?.();
           if (active) {
             request.current = undefined;
             setBusy("");
@@ -282,7 +315,11 @@ export function PrimaryTest({
           dependencies are left out.
         </p>
         {busy && shared ? (
-          <DownloadStatus key={busy} assets={!!info} />
+          <DownloadStatus
+            key={busy}
+            assets={!!info}
+            progress={info ? undefined : progress}
+          />
         ) : (
           (busy || status) && <small role="status">{busy || status}</small>
         )}
