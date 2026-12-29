@@ -1,3 +1,4 @@
+import type { ModelPart } from "./model-part";
 import { timecode, type NoteView } from "./pins";
 import { Pop } from "./controls";
 import { CodePreview, EditorOpen } from "./code";
@@ -16,7 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { AttachIcon } from "./chat-actions";
-import { Model, ModelTile } from "./model";
+import { ChatModel, Model, ModelTile } from "./model";
 import { readAttachment } from "./native";
 import { usePreview } from "./media-version";
 export type Mark = {
@@ -25,6 +26,7 @@ export type Mark = {
   y?: number;
   time?: number;
   part?: string;
+  object?: ModelPart;
   note?: string;
 };
 export type Attachment = {
@@ -447,23 +449,40 @@ function Player({
           {saved}
         </>
       );
-    case "Model":
+    case "Model": {
+      const Viewer = notes ? ChatModel : Model;
       return (
         <>
-          <Model
+          <Viewer
             key={preview.url}
             item={preview}
-            pick={attach ? (part) => pick({ part, label: part }) : undefined}
+            focus={notes?.focus}
+            pick={
+              attach || notes
+                ? (part, object) =>
+                    object && notes
+                      ? notes.placeObject(object)
+                      : attach && pick({ part, label: part, object })
+                : undefined
+            }
           />
-          {attach && !editing && (
-            <small className="hint">
-              Click a part to comment / Drag to rotate
-            </small>
+          {(attach || notes) && !editing && (
+            <div className="row timeTools">
+              <small className="hint">
+                {/\.gl(?:b|tf)$/i.test(item.name)
+                  ? notes
+                    ? "Click an object to leave a note"
+                    : "Click an object to comment"
+                  : "Export a self-contained GLB for object discussions."}
+              </small>
+              {notes?.objects}
+            </div>
           )}
           {form}
           {saved}
         </>
       );
+    }
     case "Image":
       return (
         <>
@@ -535,6 +554,9 @@ function Player({
   }
 }
 type MediaNotes = {
+  placeObject: (object: ModelPart) => void;
+  focus?: { object: ModelPart; view: NoteView };
+  objects: React.ReactNode;
   placeTime: (time: number) => void;
   seek?: { time: number; view: NoteView };
   timeline: React.ReactNode;
@@ -590,7 +612,7 @@ function DownloadFile({ item }: { item: Attachment }) {
 }
 
 export const reviewable = (item: Attachment) =>
-  ["Image", "Audio", "Video"].includes(kind(item));
+  ["Image", "Audio", "Video", "Model"].includes(kind(item));
 export function Gallery({ items, attach, open, notes }: Props) {
   const openFile = useContext(EditorOpen);
   const [index, select] = useState(0);

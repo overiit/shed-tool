@@ -1,3 +1,4 @@
+import { modelDigest, objectPath, verifyModel } from "../src/model-part";
 import { expect, test } from "bun:test";
 import {
   noteMark,
@@ -118,4 +119,36 @@ test("legacy recipients keep a readable timestamp when pin data is omitted", () 
   expect(legacy.text).toBe("[tray.wav @ 0:01.75]\nReview fade");
   expect(localNote(legacy.text, readPin(legacy.pin))).toBe(legacy.text);
   expect(localNote(wire.text, readPin(wire.pin))).toBe("Review fade");
+});
+
+test("model notes validate the scene path and distinguish instances", async () => {
+  const file = new File(["demo"], "tray.glb");
+  const digest = await modelDigest(await file.arrayBuffer());
+  const part = { path: "scene/0/1", digest, label: "Tray #2", instance: 0 };
+  const pin = { image: 0, name: file.name, object: part };
+  expect(readPin(pin)).toEqual(pin);
+  expect(noteMark(pin, "test").part).toBe("Tray #2");
+  expect(objectPath(part)).toBe("scene/0/1/instance/0");
+  expect(draftKey({ ...view, draft: pin })).not.toBe(
+    draftKey({ ...view, draft: { ...pin, object: { ...part, instance: 1 } } }),
+  );
+  for (const invalid of [
+    { ...pin, time: 0 },
+    { ...pin, y: 1 },
+    { ...pin, name: "other.png" },
+    ...[
+      { path: "scene/../1" },
+      { path: "scene/01/2" },
+      { instance: -1 },
+      { instance: 0.1 },
+      { label: "a\nb" },
+      { digest: "other" },
+    ].map((value) => ({ ...pin, object: { ...part, ...value } })),
+  ])
+    expect(readPin(invalid)).toBeUndefined();
+  const item = { url: "", name: file.name, file };
+  expect(await verifyModel(item, part)).toBe(file);
+  await expect(
+    verifyModel({ ...item, file: new File(["new"], file.name) }, part),
+  ).rejects.toThrow("model changed");
 });

@@ -1,3 +1,4 @@
+import { servingCounter } from "./test-model.mjs";
 import { sound } from "./test-sound.mjs";
 import { desktop } from "./harness.mjs";
 import { execFileSync, spawn } from "node:child_process";
@@ -65,7 +66,7 @@ try {
     await p
       .locator(".composer input[type=file]")
       .first()
-      .setInputFiles(sound());
+      .setInputFiles([sound(), servingCounter()]);
     await title("Send");
     await p
       .locator(".answer strong")
@@ -161,6 +162,11 @@ try {
       "[tray.wav @ 0:01.25]\nCan the tray sound fade out here?",
     );
     await title("Close notes");
+    await p.locator(".feed .mediaTabs").getByTitle("counter.glb").click();
+    await p.locator(".feed .viewport canvas").click();
+    await label("New note on Cup #3").fill("Widen the base of this cup.");
+    await btn("Add note");
+    await title("Close notes");
     await p.locator(".feed .mediaTabs").getByTitle("dish.png").click();
     const sent = [];
     p.on("request", (r) => {
@@ -193,6 +199,7 @@ try {
           buffer: readFileSync(join(a.repo, "dish.png")),
         },
         { ...sound(), name: "unpublished-audio.wav" },
+        { ...servingCounter(), name: "unpublished-model.glb" },
       ]);
     await label("Message").press("Enter");
     await p.locator(".messageQueue").getByText("private-review.txt").waitFor();
@@ -225,6 +232,22 @@ try {
     await p.locator(".photoForm button").click();
     await p.locator(".photoEntry").getByText("Attach to chat").click();
     await p.locator(".composer .draftFile").getByText("thread.md").waitFor();
+    await title("Close notes");
+    await p
+      .locator(".feed .mediaTabs")
+      .getByTitle("unpublished-model.glb")
+      .click();
+    await p.locator(".feed .viewport canvas").click();
+    await label("New note on Cup #3").fill("Private model note");
+    await btn("Add note");
+    await label("Reply to note 1").fill("Private mesh reply");
+    await p.locator(".photoForm button").click();
+    await p.locator(".photoEntry").getByText("Attach to chat").click();
+    await p
+      .locator(".composer .draftFile")
+      .getByText("unpublished-model.glb", { exact: false })
+      .first()
+      .waitFor();
     await title("Close notes");
     await p
       .locator(".feed article")
@@ -274,7 +297,7 @@ try {
     await delay(1800);
     assert.doesNotMatch(
       sent.join(" "),
-      /Internal notes|Queue fixture|inspect serving counts|Private typing|private-review|Private reply|Private pin|Private timed feedback|Personal sound reply|unpublished-audio.wav|Planning first pass|Queued turn complete/,
+      /Internal notes|Queue fixture|inspect serving counts|Private typing|private-review|Private reply|Private pin|Private timed feedback|Personal sound reply|unpublished-audio.wav|unpublished-model.glb|Private mesh reply|Private model note|Planning first pass|Queued turn complete/,
     );
     assert(sent.some((s) => s.includes("Image checked.")));
   });
@@ -349,6 +372,26 @@ try {
     await a.label("Reply to note 1").fill("A faster fade would help.");
     await p.locator(".photoForm button").click();
     await p.getByText("A faster fade would help.").waitFor();
+    await btn("Mark done");
+    await btn("Reopen");
+    await title("Close notes");
+    assert.equal(await p.locator(".feed article").count(), count);
+    await btn("1 note / counter.glb");
+    await p
+      .locator(".photoEntry")
+      .getByText("Widen the base of this cup.")
+      .waitFor();
+    await p
+      .locator(".feed .selectedObject")
+      .filter({ hasText: "Cup #3" })
+      .waitFor();
+    await a
+      .label("Reply to note 1")
+      .fill("Agreed. Keep the second cup as it is.");
+    await p.locator(".photoForm button").click();
+    await p.getByText("Agreed. Keep the second cup as it is.").waitFor();
+    await p.locator(".feed").evaluate((el) => (el.scrollTop = 0));
+    await snap("model-peer");
     await btn("Mark done");
     await btn("Reopen");
     await title("Close notes");

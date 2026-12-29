@@ -204,3 +204,37 @@
 .photoSmall .timePin {
   display: none;
 }
+
+.modeltools .selectedObject {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gallery .partChip {
+  max-width: 210px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  display: block;
+  font-family: inherit;
+}
+.photoEntry .objectLink {
+  text-align: left;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  padding: 0 0 6px;
+  font-size: 13px;
+  color: var(--accent);
+}
+.photoEntry .objectLink small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.photoSmall .viewport {
+  height: 18vh;
+}
+.photoForm label {
+  overflow-wrap: anywhere;
+}
