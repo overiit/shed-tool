@@ -1184,7 +1184,7 @@ function Workbench({
   }
   function startChat(
     a?: Attachment,
-    privateChat = !!a?.privateChat,
+    privateChat = !!(a?.privateChat || chat.privateChat),
     prompt?: string,
   ) {
     const c = addChat(p, branch);
@@ -2678,10 +2678,7 @@ function Workbench({
           <>
             <LocalHost
               connect={async (host) => {
-                await remember(
-                  { ...host, nickname: ws.p.config?.nickname || "You" },
-                  true,
-                );
+                await remember(host, true);
                 sessionStorage.setItem("openHost", host.url);
                 panel("Server projects");
               }}
