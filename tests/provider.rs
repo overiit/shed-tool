@@ -101,6 +101,28 @@ fn main() {
         other => panic!("Unexpected invocation: {other}"),
     }
     let text = io::read_to_string(io::stdin()).unwrap();
+    if text.trim() == "Reply only with Ready. Do not use tools." {
+        assert!(fs::read_dir(".").unwrap().next().is_none());
+        if codex {
+            assert!(args.windows(2).any(|s| s == ["--sandbox", "read-only"]));
+            assert!(args.iter().any(|a| a == "--ephemeral"));
+            assert!(args.iter().any(|a| a == "--ignore-user-config"));
+            println!(
+                "{}",
+                r#"{"type":"item.completed","item":{"type":"agent_message","text":"Ready"}}"#
+            );
+            return println!(
+                "{}",
+                r#"{"type":"turn.completed","usage":{"input_tokens":3}}"#
+            );
+        }
+        assert!(args.windows(2).any(|s| s == ["--tools", ""]));
+        assert!(args.iter().any(|a| a == "--no-session-persistence"));
+        return println!(
+            "{}",
+            r#"{"type":"result","result":"Ready","usage":{"output_tokens":1}}"#
+        );
+    }
     if text.contains("This is a read-only investigation.") {
         assert!(args.windows(2).any(|s| s == ["--sandbox", "read-only"]));
         assert!(!text.contains("Keep generated assets in the workspace"));

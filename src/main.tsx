@@ -657,7 +657,6 @@ function Workbench({
     ),
     [termOpen, setTermOpen] = useState(false),
     [prefs, setPrefs] = useState(preferences),
-    [accounts, setAccounts] = useState<any>(),
     [work, setWork] = useState(p.pending?.chat || newChat("")),
     [task, setTask] = useState<Entry | undefined>(
       p.entries.find((e) => e.id === p.pending?.task),
@@ -1587,23 +1586,6 @@ function Workbench({
     const id = setInterval(publish, 750);
     return () => clearInterval(id);
   }, [root, chat, ws.client, ws.client?.config.shareFilenames, repo]);
-  const accountVersion = useRef(0);
-  function refreshAccounts() {
-    const version = ++accountVersion.current;
-    return call("agent", root, "status")
-      .then((next) => {
-        if (accountVersion.current === version) setAccounts(next);
-      })
-      .catch((e) => {
-        if (accountVersion.current === version) fail(e);
-      });
-  }
-  useEffect(() => {
-    if (modal === "AI accounts") void refreshAccounts();
-    return () => {
-      accountVersion.current++;
-    };
-  }, [modal, root]);
   const localTerms = terms.filter((t) => t.root === root);
   const [reportId, selectReport] = useState("");
   const reports =
@@ -2624,55 +2606,7 @@ function Workbench({
       </>
     ) : modal === "AI accounts" ? (
       <>
-        <Accounts root={root} refresh={refreshAccounts} />
-        {accounts ? (
-          ["codex", "claude"].map((id, i) => (
-            <div key={id}>
-              <h3>{providers[i]}</h3>
-              {accounts[id]?.version ? (
-                <p>
-                  {accounts[id].version} /{" "}
-                  {accounts[id]?.loggedIn
-                    ? "Signed in"
-                    : "Sign in above to start a chat"}
-                </p>
-              ) : (
-                <div role="alert">
-                  <strong>Cannot start {providers[i]}</strong>
-                  <p>
-                    Install the command line tool, then reopen Shed. The desktop
-                    app alone may not include a command on your PATH.
-                  </p>
-                  <code>
-                    {navigator.platform.startsWith("Win")
-                      ? id === "codex"
-                        ? "winget install -e --id OpenAI.Codex --scope user"
-                        : "winget install -e --id Anthropic.ClaudeCode --scope user"
-                      : id === "codex"
-                        ? "npm install -g @openai/codex"
-                        : "npm install -g @anthropic-ai/claude-code"}
-                  </code>
-                  <button onClick={refreshAccounts}>Check again</button>
-                </div>
-              )}
-              {accounts[id]?.missingFlags?.length > 0 && (
-                <p role="alert">
-                  Update the CLI for these options:{" "}
-                  {accounts[id].missingFlags.join(", ")}
-                </p>
-              )}
-              {accounts[id]?.version &&
-                !accounts[id]?.loggedIn &&
-                accounts[id]?.profile === "default" && (
-                  <code>
-                    {id === "codex" ? "codex login" : "claude auth login"}
-                  </code>
-                )}
-            </div>
-          ))
-        ) : (
-          <p>Checking local sessions...</p>
-        )}
+        <Accounts key={root} root={root} />
         <p>
           Claude Code can edit files in write mode. Commands that need approval
           are blocked. Review those commands and run them in the workspace

@@ -136,19 +136,16 @@ pub(super) fn cli(provider: Provider) -> Result<Command, String> {
                 cmd.arg(script);
                 cmd
             }
-            _ => {
-                let id = if provider == Provider::Codex {
-                    "OpenAI.Codex"
-                } else {
-                    "Anthropic.ClaudeCode"
-                };
-                return Err(format!("The {name} CLI was not found. In PowerShell, run winget install --id {id} -e, restart Shed and sign in under AI accounts."));
-            }
+            _ => return Err(unavailable(name)),
         }
     } else {
-        return Err(format!("Install the {name} CLI, check that {name} --version works in a terminal, then restart Shed and sign in under AI accounts."));
+        return Err(unavailable(name));
     };
     Ok(cmd)
+}
+
+fn unavailable(name: &str) -> String {
+    format!("The {name} CLI was not found. Open Settings / AI accounts for setup and sign-in help. If you just installed it, restart Shed.")
 }
 
 pub(super) fn configure(cmd: &mut Command) {
@@ -245,6 +242,18 @@ pub(crate) fn inspect(
     }
 }
 
+pub(super) fn check_flags(provider: Provider) -> &'static [&'static str] {
+    match provider {
+        Provider::Codex => &["--ignore-user-config", "--no-read-memories", "--web-search"],
+        Provider::Claude => &[
+            "--restricted",
+            "--permission-prompts",
+            "--strict-mcp-config",
+            "--no-session-persistence",
+        ],
+    }
+}
+
 fn missing_flags(
     provider: Provider,
     accounts: &Profiles,
@@ -253,26 +262,11 @@ fn missing_flags(
     let (args, flags): (&[&str], &[&str]) = match provider {
         Provider::Codex => (
             &["exec", "--help"],
-            &[
-                "--subagents",
-                "--no-subagents",
-                "--effort",
-                "--ignore-user-config",
-                "--no-read-memories",
-                "--web-search",
-            ],
+            &["--subagents", "--no-subagents", "--effort"],
         ),
         Provider::Claude => (
             &["--help"],
-            &[
-                "--restricted",
-                "--permission-prompts",
-                "--strict-mcp-config",
-                "--no-session-persistence",
-                "--forward-subagent-text",
-                "--fallback-model",
-                "--effort",
-            ],
+            &["--forward-subagent-text", "--fallback-model", "--effort"],
         ),
     };
     let (_, help) = probe(provider, accounts, args, stop)
@@ -285,6 +279,7 @@ fn missing_flags(
         .collect();
     let missing: Vec<String> = flags
         .iter()
+        .chain(check_flags(provider))
         .copied()
         .filter(|flag| !advertised.contains(*flag))
         .map(str::to_string)
@@ -292,26 +287,26 @@ fn missing_flags(
     Ok(missing)
 }
 
-fn details(provider: Provider, accounts: &Profiles) -> Value {
+pub(super) fn details(provider: Provider, accounts: &Profiles) -> Value {
     let stop = &super::STOPPING;
     let version = probe(provider, accounts, &["--version"], stop)
         .filter(|p| p.0)
         .map(|p| p.1);
-    let logged_in = version.is_some() && logged_in(provider, accounts, stop);
+    let auth = version
+        .as_ref()
+        .and_then(|_| login_state(provider, accounts, stop));
     let missing = version
         .as_ref()
         .and_then(|_| missing_flags(provider, accounts, stop).ok());
-    json!({"profile":accounts.get(provider).ok(),"installed":version.is_some(),"version":version.unwrap_or_default(),"loggedIn":logged_in,"missingFlags":missing})
+    json!({"profile":accounts.get(provider).ok(),"installed":version.is_some(),"version":version.unwrap_or_default(),"loggedIn":auth == Some(true),"authChecked":auth.is_some(),"missingFlags":missing})
 }
 
-fn logged_in(provider: Provider, accounts: &Profiles, stop: &AtomicBool) -> bool {
+fn login_state(provider: Provider, accounts: &Profiles, stop: &AtomicBool) -> Option<bool> {
     match provider {
-        Provider::Codex => {
-            probe(provider, accounts, &["login", "status"], stop).is_some_and(|p| p.0)
-        }
+        Provider::Codex => probe(provider, accounts, &["login", "status"], stop).map(|p| p.0),
         Provider::Claude => probe(provider, accounts, &["auth", "status", "--json"], stop)
             .and_then(|p| serde_json::from_str::<Value>(&p.1).ok())
-            .is_some_and(|v| v["loggedIn"] == true),
+            .and_then(|v| v["loggedIn"].as_bool()),
     }
 }
 
@@ -326,7 +321,9 @@ pub(super) fn prepare(req: &mut Request, stop: &AtomicBool) -> Result<Command, S
         None
     };
     req.missing_flags = missing_flags(req.provider, &profiles, stop)?;
-    if (req.naming || req.delegated || isolated) && !logged_in(req.provider, &profiles, stop) {
+    if (req.naming || req.delegated || isolated)
+        && login_state(req.provider, &profiles, stop) != Some(true)
+    {
         return Err("Open AI accounts and sign in to the selected CLI profile on this device, then try again.".into());
     }
     Ok(cmd)
@@ -432,7 +429,7 @@ pub(super) fn command(
             }
             cmd.args(["--color", "never"]);
             if req.naming {
-                require(&["--ignore-user-config", "--no-read-memories", "--web-search"])?;
+                require(check_flags(req.provider))?;
                 cmd.args([
                     "--ignore-user-config",
                     "--no-read-memories",
@@ -467,12 +464,7 @@ pub(super) fn command(
                     cmd.args(["--fallback-model", model]);
                 }
             }
-            require(&[
-                "--restricted",
-                "--permission-prompts",
-                "--strict-mcp-config",
-                "--no-session-persistence",
-            ])?;
+            require(check_flags(req.provider))?;
             let mut tools = if req.naming {
                 String::new()
             } else {

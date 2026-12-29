@@ -25,6 +25,7 @@ import {
   Users,
 } from "lucide-react";
 import { call } from "./native";
+import { Accounts } from "./Accounts";
 import {
   profiles,
   canDiscover,
@@ -427,6 +428,7 @@ export function ProjectSetup({
 }) {
   const [picked, set] = useState(defaultSetup);
   const [agent, chooseAgent] = useState(false);
+  const [accounts, showAccounts] = useState(false);
   const kinds = useMemo(() => profiles(local?.paths ?? []), [local?.paths]);
   const kind = kinds[0];
   const game = ["Godot", "Unity", "Unreal"].includes(kind);
@@ -472,6 +474,20 @@ export function ProjectSetup({
             {game ? kind + " game. " : ""}Choose what to inspect. Review the
             attached prompt and pick your agent before starting a new workspace.
           </p>
+          {local && (
+            <div className="setupAccounts">
+              <button
+                type="button"
+                className="outline"
+                aria-expanded={accounts}
+                onClick={() => showAccounts(!accounts)}
+              >
+                <Plug />
+                {accounts ? "Hide agent setup" : "Check agent setup"}
+              </button>
+              {accounts && <Accounts key={local.root} root={local.root} />}
+            </div>
+          )}
           {setupPrompts.map(({ title }, i) => (
             <label className="prefLine" key={title}>
               <input
