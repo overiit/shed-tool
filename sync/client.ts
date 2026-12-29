@@ -405,8 +405,12 @@ export async function uploadBuild(
   const parts: string[] = [];
   for (let i = 0; i < file.size; i += chunk) {
     upload.throwIfAborted();
-    const block = file.slice(i, i + chunk);
-    const id = await hash(await block.arrayBuffer());
+    const block = await file.slice(i, i + chunk).arrayBuffer();
+    if (block.byteLength !== Math.min(chunk, file.size - i))
+      throw Error(
+        "The build changed during upload. Select the completed ZIP and try again.",
+      );
+    const id = await hash(block);
     if (reuse) {
       const cached = await request(
         url + id,
@@ -423,9 +427,9 @@ export async function uploadBuild(
         });
       upload.throwIfAborted();
       if (cached?.reused === true && cached.id === id) {
-        reuse(block.size);
+        reuse(block.byteLength);
         parts.push(id);
-        progress(Math.floor((100 * (i + block.size)) / file.size));
+        progress(Math.floor((100 * (i + block.byteLength)) / file.size));
         continue;
       }
       if (!cached || cached.stop || cached.reused !== false) reuse = undefined;
@@ -454,7 +458,7 @@ export async function uploadBuild(
       }
     }
     parts.push(id);
-    progress(Math.floor((100 * (i + block.size)) / file.size));
+    progress(Math.floor((100 * (i + block.byteLength)) / file.size));
   }
   upload.throwIfAborted();
   const name = file.name.slice(-150).replace(/[^-a-zA-Z0-9_. ()+]/g, "_");
