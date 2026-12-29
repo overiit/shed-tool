@@ -34,7 +34,9 @@ Expand the setup check in the review to see what the device found. An approved b
 
 The runner sends flags and recognized tool names with its existing poll, without arguments, absolute paths or exact disk sizes. Reports are visible to the owner and the member assigned to that device. The server keeps them in memory and stops sending them within 20 seconds without a new report. A review left open keeps the last result with a warning once it expires. Old servers and runners continue to work without a check. Nothing starts until you confirm **Run once**.
 
-Open **View build** on the finished job in chat, or search **Recent builds** by device, ZIP name or short commit ID. Save and inspect the ZIP before running anything from it.
+Choose **Latest run** in Runners or open **Recent builds**. Review the most recent 30 results on this branch from this device and account. Expand **Runner log** or open the original chat for details. Cleared chats and older records without an account identifier do not appear in this list. **All downloads** shows available builds across workspaces. Search by device, ZIP name or short commit ID. You can also use **View build** in chat.
+
+**Compare saved files** checks the commit and saved Git file tree against the version submitted for that job. This is a local check at the time shown. It includes saved, uncommitted changes and skips unsaved text and untracked ignored files. Changes returned by a runner can also cause a difference. A match does not verify dependencies or prove the build works. Use **Save ZIP as...** for the selected run and inspect the ZIP before running anything from it.
 
 ## If a build fails
 

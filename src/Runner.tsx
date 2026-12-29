@@ -11,17 +11,13 @@ import {
 import { Scope, deviceStatus, deviceLabel, RunnerSetup } from "./RunnerSetup";
 import { allowed, type RunnerScope } from "../sync/runner-scope";
 import type { Workspace } from "./session";
-import type { Chat } from "./state";
+import type { Chat, Message } from "./state";
+import { RunnerResults, LatestRun, workspaceRuns } from "./RunnerResults";
 import { runnerCall, type Device } from "../sync/runner-api";
 import type { AccessKey } from "../sync/client";
 import { confirmAction } from "./confirm";
 import { Pop } from "./controls";
-import {
-  RecentBuilds,
-  HostActions,
-  actionArgs,
-  type JobSpec,
-} from "./RunnerBuilds";
+import { HostActions, actionArgs, type JobSpec } from "./RunnerBuilds";
 import { RunnerAccounts } from "./Accounts";
 import { deviceOS } from "./runner-client";
 import { reviewAction } from "./RunnerReview";
@@ -35,6 +31,7 @@ type Props = {
   launch?: (args: string[]) => void;
   refresh?: () => void;
   showChat?: () => void;
+  openResult?: (message: Message) => void;
   initialCommand?: string;
 };
 
@@ -73,6 +70,7 @@ export function Runner({
   projectRoot,
   launch,
   showChat,
+  openResult,
   refresh: refreshRepo,
   initialCommand = "",
 }: Props) {
@@ -170,6 +168,7 @@ export function Runner({
       </p>
     );
   const connection = client.config;
+  const runs = workspaceRuns(ws, chat);
   let issue = "";
   let commandArgs: string[] = [];
   if (specs)
@@ -333,9 +332,24 @@ export function Runner({
         </button>
       </header>
       {tab === "Recent builds" ? (
-        <RecentBuilds key={connection.url} config={connection} refresh={tick} />
+        <RunnerResults
+          key={JSON.stringify([
+            connection.url,
+            connection.projectId,
+            ws.session?.keyId,
+            root,
+          ])}
+          config={connection}
+          refresh={tick}
+          runs={runs}
+          root={root}
+          open={openResult}
+        />
       ) : tab === "Devices" ? (
         <div className="runnerList">
+          {runs.length > 0 && !command && capability === "all" && !platform && (
+            <LatestRun row={runs[0]} open={() => go("Recent builds")} />
+          )}
           <p id={reasonId}>
             {blockedReason ||
               (command ? (

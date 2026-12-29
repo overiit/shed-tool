@@ -197,6 +197,7 @@ export function SharedRevision({
             parent: m.parent ? ids.get(m.parent) : undefined,
             checkpoint: undefined,
             runnerOrigin: undefined,
+            remoteAction: undefined,
             live: undefined,
             state: m.state === "working" ? "interrupted" : m.state,
             sharedProject: undefined,
