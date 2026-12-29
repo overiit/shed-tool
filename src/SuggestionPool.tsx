@@ -9,7 +9,7 @@ import {
   RotateCcw,
   X,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pop } from "./controls";
 import { dismissed, proposed } from "./investigation";
 import { Chips } from "./ui";
@@ -126,11 +126,12 @@ export function SuggestionPool({
   preview: (item: Attachment) => void;
   investigate: (item?: Entry, resume?: string) => void;
 }) {
-  const [picked, pick] = useState("");
-  const index = Math.max(
-    0,
-    rows.findIndex((row) => row.id === picked),
-  );
+  const [picked, pick] = useState(rows[0]?.id || "");
+  const first = rows[0]?.id;
+  useEffect(() => {
+    if (!picked && first) pick(first);
+  }, [picked, first]);
+  const index = rows.findIndex((row) => row.id === picked);
   const selected = rows[index];
   const list = useRef<HTMLDivElement>(null);
   function focus(at: number) {
@@ -224,7 +225,7 @@ export function SuggestionPool({
       </article>
     );
   }
-  if (!selected)
+  if (!rows.length)
     return (
       <div className="catalogBlank">
         <strong>
@@ -285,7 +286,7 @@ export function SuggestionPool({
             key={row.id}
             aria-label={row.title}
             aria-current={index === i}
-            tabIndex={index === i ? 0 : -1}
+            tabIndex={Math.max(index, 0) === i ? 0 : -1}
             onClick={() => pick(row.id)}
           >
             <span>
@@ -304,7 +305,14 @@ export function SuggestionPool({
           </button>
         ))}
       </div>
-      {content(selected)}
+      {selected ? (
+        content(selected)
+      ) : (
+        <div className="catalogBlank">
+          <strong>This suggestion is no longer in the list</strong>
+          <p>Choose another suggestion to review.</p>
+        </div>
+      )}
     </div>
   );
 }

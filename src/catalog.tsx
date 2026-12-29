@@ -318,7 +318,7 @@ export function Catalog({
       changeView("suggestions");
       setScope(focus.slice(5));
     } else if (task && focus?.startsWith("new:")) {
-      changeView("board");
+      if (pool) changeView("board");
       create();
     } else if (task && focus) {
       const target = ws.p.entries.find(
@@ -436,6 +436,7 @@ export function Catalog({
       </div>
       {pool ? (
         <SuggestionPool
+          key={JSON.stringify([q, scope, past, inspect])}
           ws={ws}
           inspect={inspect}
           rows={scope ? rows.filter((e) => e.investigation === scope) : rows}
