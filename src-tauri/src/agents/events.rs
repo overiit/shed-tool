@@ -40,6 +40,34 @@ pub(super) fn hide_home(text: String) -> String {
     }
 }
 
+fn command_label(command: &str) -> &str {
+    // Drop inline patches before truncation, including long pipelines.
+    static EDIT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r#"(?i)(?:^|[|\s"'/\\])shed(?:\.exe)?["']?\s+edit(?:\s+(--dry-run))?(?:$|[\s"'])"#,
+        )
+        .unwrap()
+    });
+    match EDIT.captures(command) {
+        Some(found) if found.get(1).is_some() => "shed edit --dry-run",
+        Some(_) => "shed edit",
+        None => command,
+    }
+}
+
+#[test]
+fn edit_activity_omits_patch_data() {
+    assert_eq!(
+        command_label(&format!(
+            "echo {} | shed edit --dry-run -",
+            "private".repeat(500)
+        )),
+        "shed edit --dry-run"
+    );
+    assert_eq!(command_label("shed.exe edit '[{}]'"), "shed edit");
+    assert_eq!(command_label("shed read example"), "shed read example");
+}
+
 fn activity_path(root: &Path, path: &str) -> String {
     let source = Path::new(path);
     if !source.is_absolute() {
@@ -295,7 +323,7 @@ impl<'a> Stream<'a> {
             ),
             "command_execution" => self.report(
                 "tool",
-                field(item, "command"),
+                command_label(field(item, "command")),
                 status,
                 field(item, "aggregated_output"),
             ),
@@ -361,6 +389,11 @@ impl<'a> Stream<'a> {
                     let detail = label
                         .as_deref()
                         .or_else(|| {
+                            if let Some(command) = item["input"]["command"].as_str() {
+                                if command.contains("shed ") || command.contains("shed.exe") {
+                                    return Some(command_label(command));
+                                }
+                            }
                             ["description", "command", "pattern"]
                                 .iter()
                                 .find_map(|k| item["input"][k].as_str())

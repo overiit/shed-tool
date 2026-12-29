@@ -1,5 +1,9 @@
 #[path = "../agents.rs"]
 mod agents;
+#[path = "../editor.rs"]
+mod editor;
+#[path = "../file_commands.rs"]
+mod file_commands;
 #[path = "../repo.rs"]
 mod repo;
 
@@ -18,6 +22,7 @@ fn execute() -> Result<(), String> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     if args.is_empty() || args.iter().any(|a| matches!(a.as_str(), "-h" | "--help")) {
         println!("shed-agent --repo PATH [--status | --git runnerSnapshot|runnerApply | --local --git OP]\nRead an agent request or Git arguments as one JSON line on stdin. Write a cancel:true JSON object on a second line to stop. Outputs JSON events followed by result or failure.");
+        println!("shed-agent --repo PATH --local --editor read|files|search|edit (JSON on stdin)");
         println!("shed-agent --login codex|claude --account NAME\nshed-agent --logout codex|claude --account NAME");
         return Ok(());
     }
@@ -45,6 +50,23 @@ fn execute() -> Result<(), String> {
     if args.iter().any(|a| a == "--status") {
         output(agents::run(&root, "status", json!({}), output)?);
         return Ok(());
+    }
+    if let [repo_flag, _, local, mode, op] = args.as_slice() {
+        if repo_flag == "--repo" && local == "--local" && mode == "--editor" {
+            use std::io::Read;
+            let mut body = Vec::new();
+            io::stdin()
+                .take(16 * 1024 * 1024 + 1)
+                .read_to_end(&mut body)
+                .map_err(|e| e.to_string())?;
+            if body.len() > 16 * 1024 * 1024 {
+                return Err("Request exceeds 16 MiB.".into());
+            }
+            let root = root.canonicalize().map_err(|e| e.to_string())?;
+            let args = serde_json::from_slice(&body).map_err(|e| e.to_string())?;
+            output(file_commands::run(&root, op, args)?);
+            return Ok(());
+        }
     }
     let mut line = String::new();
     io::stdin()

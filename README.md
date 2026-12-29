@@ -134,6 +134,32 @@ shed sync --data /path/to/private-data --port 4320
 
 Git commands pass through to Git. A new workspace lives beside the checkout. Change directories to work in it. The CLI writes structured agent progress and makes a checkpoint before write requests. See `shed --help` for model, effort and subagent options.
 
+Run file commands at the checkout root. Agents launched from a complete Shed package get its CLI on their process PATH and use their assigned workspace even after changing directories. Keep `shed` beside `shed-agent` on runners.
+
+```sh
+shed files src
+shed search "counter" src --case-sensitive
+shed search "item-[0-9]+" --regex --json
+shed read src/game.ts 10 30
+shed edit --dry-run < edits.json
+shed edit < edits.json
+```
+
+Use relative paths with forward slashes. Files and search use Git's tracked and non-ignored untracked files. Search returns up to 500 matching lines. Read ranges are 1-based and inclusive. Use `--json` for structured output. Search JSON columns use the editor's zero-based UTF-16 offsets. Text files must be UTF-8 and at most 2 MiB. Links, parent traversal and Git metadata are blocked.
+
+Supply an array on stdin (8 MiB maximum) or as one argument. For example, `edits.json` could contain
+
+```json
+[
+  {"path":"src/game.ts","old":"counter = 1","new":"counter = 2"},
+  {"path":"notes.txt","create":"Updated counter."}
+]
+```
+
+Up to 256 edits are validated in order before saving. Match exact text including line endings. Each replacement expects one match by default. Supply a positive `count` to replace that exact number of occurrences. Create requires a new file. Saves check for stale content and replace each file individually. If a later save fails, Shed tries to restore earlier files and reports any that need review. A crash can leave a partial batch.
+
+Run `shed doctor` or `shed doctor --json` to inspect installed tools, browsers, desktop dependencies and directory access. It checks executable locations without running project tools, signing in or installing anything. It briefly creates empty directories in the workspace and temp folder to test access outside read-only sessions. Missing Git, the CLI or its worker and directory access failures return a nonzero exit code. Warnings cover optional features and build prerequisites.
+
 ### Connect a local agent
 
 Open **Settings / AI accounts** or **Check agent setup** when choosing an agent during project setup. Shed checks each local command line tool, active sign-in and supported options. No test message is sent automatically. If a tool is missing, use the [Codex CLI](https://developers.openai.com/codex/cli/) or [Claude Code](https://code.claude.com/docs/en/quickstart) guide, then choose **Check again**. Restart Shed if needed. Install only the tool you plan to use. Sign in through the provider and keep all codes private.

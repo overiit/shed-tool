@@ -45,6 +45,34 @@ export function activityLabel(e: EventLine) {
     )
     .replace(/^(['"])([\s\S]*)\1$/, "$2");
   const label = cmd.replace(/'\s*"'\s*"/g, "").trim();
+  if (e.type === "tool") {
+    const shell = label
+      .replace(/^Bash\s+/i, "")
+      .replace(
+        /^(?:\/\S*\/)?(?:ba|z|da)?sh\s+-\w*c\s+(['"])([\s\S]*)\1$/i,
+        "$2",
+      );
+    const operation = shell.match(
+      /^(?:&\s*)?(?:["'][^"'\n]*[\\/]|[^\s|]*[\\/])?shed(?:\.exe)?["']?\s+(read|search|files|edit)\b(.*)/i,
+    );
+    if (operation || /\|\s*shed(?:\.exe)?\s+edit\b/i.test(shell)) {
+      const action = operation?.[1].toLowerCase() ?? "edit";
+      const args = operation?.[2].trim() ?? "";
+      const summary =
+        action === "edit"
+          ? /\bshed(?:\.exe)?["']?\s+edit\s+--dry-run\b/i.test(shell)
+            ? "Validate edits"
+            : "Edit files"
+          : (action === "files"
+              ? "List files"
+              : action === "read"
+                ? "Read"
+                : "Search") +
+            " " +
+            args;
+      return { type: "File", label: summary.trim() };
+    }
+  }
   const type =
     e.type === "runner"
       ? "Runner"
