@@ -39,7 +39,7 @@ test("runner phases distinguish stale device, disconnected server and cancellati
   };
   const m: Message = {
     id: "test",
-    thread: "design",
+    thread: addChat(p, "main").id,
     branch: "main",
     role: "assistant",
     author: "Kitchen",
@@ -71,6 +71,10 @@ test("runner phases distinguish stale device, disconnected server and cancellati
   expect(data.length).toBe(1);
   expect(data[0]).not.toContain("studio.example");
   expect(data[0]).not.toContain("remoteAction");
+  p.chats[0].privateChat = true;
+  ws["publish"](m);
+  await ws["pending"];
+  expect(data.length).toBe(1);
 });
 
 test("workspace names avoid branch and namespace collisions", () => {
