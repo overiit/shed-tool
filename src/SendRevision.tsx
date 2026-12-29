@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useHistoryCheck } from "./HistoryCheck";
 import { repositoryId } from "../sync/repository";
 import { chooseAction } from "./confirm";
 import { git, type Repo } from "./native";
@@ -207,10 +208,13 @@ export function SendRevision({
   const issue = blocked();
   const behind = review?.state === "behind";
   const diverged = review?.state === "different";
+  const historyCheck = useHistoryCheck(root);
   async function checkGit(saved: Scope) {
     const problem = guard.current();
     if (problem || !mounted.current) throw Error(problem || "Closed");
-    const remote = await request<Review>("sendReview", { stamp: saved.stamp });
+    const remote = await historyCheck.run((id) =>
+      request<Review>("sendReview", { id, stamp: saved.stamp }),
+    );
     const s = await inspect();
     if (s.stamp !== saved.stamp)
       throw Error("The branch changed. Start again.");
@@ -230,7 +234,9 @@ export function SendRevision({
       preflight ? "Checking for newer commits..." : "Saving commit...",
       async () => {
         if (preflight) {
-          const prior = await request<Review>("sendReview");
+          const prior = await historyCheck.run((id) =>
+            request<Pick<Review, "state">>("sendReview", { id, preflight: true }),
+          );
           if (prior.state === "behind" || prior.state === "different")
             throw Error(
               "The team branch changed. Your edits are still here. Commit locally, then bring in the team changes from Branches before sending.",
@@ -685,7 +691,7 @@ export function SendRevision({
             )}
           </>
         )}
-        {busy && <small role="status">{busy}</small>}
+        {historyCheck.indicator || (busy && <small role="status">{busy}</small>)}
         {upload && (
           <div className="row wrap">
             <small className="grow">

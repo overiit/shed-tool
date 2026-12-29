@@ -126,32 +126,19 @@ export function useDownload(path: string, shown: boolean) {
   const indicator = shown && (
     <div className="downloadPanel">
       {progress ? (
-        <>
-          <div className="row">
-            <strong className="grow" role="status">
-              {stopping ? "Stopping download..." : progress.stage}
-              {!stopping && progress.percent !== null
-                ? " " + progress.percent + "%"
-                : ""}
-            </strong>
-            <button
-              type="button"
-              className="outline"
-              disabled={stopping || progress.stage === "Finishing download"}
-              onClick={() => {
-                stop(true);
-                active.current?.stop();
-              }}
-            >
-              Cancel download
-            </button>
-          </div>
-          <progress
-            max={100}
-            value={progress.percent ?? undefined}
-            aria-label={progress.stage}
-          />
-        </>
+        <TransferProgress
+          progress={progress}
+          stopping={stopping ? "Stopping download..." : ""}
+          action="Cancel download"
+          cancel={
+            progress.stage === "Finishing download"
+              ? undefined
+              : () => {
+                  stop(true);
+                  active.current?.stop();
+                }
+          }
+        />
       ) : !destination ? (
         <small>Choose a new folder name inside an existing folder.</small>
       ) : null}
@@ -167,4 +154,42 @@ export function useDownload(path: string, shown: boolean) {
     </div>
   );
   return { download, indicator, active: !!progress };
+}
+
+export function TransferProgress({
+  progress,
+  stopping,
+  action,
+  cancel,
+}: {
+  progress: Progress;
+  stopping: string;
+  action: string;
+  cancel?: () => void;
+}) {
+  return (
+    <>
+      <div className="row wrap">
+        <strong className="grow" role="status">
+          {stopping || progress.stage}
+          {!stopping && progress.percent !== null
+            ? " " + progress.percent + "%"
+            : ""}
+        </strong>
+        <button
+          type="button"
+          className="outline"
+          disabled={!!stopping || !cancel}
+          onClick={cancel}
+        >
+          {action}
+        </button>
+      </div>
+      <progress
+        max={100}
+        value={progress.percent ?? undefined}
+        aria-label={progress.stage}
+      />
+    </>
+  );
 }

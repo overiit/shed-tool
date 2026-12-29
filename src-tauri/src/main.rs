@@ -35,7 +35,7 @@ async fn request(
         }
         "artifact" => app.state::<artifacts::Transfers>().request(&app, &op, args),
         "updates" => update::run(&app, &op, args).map_err(|e| e.to_string()),
-        "git" if matches!(op.as_str(), "download" | "sharedPreview") => {
+        "git" if matches!(op.as_str(), "download" | "sharedPreview" | "sendReview") => {
             let id = args["id"].as_str().ok_or("Missing download ID")?.to_owned();
             let emit = |stage: &str, percent: Option<u8>| {
                 let _ = app.emit(

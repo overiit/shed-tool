@@ -1552,7 +1552,53 @@ fn send_new_branch_only_reviews_new_history_and_renames() {
     fs::remove_file(root.join("scene.gd")).unwrap();
     run(&root, "sendCommit", args.clone()).unwrap();
     args["stamp"] = inspect()["stamp"].clone();
-    let review = run(&root, "sendReview", args).unwrap();
+    let tip = revision(&peer, "HEAD").unwrap();
+    let local = revision(&root, "HEAD").unwrap();
+    let tracking = revision(&root, "refs/remotes/origin/main").unwrap();
+    let id = "history-branch-check";
+    args["id"] = json!(id);
+    args["preflight"] = json!(true);
+    let preflight = run(&root, "sendReview", args.clone()).unwrap();
+    assert_eq!(preflight, json!({"state":"new"}));
+    assert!(revision(&root, &tip).is_err());
+    args["preflight"] = json!(false);
+    let cancelled = std::cell::Cell::new(None);
+    let stopped = run_with_progress(&root, "sendReview", args.clone(), &|stage, percent| {
+        if stage == "Downloading branch history" {
+            query(
+                &root,
+                &[
+                    "config",
+                    "remote.origin.uploadpack",
+                    "sh -c 'echo Receiving objects: 15% >&2; sleep 30'",
+                ],
+            )
+            .unwrap();
+        }
+        if stage == "Downloading history" && percent == Some(15) {
+            cancelled.set(Some(std::time::Instant::now()));
+            run(&root, "cancelPreview", json!({"id":id})).unwrap();
+        }
+    });
+    query(&root, &["config", "--unset", "remote.origin.uploadpack"]).unwrap();
+    assert!(cancelled.get().unwrap().elapsed() < std::time::Duration::from_secs(10));
+    assert!(stopped.unwrap_err().contains("stopped"));
+    assert!(revision(&root, &tip).is_err());
+    let stages = std::cell::RefCell::new(Vec::new());
+    let review = run_with_progress(&root, "sendReview", args, &|stage, _| {
+        stages.borrow_mut().push(stage.to_owned())
+    })
+    .unwrap();
+    let steps = stages.into_inner();
+    assert!(steps.iter().any(|s| s == "Downloading branch history"));
+    assert!(steps.iter().any(|s| s == "Checking changed files"));
+    assert!(steps.iter().all(|s| !s.contains("team.git")));
+    assert_eq!(revision(&root, &tip).unwrap(), tip);
+    assert_eq!(revision(&root, "HEAD").unwrap(), local);
+    assert_eq!(
+        revision(&root, "refs/remotes/origin/main").unwrap(),
+        tracking
+    );
     assert_eq!(review["state"], "new");
     assert_eq!(review["commits"].as_array().unwrap().len(), 1);
     assert_eq!(review["files"], json!(["lighting.gd", "scene.gd"]));

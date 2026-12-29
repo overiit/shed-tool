@@ -41,10 +41,55 @@ pub(super) fn timed(
         std::thread::sleep(Duration::from_millis(30));
     }
 }
-fn network(root: &Path, args: &[&str], seconds: u64) -> Result<String> {
+pub(super) const CHECK_STOPPED: &str = "History check stopped. Nothing pushed.";
+
+pub(super) struct History<'a> {
+    pub job: Option<&'a crate::agents::Job>,
+    pub emit: &'a dyn Fn(&str, Option<u8>),
+}
+
+impl History<'_> {
+    pub fn stage(&self, name: &str) -> Result<()> {
+        if self.job.is_some_and(|job| job.stopped()) {
+            return Err(CHECK_STOPPED.into());
+        }
+        (self.emit)(name, None);
+        Ok(())
+    }
+}
+
+pub(super) fn fetch_history(
+    root: &Path,
+    remote: &str,
+    spec: &str,
+    history: Option<&History<'_>>,
+) -> Result<()> {
     let mut cmd = git(root);
-    cmd.args(args);
-    timed(cmd, Duration::from_secs(seconds), None)
+    cmd.arg("fetch");
+    if history.is_some() {
+        cmd.arg("--progress");
+    }
+    cmd.args([
+        "--no-tags",
+        "--no-recurse-submodules",
+        "--no-prune",
+        "--no-write-fetch-head",
+        "--refmap=",
+        "--",
+        remote,
+        spec,
+    ]);
+    if let Some(history) = history {
+        history.stage("Downloading branch history")?;
+        download::receive(
+            cmd,
+            history.job,
+            history.emit,
+            Some(Duration::from_secs(600)),
+        )
+    } else {
+        timed(cmd, Duration::from_secs(90), None).map(|_| ())
+    }
 }
 
 pub(super) fn issue(error: &str) -> &'static str {
@@ -123,8 +168,19 @@ fn preserved(root: &Path, remote: &str, name: &str, id: &str) -> bool {
 }
 
 pub(super) fn remote_head(root: &Path, remote: &str, name: &str) -> Result<Option<String>> {
+    lookup(root, remote, name, None)
+}
+
+fn lookup(
+    root: &Path,
+    remote: &str,
+    name: &str,
+    job: Option<&crate::agents::Job>,
+) -> Result<Option<String>> {
     let source = format!("refs/heads/{name}");
-    let rows = network(root, &["ls-remote", "--heads", "--", remote, &source], 12)?;
+    let mut cmd = git(root);
+    cmd.args(["ls-remote", "--heads", "--", remote, &source]);
+    let rows = timed(cmd, Duration::from_secs(12), job)?;
     Ok(rows
         .lines()
         .filter_map(|line| line.split_once('\t'))
@@ -132,47 +188,45 @@ pub(super) fn remote_head(root: &Path, remote: &str, name: &str) -> Result<Optio
         .map(|(id, _)| id.to_owned()))
 }
 
-fn check(root: &Path, name: &str, remote: &str) -> (&'static str, Option<String>) {
+fn check(
+    root: &Path,
+    name: &str,
+    remote: &str,
+    history: Option<&History<'_>>,
+) -> Result<(&'static str, Option<String>)> {
     if remote.is_empty() {
-        return ("unconfigured", None);
+        return Ok(("unconfigured", None));
     }
     let reference = format!("refs/remotes/{remote}/{name}");
     let cached = || revision(root, &reference).ok();
-    let result = match remote_head(root, remote, name) {
+    let result = match lookup(root, remote, name, history.and_then(|h| h.job)) {
         Ok(v) => v,
-        Err(e) => return (issue(&e), cached()),
+        Err(e) => return Ok((issue(&e), cached())),
     };
     let Some(head) = result else {
-        return ("missing", cached());
+        return Ok(("missing", cached()));
     };
     if let Some(old) = cached() {
         if old == head {
-            return ("live", Some(head));
+            return Ok(("live", Some(head)));
         }
         let backup = format!("{}/{old}", archive(remote, name));
         if let Err(e) = query(root, &["update-ref", "--no-deref", &backup, &old]) {
-            return (issue(&e), Some(old));
+            return Ok((issue(&e), Some(old)));
         }
     }
     let spec = format!("+refs/heads/{name}:{reference}");
-    if let Err(e) = network(
-        root,
-        &[
-            "fetch",
-            "--no-tags",
-            "--no-recurse-submodules",
-            "--no-prune",
-            "--no-write-fetch-head",
-            "--refmap=",
-            "--",
-            remote,
-            &spec,
-        ],
-        90,
-    ) {
-        return (issue(&e), cached());
+    if let Err(e) = fetch_history(root, remote, &spec, history) {
+        if history.is_some() {
+            return Err(e);
+        }
+        return Ok((issue(&e), cached()));
     }
-    ("live", cached())
+    let current = cached();
+    if history.is_some() && current.as_deref() != Some(head.as_str()) {
+        return Err("The branch changed during the check. Check Git again.".into());
+    }
+    Ok(("live", current))
 }
 
 fn ancestor(root: &Path, from: &str, to: &str) -> bool {
@@ -184,6 +238,15 @@ fn ancestor(root: &Path, from: &str, to: &str) -> bool {
 }
 
 pub(super) fn run(root: &Path, op: &str, args: &Value) -> Result<Value> {
+    run_with_history(root, op, args, None)
+}
+
+pub(super) fn run_with_history(
+    root: &Path,
+    op: &str,
+    args: &Value,
+    history: Option<&History<'_>>,
+) -> Result<Value> {
     let name = field(args, "name")?;
     branch(root, name)?;
     let remote = status::remote(root, name)?;
@@ -229,7 +292,10 @@ pub(super) fn run(root: &Path, op: &str, args: &Value) -> Result<Value> {
     {
         return Err("Invalid shared revision".into());
     }
-    let (source, pushed) = check(root, name, &remote);
+    let (source, pushed) = check(root, name, &remote, history)?;
+    if let Some(history) = history {
+        history.stage("Comparing branches")?;
+    }
     let local = revision(root, &format!("refs/heads/{name}")).ok();
     let target = match expected {
         Some(id) => (pushed
@@ -240,9 +306,13 @@ pub(super) fn run(root: &Path, op: &str, args: &Value) -> Result<Value> {
         .then_some(id),
         None => pushed.as_deref(),
     };
-    let tree = status::trees(root)?
-        .into_iter()
-        .find(|t| t["branch"] == name);
+    let tree = if history.is_some() {
+        None
+    } else {
+        status::trees(root)?
+            .into_iter()
+            .find(|t| t["branch"] == name)
+    };
     let path = tree.as_ref().and_then(|t| t["path"].as_str());
     let missing = path.is_some_and(|p| !Path::new(p).is_dir());
     let dirty = missing || path.is_some_and(|p| maintenance::clean(Path::new(p), false).is_err());
@@ -270,9 +340,11 @@ pub(super) fn run(root: &Path, op: &str, args: &Value) -> Result<Value> {
             relation = if head == id {
                 "same"
             } else if ancestor(root, head, id) {
-                count = query(root, &["rev-list", "--count", &format!("{head}..{id}")])?
-                    .parse::<u64>()
-                    .unwrap_or_default();
+                if history.is_none() {
+                    count = query(root, &["rev-list", "--count", &format!("{head}..{id}")])?
+                        .parse::<u64>()
+                        .unwrap_or_default();
+                }
                 "behind"
             } else if ancestor(root, id, head) {
                 "ahead"
