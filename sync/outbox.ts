@@ -1,7 +1,21 @@
 export type Pending =
   { type: "event"; body: string } | { type: "file"; id: string; blob: Blob };
 type Row = Pending & { seq: number; scope: string; reason?: string };
-export type FailedItem = { seq: number; title: string; reason: string };
+export type FailedItem = {
+  seq: number;
+  title: string;
+  reason: string;
+  file: boolean;
+  entry?: string;
+  revision?: string;
+};
+
+function rejectedEntry(body: string) {
+  const { kind, payload } = JSON.parse(body);
+  return (kind === "entry" || kind === "proposal") && payload?.revision
+    ? { entry: payload.id, revision: payload.revision }
+    : {};
+}
 
 let dbPromise: Promise<IDBDatabase> | undefined;
 function open() {
@@ -87,6 +101,8 @@ export class Outbox {
     );
     return rows.map((item) => ({
       seq: item.seq,
+      file: item.type === "file",
+      ...(item.type === "event" && rejectedEntry(item.body)),
       reason: item.reason || "Rejected by server",
       title:
         item.type === "file"

@@ -86,6 +86,7 @@ export type Entry = {
   investigation?: string;
   creator?: string;
   handoffNote?: string;
+  needsReview?: boolean;
   pendingEvent?: string;
   awaitingEcho?: boolean;
   revision?: string;
