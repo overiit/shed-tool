@@ -1,9 +1,50 @@
 import { test, expect } from "bun:test";
 import { entry } from "../src/state";
-import { readProposals, researchRequest, inPool } from "../src/investigation";
+import {
+  readProposals,
+  researchRequest,
+  inPool,
+  transcript,
+} from "../src/investigation";
 import { Workspace } from "../src/session";
 import { blank, addChat } from "../src/state";
 import { validEvent, type SyncEvent } from "../sync/protocol";
+
+test("an investigation transcript never includes private, unrelated or different-project messages", () => {
+  const project = blank();
+  const chat = addChat(project, "old");
+  chat.investigation = { concepts: false };
+  const proposal = {
+    ...entry("task", "Idea"),
+    investigation: chat.id,
+    sharedProject: "team",
+  };
+  const m = {
+    thread: chat.id,
+    id: "q",
+    branch: "old",
+    role: "user" as const,
+    events: [],
+    attachments: [],
+    at: 1,
+    author: "Me",
+    text: "Explore",
+    sharedProject: "team",
+  };
+  project.messages.push(
+    m,
+    { ...m, branch: "main" },
+    { ...m, sharedProject: "other" },
+    Object.assign({}, m, { privateChat: true }),
+    {
+      ...m,
+      attachments: [{ url: "", name: "file.txt", ...{ privateChat: true } }],
+    },
+  );
+  expect(transcript(project, proposal)).toEqual([m]);
+  Object.assign(chat, { privateChat: true });
+  expect(transcript(project, proposal)).toEqual([]);
+});
 
 test("legacy feeds see only accepted tasks and current clients receive read-only investigations", async () => {
   const events: SyncEvent[] = [];

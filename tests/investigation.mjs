@@ -50,7 +50,10 @@ await desktop(
     const tasks = () => p.locator("aside").getByText("Tasks").first().click();
     const pool = () =>
       p.locator(".researchMode").getByText("Suggestion pool").click();
-    const card = (name) => p.locator(".proposal").filter({ hasText: name });
+    const card = (name) =>
+      p
+        .locator(".proposal")
+        .filter({ has: p.locator(".proposalText").filter({ hasText: name }) });
     const preview = "Show the next order";
     const second = "Mark the pickup zone";
     await tasks();
@@ -163,6 +166,34 @@ await desktop(
     await btn("Suggestion pool");
     await card("Ring a service bell").waitFor();
     assert.equal(await p.locator(".proposal").count(), 3);
+    await card("Ring a service bell")
+      .locator(".proposalParent")
+      .getByText(second)
+      .waitFor();
+    await p.locator(".branchrow").first().click();
+    await p.locator(".treeNav").waitFor();
+    await p.waitForTimeout(500);
+    git("switch", "-c", "service");
+    p = await restart();
+    await tasks();
+    await btn("Suggestion pool");
+    await card(second).getByTitle("Open investigation").click();
+    await p
+      .locator("dialog .teamPreview")
+      .getByText(/Kitchen feedback/)
+      .waitFor();
+    await p.keyboard.press("Escape");
+    await card(second).getByText("Refine in chat").click();
+    await p.getByText("service", { exact: true }).last().waitFor();
+    await snap("investigation-transcript");
+    await btn("Refine on this workspace");
+    assert.match(await label("Message").inputValue(), /Explore alternatives/);
+    await p
+      .locator(".composer")
+      .getByText(second, { exact: false })
+      .first()
+      .waitFor();
+    assert.equal(git("branch", "--show-current").trim(), "service");
     console.log(
       "Investigation, concepts, refinement, promotion, dismissal, restart and clean Git state passed",
     );

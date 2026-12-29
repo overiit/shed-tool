@@ -1,6 +1,7 @@
 import {
   useWorkspaceList,
   SharedWorkspaces,
+  Transcript,
   sharedTrees,
 } from "./SharedWorkspaces";
 import {
@@ -80,7 +81,7 @@ import { HardDrive } from "lucide-react";
 import { setupPrompts } from "./prompts";
 import { powerShellScript } from "../sync/action-shell";
 import { promptAttachment, taskAttachment } from "./files";
-import { inPool } from "./investigation";
+import { inPool, investigationChat, transcript } from "./investigation";
 import { WorkspaceStorage, QuickSwitch, Handoff, parked } from "./Workspaces";
 import { WorkspaceCache } from "./workspace-cache";
 import { Workspace } from "./session";
@@ -491,6 +492,7 @@ function Workbench({
         : "",
     ),
     [closing, askClose] = useState<Chat>(),
+    [sourceIdea, inspectSource] = useState(""),
     [skipAsk, skip] = useState(false),
     [rename, setRename] = useState(""),
     [editAction, setEditAction] = useState<Entry>(),
@@ -979,21 +981,32 @@ function Workbench({
   function goChat(c: Chat) {
     return jump({ root, page: "Chat", thread: c.id });
   }
-  function investigate(item?: Entry, resume?: string) {
-    const previous = p.chats.find(
-      (c) => c.id === (resume || item?.investigation) && c.investigation,
-    );
+  function investigate(item?: Entry, resume?: string, onCurrent = false) {
+    const previous = onCurrent
+      ? undefined
+      : investigationChat(p, resume || item?.investigation);
     const source =
       previous &&
-      repo.worktrees.find((t) => t.branch === previous.branch && !t.prunable);
+      repo.worktrees.find(
+        (t) => t.branch === previous.branch && !t.prunable && !t.bare,
+      );
     const existing = previous && source ? previous : undefined;
+    if (item && !existing && !onCurrent) {
+      inspectSource(item.id);
+      setModal("Investigation transcript");
+      return;
+    }
     if (resume && !existing) {
       ws.notify("Reopen the original workspace to view this investigation.");
       return;
     }
     const conversation = existing || addChat(p, branch);
     if (!existing) {
-      nameChat(p, conversation, "Investigation");
+      nameChat(
+        p,
+        conversation,
+        item ? "Refine " + item.title : "Investigation",
+      );
       conversation.agent = chat.agent;
       conversation.choices = { ...chat.choices };
       conversation.investigation = { concepts: false };
@@ -1845,8 +1858,52 @@ function Workbench({
     </section>
   );
 
+  const idea =
+    modal === "Investigation transcript"
+      ? p.entries.find(
+          (row) => row.id === sourceIdea && !row.deleted && inPool(row),
+        )
+      : undefined;
+  const original = idea && investigationChat(p, idea.investigation);
+  const messages = idea ? transcript(p, idea) : [];
   const overlay =
-    modal === "Commands" ? (
+    modal === "Investigation transcript" ? (
+      idea ? (
+        <>
+          <strong>{original?.title || idea.title}</strong>
+          <p>
+            {original
+              ? "No local workspace for " + original.branch + "."
+              : "The original investigation is unavailable."}{" "}
+            This view is read only.
+          </p>
+          {messages.length ? (
+            <Transcript messages={messages} />
+          ) : (
+            <p>No transcript is available on this device.</p>
+          )}
+          <p>
+            Start a new read-only investigation on <strong>{branch}</strong>{" "}
+            with the suggestion and its files. The transcript stays here.
+          </p>
+          <footer className="row">
+            <div className="grow" />
+            <button onClick={close}>Close</button>
+            <button
+              className="primary"
+              onClick={() => {
+                close();
+                investigate(idea, undefined, true);
+              }}
+            >
+              Refine on this workspace
+            </button>
+          </footer>
+        </>
+      ) : (
+        <p>This suggestion is no longer pending.</p>
+      )
+    ) : modal === "Commands" ? (
       <Commands
         close={close}
         actions={[
