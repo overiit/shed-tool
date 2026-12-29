@@ -5,6 +5,7 @@ import {
   closeSync,
   constants,
   copyFileSync,
+  fsyncSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -99,12 +100,36 @@ function openDatabase(path: string, source: boolean) {
     throw e;
   }
 }
+function flush(path: string, folder = false) {
+  if (folder && process.platform === "win32") return;
+  const fd = openSync(path, folder ? "r" : "r+");
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+function mark(dest: string, mode: string) {
+  writeFileSync(join(dest, pending), mode, {
+    flag: "wx",
+    mode: 0o600,
+    flush: true,
+  });
+  flush(dest, true);
+}
+function complete(dest: string) {
+  flush(join(dest, "files"), true);
+  flush(dest, true);
+  unlinkSync(join(dest, pending));
+  flush(dest, true);
+}
 function copy(source: string, target: string) {
   copyFileSync(source, target, constants.COPYFILE_EXCL);
   chmodSync(target, 0o600);
+  flush(target);
 }
 type Mode = "backup" | "verify-backup" | "restore";
-function scan(root: string, mode: Mode, dest?: string) {
+function scan(root: string, mode: Mode, dest?: string, empty: string[] = []) {
   const snapshot = mode === "backup";
   const databases: Record<string, string> = {};
   function inspect(name: string) {
@@ -117,6 +142,7 @@ function scan(root: string, mode: Mode, dest?: string) {
         if (snapshot) {
           db.query("VACUUM INTO ?").run(target);
           chmodSync(target, 0o600);
+          flush(target);
         } else copy(file, target);
       }
       databases[name] = digest(join(dest ?? root, name));
@@ -129,7 +155,9 @@ function scan(root: string, mode: Mode, dest?: string) {
   const db = inspect("shed.sqlite");
   try {
     const projects = db
-      .query<{ id: string }, []>("SELECT id FROM project ORDER BY rowid")
+      .query<{ id: string; name: string }, []>(
+        "SELECT id,name FROM project ORDER BY rowid",
+      )
       .all();
     if (!projects.length || !db.query("SELECT 1 FROM keys WHERE owner=1").get())
       throw Error("Missing server identity.");
@@ -142,7 +170,8 @@ function scan(root: string, mode: Mode, dest?: string) {
     )
       throw Error("The project file index is incomplete.");
     let unopened = 0;
-    for (const [index, { id }] of projects.entries()) {
+    const missing: string[] = [];
+    for (const [index, { id, name: title }] of projects.entries()) {
       if (!/^[a-f0-9-]{36}$/.test(id))
         throw Error("Invalid project identifier.");
       if (index === 0) continue;
@@ -152,8 +181,18 @@ function scan(root: string, mode: Mode, dest?: string) {
         db.query("SELECT 1 FROM project_files WHERE project_id=?").get(id)
       )
         throw Error("Missing project database.");
-      else unopened++;
+      else {
+        unopened++;
+        if (snapshot && !empty.includes(id))
+          missing.push(JSON.stringify(title) + " (" + id + ")");
+      }
     }
+    if (missing.length)
+      throw Error(
+        "Missing project database: " +
+          missing.join(", ") +
+          ". If never opened, retry with a new backup folder and --empty=ID for each confirmed empty project.",
+      );
     const settings = JSON.parse(
       db
         .query<{ settings: string }, []>(
@@ -182,7 +221,9 @@ function scan(root: string, mode: Mode, dest?: string) {
       if (dest) copy(key, join(dest, "storage.key"));
       storageKey = digest(key);
     }
-    const files = join(root, "files");
+    const files = snapshot
+      ? realpathSync(join(root, "files"))
+      : join(root, "files");
     directory(files);
     if (dest) mkdirSync(join(dest, "files"), { mode: 0o700 });
     let local = 0,
@@ -203,7 +244,15 @@ function scan(root: string, mode: Mode, dest?: string) {
         throw Error("Invalid file record.");
       const path = join(files, id);
       const stat = regular(path);
-      if (!stat && settings.active === "remote") {
+      if (
+        settings.active === "remote" &&
+        (!stat || (snapshot && (stat.size !== size || digest(path) !== id)))
+      ) {
+        if (stat)
+          console.warn(
+            "Skipped an invalid local cache file. Verify the bucket object: " +
+              id,
+          );
         external++;
         continue;
       }
@@ -215,6 +264,8 @@ function scan(root: string, mode: Mode, dest?: string) {
         throw Error("Attachment checksum failed: " + id);
       local++;
       bytes += size;
+      if (local % 1000 === 0)
+        console.log(mode + ": checked " + local + " files");
     }
     if (!snapshot && readdirSync(files).length !== local)
       throw Error("Unexpected attachments in backup.");
@@ -258,7 +309,12 @@ function verify(root: string) {
   return data;
 }
 
-export function maintenance(mode: Mode, folder: string, rootPath: string) {
+export function maintenance(
+  mode: Mode,
+  folder: string,
+  rootPath: string,
+  empty: string[] = [],
+) {
   const data = resolve(rootPath);
   const backup = resolve(folder);
   if (mode === "verify-backup") return verify(directory(backup));
@@ -277,32 +333,25 @@ export function maintenance(mode: Mode, folder: string, rootPath: string) {
     try {
       if (readdirSync(dest).some((file) => file !== lease))
         throw Error("Restore requires a new or empty data folder.");
-      writeFileSync(join(dest, pending), "restore", {
-        flag: "wx",
-        mode: 0o600,
-        flush: true,
-      });
+      mark(dest, "restore");
       assertSame(inventory, scan(source, "restore", dest));
       assertSame(inventory, scan(dest, "verify-backup"));
-      unlinkSync(join(dest, pending));
+      complete(dest);
       return inventory;
     } finally {
       release();
     }
   }
-  const source = directory(data);
+  const source = directory(realpathSync(data));
   rejectInside(source, directory(dirname(backup)));
   if (!regular(join(source, "shed.sqlite")))
     throw Error("No database found. Check SHED_DATA.");
+  rejectInside(realpathSync(join(source, "files")), directory(dirname(backup)));
   const release = lockData(source);
   try {
     mkdirSync(backup, { mode: 0o700 });
-    writeFileSync(join(backup, pending), "backup", {
-      flag: "wx",
-      mode: 0o600,
-      flush: true,
-    });
-    const inventory = scan(source, "backup", backup);
+    mark(backup, "backup");
+    const inventory = scan(source, "backup", backup, empty);
     writeFileSync(
       join(backup, manifest),
       JSON.stringify({
@@ -313,14 +362,14 @@ export function maintenance(mode: Mode, folder: string, rootPath: string) {
       }),
       { flag: "wx", mode: 0o600, flush: true },
     );
-    unlinkSync(join(backup, pending));
+    complete(backup);
     return verify(backup);
   } finally {
     release();
   }
 }
 export function backupCommand(args: string[], path: string) {
-  const [mode, folder] = args;
+  const [mode, folder, ...extra] = args;
   if (mode === "--help") {
     console.log(
       "shed-sync [--version | backup DIR | verify-backup DIR | restore DIR]\nStop sync first. SHED_DATA is the source for backup or the empty destination for restore. Keep backups private.",
@@ -328,13 +377,25 @@ export function backupCommand(args: string[], path: string) {
     return;
   }
   if (
-    args.length !== 2 ||
+    extra.some(
+      (s) => mode !== "backup" || !/^--empty=[a-f0-9-]{36}$/.test(s),
+    ) ||
     !folder ||
     folder.startsWith("-") ||
     (mode !== "backup" && mode !== "verify-backup" && mode !== "restore")
   )
     throw Error("Use shed-sync --help for backup and restore commands.");
-  const info = maintenance(mode, folder, path);
+  console.log(
+    mode === "backup"
+      ? "Checking databases and copying attachments..."
+      : "Checking backup files...",
+  );
+  const info = maintenance(
+    mode,
+    folder,
+    path,
+    extra.map((s) => s.slice(8)),
+  );
   console.log(
     mode +
       " complete. Projects: " +

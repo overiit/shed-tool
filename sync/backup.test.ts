@@ -84,7 +84,6 @@ test("a second client recovers project history and media from an offline snapsho
     kind: "chat",
     payload: { text: "Test build" },
   });
-  await call("projects", key, { name: "Empty" });
   expect(() => startSync({ SHED_DATA: live, SHED_PORT: "0" })).toThrow("busy");
   expect(cli("backup", live).code).toBe(1);
   expect(existsSync(snapshot)).toBe(false);
@@ -121,6 +120,14 @@ test("a second client recovers project history and media from an offline snapsho
   ).rejects.toThrow();
   expect((await call("session")).status).toBe(200);
 }, 20000);
+test("missing chat-only project databases need explicit confirmation", async () => {
+  const { id } = await (await call("projects", key, { name: "Ideas" })).json();
+  await stop();
+  expect(() => maintenance("backup", snapshot, live)).toThrow("Ideas");
+  expect(maintenance("backup", snapshot + "-next", live, [id]).unopened).toBe(
+    1,
+  );
+});
 test("rejects partial, damaged and linked backup files without touching existing data", async () => {
   await call("projects/" + server!.project.id + "/files/" + id, key, bytes);
   await stop();
@@ -180,6 +187,7 @@ test("sealed bucket credentials remain private and the CLI flags offsite depende
   db.query("INSERT INTO files VALUES(?,?)").run(id, bytes.length);
   db.close();
   writeFileSync(join(live, "owner.key"), key);
+  writeFileSync(join(live, "files", id), "stale");
   const saved = cli("backup", live);
   expect(saved.code, saved.text).toBe(0);
   expect(saved.text).toContain("S3/R2");

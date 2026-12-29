@@ -734,10 +734,16 @@ function serve(env: Env, root: string, release: () => void) {
       await server.stop(true);
       await sweeping;
       for (const scoped of scopes.values()) scoped.close();
-      await files.close();
-      db.clearQueryCache();
-      db.close();
-      release();
+      try {
+        await files.close();
+      } finally {
+        try {
+          db.clearQueryCache();
+          db.close();
+        } finally {
+          release();
+        }
+      }
     },
   };
 }

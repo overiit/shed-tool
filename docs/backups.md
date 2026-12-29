@@ -47,8 +47,10 @@ shed-sync verify-backup "$backup"
 
 Check for successful output and expected project and file counts. If the
 tool reports projects without databases, confirm those were never opened.
-A project created but never used can have no database. Do not rely on the
-backup if an active project's database is missing. Keep copies of both the
+For a project created but never opened, repeat the backup command with a
+new output directory and append `--empty=ID` using the exact ID shown.
+Repeat that flag for each known empty project. If there was ever project
+activity, recover the original database first. Keep copies of both the
 data directory and the backup until you have tested recovery.
 
 To restore, use an absent or empty folder with an existing parent. Use the
@@ -64,6 +66,30 @@ If verification fails, check disk space and permissions, then use a new
 destination and a known-good backup. An incomplete restore is marked and
 will refuse startup. Never remove the marker to force startup.
 
+## First upgrade from an older image
+
+Older images ignore the backup command and may start sync. Older servers
+also lack a lock. Stop them before making a copy. For Compose, keep a raw
+volume archive from the previous release before switching images.
+
+```sh
+set -eu
+umask 077
+old="$HOME/shed-pre-upgrade-$(date -u +%Y%m%dt%H%M%Sz).tar.gz"
+trap 'docker compose start sync' EXIT
+docker compose stop sync
+docker compose run --rm --no-deps -T --entrypoint tar sync -C /data -czf - . > "$old"
+tar -tzf "$old" | grep -Fx './shed.sqlite'
+docker compose start sync
+trap - EXIT
+```
+
+Recover this raw archive with the original release into a new empty volume
+before starting that service. It has no snapshot inventory. On a standalone
+machine, copy the complete stopped data directory, including SQLite sidecar
+files. For Coolify, use a stopped-volume snapshot on the Docker host. Once
+upgraded, make and verify a new backup with the commands below.
+
 ## Docker Compose
 
 Run from the same directory and with the same Compose project name as your
@@ -75,19 +101,28 @@ The maintenance container uses the same service image and bypasses startup.
 set -eu
 umask 077
 vault=shed-backups
-stamp=$(date -u +%Y%m%dT%H%M%SZ)
+stamp=$(date -u +%Y%m%dt%H%M%Sz)
 docker volume create "$vault"
+trap 'docker compose start sync' EXIT
 docker compose stop sync
 docker compose run --rm --no-deps -T --entrypoint bun -v "$vault:/backup" sync server.js backup "/backup/$stamp"
 docker compose run --rm --no-deps -T --entrypoint bun -v "$vault:/backup:ro" sync server.js verify-backup "/backup/$stamp"
 docker compose run --rm --no-deps -T --entrypoint tar -v "$vault:/backup:ro" sync -C /backup -czf - "$stamp" > "$HOME/shed-$stamp.tar.gz"
 docker compose start sync
+trap - EXIT
 ```
 
 Encrypt and store the resulting archive separately. For recovery from that
 archive, first unpack your trusted copy in an empty private folder. Mount
 that folder read-only at `/backup` in place of the named volume below.
 Make sure the container user has read access.
+
+Before starting recovery, save the new lowercase `COMPOSE_PROJECT_NAME` in
+its deployment configuration or private `.env` and check `docker compose ls`
+before each later restart. A shell export alone expires with the session.
+Use a separate directory for the new configuration to avoid operating on
+the old deployment. Run the stop command in the original directory before
+selecting the new name.
 
 To recover without overwriting the original, use a fresh Compose project,
 the matching release, owner key and storage settings. Leave the old service
@@ -120,7 +155,7 @@ following on the same host. These commands require no API keys.
 ```sh
 set -eu
 vault=shed-coolify-backups
-stamp=$(date -u +%Y%m%dT%H%M%SZ)
+stamp=$(date -u +%Y%m%dt%H%M%Sz)
 docker volume create "$vault"
 docker run --rm --network none -v "$data:/data" -v "$vault:/backup" --entrypoint bun "$image" server.js backup "/backup/$stamp"
 docker run --rm --network none -v "$vault:/backup:ro" --entrypoint bun "$image" server.js verify-backup "/backup/$stamp"

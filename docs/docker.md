@@ -71,7 +71,7 @@ Check `curl -fsS https://sync.example.org/v1/version`. In **Team sync**, enter `
 
 The Compose volume `data` at `/data` holds SQLite, attachments and storage keys. Keep the Compose project name stable across upgrades. Never run two writers on one volume or use `docker compose down -v` on a live installation.
 
-See [Backups and recovery](backups.md) for the offline procedure, including named volumes, Coolify and hosted S3. Check that the snapshot verifies, encrypt an off-host copy and keep the owner key separately before changing versions.
+See [Backups and recovery](backups.md) for the offline procedure, including the [first upgrade from an older image](backups.md#first-upgrade-from-an-older-image), named volumes, Coolify and hosted S3. Check that the snapshot verifies, encrypt an off-host copy and keep the owner key separately before changing versions.
 
 To upgrade after a backup, fetch and switch to the new release. Keep your existing owner file and Compose project directory.
 
