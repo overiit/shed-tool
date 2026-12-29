@@ -1,3 +1,4 @@
+import type { Shortcut } from "./play-shortcuts";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { listen } from "@tauri-apps/api/event";
@@ -21,6 +22,8 @@ export type TerminalTab = {
   name?: string;
   exit?: number;
   stopped?: boolean;
+  shortcut?: Shortcut;
+  finished?: number;
   launchFailed?: boolean;
 };
 export function useTerminalPool() {
@@ -44,7 +47,9 @@ export function useTerminalPool() {
           t.project.changedRoots.add(t.root);
           update((prev) =>
             prev.map((row) =>
-              row.id === t.id ? { ...row, exit, launchFailed } : row,
+              row.id === t.id
+                ? { ...row, exit, launchFailed, finished: Date.now() }
+                : row,
             ),
           );
         }}

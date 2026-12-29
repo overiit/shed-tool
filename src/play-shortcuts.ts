@@ -1,9 +1,16 @@
 import type { Entry } from "./state";
 
-export type Shortcut = "run" | "prepare" | "build";
+export const shortcutTitles = {
+  run: "Set up run",
+  prepare: "Build before playing",
+  test: "Set up test",
+  build: "Set up build",
+};
+export type Shortcut = keyof typeof shortcutTitles;
 type Approval = Pick<Entry, "id" | "title" | "body">;
 type Saved = Partial<Record<Shortcut, Approval>>;
-const slots = ["run", "prepare", "build"] as const;
+const slots = Object.keys(shortcutTitles) as Shortcut[];
+const launches = (slot: Shortcut | "") => slot === "run" || slot === "prepare";
 const prefix = (project: string) =>
   "shed.play." + JSON.stringify(project) + ":";
 const storageKey = (root: string, project: string) => prefix(project) + root;
@@ -61,7 +68,7 @@ export function shortcuts(root: string, entries: Entry[], project = root) {
     if (item) saved[slot] = item;
   }
   const lapsed = slots.find(
-    (slot) => slot !== "build" && stored[slot] && !saved[slot],
+    (slot) => launches(slot) && stored[slot] && !saved[slot],
   );
   return { saved, stored, lapsed, invalid: false };
 }
@@ -72,11 +79,7 @@ function replaces(
   old: Approval,
   id?: string,
 ) {
-  return (
-    old.id === id ||
-    key === slot ||
-    (key !== "build" && (slot === "run" || slot === "prepare"))
-  );
+  return old.id === id || key === slot || (launches(key) && launches(slot));
 }
 
 export function replacements(stored: Saved, slot: Shortcut | "", id?: string) {
