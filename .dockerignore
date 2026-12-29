@@ -5,6 +5,7 @@
 !sync/server.ts
 !sync/owner.ts
 !sync/backup.ts
+!sync/recovery.ts
 !sync/welcome.ts
 !sync/welcome.html
 !src/shed.svg
