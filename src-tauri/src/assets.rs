@@ -5,6 +5,8 @@ use std::{
     process::Command,
 };
 use tauri::{AppHandle, Manager};
+#[path = "blend.rs"]
+mod blend;
 #[path = "editor.rs"]
 mod editor;
 
@@ -31,7 +33,36 @@ fn read(root: &Path, file: &str) -> Option<String> {
 pub fn related(root: &Path, files: &[String], path: &str) -> Value {
     let mut uses = vec![];
     let mut used_by = vec![];
-    let target = read(root, path).unwrap_or_default();
+    let source = path.to_ascii_lowercase().ends_with(".blend");
+    let target = if source {
+        String::new()
+    } else {
+        read(root, path).unwrap_or_default()
+    };
+    let references = if source {
+        blend::project(root, path, false)
+            .ok()
+            .map(|preview| preview.references)
+            .unwrap_or_default()
+    } else {
+        vec![]
+    };
+    let folder = Path::new(path).parent().unwrap_or(Path::new(""));
+    let links: std::collections::HashSet<_> = references
+        .iter()
+        .filter_map(|name| {
+            let mut parts = folder.to_owned();
+            for part in Path::new(name).components() {
+                match part {
+                    std::path::Component::Normal(item) => parts.push(item),
+                    std::path::Component::ParentDir if parts.pop() => {}
+                    std::path::Component::CurDir => {}
+                    _ => return None,
+                }
+            }
+            Some(parts.to_string_lossy().replace('\\', "/"))
+        })
+        .collect();
     let mut manifests = vec![];
     let uid = read(root, &format!("{path}.uid"))
         .map(|s| s.trim().to_owned())
@@ -59,7 +90,7 @@ pub fn related(root: &Path, files: &[String], path: &str) -> Value {
         if source == path {
             continue;
         }
-        if target.contains(source) {
+        if target.contains(source) || links.contains(source) {
             uses.push(source)
         }
         if matches!(
@@ -125,6 +156,9 @@ fn version(root: &Path, path: &str) -> Option<String> {
 }
 
 pub fn run(app: &AppHandle, root: &Path, op: &str, args: Value) -> Result<Value, String> {
+    if op == "blend" {
+        return blend::preview(root, &args);
+    }
     let root = root.canonicalize().map_err(|e| e.to_string())?;
     if matches!(
         op,
@@ -220,7 +254,7 @@ pub fn run(app: &AppHandle, root: &Path, op: &str, args: Value) -> Result<Value,
                 .to_lowercase();
             if ![
                 "jpg", "jpeg", "png", "webp", "bmp", "wav", "mp3", "ogg", "mov", "mp4", "webm",
-                "glb", "blend", "flac", "gif", "obj",
+                "glb", "flac", "gif", "obj",
             ]
             .contains(&ext.as_str())
             {

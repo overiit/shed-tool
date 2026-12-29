@@ -82,7 +82,7 @@ type ContextFile = Pick<Attachment, "name" | "mark" | "folder"> & {
   unavailable?: boolean;
 };
 
-function chunkData(blob: Blob, signal: AbortSignal) {
+export function chunkData(blob: Blob, signal: AbortSignal) {
   return new Promise<string>((resolve, reject) => {
     signal.throwIfAborted();
     const reader = new FileReader();
