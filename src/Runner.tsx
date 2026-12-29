@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import {
   Monitor,
   Server,
@@ -7,7 +7,7 @@ import {
   PackageOpen,
   Check,
 } from "lucide-react";
-import { Scope, DeviceHelp, RunnerSetup } from "./RunnerSetup";
+import { Scope, deviceStatus, deviceLabel, RunnerSetup } from "./RunnerSetup";
 import { allowed, type RunnerScope } from "../sync/runner-scope";
 import type { Workspace } from "./session";
 import type { Chat } from "./state";
@@ -92,9 +92,12 @@ export function Runner({
   const [busy, wait] = useState(false);
   const selected = ws.targets.get(root);
   const locked = busy || ws.jobs.has(root);
+  const reasonId = useId();
   const blockedReason = ws.jobs.has(root)
     ? "Wait for the current job in this workspace to finish before starting another."
-    : "";
+    : busy
+      ? "Wait for the current request to finish."
+      : "";
   useEffect(() => {
     setScopes({});
     update(undefined);
@@ -154,6 +157,14 @@ export function Runner({
       </p>
     );
   const connection = client.config;
+  let issue = "";
+  let commandArgs: string[] = [];
+  if (specs)
+    try {
+      commandArgs = actionArgs(specs);
+    } catch (e) {
+      issue = e instanceof Error ? e.message : String(e);
+    }
   const localArgs = [
     "--server",
     connection.url,
@@ -197,6 +208,7 @@ export function Runner({
   async function start(scope?: RunnerScope, name?: string) {
     if (!launch) return;
     await run(async () => {
+      if (issue) throw Error(issue);
       if (scope === "actions" && !specs?.length)
         throw Error(
           "Add a build or test command to pair an actions-only runner.",
@@ -212,7 +224,7 @@ export function Runner({
         );
       const flags = specs
         ? specs.length
-          ? ["--merge-actions", ...actionArgs(specs)]
+          ? ["--merge-actions", ...commandArgs]
           : ["--clear-actions"]
         : [];
       if (
@@ -247,17 +259,20 @@ export function Runner({
   const platforms = [
     ...new Set(devices.map((d) => deviceOS(d.platform))),
   ].sort();
-  const visible = devices.flatMap((device) => {
-    if (platform && deviceOS(device.platform) !== platform) return [];
-    if (capability === "all") return [device];
-    if (!device.approved) return [];
+  const commandVisible = (zip: boolean) =>
+    capability === "all" || capability === (zip ? "zip" : "check");
+  const visible = devices.filter((device) => {
+    if (platform && deviceOS(device.platform) !== platform) return false;
+    if (capability === "all") return true;
+    if (!device.approved) return false;
     const scope = device.scope ?? "both";
-    if (capability === "agent") return allowed(scope, "agent") ? [device] : [];
-    if (!allowed(scope, "action")) return [];
-    const actions = device.actions.filter(
-      (action) => !!device.builds?.includes(action) === (capability === "zip"),
+    if (capability === "agent") return allowed(scope, "agent");
+    return (
+      allowed(scope, "action") &&
+      device.actions.some((action) =>
+        commandVisible(!!device.builds?.includes(action)),
+      )
     );
-    return actions.length ? [{ ...device, actions }] : [];
   });
   return (
     <section className="runnerPanel">
@@ -292,11 +307,11 @@ export function Runner({
         <RecentBuilds key={connection.url} config={connection} refresh={tick} />
       ) : tab === "Devices" ? (
         <div className="runnerList">
-          <p>
+          <p id={reasonId}>
             {blockedReason || (
               <>
                 Choose where your agent works on <strong>{chat.branch}</strong>.
-                You can run a build or test once without moving your chat.
+                Click any build or test to run it once without moving your chat.
               </>
             )}
           </p>
@@ -345,7 +360,7 @@ export function Runner({
               >
                 <option value="all">All capabilities</option>
                 <option value="zip">Build a ZIP</option>
-                <option value="check">Run a command</option>
+                <option value="check">Commands without ZIP</option>
                 <option value="agent">Run an agent</option>
               </select>
               <select
@@ -374,15 +389,17 @@ export function Runner({
               </button>
             </p>
           )}
-          {visible.map((device) => {
+          {visible.map((device, index) => {
             const active = selected?.id === device.id;
             const scope = scopes[device.id] ?? device.scope ?? "both";
-            const ready =
-              device.online &&
-              device.approved &&
-              device.compatible !== false &&
-              !pollError &&
-              !device.busy;
+            const { state, reason } = deviceStatus(device, !!pollError);
+            const ready = !reason;
+            const messageId = reasonId + "-" + index;
+            const description = blockedReason
+              ? reasonId
+              : reason
+                ? messageId
+                : undefined;
             return (
               <section
                 key={device.id}
@@ -403,17 +420,7 @@ export function Runner({
                     </small>
                   </div>
                   <span className="runnerState" data-ready={ready}>
-                    {pollError
-                      ? "Status unknown"
-                      : device.compatible === false
-                        ? "Update runner"
-                        : !device.approved
-                          ? "Needs approval"
-                          : !device.online
-                            ? "Offline"
-                            : device.busy
-                              ? "Busy"
-                              : "Ready"}
+                    {state}
                   </span>
                   {(capability === "all" || capability === "agent") &&
                     device.approved &&
@@ -422,6 +429,22 @@ export function Runner({
                         className={active ? "" : "outline"}
                         aria-pressed={active}
                         disabled={locked || !ready || active}
+                        aria-describedby={
+                          active
+                            ? undefined
+                            : blockedReason
+                              ? reasonId
+                              : reason
+                                ? messageId
+                                : undefined
+                        }
+                        title={
+                          active
+                            ? "Selected for agent work"
+                            : blockedReason ||
+                              reason ||
+                              "Use this device for future agent messages"
+                        }
                         onClick={() => select(device)}
                       >
                         {active ? (
@@ -435,7 +458,10 @@ export function Runner({
                       </button>
                     )}
                 </div>
-                <DeviceHelp device={device} />
+                <div className="runnerAbilities">
+                  <small>{deviceLabel(device)}</small>
+                  {reason && <small id={messageId}>{reason}</small>}
+                </div>
                 {capability !== "agent" &&
                   device.approved &&
                   allowed(device.scope ?? "both", "action") &&
@@ -443,10 +469,19 @@ export function Runner({
                     <div className="runnerActions">
                       {device.actions.map((action) => {
                         const build = device.builds?.includes(action);
+                        if (!commandVisible(!!build)) return null;
                         return (
                           <button
                             key={action}
                             disabled={locked || !ready}
+                            aria-describedby={description}
+                            title={
+                              blockedReason ||
+                              reason ||
+                              (build
+                                ? "Run once and return a private ZIP"
+                                : "Run once and return logs and changes")
+                            }
                             onClick={() =>
                               run(async () => {
                                 if (
@@ -617,31 +652,46 @@ export function Runner({
           launch={!!launch}
           start={start}
           busy={busy}
+          issue={issue}
+          hasActions={!!specs?.length}
+          hasAccounts={!!mappings.length}
           devices={devices}
           review={() => go("Devices")}
         >
-          {launch && (
-            <HostActions entries={ws.p.entries} specs={specs} update={update} />
-          )}
-          {launch && owner && (
-            <RunnerAccounts
-              root={root}
-              members={keys}
-              mappings={mappings}
-              change={(next) => {
-                setMappings(next);
-                setClearMappings(!next.length);
-              }}
-              clear={clearMappings}
-              onClear={setClearMappings}
-            />
-          )}
-          {launch && !projectRoot && (
-            <p>
-              This project has a bare Git repository. Pair and restart the
-              runner from this same workspace each time. Pairing is saved for{" "}
-              <code>{root}</code>.
-            </p>
+          {(scope) => (
+            <>
+              {launch && (scope !== "agents" || specs) && (
+                <HostActions
+                  entries={ws.p.entries}
+                  specs={specs}
+                  update={update}
+                />
+              )}
+              {launch &&
+                owner &&
+                (scope !== "actions" ||
+                  mappings.length > 0 ||
+                  clearMappings) && (
+                  <RunnerAccounts
+                    root={root}
+                    members={keys}
+                    mappings={mappings}
+                    change={(next) => {
+                      setMappings(next);
+                      setClearMappings(!next.length);
+                    }}
+                    clear={clearMappings}
+                    onClear={setClearMappings}
+                  />
+                )}
+              {launch && !projectRoot && (
+                <p>
+                  This project has a bare Git repository. Pair and restart the
+                  runner from this same workspace each time. Pairing is saved
+                  for <code>{root}</code>.
+                </p>
+              )}
+            </>
           )}
         </RunnerSetup>
       )}

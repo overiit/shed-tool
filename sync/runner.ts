@@ -44,7 +44,7 @@ import {
 } from "./runner-api";
 
 const help =
-  "shed-runner --server URL --repo PATH [--pair-stdin] [--allow actions|agents|both] [--name NAME] [--action NAME=COMMAND] [--output NAME=PATH] [--clear-actions] [--account MEMBER_ID:codex=NAME] [--clear-accounts] [--worker PATH] [--timeout SECONDS] [--once]\nStart only on a trusted machine with an existing checkout. Runners dial out to sync. Each job runs in a disposable Git worktree with this user's permissions. Actions are defined here, never by the client. After pairing, confirm the runner ID in server settings. Repeat --action to offer build or test commands. Add --output for a new, ignored build folder or ZIP. Stop before changing actions. Repeat --account to replace all mappings for codex and claude. Sign in here using shed-agent --login codex --account NAME. Use owner for the server owner.";
+  "shed-runner --server URL --repo PATH [--pair-stdin] [--allow actions|agents|both] [--name NAME] [--action NAME=COMMAND] [--output NAME=PATH] [--clear-actions] [--account MEMBER_ID:codex=NAME] [--clear-accounts] [--worker PATH] [--timeout SECONDS] [--once]\nStart only on a trusted machine with an existing checkout. Runners dial out to sync. Each job runs in a disposable Git worktree with this user's permissions. Actions are defined here, never by the client. After pairing, confirm the runner ID in server settings. Repeat --action to offer build or test commands. Add --output for a new, ignored build folder or ZIP. Stop before changing actions. Use --allow actions for builds and tests without Codex or Claude. Keep the bundled shed-agent helper installed for Git changes. For agent work, repeat --account to replace all mappings for codex and claude. Sign in here using shed-agent --login codex --account NAME. Use owner for the server owner.";
 const windows = process.platform === "win32";
 const environment = Object.fromEntries(
   Object.entries(process.env).filter(
@@ -829,7 +829,9 @@ export async function runRunner(argv: string[]) {
       join(dirname(process.execPath), "shed-agent" + (windows ? ".exe" : "")),
   );
   if (!existsSync(worker))
-    throw Error("Install shed-agent next to shed-runner or pass --worker.");
+    throw Error(
+      "Install the bundled shed-agent helper next to shed-runner or pass --worker. It handles workspace changes. Builds and tests do not require Codex or Claude.",
+    );
   const directory = resolve(
     v["state-dir"] ||
       process.env.SHED_RUNNER_STORE ||

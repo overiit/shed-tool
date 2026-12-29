@@ -25,10 +25,16 @@ export function actionArgs(specs: JobSpec[]) {
     if (names.has(name))
       throw Error("Choose a different name for each action.");
     names.add(name);
+    if (output)
+      try {
+        output = outputPath(output);
+      } catch {
+        throw Error("Fix the highlighted output path before starting.");
+      }
     return [
       "--action",
       name + "=" + command,
-      ...(output ? ["--output", name + "=" + outputPath(output)] : []),
+      ...(output ? ["--output", name + "=" + output] : []),
     ];
   });
 }
@@ -45,7 +51,7 @@ export function HostActions({
   const actions = entries.filter((a) => a.type === "action" && !a.deleted);
   const fieldId = useId();
   const list = specs ?? [];
-  const add = (item?: Entry) =>
+  const add = (item?: Pick<Entry, "title" | "body">) =>
     update([
       ...list,
       { name: item?.title ?? "", command: item?.body ?? "", output: "" },
@@ -58,7 +64,7 @@ export function HostActions({
           ? list.length
             ? "Pairing saves only these commands. Restarting keeps other saved actions."
             : "Starting will remove saved actions."
-          : "Stop the runner first. Restart with this empty to keep saved actions."}
+          : "Try a Git check or add a project command. To restart with saved actions, stop the runner and leave this empty."}
       </p>
       {list.map((spec, i) => {
         const set = (key: keyof JobSpec, value: string) =>
@@ -136,6 +142,14 @@ export function HostActions({
           <Plus />
           Add command
         </button>
+        {!list.length && (
+          <button
+            className="outline"
+            onClick={() => add({ title: "Check", body: "git status --short" })}
+          >
+            Add Git check
+          </button>
+        )}
         {actions.length > 0 && (
           <select
             aria-label="Use project action"
