@@ -13,6 +13,7 @@ export type Destination = {
   projectId: string;
   folder?: string;
   repo: string;
+  download: boolean;
 };
 type Result = {
   server: string;
@@ -20,9 +21,21 @@ type Result = {
   unavailable?: boolean;
 };
 
+const scans = new Map<string, Promise<string | null>>();
+function readRemote(path: string) {
+  const active = scans.get(path);
+  if (active) return active;
+  const scan = git<string | null>(path, "remoteUrl").catch(() => null);
+  scans.set(path, scan);
+  void scan.then(() => {
+    window.setTimeout(() => scans.delete(path), 4000);
+  });
+  return scan;
+}
+
 export function scanCheckouts(
   paths: string[],
-  found: (path: string, url: string) => void,
+  found: (path: string, url: string | null) => void,
   signal: AbortSignal,
 ) {
   const remaining = Array.from(new Set(paths.filter(Boolean)));
@@ -31,13 +44,13 @@ export function scanCheckouts(
       const path = remaining.shift()!;
       let timer = 0;
       const remote = await Promise.race([
-        git<string | null>(path, "remoteUrl").catch(() => ""),
-        new Promise<string>((resolve) => {
-          timer = window.setTimeout(() => resolve(""), 6000);
+        readRemote(path),
+        new Promise<null>((resolve) => {
+          timer = window.setTimeout(() => resolve(null), 6000);
         }),
       ]);
       clearTimeout(timer);
-      if (!signal.aborted) found(path, remote || "");
+      if (!signal.aborted) found(path, remote);
     }
   }
   for (let i = 0; i < 4; i++) void scan();
@@ -59,8 +72,15 @@ export function AvailableProjects({
   const [busy, wait] = useState(true);
   const [failed, fail] = useState(false);
   const [remotes, found] = useState<Record<string, string>>({});
+  const [incomplete, missingFolder] = useState(false);
+  const [attempt, retry] = useState(0);
   const folders = items.map((p) => p.path);
   useEffect(() => {
+    set([]);
+    wait(true);
+    fail(false);
+    missingFolder(false);
+    found({});
     const controller = new AbortController();
     const { signal } = controller;
     async function check() {
@@ -94,21 +114,17 @@ export function AvailableProjects({
               scanned = true;
               scanCheckouts(
                 folders,
-                (path, url) => found((prev) => ({ ...prev, [path]: url })),
+                (path, url) => {
+                  if (url === null) missingFolder(true);
+                  found((prev) => ({ ...prev, [path]: url || "" }));
+                },
                 signal,
               );
             }
           } catch {
             result = { server, rows: [], unavailable: true };
           }
-          if (!signal.aborted)
-            set((prev) =>
-              [...prev, result].sort(
-                (a, b) =>
-                  servers.findIndex((h) => h.url === a.server) -
-                  servers.findIndex((h) => h.url === b.server),
-              ),
-            );
+          if (!signal.aborted) set((prev) => [...prev, result]);
         }
       }
       await Promise.all([read(), read(), read()]);
@@ -121,7 +137,8 @@ export function AvailableProjects({
         if (!signal.aborted) wait(false);
       });
     return () => controller.abort();
-  }, []);
+  }, [attempt]);
+  const checking = folders.some((path) => !Object.hasOwn(remotes, path));
   const linked = new Set(
     items.map((item) => item.server + "#" + item.projectId),
   );
@@ -146,28 +163,46 @@ export function AvailableProjects({
             Available on {name}
           </div>
           {matches.slice(0, limits[server] || 8).map((row) => {
-            const folder = matchingFolders(row.repo, folders, remotes)[0];
-            const action = folder
-              ? "Link folder"
-              : row.repo
-                ? "Download"
-                : "Add";
+            const local = matchingFolders(row.repo, folders, remotes);
+            const folder = local.length === 1 ? local[0] : undefined;
+            const pending = !!row.repo && checking;
+            const download =
+              !pending && !incomplete && !!row.repo && !local.length;
+            const action = pending
+              ? "Checking folders..."
+              : folder
+                ? "Link folder"
+                : download
+                  ? "Download"
+                  : row.repo
+                    ? "Choose folder"
+                    : "Add";
             return (
               <button
                 key={row.id}
                 type="button"
+                disabled={pending}
                 title={row.name + " / " + label}
                 onClick={() =>
-                  open({ server, projectId: row.id, repo: row.repo, folder })
+                  open({
+                    server,
+                    projectId: row.id,
+                    repo: row.repo,
+                    folder,
+                    download,
+                  })
                 }
               >
                 <Server />
                 <span className="grow">
                   <strong>{row.name}</strong>
                   <small>
-                    {folder
-                      ? "Matching folder found"
-                      : row.repo || "No Git remote"}
+                    {folder ||
+                      (local.length > 1
+                        ? local.length + " matching folders"
+                        : incomplete && row.repo
+                          ? "Some folders could not be checked"
+                          : row.repo || "No Git remote")}
                   </small>
                 </span>
                 <small>{action}</small>
@@ -188,9 +223,24 @@ export function AvailableProjects({
           )}
         </section>
       ))}
-      {empty && !groups.length && !busy && <p>No matching projects.</p>}
+      {empty && !groups.length && !busy && !missing && (
+        <p>No matching projects.</p>
+      )}
       {busy && <p role="status">Checking servers...</p>}
-      {missing && <p>Some projects are unavailable. Check Server projects.</p>}
+      {missing && (
+        <>
+          <p>
+            {results
+              .filter((r) => r.unavailable)
+              .map((r) => serverName(r.server) || new URL(r.server).host)
+              .join(", ") || "Saved servers"}{" "}
+            unavailable
+          </p>
+          <button disabled={busy} onClick={() => retry((i) => i + 1)}>
+            Retry servers
+          </button>
+        </>
+      )}
     </>
   );
 }

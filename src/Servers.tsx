@@ -297,10 +297,12 @@ export function Servers({
             (ref) => ref.server === server.url && ref.projectId === row.id,
           )
         )
-          return;
+          throw Error(
+            "This project is already linked. Open its saved folder below.",
+          );
         pick(row);
         folder(destination.folder || "");
-        copy(!destination.folder && !!row.repo);
+        copy(destination.download);
         return;
       }
       const first =
@@ -317,7 +319,7 @@ export function Servers({
     const scan = new AbortController();
     scanCheckouts(
       [current, ...recent.map((p) => p.path)],
-      (path, remote) => found((prev) => ({ ...prev, [path]: remote })),
+      (path, remote) => found((prev) => ({ ...prev, [path]: remote || "" })),
       scan.signal,
     );
     return () => scan.abort();

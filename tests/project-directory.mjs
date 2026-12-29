@@ -25,7 +25,7 @@ await browserFixture("join-browser", async (p, open, origin) =>
       p.getByRole("button", { name, exact: true }).click();
     const available = p.locator(".availableProjects");
     const menu = () => p.keyboard.press("Control+Shift+o");
-    const search = label("Find recent projects");
+    const search = label("Find a project");
     const close = async () => {
       await p.keyboard.press("Escape");
       await p.locator("dialog[open]").waitFor({ state: "hidden" });
@@ -36,6 +36,18 @@ await browserFixture("join-browser", async (p, open, origin) =>
     p.on("request", (r) => {
       if (r.url().includes("/v1/projects?view=directory"))
         traffic.push(r.url());
+    });
+    await p.evaluate(() => {
+      window.reads = 0;
+      window.queryRemote = () => {
+        window.reads++;
+        return new Promise((resolve) => {
+          window.finishScan = () => {
+            delete window.queryRemote;
+            resolve("https://example.org/studio/kitchen.git");
+          };
+        });
+      };
     });
     await p.getByTitle("Server projects", { exact: true }).click();
     await label("Server address").fill(url);
@@ -51,6 +63,11 @@ await browserFixture("join-browser", async (p, open, origin) =>
     await p.waitForTimeout(300);
     assert.equal(traffic.length, baseline);
     await menu();
+    await available.getByText("Checking folders...").first().waitFor();
+    assert(await available.locator("button").first().isDisabled());
+    assert.equal(await available.getByText("Download").count(), 0);
+    assert.equal(await p.evaluate(() => window.reads), 1);
+    await p.evaluate(() => window.finishScan());
     await available.getByText("Link folder").waitFor();
     assert.equal(await available.locator("button").count(), 3);
     await snap("project-directory");
@@ -108,6 +125,14 @@ await browserFixture("join-browser", async (p, open, origin) =>
     );
     assert(!(await p.locator(".projectMenu").innerText()).includes(key));
     await snap("project-directory-linked");
+    await p.keyboard.press("Escape");
+    await search.waitFor({ state: "hidden" });
+    await p.route("**/v1/projects?view=directory", (route) => route.abort(), {
+      times: 1,
+    });
+    await menu();
+    await click("Retry servers");
+    await available.getByText("Cinematics").waitFor();
     console.log(
       "Discover, filter, download preview, archive race, link, narrow layout and no duplicate passed",
     );

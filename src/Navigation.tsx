@@ -310,7 +310,9 @@ export function Switcher({
               if (e.key === "Enter" && e.target instanceof HTMLInputElement) {
                 e.preventDefault();
                 e.currentTarget
-                  .querySelector<HTMLButtonElement>(".profileRows button")
+                  .querySelector<HTMLButtonElement>(
+                    ".profileRows button:not(:disabled)",
+                  )
                   ?.click();
               } else arrowNavigation(e);
             }}
@@ -319,7 +321,7 @@ export function Switcher({
               <Search />
               <input
                 placeholder="Find a project"
-                aria-label="Find recent projects"
+                aria-label="Find a project"
                 value={query}
                 onChange={(e) => Q(e.target.value)}
               />
