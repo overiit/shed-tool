@@ -305,6 +305,7 @@ export function useCurrentVersion({
       if (tab.shortcut === "test") return "Tests: " + verb.toLowerCase();
       return verb;
     }
+    if (tab.unknownExit) return "Terminal closed. Exit status unavailable";
     if (tab.shortcut === "prepare") {
       if (tab.exit == null)
         return tab === currentBuild
@@ -411,8 +412,8 @@ export function useCurrentVersion({
   }
   const logs = (close?: () => void) =>
     outputs.map((tab) => {
-      const failed = !!tab.exit && !tab.stopped;
-      if (close && !failed && tab.exit != null) return null;
+      const failed = !!tab.exit && !tab.stopped && !tab.unknownExit;
+      if (close && !failed && !tab.unknownExit && tab.exit != null) return null;
       const active = tab.exit == null;
       const revision = previousRun(tab);
       const label = status(tab);

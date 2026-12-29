@@ -25,6 +25,8 @@ export type TerminalTab = {
   name?: string;
   exit?: number;
   stopped?: boolean;
+  started?: boolean;
+  unknownExit?: boolean;
   shortcut?: Shortcut;
   checkProject?: string;
   finished?: number;
@@ -56,6 +58,15 @@ export function useTerminalPool() {
             ? () => checks.before(t)
             : undefined
         }
+        started={() =>
+          update((prev) =>
+            prev.map((row) =>
+              row.id === t.id && row.exit == null
+                ? { ...row, started: true }
+                : row,
+            ),
+          )
+        }
         service={(origins) =>
           update((prev) =>
             prev.map((row) =>
@@ -74,7 +85,13 @@ export function useTerminalPool() {
           update((prev) =>
             prev.map((row) =>
               row.id === t.id
-                ? { ...row, exit, launchFailed, finished: Date.now() }
+                ? {
+                    ...row,
+                    exit,
+                    launchFailed,
+                    finished: Date.now(),
+                    unknownExit: false,
+                  }
                 : row,
             ),
           );
@@ -84,7 +101,16 @@ export function useTerminalPool() {
       t.id,
     ),
   );
-  return { tabs, update, start, hosts, checks: checks.results };
+  function exited(ids: Set<string>) {
+    update((prev) =>
+      prev.map((tab) =>
+        ids.has(tab.id) && tab.exit == null
+          ? { ...tab, unknownExit: true, exit: -1 }
+          : tab,
+      ),
+    );
+  }
+  return { tabs, update, start, hosts, checks: checks.results, exited };
 }
 export function TerminalDock({ mount }: { mount: HTMLDivElement }) {
   return (
@@ -105,6 +131,7 @@ export async function stopTerminal({ root, id }: TerminalTab) {
 }
 export function Shell({
   saveLog,
+  started,
   before,
   service,
   id,
@@ -121,6 +148,7 @@ export function Shell({
   report?: RunDetails;
   service?: (origins: string[]) => void;
   saveLog?: (log: string) => void;
+  started?: () => void;
   before?: () => Promise<CheckInput>;
   ended: (
     code: number,
@@ -252,6 +280,7 @@ export function Shell({
       }
       if (finished) return;
       ready = true;
+      started?.();
       let input = Promise.resolve();
       function write(data: string) {
         input = input
