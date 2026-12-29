@@ -74,7 +74,10 @@ async function desktop(home, repo) {
         (key, value) => {
           const input = [...document.querySelectorAll("input,textarea")].find(
             (el) =>
-              el.getAttribute("aria-label") === key &&
+              (el.getAttribute("aria-label") === key ||
+                [...(el.labels || [])].some(
+                  (label) => label.innerText.trim() === key,
+                )) &&
               el.offsetWidth &&
               !el.disabled,
           );
