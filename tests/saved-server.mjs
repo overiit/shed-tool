@@ -121,11 +121,42 @@ await browserFixture("saved-server", async (p, open, origin) =>
       await label("Invitation code").waitFor();
       assert.equal(uses, last);
       assert.equal(await label("Nickname").inputValue(), "Rory");
-      await label("Server address").fill(await invite());
+      const link = await invite();
+      await label("Server address").fill(link);
+      await p.evaluate(() => window.changeSavedName("Taylor"));
+      await click("Continue");
+      await p.getByText(/Your saved sign-in changed/).waitFor();
+      assert.equal(joins, 1);
+      await close();
+      await p.keyboard.press("Control+Shift+o");
+      await p.getByText("Sign in again").click();
+      await label("Server address").fill(link);
       await click("Continue");
       await button("Link and open").waitFor();
       await reopen();
-      assert.equal(await label("Nickname").inputValue(), "Rory");
+      assert.equal(await label("Nickname").inputValue(), "Taylor");
+      await close();
+      const [replacement] = await admin("keys");
+      await admin("keys/" + replacement.id, "DELETE");
+      await p.keyboard.press("Control+Shift+o");
+      await p.getByText("Sign in again").click();
+      await click("API key");
+      const manual = await admin("keys", "POST");
+      await label("API key").fill(manual.key);
+      await click("Connect server");
+      await title("Edit connection");
+      await label("Nickname").fill("Kai");
+      await p.route("**/v1/version", (r) => r.abort(), { times: 1 });
+      await click("Save nickname");
+      await p.getByRole("alert").waitFor();
+      assert.equal(
+        await button("Saved sign-in").getAttribute("aria-pressed"),
+        "true",
+      );
+      assert(!(await p.evaluate(() => window.signInExposed())));
+      await click("Save nickname");
+      await title("Edit connection");
+      assert.equal(await label("Nickname").inputValue(), "Kai");
       assert.equal(joins, 2);
       assert.equal(leaks, 0);
       console.log(

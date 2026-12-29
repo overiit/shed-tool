@@ -11,7 +11,7 @@ import {
 } from "../sync/client";
 import {
   base,
-  currentSignIn,
+  checkSignIn,
   parseInvite,
   remember,
   savedHosts,
@@ -49,8 +49,9 @@ export function ConnectServer({
   const [secret, key] = useState(initial.invitation?.code || "");
   const editing =
     !initial.invitation && hosts.find((h) => h.url === initial.url);
+  const [repair] = useState(!!initial.repair);
   const [mode, choose] = useState(
-    initial.invitation || initial.repair || !initial.url
+    initial.invitation || repair || !initial.url
       ? "Invitation code"
       : editing
         ? "Saved sign-in"
@@ -58,7 +59,7 @@ export function ConnectServer({
   );
   const invite = mode === "Invitation code";
   const previous =
-    editing && url === initial.url && !initial.repair ? editing : undefined;
+    editing && url === initial.url && !repair ? editing : undefined;
   const keep = mode === "Saved sign-in" && previous;
   const valid =
     !!nick.trim() && (keep ? nick.trim() !== keep.nickname : !!secret.trim());
@@ -121,18 +122,13 @@ export function ConnectServer({
     const server = base(url);
     if (keep) {
       if (server !== keep.url) throw Error("Check the saved server address.");
-      const current = currentSignIn(await savedHosts(), keep);
-      return { ...current, nickname: nick.trim() };
+      checkSignIn(await savedHosts(), server, keep);
+      return { ...keep, nickname: nick.trim() };
     }
     if (!invite)
       return { url: server, key: secret.trim(), nickname: nick.trim() };
-    const prior = (await savedHosts()).find(
-      (h) =>
-        h.url === server &&
-        hosts.some(
-          (previous) => previous.url === server && previous.key === h.key,
-        ),
-    );
+    const prior = hosts.find((h) => h.url === server);
+    checkSignIn(await savedHosts(), server, prior);
     if (prior) {
       try {
         const { projects } = await directory(server, prior.key);
@@ -151,7 +147,7 @@ export function ConnectServer({
             projectId: existing?.id,
             nickname: nick.trim(),
           };
-          await save(current);
+          await remember(current, prior);
           return current;
         }
         throw Error(
@@ -164,6 +160,7 @@ export function ConnectServer({
           e.code !== 401
         )
           throw e;
+        checkSignIn(await savedHosts(), server, prior);
       }
     }
     try {
@@ -238,7 +235,7 @@ export function ConnectServer({
       ) : (
         <>
           <h3>
-            {initial.repair
+            {repair
               ? "Sign in again"
               : editing
                 ? "Edit connection"
@@ -343,7 +340,7 @@ export function ConnectServer({
                 required
                 autoComplete="off"
                 type="password"
-                disabled={busy || !!redeemed}
+                disabled={busy}
                 value={secret}
                 onChange={(e) => {
                   clearError();
