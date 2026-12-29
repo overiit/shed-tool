@@ -69,6 +69,7 @@ import {
 } from "lucide-react";
 import {
   readAttachment,
+  primaryBranch,
   asset,
   call,
   git,
@@ -742,7 +743,9 @@ function Workbench({
   const modes = (p.workspaceModes ??= {});
   const trees = repo.worktrees.filter((t) => !t.bare && !t.prunable);
   const home = trees[0];
-  const defaultBase = primary?.bare ? "" : home?.branch || home?.head || "";
+  const defaultBase = primary?.bare
+    ? ""
+    : primaryBranch(repo) || home?.head || "";
   const base = manualBase || defaultBase;
   const bases = new Set([
     defaultBase,

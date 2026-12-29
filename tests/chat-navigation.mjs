@@ -43,6 +43,8 @@ await desktop(
     await title("Branches and history");
     await p.locator(".scHistory").waitFor();
     const side = join(tmp, "Cafe");
+    git("switch", "-c", "work-in-progress");
+    git("commit", "--allow-empty", "-m", "Not ready");
     git("worktree", "add", "-b", "cafe", side);
     git("-C", side, "commit", "--allow-empty", "-m", "Cafe only");
     await title("Refresh");
@@ -56,11 +58,12 @@ await desktop(
     const branchDialog = p.locator("dialog[open]");
     assert.match(
       await branchDialog.locator("option:checked").innerText(),
-      /Primary workspace \(main\)/,
+      /Primary branch \(main\)/,
     );
     await branchDialog.locator("button.primary").click();
     await branchDialog.waitFor({ state: "detached" });
     assert.equal(head("dessert"), head("main"));
+    assert.notEqual(head("dessert"), head("work-in-progress"));
     await nav.getByText("Tasks").first().click();
     await status.getByText(/changes?/i).waitFor();
     await btn("New task");

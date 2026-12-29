@@ -54,7 +54,7 @@ To free disk space, right-click a secondary workspace and choose **Close workspa
 
 ### Working from a task
 
-Select a task and choose **Start in new workspace**. The attached task holds its title and description. Type additional instructions or leave the composer empty. New workspaces and branches start from the latest local commit in the primary workspace, even when opened from another branch. **Advanced** lets you choose a different starting revision and control automatic naming. After creation, use the task link above the composer to return to the board. The task shows its creator and branch.
+Select a task and choose **Start in new workspace**. The attached task holds its title and description. Type additional instructions or leave the composer empty. New workspaces and branches start from the latest local commit on the primary branch. Shed uses the local branch named by origin/HEAD, then main or master, then the primary checkout. This does not fetch or pull. **Advanced** lets you choose a different starting revision and control automatic naming. After creation, use the task link above the composer to return to the board. The task shows its creator and branch.
 
 **Assets** opens a full page for the current workspace from the sidebar. Collapse it to keep browsing beside a chat. **Main workspace** identifies the original checkout. Its actual branch appears beside it.
 
