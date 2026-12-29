@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
-import { blank, newChat, addChat } from "../src/state";
+import { prepareWorkspaceDraft } from "../src/WorkspaceStart";
+import { blank, addChat } from "../src/state";
 import { Workspace } from "../src/session";
 import { Catalog } from "../src/catalog";
 import { Composer } from "../src/chat";
@@ -106,6 +107,10 @@ async function fixture() {
     const [draft, set] = useState();
     const [, redraw] = useState(0);
     ws.save = () => redraw((v) => v + 1);
+    window.restrict = () => {
+      chat.privateChat = true;
+      ws.save();
+    };
     window.change = () => {
       p.entries[0].updated++;
       ws.save();
@@ -120,14 +125,19 @@ async function fixture() {
             task
             ws={ws}
             preview={(item) => (window.preview = item.name)}
-            plan={(idea) => {
-              if (!idea.valid()) throw Error("Stale draft");
-              const next = newChat("main");
-              next.draft = idea.text;
-              next.attachments = idea.image ? [localFile(idea.image)] : [];
+            plan={async (idea) => {
+              const next = await prepareWorkspaceDraft(
+                chat,
+                "main",
+                !!window.existing,
+                () => !window.switched,
+                (text) => (window.notice = text),
+                { idea },
+              );
+              if (!next) return;
               window.review = {
-                text: idea.text,
-                image: idea.image?.name,
+                text: next.draft,
+                image: next.attachments[0]?.name,
                 stages: p.entries.map((r) => r.stage),
                 chats: p.chats.length,
               };

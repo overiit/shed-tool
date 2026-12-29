@@ -1,7 +1,63 @@
 import { GitBranch } from "lucide-react";
 import type { ReactNode } from "react";
 import { git, primaryBranch, slug, type Repo, type Tree } from "./native";
-import { providers, type Chat } from "./state";
+import { providers, newChat, type Entry, type Chat } from "./state";
+import type { IdeaDraft } from "./idea-review";
+import type { Attachment } from "./media";
+import { localFile, taskAttachment } from "./files";
+import { confirmAction } from "./confirm";
+
+export async function prepareWorkspaceDraft(
+  chat: Chat,
+  branch: string,
+  replace: boolean,
+  active: () => boolean,
+  notify: (text: string) => void,
+  {
+    source,
+    attachments = [],
+    prompt = "",
+    setup = false,
+    idea,
+  }: {
+    source?: Entry;
+    attachments?: Attachment[];
+    prompt?: string;
+    setup?: boolean;
+    idea?: IdeaDraft;
+  },
+) {
+  if (
+    replace &&
+    !(await confirmAction(
+      "Replace the current workspace draft and its attachments?",
+    ))
+  )
+    return;
+  if (!active()) return;
+  if (idea && !idea.valid()) {
+    notify("The suggestion changed. Review it again.");
+    return;
+  }
+  if ((source?.attachments ?? attachments).some((a) => a.privateChat)) {
+    notify("Private chat files cannot start a shared workspace.");
+    return;
+  }
+  const c = newChat(branch);
+  c.readonly = setup || (chat.readonly && !chat.investigation);
+  c.delegate = chat.delegate;
+  c.agent = chat.agent;
+  c.choices = { ...chat.choices };
+  c.attachments = source
+    ? [taskAttachment(source), ...source.attachments]
+    : idea?.image
+      ? [localFile(idea.image)]
+      : attachments;
+  c.draft = idea
+    ? (c.readonly ? "Review this idea: " : "Implement this idea: ") + idea.text
+    : prompt;
+  return c;
+}
 
 export function workspaceSource(
   repo: Repo,

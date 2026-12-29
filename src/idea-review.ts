@@ -283,7 +283,7 @@ export function ideaDraft(
       option.images.some((item) => item === selected && item.file === image));
   if (!valid()) return;
   return {
-    text: "Implement this idea: " + option.title + "\n\n" + option.body,
+    text: option.title + "\n\n" + option.body,
     image:
       image && selected
         ? new File(

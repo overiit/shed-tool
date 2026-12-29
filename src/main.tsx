@@ -132,6 +132,7 @@ import { DevServices } from "./DevServices";
 import {
   WorkspaceStart,
   WorkspaceSource,
+  prepareWorkspaceDraft,
   workspaceSource,
   createWorkspace,
   workspaceTitle,
@@ -1153,34 +1154,23 @@ function Workbench({
     attachments: Attachment[] = [],
     prompt = "",
     setup = false,
-    valid?: () => boolean,
+    idea?: IdeaDraft,
   ) {
-    if (attachments.some((a) => a.privateChat))
-      return notify("Private chat files cannot start a shared workspace.");
-    if (work.draft.trim() || work.attachments.length || task) {
-      if (!source && !prompt && !attachments.length) {
-        await go("New workspace");
-        return;
-      }
-      if (
-        !(await confirmAction(
-          "Replace the current workspace draft and its attachments?",
-        ))
-      )
-        return;
+    const replace = !!(work.draft.trim() || work.attachments.length || task);
+    if (replace && !source && !prompt && !attachments.length && !idea) {
+      await go("New workspace");
+      return;
     }
-    if (valid && (ws.p !== p || current.current !== root || !valid()))
-      return notify("The suggestion changed. Review it again.");
+    const c = await prepareWorkspaceDraft(
+      chat,
+      branch,
+      replace,
+      () => ws.p === p && current.current === root,
+      notify,
+      { source, attachments, prompt, setup, idea },
+    );
+    if (!c) return;
     if (setup) close();
-    const c = newChat(branch);
-    c.readonly = setup || (chat.readonly && !chat.investigation);
-    c.delegate = chat.delegate;
-    c.agent = chat.agent;
-    c.choices = { ...chat.choices };
-    c.attachments = source
-      ? [taskAttachment(source), ...source.attachments]
-      : attachments;
-    c.draft = prompt;
     setTask(source);
     setWork(c);
     setBase("");
@@ -1965,13 +1955,7 @@ function Workbench({
   const unread = unseen(p).length;
   const docsProps = {
     plan: (idea: IdeaDraft) =>
-      void newWorkspace(
-        undefined,
-        idea.image ? [localFile(idea.image)] : [],
-        idea.text,
-        false,
-        idea.valid,
-      ),
+      void newWorkspace(undefined, [], "", false, idea),
     useReference: (row: Entry, item: Attachment) => {
       if (!usable(p, row) || !row.attachments.includes(item) || !item.file)
         return notify("This reference is not available in this project.");

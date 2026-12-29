@@ -196,7 +196,11 @@ export function SuggestionPool({
           </button>
           <button onClick={() => investigate(row)}>Refine in chat</button>
           <button
-            title="Review a workspace draft without accepting a task"
+            title={
+              rows.length > 1
+                ? "Compare suggestions side by side"
+                : "Review a workspace draft without accepting a task"
+            }
             onClick={() => setCompare(row)}
           >
             {rows.length > 1 ? "Compare" : "Workspace draft"}

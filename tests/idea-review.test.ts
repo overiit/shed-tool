@@ -1,3 +1,4 @@
+import { profileFor } from "../src/projects";
 import { Workspace } from "../src/session";
 import { test, expect } from "bun:test";
 import { blank, entry, addChat } from "../src/state";
@@ -286,4 +287,26 @@ test("an idea draft carries only selected text and the reviewed image", async ()
   row.stage = proposed;
   Object.assign(row, { sharedProject: "other" });
   expect(draft.valid()).toBe(false);
+});
+
+test("opening a shared checkout keeps earlier suggestions on its local profile", () => {
+  const path = "/studio";
+  const config = {
+    url: "https://studio.example.com",
+    key: "test",
+    nickname: "Sam",
+    projectId: "team",
+  };
+  const local = blank();
+  const idea = { ...entry("task", "Compare toolbar layouts"), stage: proposed };
+  local.entries.push(idea);
+  const localId = profileFor(path, undefined, []);
+  const teamId = profileFor(path, config, [{ path, id: localId }]);
+  expect(localId).not.toBe(teamId);
+  const option = ideaOption(idea);
+  expect(ideaDraft(local, option)).toBeDefined();
+  const team = { ...blank(), config, entries: [idea] };
+  expect(available(team)).toEqual([]);
+  expect(ideaDraft(team, option)).toBeUndefined();
+  expect(available(local)).toEqual([idea]);
 });

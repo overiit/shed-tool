@@ -69,6 +69,25 @@ await browserFixture("idea-choice", async (p, open) => {
   await button("Open workspace draft", r).click();
   await r.getByLabel("Workspace prompt").waitFor();
   assert.equal(await r.evaluate(() => window.review.image), undefined);
+  const t = await open();
+  await t.evaluate(() => (window.existing = "keep my draft"));
+  await button("Compare", t).first().click();
+  await button("Open workspace draft", t).click();
+  await button("Cancel", t).click();
+  assert.equal(await t.evaluate(() => window.review), undefined);
+  await button("Open workspace draft", t).click();
+  await button("Continue", t).waitFor();
+  await t.evaluate(() => (window.switched = true));
+  await button("Continue", t).click();
+  assert.equal(await t.evaluate(() => window.review), undefined);
+  await t.evaluate(() => (window.switched = false));
+  await button("Open workspace draft", t).click();
+  await button("Continue", t).waitFor();
+  await t.evaluate(() => window.restrict());
+  await button("Continue", t).click();
+  await t.waitForFunction(() => window.notice?.includes("changed"));
+  assert.equal(await t.evaluate(() => window.review), undefined);
+  assert.equal(await t.evaluate(() => window.existing), "keep my draft");
   console.log(
     "Selected-only workspace drafts, stale results and keyboard comparison passed",
   );
