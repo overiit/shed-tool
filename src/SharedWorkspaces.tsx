@@ -1,4 +1,4 @@
-import { requestsFor, question } from "./feedback";
+import { requestsFor, question, testFor } from "./feedback";
 import { ResponseText } from "./response";
 import { CatchUp } from "./TeamUpdates";
 import { NoteLinks, photoNotes } from "./PhotoNotes";
@@ -486,23 +486,41 @@ export function SharedWorkspaces({
                 <>
                   {byBranch.has(name) && (
                     <div className="teamQuestions">
-                      {byBranch.get(name)?.map(({ source, request }) => (
-                        <button
-                          key={request.id}
-                          onClick={() => {
-                            selectTopic(source.thread);
-                            replies.select(source);
-                          }}
-                        >
-                          <MessageSquare />
-                          <span>
-                            <small>
-                              Feedback requested by {request.author}
-                            </small>
-                            <strong>{question(request)}</strong>
-                          </span>
-                        </button>
-                      ))}
+                      {byBranch
+                        .get(name)
+                        ?.map(({ source, request, summary }) => {
+                          const test = testFor(ws, request);
+                          return (
+                            <button
+                              key={request.id}
+                              onClick={() => {
+                                selectTopic(source.thread);
+                                replies.select(source);
+                              }}
+                            >
+                              <MessageSquare />
+                              <span>
+                                <small>
+                                  Feedback requested by {request.author}
+                                </small>
+                                <strong>{question(request)}</strong>
+                                {summary && (
+                                  <small
+                                    className="lastResult"
+                                    title={summary.tested}
+                                  >
+                                    {summary.text}
+                                  </small>
+                                )}
+                                {test && !test.reply && (
+                                  <small>
+                                    Share your result for {test.sha.slice(0, 8)}
+                                  </small>
+                                )}
+                              </span>
+                            </button>
+                          );
+                        })}
                     </div>
                   )}
                   <Transcript

@@ -1,3 +1,4 @@
+import { prepareReview } from "./feedback";
 import type { Shortcut } from "./play-shortcuts";
 import { logTail, prepareRunCheck, type RunDetails } from "./run-report";
 import { Terminal } from "@xterm/xterm";
@@ -33,6 +34,7 @@ export type TerminalTab = {
   cmd?: string;
   program?: Program;
   preview?: PrimaryRun;
+  review?: ReturnType<typeof prepareReview>;
   name?: string;
   exit?: number;
   stopped?: boolean;
@@ -52,7 +54,8 @@ export function useTerminalPool() {
   ) => {
     const mount = document.createElement("div");
     mount.style.display = "contents";
-    update((prev) => [...prev, { ...tab, project, mount }]);
+    const review = tab.preview && prepareReview(project, tab.preview);
+    update((prev) => [...prev, { ...tab, project, mount, review }]);
   };
   const hosts = tabs.map((t) =>
     createPortal(
@@ -63,6 +66,7 @@ export function useTerminalPool() {
         program={t.program}
         report={t.report}
         preview={t.preview}
+        onStarted={t.review?.started}
         before={
           t.shortcut === "build" || t.shortcut === "test"
             ? () => checks.before(t)
@@ -81,6 +85,7 @@ export function useTerminalPool() {
             : undefined
         }
         ended={(exit, launchFailed, log, metadata) => {
+          t.review?.exited(exit);
           checks.finished(t.id, exit, log || "", metadata);
           t.project.changedRoots.add(t.root);
           update((prev) =>
@@ -116,6 +121,7 @@ export async function stopTerminal({ root, id, preview }: TerminalTab) {
   await call("pty", root, "stop", { id });
 }
 export function Shell({
+  onStarted,
   saveLog,
   before,
   service,
@@ -133,6 +139,7 @@ export function Shell({
   program?: Program;
   report?: RunDetails;
   preview?: PrimaryRun;
+  onStarted?: () => void;
   service?: (origins: string[]) => void;
   saveLog?: (log: string) => void;
   before?: () => Promise<CheckInput>;
@@ -278,7 +285,11 @@ export function Shell({
         await send("close");
         return;
       }
-      if (finished) return;
+      if (onStarted && !cancelled && (!initial || !finished)) {
+        if (initial) await send("input", { data: initial });
+        if (!cancelled && !stopped) onStarted();
+      }
+      if (finished || stopped) return;
       ready = true;
       let input = Promise.resolve();
       function write(data: string) {
@@ -293,7 +304,7 @@ export function Shell({
         if (ready) void send("resize", size).catch(fail);
       });
       if (node.clientWidth > 0) term.focus();
-      if (initial) write(initial);
+      if (initial && !onStarted) write(initial);
     }
     const pending = start()
       .catch((e) => {

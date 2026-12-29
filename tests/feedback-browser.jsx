@@ -1,3 +1,4 @@
+import { useTerminalPool, stopTerminal } from "../src/terminal";
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import { Workspace } from "../src/session";
@@ -18,6 +19,33 @@ const local = [
   { branch: "service" },
 ];
 function Fixture() {
+  const terminals = useTerminalPool();
+  window.shell = (mode) => {
+    window.mode = mode;
+    window.input = [];
+    window.releaseInput = undefined;
+    window.shellFailed = false;
+    terminals.start(ws, {
+      id: crypto.randomUUID(),
+      root: "/demo",
+      preview: {
+        branch: "lighting",
+        sha: "89ab3201955d42af6ceedd9d6f89d22f80041b25",
+        tracking: "refs/remotes/origin/lighting",
+        shared: true,
+        remote: false,
+        approved: true,
+      },
+      cmd: "test app",
+    });
+  };
+  window.shellFailed = !!terminals.tabs.at(-1)?.launchFailed;
+  window.cancelledShell = terminals.tabs.at(-1)?.exit === 130;
+  window.stopShell = async () => {
+    const tab = terminals.tabs.at(-1);
+    await stopTerminal(tab);
+    await emit("pty", { id: tab.id, closed: true, exit: 130 });
+  };
   const [preview, review] = useState();
   const [parent, select] = useState();
   const [, render] = useState(0);
@@ -25,6 +53,7 @@ function Fixture() {
   const chat = project.chats.find((c) => c.id === parent?.thread);
   return (
     <div className="desktop shell" style={{ display: "flex", height: "100vh" }}>
+      {terminals.hosts}
       <div
         className="work row grow"
         style={{ minWidth: 0, alignItems: "stretch" }}
@@ -47,6 +76,13 @@ function Fixture() {
               close={() => review()}
               start={(run, cmd, program) => {
                 window.started = { run, cmd, program };
+                terminals.start(ws, {
+                  id: crypto.randomUUID(),
+                  root: "/demo",
+                  preview: run,
+                  program,
+                  cmd,
+                });
                 review();
               }}
             />
@@ -95,12 +131,44 @@ window.sendQuestion = async (
 window.reportVersion = () =>
   ws.client.publish(
     "workspaces",
-    [{ branch: "lighting", title: "Evening lighting", head: "b".repeat(40) }],
+    [
+      {
+        branch: "lighting",
+        title: "Evening lighting",
+        head: "41fd6403ae129edcb65a7bd2a1316b5b7949184b",
+      },
+    ],
     { branch: "project" },
   );
 window.calls = [];
 mockIPC(
   (cmd, { service, op, args }) => {
+    if (service === "pty") {
+      if (op === "reservePreview" || op === "close" || op === "resize") return;
+      if (op === "stop") return;
+      if (op === "input") {
+        window.input.push(args.data);
+        if (window.mode === "failed input") throw Error("Input rejected");
+        return new Promise((resolve) => (window.releaseInput = resolve));
+      }
+      if (op === "start") {
+        if (window.mode === "failed start") throw Error("Command unavailable");
+        if (window.mode) return { initial: "test app & exit" };
+        if (!args.preview?.shared) throw Error("Expected shared preview");
+        return new Promise((resolve) => {
+          window.launch = async () => {
+            await emit("pty", {
+              id: args.id,
+              data: Array.from(
+                new TextEncoder().encode("private log sentinel"),
+              ),
+            });
+            resolve({});
+          };
+        });
+      }
+      throw Error("Unexpected terminal request");
+    }
     if (op === "cancelPreview") {
       if (args.id === window.pendingPreview) {
         window.cancelled = true;
@@ -138,7 +206,7 @@ mockIPC(
       address: "https://git.example.test/kitchen/dinner.git",
       tracking: "refs/remotes/origin/lighting",
       local: {
-        sha: "a".repeat(40),
+        sha: "89ab3201955d42af6ceedd9d6f89d22f80041b25",
         title: "Adjust evening lights",
         date: "1780000000",
         projects: ["."],

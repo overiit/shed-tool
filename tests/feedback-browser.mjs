@@ -3,6 +3,7 @@ import { withServer } from "./browser-server.mjs";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import assert from "node:assert/strict";
+mkdirSync(".context/screens", { recursive: true });
 await browserFixture("feedback-browser", async (a, open, origin) =>
   withServer(origin, async ({ url, key }) => {
     const member = await fetch(new URL("v1/keys", url), {
@@ -33,7 +34,7 @@ await browserFixture("feedback-browser", async (a, open, origin) =>
     await a.getByText("Request feedback", { exact: true }).click();
     await b.locator(".teamQuestions").getByText(question).waitFor();
     await a.evaluate(() => window.reportVersion());
-    await b.getByText(/Ali \/ bbbbbbbb/).waitFor();
+    await b.getByText(/Ali \/ 41fd6403/).waitFor();
     const click = (name) =>
       b.getByRole("button", { name, exact: true }).click();
     assert.deepEqual(await b.evaluate(() => window.calls), []);
@@ -64,10 +65,82 @@ await browserFixture("feedback-browser", async (a, open, origin) =>
     await click("Test version");
     await click("Continue");
     const launch = await b.evaluate(() => window.started);
-    assert.equal(launch.run.sha, "a".repeat(40));
+    assert.equal(launch.run.sha, "89ab3201955d42af6ceedd9d6f89d22f80041b25");
     assert.equal(launch.run.shared, true);
     assert.equal(launch.program.name, "preview");
     assert.equal(launch.run.tracking, "refs/remotes/origin/lighting");
+    await b.waitForFunction(() => window.launch !== undefined);
+    await b.locator(".teamQuestions button").click();
+    await b.getByText(/No local test/).waitFor();
+    assert.equal(await b.locator(".testResult button").count(), 0);
+    const outgoing = [];
+    b.on("request", (r) => {
+      if (r.method() === "POST" && r.url().endsWith("/events"))
+        outgoing.push(JSON.parse(r.postData()));
+    });
+    await b.evaluate(() => window.launch());
+    await b
+      .locator(".teamQuestions")
+      .getByText(/Share your result for 89ab3201/)
+      .waitFor();
+    const localDraft = b.getByPlaceholder("Reply to teammates only");
+    await b.screenshot({ path: ".context/screens/team-share-result.png" });
+    await localDraft.fill("private draft sentinel");
+    await click("Pass");
+    await b
+      .getByRole("dialog", { name: "Confirm action" })
+      .getByText("Cancel")
+      .click();
+    assert.equal(outgoing.length, 0);
+    await click("Needs work");
+    await click("Continue");
+    const resultText =
+      "Needs work on commit " + "89ab3201955d42af6ceedd9d6f89d22f80041b25";
+    await a
+      .locator(".threadMsg")
+      .getByText(resultText, { exact: true })
+      .waitFor();
+    await a
+      .locator(".teamQuestions")
+      .getByText("Robin / Needs work / 89ab3201")
+      .waitFor();
+    await b.getByText(/Result shared for 89ab3201/).waitFor();
+    const reviews = outgoing.filter((e) => e.payload?.feedback?.tested);
+    assert.equal(reviews.length, 1);
+    assert.equal(reviews[0].payload.role, "comment");
+    assert.equal(reviews[0].payload.text, resultText);
+    assert.deepEqual(reviews[0].payload.files, []);
+    assert.deepEqual(reviews[0].payload.events, []);
+    assert(!JSON.stringify(outgoing).includes("sentinel"));
+    assert.equal(await localDraft.inputValue(), "private draft sentinel");
+    await a.screenshot({ path: ".context/screens/team-review-result.png" });
+    for (const mode of ["failed start", "failed input", "cancel", "success"]) {
+      await a.evaluate((mode) => window.shell(mode), mode);
+      if (mode.startsWith("failed"))
+        await a.waitForFunction(() => window.shellFailed);
+      else {
+        await a.waitForFunction(() => !!window.releaseInput);
+        assert.equal(await a.locator(".testResult button").count(), 0);
+        if (mode === "cancel") await a.evaluate(() => window.stopShell());
+        await a.evaluate(() => window.releaseInput());
+        if (mode === "cancel")
+          await a.waitForFunction(() => window.cancelledShell);
+      }
+      if (mode !== "failed start")
+        assert.deepEqual(await a.evaluate(() => window.input), [
+          "test app & exit",
+        ]);
+      if (mode !== "success")
+        assert.equal(await a.locator(".testResult button").count(), 0);
+    }
+    await a.getByRole("button", { name: "Pass", exact: true }).click();
+    await a.getByRole("button", { name: "Continue", exact: true }).click();
+    await b
+      .locator(".teamQuestions")
+      .getByText(/2 reports \/ 1 Pass \/ 1 Needs work/)
+      .waitFor();
+    await localDraft.fill("");
+    await b.getByTitle("Close thread").click();
     await b.evaluate(() => (window.offline = true));
     await click("Test pushed version");
     await b.getByText(/Cannot verify/).waitFor();
@@ -126,6 +199,10 @@ await browserFixture("feedback-browser", async (a, open, origin) =>
     await replay.locator(".teamReply").click();
     await replay.getByText("Feedback closed", { exact: true }).waitFor();
     assert.equal(await replay.locator(".teamQuestions").count(), 0);
+    await replay
+      .locator(".threadMsg")
+      .getByText(resultText, { exact: true })
+      .waitFor();
     await b.setViewportSize({ width: 1280, height: 840 });
     await b.locator(".teamReply").click();
     const draft = b.getByPlaceholder("Reply to teammates only");

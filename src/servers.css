@@ -1060,3 +1060,23 @@
   height: auto;
   min-height: 32px;
 }
+
+.feedbackRequest .testResult {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0;
+}
+.feedbackRequest .testResult small,
+.teamQuestions .lastResult {
+  color: var(--hint);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.testResult code {
+  color: var(--text);
+  padding: 0;
+}
+.threadMsg p {
+  overflow-wrap: anywhere;
+}

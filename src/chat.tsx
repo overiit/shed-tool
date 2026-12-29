@@ -1,6 +1,6 @@
 import { requestedLimit } from "./investigation";
 import { InvestigationContext } from "./InvestigationContext";
-import { requestsFor, question } from "./feedback";
+import { requestsFor, question, testFor, shareResult } from "./feedback";
 import { confirmAction as confirmRun } from "./confirm";
 import { Activity, activityLabel } from "./Activity";
 import { reviewAction } from "./RunnerReview";
@@ -850,6 +850,55 @@ export function Feed({
     </div>
   );
 }
+function TestResult({ ws, request }: { ws: Workspace; request: Message }) {
+  const launch = testFor(ws, request);
+  return (
+    <section className="testResult" aria-label="Test result">
+      {!launch ? (
+        <small>
+          No local test for this request yet. Choose Test pushed version in Team
+          work, or reply without testing.
+        </small>
+      ) : launch.reply ? (
+        <small>
+          {launch.reply.sharedProject
+            ? "Result shared for " + launch.sha.slice(0, 8) + "."
+            : "Waiting to sync your result. See Sync status for details."}
+        </small>
+      ) : (
+        <>
+          <small title={launch.sha}>
+            Test command started for <code>{launch.sha.slice(0, 8)}</code>. Only
+            report what you checked.
+          </small>
+          {!!launch.exit && (
+            <small role="status">
+              Command exited with code {launch.exit}. Reply without a result if
+              you could not test it.
+            </small>
+          )}
+          {ws.readyToCopy ? (
+            <div className="row wrap">
+              {(["Pass", "Needs work"] as const).map((value) => (
+                <button
+                  key={value}
+                  className="outline"
+                  onClick={() =>
+                    void shareResult(ws, request, value, confirmRun)
+                  }
+                >
+                  {value}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <small>Reconnect to share a result.</small>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
 export function Discussion({
   focusReply,
   ws,
@@ -954,6 +1003,7 @@ export function Discussion({
                               m.thread === row.thread &&
                               m.branch === row.branch &&
                               typeof m.feedback === "object" &&
+                              "close" in m.feedback &&
                               m.feedback.close === row.id,
                           )
                         ? "Feedback closed"
@@ -964,23 +1014,26 @@ export function Discussion({
                   !sharing &&
                   row.sharedProject &&
                   active.some((a) => a.request === row) && (
-                    <button
-                      className="outline"
-                      onClick={async () =>
-                        (await confirmRun(
-                          "Close this request for everyone? Replies will stay in the thread.",
-                        )) &&
-                        ws.postComment(
-                          chat,
-                          parent.id,
-                          "Feedback closed: " + question(row).slice(0, 120),
-                          [],
-                          { feedback: { close: row.id } },
-                        )
-                      }
-                    >
-                      Close request
-                    </button>
+                    <>
+                      <TestResult ws={ws} request={row} />
+                      <button
+                        className="outline"
+                        onClick={async () =>
+                          (await confirmRun(
+                            "Close this request for everyone? Replies will stay in the thread.",
+                          )) &&
+                          ws.postComment(
+                            chat,
+                            parent.id,
+                            "Feedback closed: " + question(row).slice(0, 120),
+                            [],
+                            { feedback: { close: row.id } },
+                          )
+                        }
+                      >
+                        Close request
+                      </button>
+                    </>
                   )}
               </div>
             ) : (

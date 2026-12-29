@@ -152,6 +152,8 @@ If edits overlap, open **Sync status > Review copies**. Check the original and t
 
 In **Team work**, pick a branch and select **Test pushed version**. Shed checks the branch with the same name on the configured Git remote and shows the commit and the launch command. Check the version warning if a teammate reports a different commit. Testing uses a temporary copy. It leaves local edits out and may need a build step or a Git LFS download. A temporary folder does not restrict access to your computer. Only run code you trust.
 
+After launching a pushed version, open a feedback request that was active on that branch when you started the test. Choose **Pass** or **Needs work** for something you checked personally. Confirm to post a teammate reply with the full commit ID from the downloaded copy. Starting a command does not prove that the app ran correctly. Shed never reports a result automatically or adds terminal logs, files or unsent drafts. Reply normally if you did not test it. Results leave the request open. After reconnecting or restarting, launch the pushed version again to report another result.
+
 All server members can discover projects. Use separate servers for separate trust groups. Forgetting a server removes its saved directory connection. Use **Settings > Team sync** to disconnect an individual project or manage invitations.
 
 - **Share project > Share a playtest** uploads a ZIP of an exported game or app. Send the expiring link to testers. They need neither Shed nor a server key. Revoke the link from the same panel.
