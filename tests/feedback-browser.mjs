@@ -116,9 +116,15 @@ await browserFixture("feedback-browser", async (a, open, origin) =>
     await b.locator(".teamReply").click();
     const draft = b.getByPlaceholder("Reply to teammates only");
     await draft.fill("Keep the original draft");
+    const replyButton = b.getByRole("button", { name: "Reply to Ali" });
+    await replyButton.hover();
     await a.evaluate(() => window.sendQuestion("Inspect the new timer."));
     await b.locator(".teamPost").getByText("Inspect the new timer.").waitFor();
     assert.equal(await draft.inputValue(), "Keep the original draft");
+    await click("Reply to Ali");
+    assert.equal(await draft.inputValue(), "Keep the original draft");
+    await b.mouse.move(1, 1);
+    await draft.focus();
     await click("Reply to Ali");
     await b.locator(".threadMsg").getByText("Inspect the new timer.").waitFor();
     assert.equal(await draft.inputValue(), "");

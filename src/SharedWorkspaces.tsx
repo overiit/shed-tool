@@ -513,19 +513,12 @@ export function SharedWorkspaces({
                   />
                   <footer className="row">
                     {latest && (
-                      <button
-                        className="outline teamCompose"
-                        title={
-                          "Reply to " +
-                          latest.author +
-                          " about " +
-                          latest.text.slice(0, 100)
-                        }
-                        onClick={() => replies.select(latest)}
-                      >
-                        <MessageSquare />
-                        <span>Reply to {latest.author}</span>
-                      </button>
+                      <ReplyToLatest
+                        key={latest.thread}
+                        latest={latest}
+                        messages={conversation!}
+                        replies={replies}
+                      />
                     )}
                     <small className="grow">Teammates only</small>
                     <button onClick={() => jump(current.id)}>
@@ -562,6 +555,55 @@ export function SharedWorkspaces({
         {revisions}
       </section>
     </section>
+  );
+}
+
+function ReplyToLatest({
+  latest,
+  messages,
+  replies,
+}: {
+  latest: Message;
+  messages: Message[];
+  replies: Replies;
+}) {
+  const [held, hold] = useState<string>();
+  const target = (held && messages.find((m) => m.id === held)) || latest;
+  const name = target.author?.trim();
+  const label =
+    !name || name === replies.ws.client?.profile.nickname
+      ? "Add to thread"
+      : "Reply to " + name;
+  const excerpt = (
+    target.text ||
+    target.attachments[0]?.name ||
+    "Message"
+  ).slice(0, 100);
+  return (
+    <button
+      className="outline teamCompose"
+      aria-label={label}
+      title={label + " about " + excerpt}
+      onPointerEnter={() => hold(target.id)}
+      onPointerLeave={(e) => {
+        if (document.activeElement !== e.currentTarget) hold(undefined);
+      }}
+      onFocus={() => hold(target.id)}
+      onBlur={() => hold(undefined)}
+      onClick={() => {
+        replies.select(target);
+        hold(undefined);
+        requestAnimationFrame(() =>
+          document
+            .querySelector<HTMLTextAreaElement>(".discussionPane textarea")
+            ?.focus(),
+        );
+      }}
+    >
+      <MessageSquare />
+      <span>{label}</span>
+      <span className="replyExcerpt">{excerpt}</span>
+    </button>
   );
 }
 
@@ -625,7 +667,7 @@ export function Transcript({
                 </time>
               )}
               <span className="teamInitial" aria-hidden="true">
-                {Array.from(m.author.trim())[0]?.toUpperCase()}
+                {Array.from(m.author?.trim() || "?")[0]?.toUpperCase()}
               </span>
             </>
           )}

@@ -624,6 +624,14 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.teamCompose span:first-of-type {
+  flex-shrink: 0;
+  max-width: 65%;
+}
+.replyExcerpt {
+  color: var(--muted);
+  font-weight: 400;
+}
 .lastComment {
   margin-left: 6px;
   min-width: 0;
