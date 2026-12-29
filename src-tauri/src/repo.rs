@@ -10,6 +10,8 @@ mod checkpoint;
 pub(crate) mod download;
 #[path = "repo/checks.rs"]
 mod checks;
+#[path = "repo/inspect.rs"]
+mod inspect;
 #[path = "repo/maintenance.rs"]
 mod maintenance;
 #[path = "repo/runner.rs"]
@@ -27,6 +29,27 @@ mod tests;
 
 type Result<T> = std::result::Result<T, String>;
 const LIMIT: usize = 64 * 1024 * 1024;
+
+fn safe_address(url: String) -> Value {
+    let url = if let Some(https) = url.strip_prefix("https://") {
+        let (authority, path) = https.split_once('/').unwrap_or_default();
+        format!(
+            "https://{}/{path}",
+            authority.rsplit('@').next().unwrap_or_default()
+        )
+    } else {
+        url
+    };
+    let safe = regex::Regex::new(
+        r"^((https://|ssh://git@)[a-zA-Z0-9.-]+(:[0-9]+)?/|git@[a-zA-Z0-9.-]+:)[a-zA-Z0-9_./-]+$",
+    )
+    .unwrap();
+    if safe.is_match(&url) {
+        json!(url)
+    } else {
+        Value::Null
+    }
+}
 
 fn err(e: io::Error) -> String {
     e.to_string()
@@ -623,6 +646,15 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
             download::start(root, field(&args, "url")?, "local", |_, _| {})?;
         }
         "cancelClone" => return Ok(download::cancel(field(&args, "id")?)),
+        "cloneFolder" => {
+            let name = field(&args, "name")?;
+            return Ok(json!(std::env::home_dir()
+                .and_then(|dir| download::suggest(&dir, name))
+                .and_then(|dir| dir
+                    .to_str()
+                    .map(|p| p.replace(std::path::MAIN_SEPARATOR, "/")))));
+        }
+        "remoteUrl" => return inspect::addresses(root),
         "cloneSpace" => return download::available(root),
         _ => {}
     }
@@ -634,33 +666,6 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
     let value = match op {
         "checkState" => return checks::state(root),
         "init" | "clone" | "status" | "open" => return status::info(root),
-        "remoteUrl" => {
-            let branch = query(root, &["branch", "--show-current"])?;
-            let remote = status::remote(root, &branch)?;
-            let url = if remote.is_empty() {
-                String::new()
-            } else {
-                query(root, &["remote", "get-url", "--", &remote]).unwrap_or_default()
-            };
-            let url = if let Some(https) = url.strip_prefix("https://") {
-                let (authority, path) = https.split_once('/').unwrap_or_default();
-                format!(
-                    "https://{}/{path}",
-                    authority.rsplit('@').next().unwrap_or_default()
-                )
-            } else {
-                url
-            };
-            let safe = regex::Regex::new(
-                r"^((https://|ssh://git@)[a-zA-Z0-9.-]+(:[0-9]+)?/|git@[a-zA-Z0-9.-]+:)[a-zA-Z0-9_./-]+$",
-            )
-            .unwrap();
-            return Ok(if remote.is_empty() || safe.is_match(&url) {
-                json!(url)
-            } else {
-                Value::Null
-            });
-        }
         "history" => return status::history(root, &args),
         "tracked" => {
             return Ok(json!(query(

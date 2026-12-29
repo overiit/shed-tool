@@ -29,6 +29,10 @@ mockIPC(
         return true;
       case "git/status":
       case "git/open":
+        if (window.failOpen && op === "open") {
+          delete window.failOpen;
+          throw Error("Folder unavailable");
+        }
         return {
           root,
           branch,
@@ -44,7 +48,16 @@ mockIPC(
           checkpoints: [],
           stashes: [],
         };
+      case "git/download":
+        if (window.download) return window.download(data.root);
+        throw Error("Unexpected download");
+      case "git/cloneFolder":
+        if (window.suggest) return window.suggest(data.args.name);
+        return "/home/robin/Projects/" + data.args.name;
+      case "git/cloneSpace":
+        return 17179869184;
       case "git/remoteUrl":
+        if (window.queryRemote) return window.queryRemote(data.root);
         return window.ssh
           ? "ssh://git@example.org/studio/kitchen.git"
           : "https://example.org/studio/kitchen.git";
