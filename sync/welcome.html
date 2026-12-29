@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Shed Sync</title>
+    <style nonce="SHED_NONCE">
+      :root {
+        color-scheme: dark;
+        font:
+          16px/1.55 system-ui,
+          sans-serif;
+        background: #141414;
+        color: #f6f2ec;
+      }
+      body {
+        margin: 0 auto;
+        max-width: 32rem;
+        padding: clamp(2rem, 10vh, 7rem) 1.5rem;
+      }
+      header,
+      footer {
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+        flex-wrap: wrap;
+      }
+      header {
+        font-size: 1.15rem;
+        font-weight: 650;
+      }
+      svg {
+        width: 2rem;
+      }
+      main {
+        padding: clamp(2.5rem, 6vh, 5rem) 0 2rem;
+      }
+      h1 {
+        font-size: clamp(1.7rem, 5vw, 2.4rem);
+        line-height: 1.15;
+        letter-spacing: -0.03em;
+        margin: 0 0 0.6rem;
+      }
+      small,
+      footer,
+      p,
+      li {
+        color: #bdb9b3;
+      }
+      small {
+        font-size: 0.95rem;
+        overflow-wrap: anywhere;
+      }
+      ol {
+        margin: 2rem 0;
+        padding-left: 1.25rem;
+      }
+      li {
+        padding-left: 0.35rem;
+        margin: 0.9rem 0;
+      }
+      strong {
+        font-weight: 600;
+        color: #f6f2ec;
+      }
+      button {
+        font: inherit;
+        font-weight: 650;
+        border: none;
+        padding: 0.75rem 1.25rem;
+        border-radius: 0.45rem;
+        background: #efb567;
+        color: #241506;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #ffcb83;
+      }
+      button:focus-visible,
+      a:focus-visible {
+        outline: 2px solid white;
+        outline-offset: 4px;
+      }
+      footer {
+        border-top: 1px solid #373737;
+        padding-top: 1rem;
+        font-size: 0.9rem;
+      }
+      a {
+        color: #efb567;
+        text-underline-offset: 0.18rem;
+      }
+      [role="status"] {
+        font-size: 0.9rem;
+      }
+      @media (max-width: 28rem) {
+        button {
+          width: 100%;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>SHED_LOGO Shed Sync</header>
+    <main>
+      <h1 id="heading">Your server is running</h1>
+      <small id="server"></small>
+      <ol>
+        <li>
+          Open <strong>Server projects</strong> in Shed. If a server is already
+          listed, choose <strong>Add server</strong>.
+        </li>
+        <li id="paste">
+          Paste the server address, choose <strong>API key</strong> and enter
+          your key and nickname.
+        </li>
+        <li id="finish">
+          Choose <strong>Connect server</strong> to see your projects.
+        </li>
+      </ol>
+      <button hidden id="copy">Copy server address</button>
+      <p role="status" id="status">
+        If you received an invitation, paste the full link into Shed.
+      </p>
+    </main>
+    <footer>
+      Need the desktop app?
+      <a
+        href="https://github.com/overiit/shed-tool/releases/latest"
+        rel="noreferrer noopener"
+        target="_blank"
+        >Download Shed</a
+      >
+    </footer>
+    <script nonce="SHED_NONCE">
+      const byId = (id) => document.getElementById(id);
+      const button = byId("copy");
+      const statusLine = byId("status");
+      function refresh() {
+        const invite = /^#invite=[a-zA-Z0-9_-]{16,128}$/.test(location.hash);
+        const invalid = !!location.hash && !invite;
+        const path = location.pathname
+          .replace(/\/p\/[a-f0-9-]{36}\/?$/, "")
+          .replace(/\/$/, "");
+        const server = location.origin + path;
+        byId("server").textContent = location.host + path;
+        byId("heading").textContent = invalid
+          ? "Check your invitation"
+          : invite
+            ? "Join a project in Shed"
+            : "Your server is running";
+        byId("paste").textContent = invite
+          ? "Paste the invitation link and enter your nickname."
+          : "Paste the server address, choose API key and enter your key and nickname.";
+        byId("finish").textContent = invite
+          ? "Accept the invitation. Choose your existing folder or download a copy if available."
+          : "Choose Connect server to see your projects.";
+        statusLine.textContent = invalid
+          ? "The link looks incomplete. Ask the sender for a fresh invitation."
+          : invite
+            ? "Keep this link private. Opening this page does not use it."
+            : "Keep the owner key private. Invite teammates from the app.";
+        button.textContent = invite
+          ? "Copy invitation link"
+          : "Copy server address";
+        button.hidden = invalid;
+        document.querySelector("ol").hidden = invalid;
+        button.onclick = async () => {
+          const value = invite
+            ? location.origin + location.pathname + location.hash
+            : server;
+          try {
+            await navigator.clipboard.writeText(value);
+            statusLine.textContent =
+              "Copied. Paste into Server projects in Shed.";
+          } catch {
+            statusLine.textContent = invite
+              ? "Select the full link in the address bar and copy it."
+              : "Copy the server address shown above.";
+          }
+        };
+      }
+      refresh();
+      window.addEventListener("hashchange", refresh);
+    </script>
+  </body>
+</html>

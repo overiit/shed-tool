@@ -26,7 +26,8 @@ for (const path of files) {
     /(^|\/)(\.env|\.context|node_modules|target|screens|dist)(\/|$)|\.(pem|exe|sqlite|db|png|html)$/i.test(
       path,
     ) &&
-    path !== "index.html"
+    path !== "index.html" &&
+    path !== "sync/welcome.html"
   ) {
     console.error("Unexpected tracked file", path);
     errors++;
