@@ -20,10 +20,13 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isFileId, MAX_FILE } from "./protocol";
 import { bucketSecrets } from "./storage-secrets";
 import { APP_VERSION } from "./version";
+import { checkObjects, projectHistory, type ObjectSource } from "./recovery";
 
 const manifest = "shed-backup.json",
   pending = ".shed-incomplete",
   lease = ".shed-lease.sqlite";
+const printable = (text: string) =>
+  text.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, "?");
 const regular = (path: string) => {
   const stat = lstatSync(path, { throwIfNoEntry: false });
   if (stat && (!stat.isFile() || stat.nlink !== 1))
@@ -86,6 +89,22 @@ function openDatabase(path: string, source: boolean) {
     if (regular(path + suffix) && !source)
       throw Error("Unexpected SQLite sidecar in backup.");
   }
+  if (!source) {
+    const fd = openSync(path, "r");
+    try {
+      const journal = Buffer.alloc(2);
+      if (
+        readSync(fd, journal, 0, 2, 18) !== 2 ||
+        journal[0] !== 1 ||
+        journal[1] !== 1
+      )
+        throw Error(
+          "Expected a standalone SQLite snapshot without a write-ahead log.",
+        );
+    } finally {
+      closeSync(fd);
+    }
+  }
   const db = new Database(path, { readonly: true, strict: true });
   try {
     db.exec("PRAGMA trusted_schema=OFF");
@@ -129,7 +148,13 @@ function copy(source: string, target: string) {
   flush(target);
 }
 type Mode = "backup" | "verify-backup" | "restore";
-function scan(root: string, mode: Mode, dest?: string, empty: string[] = []) {
+function scan(
+  root: string,
+  mode: Mode,
+  dest?: string,
+  empty: string[] = [],
+  report?: string[],
+) {
   const snapshot = mode === "backup";
   const databases: Record<string, string> = {};
   function inspect(name: string) {
@@ -174,17 +199,41 @@ function scan(root: string, mode: Mode, dest?: string, empty: string[] = []) {
     for (const [index, { id, name: title }] of projects.entries()) {
       if (!/^[a-f0-9-]{36}$/.test(id))
         throw Error("Invalid project identifier.");
-      if (index === 0) continue;
       const name = id + ".sqlite";
-      if (regular(join(root, name))) inspect(name).close();
-      else if (
-        db.query("SELECT 1 FROM project_files WHERE project_id=?").get(id)
-      )
-        throw Error("Missing project database.");
-      else {
-        unopened++;
-        if (snapshot && !empty.includes(id))
-          missing.push(JSON.stringify(title) + " (" + id + ")");
+      const history =
+        index === 0
+          ? db
+          : regular(join(root, name))
+            ? inspect(name)
+            : undefined;
+      try {
+        const files = db
+          .query<{ n: number }, [string]>(
+            "SELECT count(*) AS n FROM project_files WHERE project_id=?",
+          )
+          .get(id)!.n;
+        if (!history) {
+          if (files) throw Error("Missing project database.");
+          unopened++;
+          if (snapshot && !empty.includes(id))
+            missing.push(JSON.stringify(title) + " (" + id + ")");
+        }
+        if (report) {
+          const label = printable(title).slice(0, 96);
+          const count = history ? projectHistory(db, history, id) : 0;
+          const events = history
+            ? count +
+              " event" +
+              (count === 1 ? "" : "s") +
+              ", " +
+              files +
+              " attachment" +
+              (files === 1 ? "" : "s")
+            : "no separate database";
+          report.push("  " + label + " - " + events);
+        }
+      } finally {
+        if (history && history !== db) history.close();
       }
     }
     if (missing.length)
@@ -287,16 +336,16 @@ function assertSame(expected: unknown, actual: unknown) {
   if (JSON.stringify(expected) !== JSON.stringify(actual))
     throw Error("The backup inventory or checksum does not match.");
 }
-function verify(root: string) {
+function verify(root: string, report: string[] = [], finishing = false) {
   const file = join(root, manifest);
   if (
     (regular(file)?.size ?? Infinity) > 4 * 1024 * 1024 ||
-    regular(join(root, pending))
+    (!finishing && regular(join(root, pending)))
   )
     throw Error("Missing or incomplete backup inventory.");
   const meta = JSON.parse(readFileSync(file, "utf8"));
   if (meta?.format !== 1) throw Error("Unsupported backup format.");
-  const data = scan(root, "verify-backup");
+  const data = scan(root, "verify-backup", undefined, [], report);
   assertSame(meta.inventory, data);
   const expected = new Set([
     manifest,
@@ -304,9 +353,23 @@ function verify(root: string) {
     ...Object.keys(data.databases),
     ...(data.storageKey ? ["storage.key"] : []),
   ]);
+  if (finishing) expected.add(pending);
   if (readdirSync(root).some((entry) => !expected.has(entry)))
     throw Error("Unexpected file in backup.");
   return data;
+}
+
+function restoreTarget(source: string, data: string) {
+  if (!lstatSync(data, { throwIfNoEntry: false })) {
+    const parent = directory(dirname(data));
+    rejectInside(source, parent);
+    return;
+  }
+  const dest = directory(data);
+  rejectInside(source, dest);
+  if (readdirSync(dest).length)
+    throw Error("Restore requires a new or empty data folder.");
+  return dest;
 }
 
 export function maintenance(
@@ -321,14 +384,8 @@ export function maintenance(
   if (mode === "restore") {
     const source = directory(backup);
     const inventory = verify(source);
-    if (!lstatSync(data, { throwIfNoEntry: false })) {
-      rejectInside(source, directory(dirname(data)));
-      mkdirSync(data, { mode: 0o700 });
-    }
-    const dest = directory(data);
-    rejectInside(source, dest);
-    if (readdirSync(dest).some((file) => file !== lease))
-      throw Error("Restore requires a new or empty data folder.");
+    if (!restoreTarget(source, data)) mkdirSync(data, { mode: 0o700 });
+    const dest = restoreTarget(source, data)!;
     const release = lockData(dest);
     try {
       if (readdirSync(dest).some((file) => file !== lease))
@@ -362,29 +419,122 @@ export function maintenance(
       }),
       { flag: "wx", mode: 0o600, flush: true },
     );
+    const checked = verify(backup, [], true);
     complete(backup);
-    return verify(backup);
+    return checked;
   } finally {
     release();
   }
 }
-export function backupCommand(args: string[], path: string) {
+
+function offlineReader(root: string, project: string) {
+  const folder = directory(
+    join(directory(join(directory(root), "shed")), project),
+  );
+  return async (id: string, size: number) => {
+    const file = join(folder, id);
+    if (regular(file)?.size !== size || digest(file) !== id)
+      throw Error(
+        "Missing or damaged object in bucket copy: shed/" + project + "/" + id,
+      );
+  };
+}
+async function checkRecovery(
+  folder: string,
+  target: string | undefined,
+  source?: ObjectSource,
+) {
+  const root = directory(resolve(folder));
+  const report: string[] = [];
+  console.log("Checking backup without writing files...");
+  const info = verify(root, report);
+  console.log("Projects: " + info.projects);
+  for (const project of report) console.log(project);
+  console.log("Local files: " + info.local + " (" + info.bytes + " bytes).");
+  if (target) {
+    console.log(
+      "Restore folder: " +
+        printable(target) +
+        (isAbsolute(target) ? "" : " (relative to current directory)"),
+    );
+    const existing = restoreTarget(root, resolve(target));
+    console.log(existing ? "Folder is empty." : "New folder, parent exists.");
+  }
+  if (source && !info.remote)
+    throw Error("This backup uses local storage. Remove the bucket option.");
+  if (info.remote) {
+    console.log(
+      "S3/R2 active. Required objects: " +
+        (info.local + info.external) +
+        ". Missing from local backup: " +
+        info.external +
+        ".",
+    );
+    if (source) {
+      const db = openDatabase(join(root, "shed.sqlite"), false);
+      try {
+        await checkObjects(db, source, offlineReader);
+      } finally {
+        db.close();
+      }
+    } else {
+      const warning =
+        "Bucket not checked. Use --objects DIR for a copy or --check-remote for downloads.";
+      if (target && info.local + info.external > 0) throw Error(warning);
+      console.warn(warning);
+    }
+  }
+  if (info.unopened)
+    console.warn("Confirm projects without a database were never opened.");
+  if (target)
+    console.log(
+      "Dry run passed. No files restored.\nCheck free space, permissions and runtime credentials before restoring.",
+    );
+  else console.log("Backup files verified. No changes made.");
+}
+export async function backupCommand(args: string[], path: string) {
   const [mode, folder, ...extra] = args;
   if (mode === "--help") {
     console.log(
-      "shed-sync [--version | backup DIR | verify-backup DIR | restore DIR]\nStop sync first. SHED_DATA is the source for backup or the empty destination for restore. Keep backups private.",
+      [
+        "shed-sync [--version | backup DIR | verify-backup DIR | restore DIR]",
+        "  verify-backup DIR              Check a snapshot offline.",
+        "  restore DIR --dry-run          Also check the empty SHED_DATA destination.",
+        "  For either check, optionally add one bucket check:",
+        "    --objects DIR                Read an offline copy containing shed/.",
+        "    --check-remote               Download all objects using SHED_* credentials.",
+        "  backup DIR [--empty=ID]        Save a stopped server to a new folder.",
+        "  restore DIR                    Copy files into an unused SHED_DATA folder.",
+        "Stop sync before backup or restore. Keep backups private.",
+      ].join("\n"),
     );
     return;
   }
+  const usage = () =>
+    Error("Use shed-sync --help for backup and restore commands.");
+  if (!folder || folder.startsWith("-") || !folder.trim()) throw usage();
+  const dry = mode === "restore" && extra[0] === "--dry-run";
+  if (mode === "verify-backup" || dry) {
+    const flags = dry ? extra.slice(1) : extra;
+    let source: ObjectSource | undefined;
+    if (flags.length === 1 && flags[0] === "--check-remote")
+      source = { remote: true };
+    else if (
+      flags.length === 2 &&
+      flags[0] === "--objects" &&
+      flags[1]?.trim() &&
+      !flags[1].startsWith("-")
+    )
+      source = { directory: flags[1] };
+    else if (flags.length) throw usage();
+    await checkRecovery(folder, dry ? path : undefined, source);
+    return;
+  }
   if (
-    extra.some(
-      (s) => mode !== "backup" || !/^--empty=[a-f0-9-]{36}$/.test(s),
-    ) ||
-    !folder ||
-    folder.startsWith("-") ||
-    (mode !== "backup" && mode !== "verify-backup" && mode !== "restore")
+    (mode !== "backup" && mode !== "restore") ||
+    extra.some((s) => mode !== "backup" || !/^--empty=[a-f0-9-]{36}$/.test(s))
   )
-    throw Error("Use shed-sync --help for backup and restore commands.");
+    throw usage();
   console.log(
     mode === "backup"
       ? "Checking databases and copying attachments..."
