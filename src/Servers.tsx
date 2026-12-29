@@ -670,6 +670,9 @@ export function Servers({
                 <small>{source.url}</small>
               </label>
             )}
+            {!clone && candidates.length === 1 && candidates[0] === path && (
+              <small>Matching project found</small>
+            )}
             {!clone && candidates.length > 1 && (
               <div className="folderMatches">
                 <strong>Matching folders</strong>

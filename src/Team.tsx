@@ -474,7 +474,8 @@ export function Team({
   const [secret, setSecret] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [pending, setPending] = useState(0);
+  const [{ pending, files }, setQueue] = useState({ pending: 0, files: 0 });
+  const updates = pending - files;
   const [failed, setFailed] = useState<FailedItem[]>([]);
   const [selected, select] = useState<string[]>([]);
   const local = workspace?.localEntries() || [];
@@ -501,11 +502,11 @@ export function Team({
     if (!client || !session) return;
     let active = true;
     const refresh = () =>
-      Promise.all([client.pending(), client.failed()])
-        .then(([n, rejected]) => {
+      Promise.all([client.queueSummary(), client.failed()])
+        .then(([summary, rejected]) => {
           if (active) {
             setFailed(rejected);
-            setPending(n);
+            setQueue(summary);
             setReceiving(client.receiving);
           }
         })
@@ -627,10 +628,25 @@ export function Team({
                 are compatible.
               </p>
             )}
-            <p style={muted}>
-              {pending} pending uploads or messages
-              {receiving > 0 ? " / " + receiving + " downloading" : ""}
-            </p>
+            <div className="row">
+              <span className="grow" style={muted}>
+                {pending ? pending + " queued for upload" : "No queued uploads"}
+                {files > 0 && (
+                  <small style={{ display: "block" }}>
+                    {updates > 0 &&
+                      updates +
+                        (updates === 1 ? " update and " : " updates and ")}
+                    {files} {files === 1 ? "file" : "files"}
+                  </small>
+                )}
+                {receiving > 0 ? " / " + receiving + " downloading" : ""}
+              </span>
+              {client && status.startsWith("Offline") && (
+                <button className="outline" onClick={client.retryNow}>
+                  Retry now
+                </button>
+              )}
+            </div>
             <Diagnostics
               config={config}
               pending={pending}
