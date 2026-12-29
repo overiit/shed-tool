@@ -1,3 +1,4 @@
+import { sound } from "./test-sound.mjs";
 import { desktop } from "./harness.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -54,6 +55,10 @@ try {
     await title("Refresh");
     await label("Message").fill("Check the shared image @dish");
     await p.locator(".refMenu button").first().click();
+    await p
+      .locator(".composer input[type=file]")
+      .first()
+      .setInputFiles(sound());
     await title("Send");
     await p
       .locator(".answer strong")
@@ -83,6 +88,73 @@ try {
     await btn("Create invitation");
     invitation = await p.locator("dialog code:visible").last().innerText();
     await p.keyboard.press("Escape");
+    const spot = p.locator(".feed .pinImage img").first();
+    await spot.click();
+    await label("New note").fill("Can the order counter stand out more?");
+    const posting = p.waitForRequest(
+      (r) =>
+        r.method() === "POST" &&
+        r.url().endsWith("/events") &&
+        r.postData()?.includes("order counter"),
+    );
+    await btn("Add note");
+    const request = await posting;
+    const event = JSON.parse(request.postData());
+    await label("Message").focus();
+    const remote = await fetch(request.url(), {
+      method: "POST",
+      headers: { Authorization: "Bearer " + key },
+      body: JSON.stringify({
+        ...event,
+        id: randomUUID(),
+        nickname: "Sam",
+        deviceId: "other-peer",
+        payload: {
+          ...event.payload,
+          id: randomUUID(),
+          parent: event.payload.id,
+          pin: undefined,
+          text: "Check this in daylight.",
+          at: Date.now(),
+        },
+      }),
+    });
+    assert.equal(remote.ok, true);
+    await p.getByText("Check this in daylight.").waitFor();
+    assert(
+      await label("Message").evaluate((el) => el === document.activeElement),
+    );
+    await btn("Mark done");
+    await btn("Reopen");
+    await title("Close notes");
+    assert.equal(await p.locator(".composer .draftFile").count(), 0);
+    await p.locator(".feed .mediaTabs").getByTitle("tray.wav").click();
+    await p.locator(".feed audio").evaluate(async (el) => {
+      if (!el.readyState)
+        await new Promise((r) =>
+          el.addEventListener("loadedmetadata", r, { once: true }),
+        );
+      el.currentTime = 1.25;
+    });
+    await btn("Note at playhead");
+    await label("New note at 0:01.25").fill(
+      "Can the tray sound fade out here?",
+    );
+    const timed = p.waitForRequest(
+      (r) =>
+        r.method() === "POST" &&
+        r.url().endsWith("/events") &&
+        r.postData()?.includes("tray sound fade out"),
+    );
+    await btn("Add note");
+    const shared = JSON.parse((await timed).postData()).payload;
+    assert.equal(shared.pin.time, 1.25);
+    assert.equal(
+      shared.text,
+      "[tray.wav @ 0:01.25]\nCan the tray sound fade out here?",
+    );
+    await title("Close notes");
+    await p.locator(".feed .mediaTabs").getByTitle("dish.png").click();
     await p.locator("aside").getByText("Tasks").first().click();
     await btn("New task");
     await label("Title").fill("Test a shared revision");
@@ -154,6 +226,35 @@ try {
     await btn("Add choices to chat");
     assert.match(await a.label("Message").inputValue(), /Brightness = 1/);
     await snap("offline-handoff");
+    const count = await p.locator(".feed article").count();
+    await p.locator(".feed .photoMarker").first().click();
+    await p.getByText("Can the order counter stand out more?").waitFor();
+    await a.label("Reply to note 1").fill("I would increase the contrast.");
+    await p.locator(".photoForm button").click();
+    await p.getByText("I would increase the contrast.").waitFor();
+    await snap("playtest-notes");
+    assert.equal(await p.locator(".composer .draftFile").count(), 0);
+    await p.locator(".photoEntry").getByText("Attach to chat").click();
+    await p.locator(".composer .draftFile").getByText("thread.md").waitFor();
+    assert.equal(await p.locator(".feed article").count(), count);
+    await title("Close notes");
+    await btn("1 note / tray.wav");
+    await p
+      .locator(".photoEntry")
+      .getByText("Can the tray sound fade out here?")
+      .waitFor();
+    await p.waitForFunction(
+      () =>
+        Math.abs(document.querySelector(".feed audio")?.currentTime - 1.25) <
+        0.01,
+    );
+    await a.label("Reply to note 1").fill("A faster fade would help.");
+    await p.locator(".photoForm button").click();
+    await p.getByText("A faster fade would help.").waitFor();
+    await btn("Mark done");
+    await btn("Reopen");
+    await title("Close notes");
+    assert.equal(await p.locator(".feed article").count(), count);
     await btn("Project actions");
     await p.getByRole("button", { name: "More actions" }).click();
     await p.locator("dialog").getByText("Playtest").first().waitFor();
