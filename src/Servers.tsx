@@ -589,11 +589,11 @@ export function Servers({
     !review?.choices &&
     origin != null;
   useEffect(() => {
-    if (direct && !busy && (incoming || error)) {
+    if (direct && !busy && incoming) {
       prepare(false);
       return;
     }
-    if (!decided) return;
+    if (!decided || error) return;
     if (match && !existing)
       explain("Already shared here. Open the linked project below.");
     else if (!owner && !existing)
@@ -626,9 +626,13 @@ export function Servers({
     savedMatch,
     owner,
   ]);
-  function chooseServer(h?: Host, fromPicker = false) {
+  function chooseServer(h?: Host) {
     explain("");
-    if (!fromPicker) prepare(false);
+    if (!h) prepare(false);
+    folder(undefined);
+    copy(undefined);
+    share(false);
+    chooseAddress(undefined);
     inviteTo(undefined);
     offer(undefined);
     localOnly(!h);
@@ -668,7 +672,7 @@ export function Servers({
           destinations
           busy={busy}
           add={add}
-          select={(h) => chooseServer(h, true)}
+          select={chooseServer}
         />
       </section>
     );
@@ -698,6 +702,11 @@ export function Servers({
       )}
       <section className="serverDirectory">
         {error && <p role="alert">{error}</p>}
+        {direct && host && !busy && error && !loaded && !form && (
+          <button className="outline" onClick={() => chooseServer(host)}>
+            Retry connection
+          </button>
+        )}
 
         {busy && !transfer.active && (
           <small className="progressNotice" role="status">
@@ -872,6 +881,12 @@ export function Servers({
                 <small dir="ltr">{current}</small>
               </div>
             </div>
+            {pending && !busy && (
+              <p role="status">
+                Shared on the server. This folder has not finished linking.
+                Retry here, or open {pending.name} from Server projects later.
+              </p>
+            )}
             <label>
               Project name
               <input
@@ -928,6 +943,21 @@ export function Servers({
                           : "The Git address changed. Review it before sharing.",
                       );
                     }
+                    if (!origin) {
+                      const sameName = (row: DirectoryProject) =>
+                        !row.repo &&
+                        row.name.toLowerCase() === name.trim().toLowerCase();
+                      const previous =
+                        fresh.find(sameName) || old?.find(sameName);
+                      if (previous) {
+                        create(false);
+                        search(previous.name);
+                        fail(
+                          "A project without a Git address already has this name. Check the existing project below before sharing. For a different project, choose another name.",
+                        );
+                        return;
+                      }
+                    }
                     const existing = fresh.find(sameRepo);
                     if (existing) {
                       create(false);
@@ -978,11 +1008,18 @@ export function Servers({
               <button
                 disabled={busy}
                 onClick={() => {
+                  if (pending) {
+                    explain(
+                      pending.name +
+                        " is shared on the server. Choose its folder below to finish linking.",
+                    );
+                    search(pending.name);
+                  }
                   createdRow(undefined);
                   create(false);
                 }}
               >
-                Cancel
+                {pending ? "Finish later" : "Cancel"}
               </button>
             </div>
           </>
