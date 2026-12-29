@@ -31,7 +31,7 @@ fn destination(root: &Path) -> Result<()> {
     }
 }
 
-fn validate(url: &str) -> Result<()> {
+fn validate(url: &str) -> Result<String> {
     if url.trim() != url
         || url.is_empty()
         || url.starts_with('-')
@@ -42,6 +42,17 @@ fn validate(url: &str) -> Result<()> {
     }
     if let Some((protocol, path)) = url.split_once("://") {
         let host = path.split('/').next().unwrap_or_default();
+        if protocol.eq_ignore_ascii_case("https") && !path.contains(['?', '#', '\\']) {
+            if let Some((user, domain)) = host.split_once('@') {
+                if !user.is_empty()
+                    && !user.contains([':', '%'])
+                    && !domain.is_empty()
+                    && !domain.contains('@')
+                {
+                    return Ok(format!("https://{}", &path[user.len() + 1..]));
+                }
+            }
+        }
         if path.contains(['?', '#', '\\'])
             || (host.contains('@')
                 && (!protocol.eq_ignore_ascii_case("ssh")
@@ -50,7 +61,7 @@ fn validate(url: &str) -> Result<()> {
             return Err("Use a Git address without embedded credentials or query parameters. Sign in through Git first.".into());
         }
     }
-    Ok(())
+    Ok(url.to_string())
 }
 
 fn stage(line: &str) -> Option<(&'static str, Option<u8>)> {
@@ -79,7 +90,15 @@ fn stage(line: &str) -> Option<(&'static str, Option<u8>)> {
 
 fn issue(line: &str) -> Option<&'static str> {
     let text = line.to_ascii_lowercase();
-    if text.contains("no space left") || text.contains("not enough space") {
+    if text.starts_with("cloning into ") || text.starts_with("remote: ") {
+        None
+    } else if text.contains("host key verification failed") {
+        Some("Verify this server with your SSH client before trying again.")
+    } else if text.contains("certificate") {
+        Some("The Git server certificate could not be verified. Check the server address and certificate.")
+    } else if text.contains("filename too long") || text.contains("file name too long") {
+        Some("A file name is too long. Download to a shorter path.")
+    } else if text.contains("no space left") || text.contains("not enough space") {
         Some(SPACE)
     } else if text.contains("git-lfs") || text.contains("smudge error") {
         Some("Git LFS could not download the large files. Check Git LFS installation and storage access.")
@@ -87,7 +106,7 @@ fn issue(line: &str) -> Option<&'static str> {
         || text.contains("could not read username")
         || text.contains("permission denied")
         || text.contains("publickey")
-        || text.contains("403")
+        || text.contains("returned error: 403")
     {
         Some("Git access was denied. Sign in with your Git credentials or check your SSH key.")
     } else if text.contains("not found") || text.contains("does not exist") {
@@ -147,6 +166,8 @@ fn transfer(
     let mut command = git(parent);
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    #[cfg(windows)]
+    command.args(["-c", "core.longpaths=true"]);
     let mut child = command
         .args(["clone", "--progress", "--no-local", "--", url])
         .arg(checkout)
@@ -205,7 +226,7 @@ pub(crate) fn start(
     id: &str,
     emit: impl Fn(&str, Option<u8>),
 ) -> Result<Value> {
-    validate(url)?;
+    let url = validate(url)?;
     let parent = parent(root)?;
     destination(root)?;
     let job = Job::register(&format!("download:{id}"))?;
@@ -218,21 +239,39 @@ pub(crate) fn start(
         .tempdir_in(parent)
         .map_err(|_| "Could not create a temporary folder. Check permissions and disk space.")?;
     let checkout = stage.path().join("checkout");
-    let result = transfer(parent, &checkout, url, &job, &emit).and_then(|_| {
+    let result = transfer(parent, &checkout, &url, &job, &emit).and_then(|_| {
         emit("Finishing download", None);
         if job.stopped() {
             return Err(CANCELLED.into());
         }
-        destination(root)?;
-        fs::rename(&checkout, root).map_err(|_| {
-            "Could not finish saving the project. Check the folder name and permissions."
-                .to_string()
-        })
+        for delay in [0, 80, 200, 500, 900] {
+            if delay > 0 {
+                std::thread::sleep(Duration::from_millis(delay));
+            }
+            if job.stopped() {
+                return Err(CANCELLED.into());
+            }
+            destination(root)?;
+            if fs::rename(&checkout, root).is_ok() {
+                return Ok(());
+            }
+        }
+        Err("Could not finish saving the project. Check the folder name and permissions.".into())
     });
-    if stage.close().is_err() && result.is_err() {
-        return Err("Download stopped. Some temporary files could not be removed. Check for a .shed-download- folder in the destination's parent folder.".into());
+    if let Err(message) = result {
+        if message != EXISTS
+            && message != CANCELLED
+            && checkout.join(".git").is_dir()
+            && query(&checkout, &["rev-parse", "--verify", "HEAD"]).is_ok()
+        {
+            let saved = stage.keep().join("checkout");
+            return Err(format!("{message} Git history was saved in {}. Open that folder to review the incomplete checkout.",saved.display()));
+        }
+        if stage.close().is_err() {
+            return Err(format!("{message} Some temporary files could not be removed. Check the .shed-download- folder in the parent directory."));
+        }
+        return Err(message);
     }
-    result?;
     Ok(Value::Null)
 }
 
@@ -247,7 +286,7 @@ mod tests {
     fn sanitize_clone_diagnostics() {
         for url in [
             "https://user:secret@example.com/repo",
-            "https://secret@example.com/demo",
+            "https://user%3Asecret@example.com/demo",
             "https://test/repo?secret",
             "ssh://user:secret@example.com/repo",
             "ext::foo",
@@ -261,6 +300,17 @@ mod tests {
         ] {
             validate(url).unwrap();
         }
+        assert_eq!(
+            validate("https://user@example.com/demo").unwrap(),
+            "https://example.com/demo"
+        );
+        assert_eq!(issue("Cloning into /git-lfs-403/..."), None);
+        assert!(issue("fatal: filename too long")
+            .unwrap()
+            .contains("shorter"));
+        assert!(issue("Host key verification failed.")
+            .unwrap()
+            .contains("SSH"));
         let mut events = Vec::new();
         let lines = concat!(
             "remote: Counting objects: 9% private\r",
