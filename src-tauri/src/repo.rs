@@ -209,6 +209,33 @@ pub(crate) fn main_checkout(root: &Path) -> Result<PathBuf> {
     Ok(first.parent().ok_or("Missing main checkout")?.to_owned())
 }
 
+fn creation_base(root: &Path, args: &Value) -> Result<Option<String>> {
+    if let Some(from) = args["base"].as_str().filter(|s| !s.is_empty()) {
+        if revision(root, "HEAD").is_err()
+            && (from == "HEAD" || from == query(root, &["symbolic-ref", "--short", "HEAD"])?)
+        {
+            return Ok(None);
+        }
+        return revision(root, from).map(Some);
+    }
+    let trees = status::trees(root)?;
+    if trees.first().is_some_and(|tree| tree["bare"] == true) {
+        return Err("Choose a base branch for this bare repository".into());
+    }
+    if let Some(branch) = status::branches(root)?
+        .iter()
+        .find(|row| row["primary"] == true)
+    {
+        return Ok(Some(field(branch, "head")?.to_owned()));
+    }
+    let primary = trees
+        .into_iter()
+        .find(|tree| tree["bare"] != true && tree["prunable"] != true)
+        .ok_or("Primary workspace unavailable")?;
+    let head = field(&primary, "head")?;
+    Ok((!head.bytes().all(|b| b == b'0')).then(|| head.to_owned()))
+}
+
 fn workspace(root: &Path, args: &Value) -> Result<Value> {
     let name = field(args, "name")?;
     branch(root, name)?;
@@ -234,15 +261,8 @@ fn workspace(root: &Path, args: &Value) -> Result<Value> {
     if existing {
         revision(root, &format!("refs/heads/{name}"))?;
         cmd.arg("--").arg(&dest).arg(name);
-    } else if revision(root, "HEAD").is_err()
-        && (matches!(args["base"].as_str(), None | Some("HEAD"))
-            || args["base"].as_str()
-                == Some(query(root, &["symbolic-ref", "--short", "HEAD"])?.as_str()))
-    {
-        cmd.args(["--orphan", "-b", name, "--"]).arg(&dest);
-    } else {
-        let from = args["base"].as_str().unwrap_or("HEAD");
-        let base = revision(root, from)?;
+    } else if let Some(base) = creation_base(root, args)? {
+        let from = args["base"].as_str().unwrap_or_default();
         let remote_ref = format!("refs/remotes/{from}");
         let tracking = from
             .split_once('/')
@@ -255,6 +275,8 @@ fn workspace(root: &Path, args: &Value) -> Result<Value> {
         cmd.arg("--")
             .arg(&dest)
             .arg(if tracking { remote_ref } else { base });
+    } else {
+        cmd.args(["--orphan", "-b", name, "--"]).arg(&dest);
     }
     bytes(&mut cmd)?;
     Ok(json!({"path":query(&dest,&["rev-parse","--show-toplevel"])?,"branch":name}))
@@ -692,7 +714,9 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
                 &[
                     "branch",
                     name,
-                    &revision(root, args["base"].as_str().unwrap_or("HEAD"))?,
+                    &creation_base(root, &args)?.ok_or(
+                        "Commit the first change in the primary workspace before creating a branch",
+                    )?,
                 ],
             )?
         }

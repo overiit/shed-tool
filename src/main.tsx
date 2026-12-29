@@ -43,6 +43,8 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
+  ArrowLeftRight,
+  FolderGit2,
   BookOpen,
   FileCode2,
   ChevronRight,
@@ -68,6 +70,7 @@ import {
 } from "lucide-react";
 import {
   readAttachment,
+  primaryBranch,
   asset,
   call,
   git,
@@ -94,6 +97,7 @@ import {
   chatFor,
   addChat,
   nameChat,
+  reopenChat,
   newChat,
   entry,
   providers,
@@ -387,7 +391,7 @@ function App() {
       const target = ws.p.chats.find((c) => c.id === focus.thread);
       if (!target || target.branch !== branchOf(repo))
         throw Error("This chat's workspace has changed.");
-      target.closed = false;
+      reopenChat(ws.p, target, notify);
       ws.p.active[target.branch] = target.id;
       ws.p.place = { root: repo.root, page: "Chat", thread: target.id };
     } else if (!resume) ws.p.place = undefined;
@@ -550,7 +554,7 @@ function Workbench({
     [task, setTask] = useState<Entry | undefined>(
       p.entries.find((e) => e.id === p.pending?.task),
     ),
-    [base, setBase] = useState(p.pending?.base || ""),
+    [manualBase, setBase] = useState(p.pending?.manualBase || ""),
     [creating, setCreating] = useState(false),
     [named, setNamed] = useState(false),
     [shortcut, setShortcut] = useState<Shortcut | "">(""),
@@ -780,6 +784,17 @@ function Workbench({
   const modes = (p.workspaceModes ??= {});
   const trees = repo.worktrees.filter((t) => !t.bare && !t.prunable);
   const home = trees[0];
+  const defaultBase = primary?.bare
+    ? ""
+    : primaryBranch(repo) || home?.head || "";
+  const base = manualBase || defaultBase;
+  const bases = new Set([
+    defaultBase,
+    repo.branch || repo.head,
+    ...repo.branches.map((b) => b.name),
+  ]);
+  const missingBase = !bases.has(base);
+  const needsBase = missingBase || (!base && primary?.bare);
   const buildLabel =
     (repo.branch || "Detached").slice(0, 110) +
     " @ " +
@@ -801,6 +816,12 @@ function Workbench({
         Number(mode(b.path) === "pinned") - Number(mode(a.path) === "pinned"),
     );
   useWorkspaceList(ws, visible);
+  const previousWorkspace =
+    p.recentTrees
+      ?.map((path) =>
+        visible.find((tree) => tree.path === path && path !== root),
+      )
+      .find(Boolean) ?? visible.find((tree) => tree.path !== root);
   const remoteTrees = ws.client
     ? [...sharedTrees(ws)].filter(
         ([name]) => !trees.some((t) => t.branch === name),
@@ -893,7 +914,7 @@ function Workbench({
     if (!remember && place.page === "Files" && place.file)
       editor.restore(place.root, place.file);
     if (wanted) {
-      wanted.closed = false;
+      reopenChat(p, wanted, notify);
       p.active[target] = wanted.id;
     }
     if (!pages.includes(here.page) && here.page !== "New workspace")
@@ -1004,7 +1025,7 @@ function Workbench({
     c.draft = prompt;
     setTask(source);
     setWork(c);
-    setBase(repo.branch || repo.head);
+    setBase("");
     go("New workspace");
   }
   function startChat(a?: Attachment) {
@@ -1039,7 +1060,7 @@ function Workbench({
     if (jobHere) await send(chat, root, true);
   }
   async function create(empty = false) {
-    if (creating) return;
+    if (creating || needsBase) return;
     const prompt = work.draft.trim();
     if (!empty && !prompt && !work.attachments.length) return;
     setCreating(true);
@@ -1074,7 +1095,7 @@ function Workbench({
       );
       const sources = work.attachments.some((a) => a.source && !a.file);
       const tracked = new Set(
-        sources && base === repo.branch
+        sources && base === repo.branch && work.branch === branch
           ? await git<string[]>(root, "tracked")
           : [],
       );
@@ -1097,6 +1118,12 @@ function Workbench({
           );
           continue;
         }
+        if (work.branch && work.branch !== branch)
+          throw Error(
+            "Return to " +
+              work.branch +
+              " or reattach this folder from the current workspace.",
+          );
         const prefix = a.source.replace(/\/?$/, "/");
         if (
           [...tracked].some((path) => path.startsWith(prefix)) &&
@@ -1140,7 +1167,7 @@ function Workbench({
       }
       const created = await git(root, "worktree", {
         name,
-        base: base || "HEAD",
+        base: manualBase || undefined,
       });
       const paths = refs.flatMap((a) =>
         a.source && !a.file && !a.folder ? [a.source] : [],
@@ -1159,7 +1186,7 @@ function Workbench({
       p.chats.unshift(work);
       setWork(newChat(branch));
       setTask(undefined);
-      setBase(repo.branch || repo.head);
+      setBase("");
       if (task && work.attachments.some((a) => a.task?.id === task.id))
         ws.edit({
           ...(p.entries.find((e) => e.id === task.id) ?? task),
@@ -1298,7 +1325,7 @@ function Workbench({
   }, [root, previous]);
   useEffect(() => {
     if (page === "New workspace")
-      p.pending = { chat: work, task: task?.id, base };
+      p.pending = { chat: work, task: task?.id, manualBase };
     p.place = commitPlace();
     ws.flush();
     if (item && page === "Chat")
@@ -1307,7 +1334,7 @@ function Workbench({
           .getElementById("msg-" + item)
           ?.scrollIntoView({ block: "center" }),
       );
-  }, [root, chat.id, page, item, shelf, base, work, task]);
+  }, [root, chat.id, page, item, shelf, manualBase, work, task]);
   useEffect(() => setThread(undefined), [root, chat.id]);
   useEffect(() => {
     if (page !== "Chat" || shelf === "page") return;
@@ -1753,6 +1780,7 @@ function Workbench({
     more: () => setModal("Project actions"),
   });
   const isNew = page === "New workspace";
+  const showWorkspaceTabs = !isNew && !pages.includes(page);
   const composer = (c: Chat, start = false) => (
     <Composer
       onSettled={() => {
@@ -2906,10 +2934,28 @@ function Workbench({
                         onClick={() => panel("Team work")}
                       >
                         <Users />
-                        Team work<small>{ws.peers.length}</small>
+                        Team work
+                        {ws.peers.length > 0 && (
+                          <small>{ws.peers.length}</small>
+                        )}
                       </button>
                       <div className="group row">
                         <span className="grow">Workspaces</span>
+                        {previousWorkspace && (
+                          <button
+                            title={
+                              "Switch to " +
+                              titleOf(previousWorkspace) +
+                              " (Ctrl+Tab)"
+                            }
+                            aria-label={
+                              "Switch to " + titleOf(previousWorkspace)
+                            }
+                            onClick={() => quickOpen(previousWorkspace.path)}
+                          >
+                            <ArrowLeftRight />
+                          </button>
+                        )}
                         <button
                           title="Workspace storage"
                           onClick={() => panel("Workspace storage")}
@@ -3011,12 +3057,18 @@ function Workbench({
                             ])
                           }
                           className={
-                            "branchrow " +
-                            (t.path === (opening || root) &&
-                            !isNew &&
-                            !pages.includes(page)
+                            "branchrow workspaceLink " +
+                            (t.path === (opening || root) && showWorkspaceTabs
                               ? "here"
                               : "")
+                          }
+                          aria-current={
+                            t.path === (opening || root) && showWorkspaceTabs
+                              ? "page"
+                              : undefined
+                          }
+                          aria-keyshortcuts={
+                            index < 9 ? "Control+" + (index + 1) : undefined
                           }
                           onAuxClick={(e) => {
                             if (e.button === 1 && t !== home)
@@ -3030,17 +3082,30 @@ function Workbench({
                           }
                           onClick={() => openWorkspace(t.path)}
                         >
-                          {mode(t.path) === "pinned" ? <Pin /> : <GitBranch />}
-                          <strong>
-                            {t === primary ? "Main workspace" : titleOf(t)}
-                          </strong>
-                          <small>
-                            {ws.jobs.has(t.path)
-                              ? "Working"
-                              : t === primary
-                                ? t.branch || "Detached"
-                                : ""}
-                          </small>
+                          {t === home ? (
+                            <FolderGit2 />
+                          ) : mode(t.path) === "pinned" ? (
+                            <Pin />
+                          ) : (
+                            <GitBranch />
+                          )}
+                          <span className="workspaceName">
+                            <strong>
+                              {t === home ? "Main workspace" : titleOf(t)}
+                            </strong>
+                            {(t === home || titleOf(t) !== t.branch) && (
+                              <small>
+                                {t.branch || "Detached " + t.head.slice(0, 8)}
+                              </small>
+                            )}
+                          </span>
+                          {ws.jobs.has(t.path) ? (
+                            <small className="workingLabel">Working</small>
+                          ) : (
+                            index < 9 && (
+                              <kbd aria-hidden="true">Ctrl {index + 1}</kbd>
+                            )
+                          )}
                         </button>
                       ))}
                       {remoteTrees.length > 0 && (
@@ -3276,7 +3341,7 @@ function Workbench({
                     </>
                   )}
                 </header>
-                {!isNew && !pages.includes(page) && (
+                {showWorkspaceTabs && (
                   <div className="treeNav row">
                     {sections.map((s, i) => {
                       const Icon = [MessageSquare, Files, FileCode2, History][
@@ -3311,6 +3376,14 @@ function Workbench({
                       <h1>What would you like to work on?</h1>
                       <div className="kickoff">
                         {composer(work, true)}
+                        {needsBase && (
+                          <p role="alert">
+                            {missingBase
+                              ? "The selected base " + base + " is unavailable."
+                              : "This repository has no primary checkout."}{" "}
+                            Choose a branch in Advanced.
+                          </p>
+                        )}
                         <details className="workspaceAdvanced">
                           <summary>Advanced</summary>
                           <div className="row branchPath">
@@ -3318,16 +3391,23 @@ function Workbench({
                             <select
                               aria-label="Start from"
                               value={base}
-                              onChange={(e) => setBase(e.target.value)}
+                              onChange={(e) =>
+                                setBase(
+                                  e.target.value === defaultBase
+                                    ? ""
+                                    : e.target.value,
+                                )
+                              }
                             >
-                              {Array.from(
-                                new Set([
-                                  repo.branch || repo.head,
-                                  ...repo.branches.map((b) => b.name),
-                                ]),
-                              ).map((b) => (
+                              {missingBase && (
+                                <option disabled value={base}>
+                                  {base} (unavailable)
+                                </option>
+                              )}
+                              {Array.from(bases).map((b) => (
                                 <option key={b} value={b}>
-                                  {b || "First commit required"}
+                                  {b || "Choose a branch"}
+                                  {b && b === defaultBase ? " (primary)" : ""}
                                 </option>
                               ))}
                             </select>
@@ -3356,6 +3436,7 @@ function Workbench({
                             className="primary"
                             disabled={
                               creating ||
+                              needsBase ||
                               (!work.draft.trim() && !work.attachments.length)
                             }
                             onClick={() => create()}
@@ -3366,7 +3447,7 @@ function Workbench({
                           </button>
                           <button
                             className="outline"
-                            disabled={creating}
+                            disabled={creating || needsBase}
                             onClick={() => create(true)}
                           >
                             Create empty workspace
@@ -3439,7 +3520,7 @@ function Workbench({
                               </button>
                               {p.chats
                                 .filter((c) => c.branch === branch && c.closed)
-                                .map((c) => (
+                                .map((c, i, closed) => (
                                   <button
                                     key={c.id}
                                     onClick={() => {
@@ -3448,6 +3529,15 @@ function Workbench({
                                     }}
                                   >
                                     Reopen {c.title}
+                                    {closed.some(
+                                      (other) =>
+                                        other !== c && other.title === c.title,
+                                    ) && (
+                                      <small>
+                                        #{closed.length - i}{" "}
+                                        {c.draft.trim().slice(0, 35)}
+                                      </small>
+                                    )}
                                   </button>
                                 ))}
                             </>
@@ -3666,14 +3756,19 @@ function Workbench({
                 )}
                 {find && <FindBar close={() => setFind(false)} />}
                 <footer className="row statusBar">
-                  <button onClick={() => go("Branches")}>
+                  <button
+                    title="Branches and history"
+                    onClick={() => go("Branches")}
+                  >
                     <GitBranch />
                     {branch}
                   </button>
-                  <button onClick={() => go("Changes")}>
-                    {repo.changes.length}{" "}
-                    {repo.changes.length === 1 ? "change" : "changes"}
-                  </button>
+                  {!showWorkspaceTabs && (
+                    <button onClick={() => go("Changes")}>
+                      {repo.changes.length}{" "}
+                      {repo.changes.length === 1 ? "change" : "changes"}
+                    </button>
+                  )}
                   <button title="Terminal" onClick={() => terminal()}>
                     <Terminal />
                     Terminal{" "}
