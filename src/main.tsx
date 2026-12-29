@@ -442,6 +442,7 @@ function App() {
         config,
         saved ? "open" : "link",
         saved?.title || leaf(key),
+        { projects: recent, workspaces: cache.current },
       );
       cache.current.set(id, ws);
       await ws.flush(true);

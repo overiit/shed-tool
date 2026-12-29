@@ -376,11 +376,13 @@ export function Servers({
     row: DirectoryProject,
     local: string,
     checkout = "",
-    created = false,
+    intent: "create" | "link" | "reconnect" = "link",
     download?: ProjectCopy,
     checked?: RemoteCheck,
   ) {
     const target = projectUrl(host!.url, row.path);
+    if (intent === "reconnect" && !ws?.id)
+      throw Error("Open the saved project before reconnecting.");
     if (
       checkout &&
       !repositoryOptions(row.repo).some((option) => option.url === checkout)
@@ -417,11 +419,11 @@ export function Servers({
         setTransfer(undefined);
       }
       folder(local);
-    } else {
+    } else if (intent !== "reconnect") {
       const result = checked ?? (await checkRemote(local, true));
       const problem = result.problem;
       if (
-        !created &&
+        intent === "link" &&
         row.repo &&
         result.choices &&
         accepts(result, row.repo) &&
@@ -438,14 +440,14 @@ export function Servers({
         ))
       )
         return;
-      if (created && !accepts(result, row.repo))
+      if (intent === "create" && !accepts(result, row.repo))
         throw Error(
           "Project shared. " +
             (problem || "The Git address changed.") +
             " Retry to link this folder.",
         );
       if (
-        !created &&
+        intent === "link" &&
         (!row.repo || !accepts(result, row.repo)) &&
         !(await confirmAction(
           (problem ? problem + " " : "The Git remote cannot be matched. ") +
@@ -466,7 +468,8 @@ export function Servers({
         !download &&
           !config &&
           include &&
-          (created || (!checkout && current === local)),
+          (intent === "create" || (!checkout && current === local)),
+        intent === "reconnect" ? ws?.id : undefined,
       );
     } catch (e) {
       if (checkout || download) {
@@ -712,7 +715,7 @@ export function Servers({
                 disabled={busy || !name.trim()}
                 onClick={() =>
                   run(async () => {
-                    if (pending) return connect(pending, current, "", true);
+                    if (pending) return connect(pending, current, "", "create");
                     const { projects: fresh, archived: old } = await directory(
                       host!.url,
                       host!.key,
@@ -780,7 +783,7 @@ export function Servers({
                     });
                     list([row, ...fresh]);
                     createdRow(row);
-                    await connect(row, current, "", true, undefined, check);
+                    await connect(row, current, "", "create", undefined, check);
                   })
                 }
               >
@@ -992,7 +995,7 @@ export function Servers({
                         selected,
                         path.trim(),
                         clone && selected.repo ? source?.url : "",
-                        false,
+                        "link",
                         clone && !selected.repo
                           ? (available ?? undefined)
                           : undefined,
@@ -1049,7 +1052,7 @@ export function Servers({
                     disabled={busy}
                     className="primary"
                     onClick={() =>
-                      run(() => connect(reconnect, current, "", true))
+                      run(() => connect(reconnect, current, "", "reconnect"))
                     }
                   >
                     Reconnect project

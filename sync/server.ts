@@ -208,6 +208,7 @@ function serve(
       "",
     );
   const project = readProject.get()!;
+  const serverId = project.id;
   const files = createStorage(db, root, project.id, env);
 
   const registry = db;
@@ -753,6 +754,8 @@ function serve(
           if (method === "GET" && path === "session")
             return out({
               version: VERSION,
+              serverId,
+              instance,
               project: byId.get(project.id)!,
               owner: !!key.owner,
               storage: files.name,

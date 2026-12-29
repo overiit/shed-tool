@@ -15,6 +15,8 @@ export type ProjectCopy = {
 export type Sender = { keyId?: string; label?: string };
 export type Session = Sender & {
   version?: VersionInfo;
+  serverId?: string;
+  instance?: string;
   project: Project;
   owner: boolean;
   storage: string;
