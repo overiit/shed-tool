@@ -22,6 +22,7 @@ await browserFixture("runner-results", async (p) => {
   };
   const other = { ...build, id: "foreign", name: "Shared.zip" };
   const requests = [];
+  p.on("request", (r) => requests.push(r.url() + (r.postData() || "")));
   let expired = false;
   await p.route("**/v1/runners**", (r) => {
     const req = r.request();
@@ -31,7 +32,7 @@ await browserFixture("runner-results", async (p) => {
       "X-Shed-Protocol": "1",
       "X-Shed-Min-Protocol": "1",
     };
-    requests.push(url.href + (req.postData() || ""));
+
     switch (url.pathname.split("/").pop()) {
       case "runners":
         return r.fulfill({
@@ -67,7 +68,11 @@ await browserFixture("runner-results", async (p) => {
     }
   });
   await p.setViewportSize({ width: 980, height: 960 });
-  await p.evaluate(() => window.setup());
+  const copy = await p.evaluate(() => window.setup());
+  assert.equal(copy.length, 1);
+  assert.equal(copy[0].remoteAction, undefined);
+  assert.equal(copy[0].runnerOrigin, undefined);
+  assert.equal(copy[0].checkpoint, undefined);
   await p.evaluate(() => window.show());
   const button = (name) => p.getByRole("button", { name, exact: true });
   const shot = async (n) =>
@@ -88,6 +93,9 @@ await browserFixture("runner-results", async (p) => {
   await button("Open chat").click();
   assert.equal(await p.evaluate(() => window.selected), "failure");
   await shot("failure");
+  await p.evaluate(() => window.finish());
+  await run.locator("option[value=newer]").waitFor({ state: "attached" });
+  assert.equal(await run.inputValue(), "failure");
   await run.selectOption("completed");
   await button("Save ZIP as...").waitFor();
   assert.equal(await p.getByText("Shared.zip").count(), 0);
@@ -98,7 +106,8 @@ await browserFixture("runner-results", async (p) => {
     await p.getByRole("status").filter({ hasText: label }).waitFor();
   };
   await check("match", "Saved files and commit matched");
-  await check("commit", "Different commit");
+  await check("commit", "Different commit, same saved files");
+  await check("large", "exceeds 24 MiB");
   await check("error", "Could not check");
   await check("files", "Saved files differ");
   await shot("download");
@@ -142,7 +151,7 @@ await browserFixture("runner-results", async (p) => {
   }
   assert(
     !requests.some((r) =>
-      /submit|do-not-share|hidden-|Windows export|template missing|\.txt|\/link/.test(
+      /submit|do-not-share|hidden-|Windows export|template missing|\.txt|\/link|6a974ec912e0|\/studio|2{40}|private-checkpoint/.test(
         r,
       ),
     ),

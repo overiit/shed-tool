@@ -4,7 +4,7 @@ import { git } from "./native";
 import { RecentBuilds } from "./RunnerBuilds";
 import { actionStatus } from "./RunnerProgress";
 import { buildHelp } from "./build-help";
-import { Activity } from "./Activity";
+import { Activity, failedActivity } from "./Activity";
 import type { Message, Chat } from "./state";
 import type { Workspace } from "./session";
 import type { Config } from "../sync/client";
@@ -88,13 +88,19 @@ function CheckFiles({ root, row }: { root: string; row: Run }) {
       if (!current?.head || !current.tree) throw Error();
       const label =
         current.head !== source.head
-          ? "Different commit"
+          ? current.tree === source.tree
+            ? "Different commit, same saved files"
+            : "Different commit and saved files"
           : current.tree !== source.tree
             ? "Saved files differ"
             : "Saved files and commit matched";
       set(label + " at " + new Date().toLocaleTimeString() + ".");
-    } catch {
-      set("Could not check the saved files. Check Git status and try again.");
+    } catch (error) {
+      set(
+        String(error).includes("Runner patches are limited")
+          ? "Too many changes for a runner comparison. The encoded patch exceeds 24 MiB."
+          : "Could not check the saved files. Check Git status and try again.",
+      );
     } finally {
       wait(false);
     }
@@ -134,7 +140,7 @@ export function RunnerResults({
   root: string;
   open?: (row: Message) => void;
 }) {
-  const [id, select] = useState("");
+  const [id, select] = useState(runs[0]?.id ?? "all");
   const current = runs.find((r) => r.id === id) ?? runs[0];
   const all = id === "all" || !current;
   const help = !all && buildHelp(current);
@@ -144,7 +150,7 @@ export function RunnerResults({
         <section className="runnerHistory" aria-label="Workspace runs">
           <div className="row wrap">
             <strong className="grow">Runs on {current.branch}</strong>
-            <button onClick={() => select(all ? "" : "all")}>
+            <button onClick={() => select(all ? runs[0].id : "all")}>
               {all ? "Back to latest run" : "All downloads"}
             </button>
           </div>
@@ -190,9 +196,12 @@ export function RunnerResults({
                   )}
                 </div>
                 {help && <p>{help.advice}</p>}
-                {current.state === "failed" && !current.events.length && (
-                  <small>Open the original chat for the failure message.</small>
-                )}
+                {current.state === "failed" &&
+                  !current.events.some(failedActivity) && (
+                    <small>
+                      Open the original chat for the failure message.
+                    </small>
+                  )}
                 <CheckFiles key={refresh} root={root} row={current} />
                 <Activity message={current} />
               </section>

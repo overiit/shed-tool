@@ -1,3 +1,4 @@
+import { copyMessages } from "../src/SharedRevision";
 import { createRoot } from "react-dom/client";
 import { Runner } from "../src/Runner";
 import { Modal } from "../src/ui";
@@ -75,6 +76,8 @@ window.calls = [];
 window.__TAURI_INTERNALS__ = {
   invoke: async (_, params) => {
     window.calls.push(params);
+    if (window.mode === "large")
+      throw Error("Runner patches are limited to 24 MiB encoded. do-not-share");
     if (
       params.op !== "runnerSnapshot" ||
       !params.args.review ||
@@ -102,6 +105,14 @@ window.setup = async () => {
     })),
   ];
   await store(id, p);
+  return copyMessages(
+    [
+      { ...complete, runnerOrigin: origin, checkpoint: "private-checkpoint" },
+      { ...retry, privateChat: true },
+    ],
+    "copy",
+    "review",
+  );
 };
 window.show = async (key = "owner", priv = false) => {
   const project = await load(id);
@@ -112,15 +123,21 @@ window.show = async (key = "owner", priv = false) => {
     targets: new Map(),
     client: { config },
   };
-  root.render(
-    <Modal title="Runners" close={() => {}}>
-      <Runner
-        key={key + priv}
-        ws={ws}
-        chat={priv ? privateChat : chat}
-        root="/studio"
-        openResult={(row) => (window.selected = row.id)}
-      />
-    </Modal>,
-  );
+  const render = () =>
+    root.render(
+      <Modal title="Runners" close={() => {}}>
+        <Runner
+          key={key + priv}
+          ws={ws}
+          chat={priv ? privateChat : chat}
+          root="/studio"
+          openResult={(row) => (window.selected = row.id)}
+        />
+      </Modal>,
+    );
+  render();
+  window.finish = () => {
+    project.messages.push({ ...retry, id: "newer", at: Date.now() });
+    render();
+  };
 };
