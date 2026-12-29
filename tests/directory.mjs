@@ -218,6 +218,30 @@ try {
             .getByText("done", { exact: true })
             .first()
             .waitFor();
+          const dining = p.locator("aside").getByText("dining-room");
+          await dining.click();
+          await p.locator('[data-team-branch="main"]').click();
+          await p
+            .locator(".teamDetail h3")
+            .getByText("main")
+            .or(p.locator(".teamDetail h3").filter({ hasText: /main/i }))
+            .first()
+            .waitFor();
+          await dining.click();
+          await p
+            .locator(".teamDetail h3")
+            .filter({ hasText: "dining-room" })
+            .waitFor();
+          await p
+            .getByLabel("Find workspace or person")
+            .fill("no matches here");
+          await p.getByText("No matching workspaces").waitFor();
+          await p
+            .locator(".teamPreview")
+            .getByText(/Kitchen geometry/)
+            .first()
+            .waitFor();
+          await p.getByLabel("Find workspace or person").fill("");
           await snap("team-view");
           await p.getByLabel("Find workspace or person").fill("Ali");
           await p

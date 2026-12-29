@@ -114,6 +114,7 @@ type Replies = {
   attach: (file: Attachment) => void;
 };
 export function SharedWorkspaces({
+  visit,
   replies,
   ws,
   local,
@@ -125,6 +126,7 @@ export function SharedWorkspaces({
   summary,
   controls,
 }: {
+  visit: number;
   replies: Replies;
   openFile: (item: Attachment) => void;
   selected?: string;
@@ -154,7 +156,7 @@ export function SharedWorkspaces({
       filter("");
       pick(selected);
     }
-  }, [selected]);
+  }, [selected, visit]);
   function openUpdate(row: Update) {
     fail("");
     const read = () => {
@@ -242,13 +244,18 @@ export function SharedWorkspaces({
       .toLowerCase();
     return names.every((n) => text.includes(n));
   });
-  const [name, info] =
-    hits.find(([key]) => key === branch) ??
-    hits.find(([key]) => threads.has(key)) ??
-    hits[0] ??
-    [];
+  const name =
+    branch ||
+    [...groups.keys()].find((key) => threads.has(key)) ||
+    groups.keys().next().value ||
+    "";
+  const info = groups.get(name);
   const topics = threads.get(name) || [];
   const current = topics.find((c) => c.id === topic) ?? topics[0];
+  useEffect(() => {
+    if (!branch && name) choose(name);
+    if (current && !topic) selectTopic(current.id);
+  }, [branch, name, current?.id, topic]);
   useEffect(() => {
     replies.select();
   }, [tab, current?.id, reading]);
@@ -298,7 +305,6 @@ export function SharedWorkspaces({
               value={query}
               onChange={(e) => {
                 filter(e.target.value);
-                readPane(false);
               }}
             />
             <div className="teamResults">
@@ -336,6 +342,20 @@ export function SharedWorkspaces({
               )}
             </div>
           </div>
+          {!info && name && (
+            <p className="teamEmpty">
+              This workspace is no longer shared.{" "}
+              <button
+                onClick={() => {
+                  choose("");
+                  selectTopic("");
+                  readPane(false);
+                }}
+              >
+                All workspaces
+              </button>
+            </p>
+          )}
           {info && (
             <section key={name} className="teamDetail flexcol">
               <div className="teamTopic">
@@ -447,7 +467,10 @@ export function Transcript({
   const feed = useRef<HTMLDivElement>(null);
   const nearEnd = useRef(true);
   const [count, expand] = useState(60);
-  const topLevel = replies ? messages.filter((m) => !m.parent) : messages;
+  const ids = new Set(messages.map((m) => m.id));
+  const topLevel = replies
+    ? messages.filter((m) => !m.parent || !ids.has(m.parent))
+    : messages;
   const displayed = openFile ? topLevel.slice(-count) : topLevel;
   useEffect(() => {
     const el = feed.current;
@@ -469,6 +492,7 @@ export function Transcript({
       )}
       {displayed.map((m) => (
         <div key={m.id}>
+          {replies && m.parent && <small>Original message unavailable</small>}
           <strong>{m.author}</strong>
           {openFile && (
             <time title={new Date(m.at).toLocaleString()}>

@@ -608,6 +608,7 @@ function Workbench({
   const [repo, setRepo] = useState(initial),
     [page, setPage] = useState(p.place?.page || "Chat"),
     [item, setItem] = useState(p.place?.item),
+    [teamVisit, revisitTeam] = useState(0),
     [modal, setModal] = useState(() =>
       !p.config &&
       !localStorage.getItem("setup." + ws.key) &&
@@ -1863,6 +1864,7 @@ function Workbench({
   };
   function panel(name: string, branch?: string) {
     if (name === "Team work" && p.config) {
+      if (branch) revisitTeam((i) => i + 1);
       setModal("");
       void go(name, branch);
     } else setModal(name);
@@ -3845,6 +3847,7 @@ function Workbench({
                         shelf !== "page" &&
                         (p.config ? (
                           <SharedWorkspaces
+                            visit={teamVisit}
                             replies={{ ws, notes, select: setThread, attach }}
                             ws={ws}
                             local={visible}
@@ -3864,6 +3867,12 @@ function Workbench({
                                     {peer.nickname} / {peer.branch}
                                   </p>
                                 ))}
+                                <strong>
+                                  From this computer / {branch} /{" "}
+                                  {chat.privateChat
+                                    ? "Private chat"
+                                    : chat.title}
+                                </strong>
                                 <button
                                   className="outline"
                                   disabled={
@@ -3874,7 +3883,22 @@ function Workbench({
                                     !!repo.behind ||
                                     !ws.client
                                   }
-                                  onClick={() => shareHandoff()}
+                                  onClick={async () => {
+                                    if (
+                                      await confirmAction(
+                                        "Share " +
+                                          branch +
+                                          " at " +
+                                          repo.head?.slice(0, 8) +
+                                          " with " +
+                                          ws.session?.project.name +
+                                          '? This includes the full chat "' +
+                                          chat.title +
+                                          '", replies and attachments. Local file edits stay here.',
+                                      )
+                                    )
+                                      await shareHandoff();
+                                  }}
                                 >
                                   Share pushed revision
                                 </button>
