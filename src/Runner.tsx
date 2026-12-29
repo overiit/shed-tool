@@ -92,6 +92,13 @@ export function Runner({
   const [busy, wait] = useState(false);
   const selected = ws.targets.get(root);
   const locked = busy || ws.jobs.has(root);
+  const blockedReason = chat.privateChat
+    ? "Private chats stay on this computer. Open a shared chat to use a runner."
+    : chat.investigation
+      ? "Investigations are read-only. Open a regular chat to run a build or test."
+      : ws.jobs.has(root)
+        ? "Wait for the current job in this workspace to finish before starting another."
+        : "";
   useEffect(() => {
     setScopes({});
     update(undefined);
@@ -290,8 +297,12 @@ export function Runner({
       ) : tab === "Devices" ? (
         <div className="runnerList">
           <p>
-            Choose where your agent works on <strong>{chat.branch}</strong>. You
-            can run a build or test once without moving your chat.
+            {blockedReason || (
+              <>
+                Choose where your agent works on <strong>{chat.branch}</strong>.
+                You can run a build or test once without moving your chat.
+              </>
+            )}
           </p>
           <div className="row runnerCard" data-current={!selected}>
             <Monitor />
@@ -414,7 +425,9 @@ export function Runner({
                       <button
                         className={active ? "" : "outline"}
                         aria-pressed={active}
-                        disabled={locked || !ready || active}
+                        disabled={
+                          locked || !ready || active || !!chat.privateChat
+                        }
                         onClick={() => select(device)}
                       >
                         {active ? (
@@ -439,7 +452,7 @@ export function Runner({
                         return (
                           <button
                             key={action}
-                            disabled={locked || !ready}
+                            disabled={locked || !ready || !!blockedReason}
                             onClick={() =>
                               run(async () => {
                                 if (

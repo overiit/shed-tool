@@ -472,6 +472,7 @@ export function Composer({
   );
 }
 type FeedProps = {
+  openRunnerHelp?: (page: "Runners" | "Changes" | "Files") => void;
   currentVersion?: React.ReactNode;
   runningVersion?: boolean;
   notes?: NoteView;
@@ -489,6 +490,7 @@ type FeedProps = {
   repeat: () => void;
 };
 export function Feed({
+  openRunnerHelp,
   currentVersion,
   runningVersion,
   notes: activeNotes,
@@ -649,7 +651,12 @@ export function Feed({
                 </div>
               </div>
               {m.remoteAction && (
-                <RunnerProgress message={m} ws={ws} root={root} />
+                <RunnerProgress
+                  message={m}
+                  ws={ws}
+                  root={root}
+                  open={openRunnerHelp}
+                />
               )}
               <Activity message={m} />
               {approvalFailed && (

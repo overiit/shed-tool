@@ -18,6 +18,17 @@ agent CLI on that computer. Keep the runner and agent executables together.
 5. Check the returned files in Changes and playtest locally. Select This computer
    to go back to local execution. Disconnecting resets device selections.
 
+## If a build fails
+
+Open the failed action in chat. Shed looks for common errors in the last part of the local runner log. Follow the suggested check or expand **Runner log** for details. The copy button copies just the guidance, without command output or device names. Opening **Runners**, **Changes** or **Files** never restarts the action.
+
+- Check the project and source files in **Files**. Save editor changes before submitting. Send the latest commit to the shared repository if the other computer cannot find it.
+- Each job gets a fresh project folder. Install the necessary tools on the runner. The approved command must prepare dependencies it needs, including those normally kept in ignored folders. For a Godot export, check the preset name and matching export templates.
+- For a downloadable build, set the output to the folder or ZIP the command actually creates. Use a new, dedicated path excluded by the project's `.gitignore`. An empty output setting returns only changes and logs.
+- If the connection drops, retrieve the original result before trying again. A ZIP can finish even if local edits prevent the returned patch from applying.
+
+## Restarting a runner
+
 On later starts, omit `--pair-stdin`. Commands are saved privately on the
 runner. Omit `--action` to reuse them or pass a new list to replace them.
 The runner accepts multiple named actions and executes only commands configured
