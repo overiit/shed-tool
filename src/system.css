@@ -1472,3 +1472,50 @@ dialog[aria-label="Save commit"] {
     display: none;
   }
 }
+
+.workspaceSource {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--hint);
+  overflow-wrap: anywhere;
+}
+.workspaceSource p {
+  margin: 3px 0 0;
+}
+.sourceVersion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 8px;
+}
+.sourceVersion strong {
+  font-weight: 550;
+  color: var(--text);
+}
+.sourceVersion code {
+  font-size: 12px;
+}
+.sourceVersion span:last-child {
+  border-left: 1px solid var(--line);
+  padding-left: 8px;
+  line-height: 1;
+}
+.workspaceSource .sourceWarning {
+  color: var(--accent);
+}
+.workspaceSource button {
+  color: var(--text);
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font-size: inherit;
+}
+.newTreePage .kickoff {
+  grid-template-columns: minmax(0, 1fr);
+}
+.workspaceAdvanced select {
+  max-width: 100%;
+}
+.workspaceAdvanced small {
+  overflow-wrap: anywhere;
+}
