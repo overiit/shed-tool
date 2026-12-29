@@ -138,14 +138,40 @@ async function inviteFromDirectory(open, url, key) {
   await admin.getByLabel("API key", { exact: true }).fill(key);
   await admin.getByLabel("Nickname").fill("Alex");
   await btn(admin, "Connect server");
+  await admin.route("**/v1/session", (route) => route.abort(), { times: 1 });
   await admin.getByTitle("Invite to Kitchen Studio").click();
+  await btn(admin, "Retry verification");
   await admin.getByLabel("Member label").fill("Level designer");
   await admin.screenshot({ path: ".context/screens/directory-invite.png" });
-  await admin.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await admin.evaluate(() =>
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async () => {
+          throw Error("Denied");
+        },
+      },
+      configurable: true,
+    }),
+  );
+  let release;
+  const pending = new Promise((r) => (release = r));
+  await admin.route("**/v1/invites", async (route) => {
+    await pending;
+    await route.continue();
+  });
   await btn(admin, "Create invitation");
+  await admin.getByText("Please wait...", { exact: true }).waitFor();
+  assert(await admin.locator(".backToProjects").isDisabled());
+  assert(
+    await admin.getByText("This computer", { exact: true }).last().isDisabled(),
+  );
+  await admin.keyboard.press("Escape");
+  assert(await admin.locator(".inviteMember").isVisible());
+  release();
   await btn(admin, "Copy invitation link");
-  await admin.getByText("Copied. Share it privately.").waitFor();
-  const link = await admin.evaluate(() => navigator.clipboard.readText());
+  const link = await admin
+    .getByLabel("Invitation link", { exact: true })
+    .inputValue();
   assert(
     link.startsWith(new URL(url).origin + "/p/") && link.includes("#invite="),
   );

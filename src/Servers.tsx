@@ -75,6 +75,7 @@ export function Servers({
   const [hosts, setHosts] = useState<Host[]>([]),
     [host, select] = useState<Host>(),
     [incoming, offer] = useState(invitation),
+    [issuing, setIssuing] = useState(false),
     [grant, inviteTo] = useState<DirectoryProject>(),
     [localMode, localOnly] = useState(false),
     [form, show] = useState(false),
@@ -401,7 +402,7 @@ export function Servers({
         <ProjectLocations
           hosts={hosts}
           active={localMode ? "" : form ? undefined : host?.url}
-          busy={busy}
+          busy={busy || issuing}
           add={() => {
             inviteTo(undefined);
             offer(undefined);
@@ -436,9 +437,14 @@ export function Servers({
             )}
           </small>
         )}
-        {grant && owner && host && loaded ? (
+        {!incoming && grant && owner && host && loaded ? (
           <DirectoryInvite
             key={grant.id}
+            busy={issuing}
+            lock={(pending) => {
+              setIssuing(pending);
+              lockInvite?.(pending);
+            }}
             host={host}
             project={grant}
             back={() => inviteTo(undefined)}
@@ -1180,7 +1186,11 @@ function DirectoryInvite({
   host,
   project,
   back,
+  lock,
+  busy,
 }: {
+  lock: (pending: boolean) => void;
+  busy: boolean;
   host: Host;
   project: DirectoryProject;
   back: () => void;
@@ -1188,9 +1198,14 @@ function DirectoryInvite({
   const [verified, ready] = useState<{ client: SyncClient; name: string }>();
   const [error, fail] = useState("");
   const [notice, notify] = useState("");
+  const [attempt, retry] = useState(0);
   useEffect(() => {
+    ready(undefined);
+    fail("");
+    notify("");
     const client = new SyncClient({
-      ...host,
+      nickname: host.nickname,
+      key: host.key,
       url: projectUrl(host.url, project.path),
       projectId: project.id,
     });
@@ -1208,21 +1223,29 @@ function DirectoryInvite({
       active = false;
       client.stop();
     };
-  }, [host, project]);
+  }, [host.url, host.key, host.nickname, project.id, project.path, attempt]);
   return (
     <>
-      <button className="backToProjects" onClick={back}>
+      <button className="backToProjects" disabled={busy} onClick={back}>
         <ArrowLeft /> Server projects
       </button>
       {error ? (
-        <p role="alert">{error}</p>
+        <>
+          <p role="alert">{error}</p>
+          <button onClick={() => retry(attempt + 1)}>Retry verification</button>
+        </>
       ) : verified ? (
         <>
           <div className="inviteDestination">
             <strong>{verified.name}</strong>
             <small>{new URL(host.url).host}</small>
           </div>
-          <OwnerTools compact client={verified.client} notify={notify} />
+          <OwnerTools
+            compact
+            client={verified.client}
+            lockInvite={lock}
+            notify={notify}
+          />
           {notice && <small role="status">{notice}</small>}
         </>
       ) : (

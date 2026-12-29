@@ -2414,6 +2414,7 @@ function Workbench({
     ) : modal === "Server projects" ||
       (modal === "Share project" && !p.config) ? (
       <Servers
+        lockInvite={lock}
         recent={recent()}
         ws={ws}
         local={() => panel("Projects")}
@@ -2428,7 +2429,12 @@ function Workbench({
     ) : modal === "Share project" ? (
       <>
         {ws.client && ws.session?.owner ? (
-          <OwnerTools compact client={ws.client} notify={notify} />
+          <OwnerTools
+            compact
+            client={ws.client}
+            notify={notify}
+            lockInvite={lock}
+          />
         ) : (
           <ShareGuide connected={!!ws.client} owner={false} select={setModal} />
         )}
@@ -2678,10 +2684,10 @@ function Workbench({
             />
           </label>
           <p>
-            Open http://127.0.0.1:{port} for setup instructions. New servers save
-            owner.key in this server folder. Keep it private. To stop the server,
-            return to this project and close its Sync terminal. Use an HTTPS
-            reverse proxy for remote access.
+            Open http://127.0.0.1:{port} for setup instructions. New servers
+            save owner.key in this server folder. Keep it private. To stop the
+            server, return to this project and close its Sync terminal. Use an
+            HTTPS reverse proxy for remote access.
           </p>
           <button
             className="primary"
@@ -2760,6 +2766,7 @@ function Workbench({
       />
     ) : modal === "Team work" && !p.config ? (
       <Servers
+        lockInvite={lock}
         recent={recent()}
         ws={ws}
         local={() => panel("Projects")}

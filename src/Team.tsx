@@ -156,8 +156,10 @@ export function OwnerTools({
   client,
   notify,
   compact = false,
+  lockInvite,
 }: {
   compact?: boolean;
+  lockInvite?: (pending: boolean) => void;
   client: SyncClient;
   notify: Props["notify"];
 }) {
@@ -182,6 +184,7 @@ export function OwnerTools({
   async function run(action: () => Promise<void>) {
     setError("");
     setBusy(true);
+    lockInvite?.(true);
     try {
       await action();
       await refresh();
@@ -189,6 +192,7 @@ export function OwnerTools({
       setError(errorText(e));
     } finally {
       setBusy(false);
+      lockInvite?.(false);
     }
   }
   async function issue() {
@@ -209,6 +213,7 @@ export function OwnerTools({
     setLabel("");
     setCustom("");
   }
+  const [manualLink, showLink] = useState("");
   const copy = async (
     value: string,
     message = "Copied. Share it privately.",
@@ -217,7 +222,8 @@ export function OwnerTools({
       await navigator.clipboard.writeText(value);
       notify(message);
     } catch {
-      setError("Clipboard unavailable. Select the code and copy it manually.");
+      if (value.includes("#invite=")) showLink(value);
+      setError("Clipboard unavailable. Select the text and copy it manually.");
     }
   };
   return (
@@ -252,6 +258,16 @@ export function OwnerTools({
               : ""}
           </p>
           <code style={{ userSelect: "all" }}>{issued.value}</code>
+          {manualLink && (
+            <label>
+              Invitation link
+              <input
+                readOnly
+                value={manualLink}
+                onFocus={(e) => e.currentTarget.select()}
+              />
+            </label>
+          )}
           {issued.address && (
             <div className={localAddress(issued.address) ? "localWarning" : ""}>
               {localAddress(issued.address)
@@ -304,6 +320,8 @@ export function OwnerTools({
               onClick={() => {
                 setDomain("");
                 setIssued(undefined);
+                showLink("");
+                setError("");
               }}
             >
               Done
