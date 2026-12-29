@@ -151,6 +151,7 @@ jobs:
           node tests/idea-budget.mjs
           node tests/overlap.mjs
           node tests/sync-restart.mjs
+          node tests/storage-usage.mjs
           node tests/provider-setup.mjs
           node tests/presence-review.mjs
           node tests/workspace-start.mjs

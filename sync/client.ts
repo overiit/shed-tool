@@ -29,7 +29,12 @@ import {
   validVersion,
   type VersionInfo,
 } from "./version";
-import type { StorageStatus, StorageConfig, Backend } from "./storage-api";
+import type {
+  StorageStatus,
+  StorageConfig,
+  StorageUsage,
+  Backend,
+} from "./storage-api";
 
 export type {
   AccessKey,
@@ -1324,6 +1329,9 @@ export class SyncClient {
   }
   storage() {
     return this.json<StorageStatus>("storage");
+  }
+  storageUsage() {
+    return this.json<StorageUsage>("storage/usage");
   }
   configureStorage(input: StorageConfig) {
     return this.json<StorageStatus>("storage/remote", "PUT", input, 45000);
