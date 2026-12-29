@@ -20,8 +20,29 @@ await desktop("current-version", async (app) => {
   await btn("Review action: Test kitchen");
   await p.locator(".shortcutField select").selectOption("run");
   await snap("current-review");
+  await p.evaluate(() => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith("shed.play.")) {
+        Storage.prototype.setItem = setItem;
+        throw new DOMException("Test quota", "QuotaExceededError");
+      }
+      return setItem.call(this, key, value);
+    };
+  });
+  await btn("Save shortcut");
+  await p.getByRole("alert").filter({ hasText: "Action saved." }).waitFor();
   await btn("Save shortcut");
   assert.equal(await p.locator(".terminalPanel").count(), 0);
+  await title("Project actions");
+  assert.equal(
+    await p
+      .locator(".launchList:visible")
+      .getByText(/Test kitchen/)
+      .count(),
+    1,
+  );
+  await p.keyboard.press("Escape");
   await btn("Run current version");
   await p
     .locator(".xterm-rows:visible")
@@ -115,10 +136,48 @@ func _ready():
   await btn("Review run command");
   await label("Shell command").fill("echo ready > built.txt");
   await btn("Save shortcut");
+  await title("Run and build options");
+  await p
+    .locator(".launchList:visible")
+    .getByText("Build full game", { exact: false })
+    .click();
+  await btn("Enter a command");
+  await label("Action name").fill("Package game");
+  await label("Shell command").fill("ping -n 20 127.0.0.1");
+  await btn("Save shortcut");
+  await title("Run and build options");
+  await p
+    .locator(".launchList:visible")
+    .getByText("Build full game", { exact: false })
+    .click();
+  await p
+    .locator(".xterm-rows:visible")
+    .getByText(/127.0.0.1/)
+    .first()
+    .waitFor();
+  assert.equal(
+    await p.locator(".playCurrent").getByText("Build and play").isDisabled(),
+    true,
+  );
+  await btn("Stop");
+  await p.locator(".playCurrent").getByText("Stopped").waitFor();
+  await btn("Hide");
+  const project = join(repo, "project.godot");
+  const config = readFileSync(project, "utf8");
+  writeFileSync(project, config.replace('"4.0"', '"99.8"'));
   await p.locator(".playCurrent").getByText("Build and play").click();
+  await p.locator(".playCurrent").getByText("Set up playtest").waitFor();
+  rmSync(join(repo, "built.txt"));
+  writeFileSync(project, config);
+  await btn("Hide");
+  await p.locator(".playCurrent").getByText("Set up playtest").click();
+  await btn("Retry Godot");
   const mark = join(repo, "played.txt");
-  for (let i = 0; i < 100 && !existsSync(mark); i++) await delay(150);
-  const pid = Number(readFileSync(mark, "utf8"));
+  let pid = 0;
+  for (let i = 0; i < 100 && pid <= 1; i++) {
+    await delay(150);
+    if (existsSync(mark)) pid = Number(readFileSync(mark, "utf8"));
+  }
   assert.ok(pid > 1);
   await btn("Hide");
   await snap("current-game");

@@ -124,7 +124,11 @@ import {
   ChooseShortcut,
   ShortcutField,
 } from "./PlayCurrent";
-import { assignShortcut, type Shortcut } from "./play-shortcuts";
+import {
+  assignShortcut,
+  forgetShortcuts,
+  type Shortcut,
+} from "./play-shortcuts";
 import { useExplorerSize } from "./explorer-size";
 
 const branchOf = (r: Repo) => r.branch || "detached-" + r.head.slice(0, 8);
@@ -259,6 +263,7 @@ function App() {
       await project?.flush(true);
       ensureIdle();
       project?.stopSync();
+      forgetShortcuts(path);
       cache.current.delete(path);
       if (project)
         terminals.update((prev) => prev.filter((t) => t.project !== project));
@@ -522,6 +527,7 @@ function Workbench({
     [creating, setCreating] = useState(false),
     [named, setNamed] = useState(false),
     [shortcut, setShortcut] = useState<Shortcut | "">(""),
+    [shortcutError, setShortcutError] = useState(""),
     [choice, setChoice] = useState<Shortcut>("run"),
     [runCmd, setRunCmd] = useState(""),
     [actionName, setActionName] = useState("");
@@ -625,6 +631,7 @@ function Workbench({
         ...new Set([...(p.closedBranches ?? []), tree.branch]),
       ];
     if (!suspended) {
+      forgetShortcuts(ws.key, tree.path);
       delete modes[tree.path];
       (p.closedPaths ??= {})["branch:" + tree.branch] = tree.path;
     }
@@ -1490,6 +1497,7 @@ function Workbench({
     current?: Entry,
     slot?: Shortcut,
   ) {
+    setShortcutError("");
     setShortcut(
       slot ??
         (current
@@ -1694,11 +1702,14 @@ function Workbench({
   const entries = p.entries.filter((x) => !x.deleted);
   const play = useCurrentVersion({
     root,
+    project: ws.key,
+    notify,
+    failedPlay,
     branch,
     items: entries,
     tabs: localTerms,
     godot,
-    ready: readyToPlay,
+    ready: !!(engine || detected?.path),
     setup: (slot) => {
       setChoice(slot);
       setModal(
@@ -2384,6 +2395,7 @@ function Workbench({
           value={shortcut}
           set={setShortcut}
         />
+        {shortcutError && <p role="alert">{shortcutError}</p>}
         <p>
           Review this command. It runs locally in {root} with your permissions.
           {/Windows/i.test(navigator.userAgent) &&
@@ -2402,16 +2414,33 @@ function Workbench({
                 actionGroup: group.trim(),
                 actionTags: tags.trim(),
               };
-              ws.edit(item);
-              assignShortcut(root, p.entries, item, shortcut);
-              close();
+              if (
+                !editAction ||
+                item.title !== editAction.title ||
+                item.body !== editAction.body ||
+                item.actionGroup !== (editAction.actionGroup || "") ||
+                item.actionTags !== (editAction.actionTags || "")
+              )
+                ws.edit(item);
+              try {
+                assignShortcut(root, p.entries, item, shortcut, ws.key);
+                close();
+              } catch {
+                setEditAction(item);
+                setShortcutError(
+                  "Action saved. Could not store the shortcut on this computer. Free up storage and retry.",
+                );
+              }
             }}
           >
             {shortcut ? "Save shortcut" : "Save action"}
           </button>
           <button
             className={shortcut ? "" : "primary"}
-            disabled={!runCmd.trim()}
+            disabled={
+              !runCmd.trim() ||
+              (!runningCommand(runCmd) && play.blocked(runCmd))
+            }
             onClick={() => {
               const active = runningCommand(runCmd);
               if (active) stop(active);
@@ -2440,7 +2469,13 @@ function Workbench({
               ) : failedPlay ? (
                 <button
                   className="choice"
-                  onClick={() => launch("play", godot)}
+                  disabled={
+                    !!(
+                      play.saved.prepare &&
+                      play.blocked(play.saved.prepare.body)
+                    )
+                  }
+                  onClick={play.retry}
                 >
                   Retry Godot
                 </button>
@@ -2525,7 +2560,7 @@ function Workbench({
               <button
                 title="Remove action"
                 onClick={() => {
-                  assignShortcut(root, p.entries, e, "");
+                  assignShortcut(root, p.entries, e, "", ws.key);
                   ws.edit({ ...e, deleted: true });
                 }}
               >

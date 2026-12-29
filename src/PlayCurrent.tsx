@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Hammer,
   Play,
@@ -94,6 +94,9 @@ export function ChooseShortcut({
 
 export function useCurrentVersion({
   root,
+  project,
+  notify,
+  failedPlay,
   branch,
   items,
   tabs,
@@ -108,6 +111,9 @@ export function useCurrentVersion({
   more,
 }: {
   root: string;
+  project: string;
+  notify: (message: string) => void;
+  failedPlay: boolean;
   branch: string;
   items: Entry[];
   tabs: TerminalTab[];
@@ -125,7 +131,7 @@ export function useCurrentVersion({
   stop: (t: TerminalTab) => void;
   more: () => void;
 }) {
-  const saved = approved(root, items);
+  const saved = approved(root, items, project);
   const game = godot !== undefined;
   const primary = saved.run || (game ? saved.prepare : undefined);
   const playing = tabs.find(
@@ -135,11 +141,19 @@ export function useCurrentVersion({
     item && tabs.find((t) => t.exit == null && t.cmd === item.body);
   const job = playing || active(primary);
   const builder = active(saved.build);
+  const preparing = active(saved.prepare);
+  const blocked = (cmd: string) =>
+    !!(
+      (cmd === saved.prepare?.body && builder) ||
+      (cmd === saved.build?.body && preparing)
+    );
   const run = (item: Entry) => {
     const running = active(item);
     if (running) return stop(running);
-    if (!Object.values(approved(root, items)).includes(item))
+    if (!Object.values(approved(root, items, project)).includes(item))
       return review(item);
+    if (blocked(item.body))
+      return notify("Wait for the current build to finish.");
     terminal(item.body, false, item.title);
   };
   const [pending, setPending] = useState<{
@@ -150,16 +164,17 @@ export function useCurrentVersion({
   }>();
   const canPlay = game && ready;
   const unavailable = !primary && !game;
-  const start = () => {
+  const start = (retry = false) => {
     if (job) return stop(job);
     if (saved.run) return run(saved.run);
     if (!game) return setup("run");
-    if (!ready) return more();
+    if (!ready || (failedPlay && !retry)) return more();
     if (saved.prepare) {
       const prep = saved.prepare;
-      if (approved(root, items).prepare !== prep) return review(prep);
+      if (builder) return notify("Wait for the current build to finish.");
+      if (approved(root, items, project).prepare !== prep) return review(prep);
       const id = terminal(prep.body, false, prep.title);
-      if (id) setPending({ root, branch, id, action: prep });
+      if (id) setPending({ root, branch, id, action: { ...prep } });
     } else launch("play", godot);
   };
   const last = tabs
@@ -172,23 +187,39 @@ export function useCurrentVersion({
   const selected = job || builder || last;
   const failed = !!selected?.exit && !selected.stopped;
   const currentBuild = pending && tabs.find((t) => t.id === pending.id);
+  const pendingRef = useRef(pending);
+  pendingRef.current = pending;
+  useEffect(
+    () => () => {
+      if (pendingRef.current)
+        notify(
+          "Playtest cancelled after switching projects. The build can finish in its terminal.",
+        );
+    },
+    [],
+  );
   useEffect(() => {
     if (!pending) return;
     if (
       !currentBuild ||
       pending.root !== root ||
       pending.branch !== branch ||
-      pending.action.revision !== saved.prepare?.revision ||
+      pending.action.title !== saved.prepare?.title ||
       pending.action.id !== saved.prepare?.id ||
       pending.action.body !== saved.prepare?.body
     ) {
+      notify(
+        "Playtest cancelled because the workspace, terminal or command changed.",
+      );
       setPending(undefined);
       return;
     }
     if (currentBuild.exit == null) return;
     setPending(undefined);
-    if (currentBuild.exit === 0 && !currentBuild.stopped && canPlay && !playing)
-      launch("play", godot);
+    if (currentBuild.exit === 0 && !currentBuild.stopped && !playing) {
+      if (canPlay) launch("play", godot);
+      else notify("Build finished. Set up Godot to play this workspace.");
+    }
   }, [
     pending,
     currentBuild,
@@ -204,7 +235,7 @@ export function useCurrentVersion({
     if (job) return job === currentBuild ? "Stop build" : "Stop";
     if (saved.run) return inline ? "Run current version" : "Run";
     if (unavailable) return "Set up run";
-    if (!canPlay) return "Set up playtest";
+    if (!canPlay || failedPlay) return "Set up playtest";
     if (saved.prepare) return "Build and play";
     return inline ? "Play current version" : "Playtest";
   }
@@ -218,15 +249,21 @@ export function useCurrentVersion({
     const label = buttonLabel(inline);
     const Icon = job
       ? Square
-      : unavailable || (!saved.run && !canPlay)
+      : unavailable || (!saved.run && (!canPlay || failedPlay))
         ? Settings2
         : Play;
     return (
       <button
         className={"primary" + (job ? " stopRun" : "")}
-        disabled={job?.stopped}
-        title={job ? label : primary?.body || label}
-        onClick={start}
+        disabled={job?.stopped || (!job && !!builder && !!saved.prepare)}
+        title={
+          job
+            ? label
+            : builder && saved.prepare
+              ? "Wait for the current build to finish"
+              : primary?.body || label
+        }
+        onClick={() => start()}
       >
         <Icon />
         {label}
@@ -251,6 +288,7 @@ export function useCurrentVersion({
             return (
               <div className="launchList">
                 <button
+                  disabled={!builder && !!preparing}
                   onClick={act(() =>
                     saved.build ? run(saved.build) : setup("build"),
                   )}
@@ -310,6 +348,8 @@ export function useCurrentVersion({
     inline,
     button: game || saved.run || job ? control(false) : null,
     saved,
+    blocked,
+    retry: () => start(true),
     run,
   };
 }

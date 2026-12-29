@@ -1,5 +1,9 @@
 import { test, expect } from "bun:test";
-import { approved, assignShortcut } from "../src/play-shortcuts";
+import {
+  approved,
+  assignShortcut,
+  forgetShortcuts,
+} from "../src/play-shortcuts";
 import { entry } from "../src/state";
 
 test("local approvals are bound to an exact command in one checkout", () => {
@@ -17,6 +21,7 @@ test("local approvals are bound to an exact command in one checkout", () => {
     configurable: true,
     value: {
       setItem: (k: string, v: string) => stored.set(k, v),
+      removeItem: (k: string) => stored.delete(k),
       getItem: (k: string) => stored.get(k),
     },
   });
@@ -25,7 +30,7 @@ test("local approvals are bound to an exact command in one checkout", () => {
     assignShortcut(root, entries, run, "run");
     expect(approved("/b", entries)).toEqual({});
     expect(approved(root, [{ ...run, body: "other command" }])).toEqual({});
-    expect(approved(root, [{ ...run, revision: "2" }])).toEqual({});
+    expect(approved(root, [{ ...run, revision: "2" }]).run?.id).toBe(run.id);
     expect(approved(root, [{ ...run, deleted: true }])).toEqual({});
     expect(approved(root, [{ ...run, title: "Different" }])).toEqual({});
     assignShortcut(root, entries, build, "build");
@@ -34,6 +39,8 @@ test("local approvals are bound to an exact command in one checkout", () => {
     expect(approved(root, entries)).toEqual({ prepare: before, build });
     assignShortcut(root, entries, before, "");
     expect(approved(root, entries)).toEqual({ build });
+    forgetShortcuts(root, root);
+    expect(approved(root, entries)).toEqual({});
   } finally {
     if (snapshot) Object.defineProperty(globalThis, "localStorage", snapshot);
     else Reflect.deleteProperty(globalThis, "localStorage");

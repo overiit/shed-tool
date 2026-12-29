@@ -1,14 +1,22 @@
 import type { Entry } from "./state";
 
 export type Shortcut = "run" | "prepare" | "build";
-type Approval = Pick<Entry, "id" | "title" | "body" | "revision">;
-const storageKey = (root: string) => "shed.play." + root;
+type Approval = Pick<Entry, "id" | "title" | "body">;
+const prefix = (project: string) =>
+  "shed.play." + JSON.stringify(project) + ":";
+const storageKey = (root: string, project: string) => prefix(project) + root;
 
-export function approved(root: string, entries: Entry[]) {
+export function forgetShortcuts(project: string, root?: string) {
+  if (root) return localStorage.removeItem(storageKey(root, project));
+  for (const key of Object.keys(localStorage))
+    if (key.startsWith(prefix(project))) localStorage.removeItem(key);
+}
+
+export function approved(root: string, entries: Entry[], project = root) {
   const match: Partial<Record<Shortcut, Entry>> = {};
   try {
     const saved = JSON.parse(
-      localStorage.getItem(storageKey(root)) || "{}",
+      localStorage.getItem(storageKey(root, project)) || "{}",
     ) as Partial<Record<Shortcut, Approval>>;
     for (const slot of ["run", "prepare", "build"] as const) {
       const row = saved[slot];
@@ -19,8 +27,7 @@ export function approved(root: string, entries: Entry[]) {
           e.type === "action" &&
           !e.deleted &&
           e.title === row.title &&
-          e.body === row.body &&
-          e.revision === row.revision,
+          e.body === row.body,
       );
       if (item) match[slot] = item;
     }
@@ -35,8 +42,9 @@ export function assignShortcut(
   entries: Entry[],
   item: Entry,
   slot: Shortcut | "",
+  project = root,
 ) {
-  const shortcuts = approved(root, entries);
+  const shortcuts = approved(root, entries, project);
   const next: Partial<Record<Shortcut, Approval>> = {};
   if (slot && slot !== "build") {
     delete shortcuts.run;
@@ -45,8 +53,8 @@ export function assignShortcut(
   for (const key of ["run", "prepare", "build"] as const) {
     const e = key === slot ? item : shortcuts[key];
     if (!e || (e.id === item.id && key !== slot)) continue;
-    const { id, title, body, revision } = e;
-    next[key] = { id, title, body, revision };
+    const { id, title, body } = e;
+    next[key] = { id, title, body };
   }
-  localStorage.setItem(storageKey(root), JSON.stringify(next));
+  localStorage.setItem(storageKey(root, project), JSON.stringify(next));
 }
