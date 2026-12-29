@@ -600,8 +600,8 @@ export function Feed({
       }}
     >
       <div className="measure">
-        {!rows.length &&
-          (welcome ?? (
+        {welcome ??
+          (!rows.length && (
             <div className="empty">
               <img src="/shed.svg" width="48" alt="" />
               <h1>
