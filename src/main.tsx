@@ -1580,8 +1580,7 @@ function Workbench({
       });
   }
   useEffect(() => {
-    if (modal === "AI accounts" || modal === "Usage history")
-      void refreshAccounts();
+    if (modal === "AI accounts") void refreshAccounts();
     return () => {
       accountVersion.current++;
     };
@@ -2534,6 +2533,12 @@ function Workbench({
       <>
         <UsageSummary
           revision={ws.usageRevision}
+          chats={p.chats}
+          workspaces={visible}
+          openChat={(target) => {
+            setModal("");
+            void jump({ ...target, page: "Chat" }).catch(fail);
+          }}
           messages={p.messages}
           project={ws.id}
           projects={recent().map((ref) => ({
@@ -2545,11 +2550,6 @@ function Workbench({
           <button onClick={() => setModal("AI accounts")}>
             Manage accounts
           </button>
-          <small>
-            {[accounts?.codex?.version, accounts?.claude?.version]
-              .filter(Boolean)
-              .join(" / ")}
-          </small>
         </div>
       </>
     ) : modal === "AI accounts" ? (

@@ -1,5 +1,7 @@
 import { test, expect } from "bun:test";
 import {
+  conversations,
+  chatLookup,
   reports,
   savedReports,
   deduplicate,
@@ -121,5 +123,112 @@ test("retry discards incomplete batches and rejects repeated failures", async ()
   };
   await expect(savedReports("a", broken, () => true)).rejects.toThrow(
     "missing",
+  );
+});
+
+test("report destinations require a unique local workspace, profile, thread and matching visibility", () => {
+  const usageTarget = (
+    r: ReturnType<typeof reports>[number],
+    ...args: Parameters<typeof chatLookup>
+  ) => chatLookup(...args)(r);
+  const chat = { id: row.thread, title: "Counter height", branch: "main" };
+  const workspaces = [{ path: "here", branch: "main" }];
+  const [r] = reports("project", [row], [chat]);
+  expect(r.title).toBe(chat.title);
+  expect(usageTarget(r, "project", [chat], workspaces)).toEqual({
+    root: "here",
+    thread: row.thread,
+  });
+  expect(usageTarget(r, "profile", [chat], workspaces)).toBeUndefined();
+  expect(usageTarget(r, "project", [], workspaces)).toBeUndefined();
+  expect(usageTarget(r, "project", [chat], [])).toBeUndefined();
+  expect(
+    usageTarget(r, "project", [chat], [...workspaces, ...workspaces]),
+  ).toBeUndefined();
+  expect(
+    usageTarget(r, "project", [{ ...chat, branch: "archive" }], workspaces),
+  ).toBeUndefined();
+  expect(
+    usageTarget(r, "project", [{ ...chat, privateChat: true }], workspaces),
+  ).toBeUndefined();
+});
+test("private chat reports stay distinct across local, legacy and saved data", async () => {
+  const chats = [
+    {
+      id: row.thread,
+      branch: row.branch,
+      title: "Private review",
+      privateChat: true,
+    },
+  ];
+  const fromChat = reports("project", [row], chats);
+  const fromMessage = reports("project", [{ ...row, privateChat: true }]);
+  const original = reports("project", [row]);
+  const saved = await savedReports(
+    "project",
+    async function* (_, notify) {
+      notify(chats);
+      yield [row];
+    },
+    () => true,
+  );
+  expect(saved).toEqual(fromChat);
+  expect(fromMessage.every((r) => r.source === "private")).toBe(true);
+  expect(fromChat.every((r) => r.source === "private")).toBe(true);
+  expect(JSON.stringify(saved)).not.toContain("secret");
+  const rows = deduplicate([...original, ...fromChat]);
+  expect(rows).toHaveLength(4);
+  expect(conversations(rows)).toHaveLength(2);
+  expect(conversations(original)).toHaveLength(1);
+  expect(conversations([...original, ...reports("other", [row])])).toHaveLength(
+    2,
+  );
+});
+
+test("zero and unpriced reports remain distinct when applying current manual rates", () => {
+  const tokens = {
+    input_tokens: 70,
+    cached_input_tokens: 20,
+    output_tokens: 10,
+  };
+  const rates = { input: "2", cached: "1", output: "3" };
+  expect(cost(tokens).missing).toBe(1);
+  expect(cost(tokens, { ...rates, cached: "" }).missing).toBe(1);
+  expect(cost(tokens, rates).estimated).toBeCloseTo(0.00015, 8);
+  expect(cost({ ...tokens, total_cost_usd: 0 }, rates)).toEqual({
+    reported: 0,
+    estimated: 0,
+    missing: 0,
+  });
+  expect(cost({ ...tokens, total_cost_usd: 0.03 }, rates)).toEqual({
+    reported: 0.03,
+    estimated: 0,
+    missing: 0,
+  });
+});
+
+test("an openable local copy links to the original usage without losing reported price", () => {
+  const [local] = reports(
+    "here",
+    [row],
+    [{ id: row.thread, title: "Counter", branch: row.branch }],
+  );
+  const original = {
+    ...local,
+    project: "archive",
+    thread: "prior",
+    usage: { ...local.usage, total_cost_usd: 1.75 },
+  };
+  for (const pair of [
+    [local, original],
+    [original, local],
+  ]) {
+    const [result] = deduplicate(pair, "", (r) => r.project === "here");
+    expect(result.project).toBe("here");
+    expect(result.thread).toBe(row.thread);
+    expect(result.usage.total_cost_usd).toBe(1.75);
+  }
+  expect(reports("here", [{ ...row, privateChat: true }], [])[0].source).toBe(
+    "private",
   );
 });
