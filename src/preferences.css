@@ -1046,3 +1046,20 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+.updateWork {
+  margin-block: 18px;
+}
+.updateWork .prefLine {
+  flex-wrap: wrap;
+  padding-block: 12px;
+}
+.updateWork .prefLine > div {
+  min-width: min(100%, 150px);
+  overflow-wrap: anywhere;
+}
+.updateWork .prefLine small {
+  display: block;
+  color: var(--hint);
+  margin-top: 3px;
+}

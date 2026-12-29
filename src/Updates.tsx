@@ -1,6 +1,12 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState, useRef } from "react";
+import { chooseAction } from "./confirm";
+import {
+  activeWork,
+  type UpdateScope,
+  type UpdateBlocker,
+} from "./update-work";
 import { APP_VERSION } from "../sync/version";
 
 type Release = { version: string; available: boolean; size: number };
@@ -135,12 +141,92 @@ export function Installing({
 export function Updates({
   state,
   prepare,
+  scope,
 }: {
   state: ReturnType<typeof useUpdates>;
   prepare: () => Promise<void>;
+  scope: UpdateScope;
 }) {
   const { auto, release, error, busy, progress, install, check, toggle } =
     state;
+  const [rows, setRows] = useState<UpdateBlocker[]>([]);
+  const [problem, warn] = useState("");
+  const [actions, acting] = useState<string[]>([]);
+  const [stopError, stopFailed] = useState<{ id: string; text: string }>();
+  const [checking, setChecking] = useState(true);
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
+  const generation = useRef(0);
+  async function inspect() {
+    const current = scopeRef.current;
+    const sequence = ++generation.current;
+    try {
+      const latest = await activeWork(current);
+      if (sequence === generation.current) {
+        setRows(latest);
+        stopFailed((error) =>
+          error && latest.some((row) => row.id === error.id)
+            ? error
+            : undefined,
+        );
+        warn("");
+      }
+      return latest;
+    } catch (e) {
+      if (sequence === generation.current) warn(String(e));
+      throw e;
+    } finally {
+      if (sequence === generation.current) setChecking(false);
+    }
+  }
+  useEffect(() => {
+    if (!release?.available || busy) return;
+    let timer: number;
+    let disposed = false;
+    const poll = async () => {
+      await inspect().catch(() => {});
+      if (!disposed) timer = window.setTimeout(poll, 2000);
+    };
+    void poll();
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+      generation.current++;
+    };
+  }, [release?.available, busy]);
+  async function ready() {
+    const check = async () => {
+      if ((await inspect()).length)
+        throw Error(
+          "Active work in Shed paused this update. Review the list below and try again.",
+        );
+    };
+    await check();
+    await prepare();
+    await check();
+  }
+  async function resolve(row: UpdateBlocker) {
+    if (!row.run || !row.action || actions.includes(row.id)) return;
+    acting((prev) => [...prev, row.id]);
+    stopFailed(undefined);
+    try {
+      if (
+        row.warning &&
+        (await chooseAction(
+          row.action + "?",
+          row.title + " (" + row.location + "). " + row.warning,
+          row.action,
+        )) !== "accept"
+      )
+        return;
+      await row.run();
+      await inspect().catch(() => {});
+    } catch (e) {
+      stopFailed({ id: row.id, text: row.title + ": " + String(e) });
+    } finally {
+      acting((prev) => prev.filter((id) => id !== row.id));
+    }
+  }
   return (
     <section>
       <h2>Shed {APP_VERSION}</h2>
@@ -165,11 +251,41 @@ export function Updates({
             <>
               <h3>Version {release.version} is available</h3>
               <p>
-                Save your changes and stop local services first. Shed will
-                verify the download and restart. Portable copies stay in place.
-                The update installs for your user account.
+                Shed verifies the download and restarts. The update installs for
+                your user account. Portable copies stay in place.
               </p>
-              <button className="primary" onClick={() => install(prepare)}>
+              {rows.length > 0 && (
+                <div className="updateWork">
+                  <strong>Active in Shed</strong>
+                  <p>
+                    Wait for this work to finish or stop it here. Agents started
+                    outside Shed are not affected.
+                  </p>
+                  {rows.map((row) => (
+                    <div className="prefLine" key={row.id}>
+                      <div className="grow">
+                        <strong>{row.title}</strong>
+                        <small>{row.location}</small>
+                      </div>
+                      <button
+                        className="outline"
+                        type="button"
+                        disabled={actions.includes(row.id) || !row.run}
+                        onClick={() => resolve(row)}
+                      >
+                        {actions.includes(row.id) ? "Stopping..." : row.action}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {problem && <p role="alert">{problem}</p>}
+              {stopError && <p role="alert">{stopError.text}</p>}
+              <button
+                className="primary"
+                disabled={checking || !!rows.length || !!problem}
+                onClick={() => install(ready)}
+              >
                 Install and restart ({Math.ceil(release.size / 1048576)} MB)
               </button>
             </>

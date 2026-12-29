@@ -146,6 +146,10 @@ impl Terminals {
         op: &str,
         args: Value,
     ) -> Result<Value, String> {
+        if op == "active" {
+            let sessions = self.0.lock().map_err(|e| e.to_string())?;
+            return Ok(json!(sessions.keys().collect::<Vec<_>>()));
+        }
         if op == "engine" {
             return engine::detect(root, args["path"].as_str().unwrap_or("."));
         }

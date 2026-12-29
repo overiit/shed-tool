@@ -536,17 +536,14 @@ function App() {
             link={link}
             terminals={terminals}
             projects={Array.from(cache.current.values())}
+            updateProjects={() => Array.from(cache.current.values())}
             updates={updates}
             prepare={async () => {
               const workspaces = [...cache.current.values()];
-              if (workspaces.some((w) => w.jobs.size))
-                throw Error("Finish running agents before updating.");
               await Promise.all([
                 flushDrafts(),
                 ...workspaces.map((w) => w.flush(true)),
               ]);
-              if (workspaces.some((w) => w.jobs.size))
-                throw Error("An agent started. Try again when it finishes.");
             }}
             initial={ready.repo}
             reviewLocal={ready.reviewLocal}
@@ -572,6 +569,7 @@ function Workbench({
   link,
   terminals,
   projects,
+  updateProjects,
   updates,
   prepare,
   initial,
@@ -584,6 +582,7 @@ function Workbench({
   link: LinkProject;
   terminals: ReturnType<typeof useTerminalPool>;
   projects: Workspace[];
+  updateProjects: () => Workspace[];
   updates: ReturnType<typeof useUpdates>;
   prepare: () => Promise<void>;
   initial: Repo;
@@ -1618,9 +1617,10 @@ function Workbench({
       void subscription.then((unlisten) => unlisten());
     };
   }, [editorOpen]);
-  async function stop(t: TerminalTab) {
+  async function stop(t: TerminalTab, confirmed = false) {
     if (t.exit != null || stopping.current.has(t.id)) return;
-    if (t.program?.name === "editor" && !(await closeEditor())) return;
+    if (!confirmed && t.program?.name === "editor" && !(await closeEditor()))
+      return;
     stopping.current.add(t.id);
     const mark = (stopped: boolean) =>
       setTerms((prev) =>
@@ -1631,6 +1631,7 @@ function Workbench({
       await stopTerminal(t);
     } catch (e) {
       mark(false);
+      if (confirmed) throw e;
       fail(e);
     } finally {
       stopping.current.delete(t.id);
@@ -2256,12 +2257,13 @@ function Workbench({
     ) : modal === "Updates" ? (
       <Updates
         state={updates}
-        prepare={async () => {
-          if (ws.jobs.size || liveTerms.current.some((t) => t.exit == null))
-            throw Error(
-              "Finish running agents and close terminals before updating.",
-            );
-          return prepare();
+        prepare={prepare}
+        scope={{
+          projects: updateProjects,
+          tabs: () => liveTerms.current,
+          stop: (tab) => stop(tab, true),
+          exited: terminals.exited,
+          host: () => setModal("Host sync"),
         }}
       />
     ) : modal === "Settings" ? (
@@ -4071,9 +4073,11 @@ function Workbench({
                                 ? " / " +
                                   (t.stopped
                                     ? "Stopped"
-                                    : t.exit
-                                      ? "Exit " + t.exit
-                                      : "Done")
+                                    : t.unknownExit
+                                      ? "Closed"
+                                      : t.exit
+                                        ? "Exit " + t.exit
+                                        : "Done")
                                 : ""}
                             </button>
                             <button
