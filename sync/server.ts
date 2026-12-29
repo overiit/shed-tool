@@ -936,6 +936,7 @@ function serve(
       }
     }
   }, 5000);
+  const instance = randomUUID();
   const server = Bun.serve({
     hostname: env.SHED_HOST || "127.0.0.1",
     port: Number(env.SHED_PORT || 4320),
@@ -979,6 +980,7 @@ function serve(
       const selected = byId.get(id);
       if (!selected) return error("Unknown project.", 404);
       if (method === "GET" && path === "version") return out(VERSION);
+      if (method === "GET" && path === "instance") return out({ instance });
       try {
         let scoped = scopes.get(id);
         if (!scoped) {

@@ -1,7 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { confirmAction } from "./confirm";
 import { call } from "./native";
-import { inviteLink } from "./hosts";
+import {
+  base,
+  invitationAddress,
+  privateAddress,
+  localAddress,
+  inviteLink,
+} from "./hosts";
 import { Storage } from "./Storage";
 import { Diagnostics, Playtests } from "./ServerTools";
 import { describeVersion, compatible } from "../sync/version";
@@ -40,6 +46,7 @@ type Props = {
 type Grant = {
   kind: "Invitation" | "API key";
   value: string;
+  address?: string;
   expires?: number;
 };
 const muted = { color: "var(--muted)", fontSize: 12, lineHeight: 1.55 };
@@ -157,6 +164,9 @@ export function OwnerTools({
   const [label, setLabel] = useState("");
   const [mode, setMode] = useState<Grant["kind"]>("Invitation");
   const [custom, setCustom] = useState("");
+  const local = localAddress(client.config.url);
+  const [domain, setDomain] = useState("");
+  const check = useRef<AbortController>(undefined);
   const [issued, setIssued] = useState<Grant>();
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState("");
@@ -166,6 +176,7 @@ export function OwnerTools({
   };
   useEffect(() => {
     void refresh().catch((e) => setError(errorText(e)));
+    return () => check.current?.abort();
   }, [client, compact]);
   async function run(action: () => Promise<void>) {
     setError("");
@@ -181,8 +192,15 @@ export function OwnerTools({
   }
   async function issue() {
     if (mode === "Invitation") {
+      const controller = (check.current = new AbortController());
+      const address = await invitationAddress(
+        client.config.url,
+        domain,
+        controller.signal,
+      );
+      controller.signal.throwIfAborted();
       const { code, expires } = await client.invite(label.trim());
-      setIssued({ kind: mode, value: code, expires });
+      setIssued({ kind: mode, value: code, expires, address });
     } else {
       const { key } = await client.createKey(label.trim(), custom || undefined);
       setIssued({ kind: mode, value: key });
@@ -218,12 +236,10 @@ export function OwnerTools({
         Members can view and update every project on this server. Only the owner
         can add a project.
       </p>
-      {["127.0.0.1", "localhost", "[::1]"].includes(
-        new URL(client.config.url).hostname,
-      ) && (
+      {local && !issued && (
         <p className="localWarning">
-          This address works only on this computer. Connect through your
-          server's HTTPS address before inviting another device.
+          This address works only on this computer. To invite someone elsewhere,
+          use a server with a public HTTPS address.
         </p>
       )}
       {issued ? (
@@ -235,16 +251,27 @@ export function OwnerTools({
               : ""}
           </p>
           <code style={{ userSelect: "all" }}>{issued.value}</code>
+          {issued.address && (
+            <div className={localAddress(issued.address) ? "localWarning" : ""}>
+              {localAddress(issued.address)
+                ? "This link works only on this computer."
+                : "Invitation for " + base(issued.address)}
+            </div>
+          )}
           <p style={muted}>
-            {issued.expires
-              ? "Send the link privately. Paste it in Server projects on the receiving device."
-              : "Save the key and server address privately before leaving this screen."}
+            {issued.address && privateAddress(issued.address)
+              ? "This link may require your network or VPN. Share it privately."
+              : issued.address && localAddress(issued.address)
+                ? "To invite another computer, first set up an HTTPS address."
+                : issued.expires
+                  ? "Send the link privately. Paste it in Server projects on the receiving device."
+                  : "Save the key and server address privately before leaving this screen."}
           </p>
           <div className="row wrap">
             {!compact && (
               <button
                 className="outline"
-                onClick={() => copy(client.config.url)}
+                onClick={() => copy(issued.address || client.config.url)}
               >
                 <Clipboard />
                 Address
@@ -254,7 +281,12 @@ export function OwnerTools({
               <button
                 className="primary"
                 onClick={() =>
-                  copy(inviteLink(client.config.url, issued.value))
+                  copy(
+                    inviteLink(
+                      issued.address || client.config.url,
+                      issued.value,
+                    ),
+                  )
                 }
               >
                 <Link2 /> Copy invitation link
@@ -267,7 +299,14 @@ export function OwnerTools({
               <Clipboard />
               Copy {issued.expires ? "code" : "key"}
             </button>
-            <button onClick={() => setIssued(undefined)}>Done</button>
+            <button
+              onClick={() => {
+                setDomain("");
+                setIssued(undefined);
+              }}
+            >
+              Done
+            </button>
           </div>
         </div>
       ) : (
@@ -284,6 +323,7 @@ export function OwnerTools({
               maxLength={64}
               placeholder="Playtest reviewer"
               value={label}
+              disabled={busy}
               onChange={(e) => setLabel(e.target.value)}
             />
           </label>
@@ -315,9 +355,43 @@ export function OwnerTools({
               />
             </label>
           )}
+          {mode === "Invitation" && (
+            <details
+              onToggle={(e) => {
+                if (!e.currentTarget.open && !busy) {
+                  setDomain("");
+                  setError("");
+                }
+              }}
+            >
+              <summary>Use an existing HTTPS address</summary>
+              <label>
+                Public server address
+                <input
+                  type="url"
+                  disabled={busy}
+                  value={domain}
+                  onChange={(e) => {
+                    setError("");
+                    setDomain(e.target.value);
+                  }}
+                  placeholder="https://sync.example.com"
+                />
+              </label>
+              <small>
+                For a domain you already set up. Shed checks that it reaches
+                this server from your computer without sending the owner key.
+                Teammates still need network access.
+              </small>
+            </details>
+          )}
           <button className="primary" disabled={busy || !label.trim()}>
             <KeyRound />
-            Create {mode === "Invitation" ? "invitation" : "API key"}
+            {busy
+              ? "Please wait..."
+              : mode === "Invitation"
+                ? "Create invitation"
+                : "Create API key"}
           </button>
         </form>
       )}
