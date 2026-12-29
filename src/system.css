@@ -1062,15 +1062,14 @@ dialog[aria-label="Save commit"] {
   object-fit: contain;
 }
 
-.navscroll .sidebtn.newTree.primary {
+.navscroll .newSplit.launch > button.primary {
   background: var(--accent);
   color: #242018;
-  justify-content: center;
-  min-height: 36px;
+  height: 100%;
+  max-height: none;
   font-weight: 600;
-  margin: 8px 0 18px;
 }
-.navscroll .sidebtn.newTree.primary:hover {
+.navscroll .newSplit.launch > button.primary:hover {
   filter: brightness(1.09);
 }
 .chatDock.channel {
@@ -1335,7 +1334,7 @@ dialog[aria-label="Save commit"] {
   justify-content: flex-start;
   padding: 7px 10px;
 }
-.navscroll .sidebtn.newTree.primary svg {
+.navscroll .newSplit > button.primary svg {
   color: inherit;
 }
 
