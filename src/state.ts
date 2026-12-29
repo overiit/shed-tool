@@ -120,7 +120,7 @@ export type Project = {
   investigationCursor?: number;
   deferredEntries?: Record<string, Entry & { baseline?: boolean }>;
   entryHeads?: Record<string, string>;
-  pending?: { chat: Chat; task?: string; base: string };
+  pending?: { chat: Chat; task?: string; manualBase?: string };
   chats: Chat[];
   messages: Message[];
   entries: Entry[];
@@ -184,8 +184,13 @@ export function nameChat(p: Project, c: Chat, title: string, manual = false) {
   c.title = next;
   if (manual) c.manualTitle = true;
 }
-export function reopenChat(p: Project, c: Chat) {
+export function reopenChat(
+  p: Project,
+  c: Chat,
+  notify?: (message: string) => void,
+) {
   if (!c.closed) return;
+  const title = c.title;
   if (
     p.chats.some(
       (other) =>
@@ -199,7 +204,11 @@ export function reopenChat(p: Project, c: Chat) {
       c,
       !c.manualTitle && /^New chat(?: \d+)?$/.test(c.title)
         ? "New chat"
-        : c.title,
+        : c.title.replace(/ (?:[2-9]|[1-9]\d)$/, ""),
+    );
+  if (c.manualTitle && c.title !== title)
+    notify?.(
+      "Reopened " + title + " as " + c.title + " because the name was in use.",
     );
   c.closed = false;
 }

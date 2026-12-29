@@ -43,6 +43,8 @@ await desktop(
     await title("Branches and history");
     await p.locator(".scHistory").waitFor();
     const side = join(tmp, "Cafe");
+    git("switch", "-c", "work-in-progress");
+    git("commit", "--allow-empty", "-m", "Not ready");
     git("worktree", "add", "-b", "cafe", side);
     git("-C", side, "commit", "--allow-empty", "-m", "Cafe only");
     await title("Refresh");
@@ -56,11 +58,12 @@ await desktop(
     const branchDialog = p.locator("dialog[open]");
     assert.match(
       await branchDialog.locator("option:checked").innerText(),
-      /Primary workspace \(main\)/,
+      /Primary branch \(main\)/,
     );
     await branchDialog.locator("button.primary").click();
     await branchDialog.waitFor({ state: "detached" });
     assert.equal(head("dessert"), head("main"));
+    assert.notEqual(head("dessert"), head("work-in-progress"));
     await nav.getByText("Tasks").first().click();
     await status.getByText(/changes?/i).waitFor();
     await btn("New task");
@@ -71,6 +74,17 @@ await desktop(
     const base = label("Start from");
     await p.locator(".workspaceAdvanced summary").click();
     assert.equal(await base.inputValue(), "main");
+    await base.selectOption("dessert");
+    git("branch", "-d", "dessert");
+    await title("Refresh");
+    await p.getByText(/The selected base dessert is unavailable/).waitFor();
+    assert.equal(
+      await p
+        .getByRole("button", { name: "Create empty workspace" })
+        .isDisabled(),
+      true,
+    );
+    await base.selectOption("main");
     await btn("Create empty workspace");
     await current("evening-menu");
     assert.equal(head("evening-menu"), head("main"));
@@ -82,7 +96,7 @@ await desktop(
     await btn("Create empty workspace");
     await current("cafe-lighting");
     assert.equal(head("cafe-lighting"), head("cafe"));
-    await btn("Switch to previous workspace");
+    await btn("Switch to Evening menu");
     await current("evening-menu");
     await label("Message").fill(
       "Review the dinner menu and suggest two ways to make the prices easier to read.",

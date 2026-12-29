@@ -22,7 +22,13 @@ import {
 } from "lucide-react";
 import { Pop } from "./controls";
 import { Modal, Resize } from "./ui";
-import { git, leaf, type Repo, type Commit } from "./native";
+import {
+  git,
+  leaf,
+  primaryBranch as primary,
+  type Repo,
+  type Commit,
+} from "./native";
 import { searchPath } from "./search";
 
 type Props = {
@@ -94,11 +100,6 @@ const stamp = (time: number) =>
     dateStyle: "medium",
     timeStyle: "short",
   });
-const primary = (r: Repo) =>
-  r.worktrees[0]?.branch ||
-  r.branches.find((b) => !b.remote && ["main", "master"].includes(b.name))
-    ?.name ||
-  "";
 
 function useQuery<T>(
   root: string,
@@ -283,8 +284,9 @@ function OperationDialog({
           (paths.length === 1 ? "file" : "files")
         : heading;
   const home = r.worktrees.find((tree) => !tree.bare && !tree.prunable);
+  const defaultBranch = primary(r);
   const branches = r.branches.filter(
-    (b) => b.name !== r.branch && (op !== "branch" || b.name !== home?.branch),
+    (b) => b.name !== r.branch && (op !== "branch" || b.name !== defaultBranch),
   );
   const filtered = r.changes.filter((c) => searchPath(c.path, query));
   async function execute() {
@@ -430,8 +432,8 @@ function OperationDialog({
               {op === "branch" ? (
                 <>
                   <option value="">
-                    Primary workspace (
-                    {home?.branch || home?.head.slice(0, 8) || "unavailable"})
+                    Primary branch (
+                    {defaultBranch || home?.head.slice(0, 8) || "unavailable"})
                   </option>
                   <option value="HEAD">Current revision</option>
                 </>
