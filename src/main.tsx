@@ -1612,6 +1612,9 @@ function Workbench({
     modal === sharedTestTitle && sharedTest?.root === root
       ? sharedTest
       : undefined;
+  useEffect(() => {
+    if (modal === sharedTestTitle && !testing) setModal("");
+  }, [modal, testing]);
   const activePreview = localTerms.find((t) => t.preview && t.exit == null);
   const primaryLabel = activePreview
     ? activePreview.preview?.shared
@@ -3956,7 +3959,7 @@ function Workbench({
                             visit={teamVisit}
                             running={activePreview?.preview?.branch}
                             test={
-                              primary && !primary.bare
+                              primary && !primary.bare && !primary.prunable
                                 ? (branch, reports) => {
                                     if (activePreview)
                                       return activate(activePreview.id);

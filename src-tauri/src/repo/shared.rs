@@ -160,7 +160,11 @@ pub(super) fn check(root: &Path, name: &str, remote: &str) -> (&'static str, Opt
     ) {
         return (issue(&e), cached());
     }
-    ("live", cached())
+    let downloaded = cached();
+    if downloaded.as_deref() != Some(&head) {
+        return ("refs", downloaded);
+    }
+    ("live", downloaded)
 }
 
 fn ancestor(root: &Path, from: &str, to: &str) -> bool {

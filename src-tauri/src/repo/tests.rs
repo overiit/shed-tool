@@ -1254,5 +1254,22 @@ fn shared_test_only_prepares_the_pushed_version() {
     query(a, &["push", "origin", "playtest"]).unwrap();
     run(b, "sharedPreview", args.clone()).unwrap();
     assert!(primary::prepare(b, &args).is_err());
+    query(a, &["push", "origin", "--delete", "playtest"]).unwrap();
+    assert!(run(b, "sharedPreview", args.clone())
+        .unwrap_err()
+        .contains("push it first"));
+    query(
+        b,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            temp.path().join("offline").to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+    assert!(run(b, "sharedPreview", args)
+        .unwrap_err()
+        .contains("verify the pushed version"));
     assert_eq!(load(b, "scene"), "keep draft");
 }

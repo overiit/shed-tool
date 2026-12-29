@@ -178,10 +178,13 @@ fn shared_tip(main: &Path, args: &Value, name: &str, op: &str) -> Result<Value> 
         return Err("Connect this project to Git before testing a teammate's branch.".into());
     }
     let tracking = format!("refs/remotes/{remote}/{name}");
-    if op == "sharedPreview" {
-        let (source, _) = shared::check(main, name, &remote);
+    let current = if op == "sharedPreview" {
+        let (source, pushed) = shared::check(main, name, &remote);
         match source {
-            "live" => (),
+            "live" => {
+                let sha = pushed.ok_or("Download failed. Check the branch again.")?;
+                tip(main, &sha, true)?
+            }
             "missing" => {
                 return Err(
                     "This branch is not on the Git server. Ask your teammate to push it first."
@@ -196,20 +199,23 @@ fn shared_tip(main: &Path, args: &Value, name: &str, op: &str) -> Result<Value> 
         }
     } else {
         let sha = field(args, "sha")?;
+        let approved = tip(main, &tracking, false)?;
         if args["approved"] != true
             || args["remote"] == true
             || args["tracking"] != tracking
-            || tip(main, &tracking, false)?["sha"] != sha
+            || approved["sha"] != sha
         {
             return Err("The shared version changed. Check the branch again.".into());
         }
         if op == "primaryAssets" {
             fetch_assets(main, &remote, sha)?;
-        } else if op != "prepare" {
+            tip(main, sha, true)?
+        } else if op == "prepare" {
+            approved
+        } else {
             return Err("Check the shared version again.".into());
         }
-    }
-    let current = tip(main, &tracking, op != "prepare")?;
+    };
     Ok(json!({"local":current,"tracking":tracking}))
 }
 

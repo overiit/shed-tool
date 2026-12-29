@@ -38,6 +38,7 @@ export function PrimaryTest({
   close: () => void;
   refresh: () => void;
 }) {
+  const [attempt, retry] = useState(0);
   const [info, setInfo] = useState<Info>();
   const [busy, setBusy] = useState("Reading commits...");
   const [status, setStatus] = useState("");
@@ -51,6 +52,10 @@ export function PrimaryTest({
   useEffect(() => {
     let active = true;
     mounted.current = true;
+    setInfo(undefined);
+    setError("");
+    setStatus("");
+    setBusy(shared ? "Checking pushed version..." : "Reading commits...");
     git<Info>(root, shared ? "sharedPreview" : "primaryInfo", { branch })
       .then((data) => {
         if (active) setInfo(data);
@@ -65,11 +70,11 @@ export function PrimaryTest({
       active = false;
       mounted.current = false;
     };
-  }, [root, branch, shared]);
+  }, [root, branch, shared, attempt]);
   const tracking = info?.tracking;
   const source = tracking?.replace(/^refs\/remotes\//, "");
   const tip = remote ? info?.remote : info?.local;
-  const newer = shared?.filter((r) => r.head !== tip?.sha);
+  const different = shared?.filter((r) => r.head !== tip?.sha);
   const [picked, pickProject] = useState("");
   const godot = tip?.projects.includes(picked) ? picked : tip?.projects[0];
   const command = useCommand || !godot;
@@ -211,6 +216,15 @@ export function PrimaryTest({
         <div className="row">
           <GitBranch />
           <strong className="grow">{branch}</strong>
+          {shared && (
+            <button
+              className="outline"
+              disabled={!!busy}
+              onClick={() => retry((n) => n + 1)}
+            >
+              Check again
+            </button>
+          )}
           {source && !shared && (
             <button className="outline" disabled={!!busy} onClick={check}>
               <Download />
@@ -229,9 +243,9 @@ export function PrimaryTest({
         {error && <p role="alert">{error}</p>}
         {info && tip && (
           <>
-            {newer?.length ? (
+            {different?.length ? (
               <p className="differentRevision">
-                {newer
+                {different
                   .map((r) => r.nickname + " (" + r.head.slice(0, 8) + ")")
                   .join(", ")}{" "}
                 reported a different commit. This test will use the Git version

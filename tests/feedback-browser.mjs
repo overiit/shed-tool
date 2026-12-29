@@ -62,6 +62,14 @@ await browserFixture("feedback-browser", async (a, open, origin) =>
         .getByRole("button", { name: "Test version", exact: true })
         .isDisabled(),
     );
+    await b.evaluate(() => (window.offline = false));
+    await click("Check again");
+    await b.getByText(/Downloaded from origin\/lighting/).waitFor();
+    assert(
+      await b
+        .getByRole("button", { name: "Test version", exact: true })
+        .isEnabled(),
+    );
     await click("Cancel");
     await b.locator(".requestFilter").click();
     assert.equal(await b.locator(".sharedSpace").count(), 1);
