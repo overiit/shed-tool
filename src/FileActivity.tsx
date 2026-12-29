@@ -14,9 +14,16 @@ export function changedPaths(changes: Repo["changes"]) {
 }
 export function indexActivity(peers: Presence[], changes: Repo["changes"]) {
   const index = new Map<string, Activity>();
+  if (!peers.length) return index;
+  const renames = new Map(
+    changes.flatMap((c) =>
+      c.oldPath && presencePath(c.path) ? [[c.oldPath, c.path] as const] : [],
+    ),
+  );
   for (const person of peers) {
-    for (const file of new Set(person.files)) {
-      if (!presencePath(file)) continue;
+    for (const file of new Set(
+      person.files?.filter(presencePath).map((f) => renames.get(f) ?? f),
+    )) {
       const state = index.get(file) ?? { people: [], local: false };
       state.people.push({ nickname: person.nickname, branch: person.branch });
       index.set(file, state);

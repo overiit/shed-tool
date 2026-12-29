@@ -128,7 +128,7 @@ export const validPresence = (input: PresenceInput & Profile) =>
   (input.files === undefined ||
     (Array.isArray(input.files) &&
       input.files.length <= 128 &&
-      input.files.every(presencePath))) &&
+      input.files.every((file) => isText(file, 1024)))) &&
   [input.x, input.y].every(
     (v) => v === undefined || (Number.isFinite(v) && v >= 0 && v <= 1),
   );

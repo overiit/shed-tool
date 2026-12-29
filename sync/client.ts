@@ -410,12 +410,14 @@ export class SyncClient {
     this.showPeers([]);
     this.hooks.onStatus?.("Disconnected");
   }
-  private showPeers(peers: Presence[], serverTime = Date.now()) {
+  private showPeers(peers: Presence[], serverTime?: number) {
     clearTimeout(this.expiry);
     const now = Date.now();
     const current = peers.map((p) => ({
       ...p,
-      seen: now - Math.max(0, serverTime - p.seen),
+      files: p.files?.filter(presencePath),
+      seen:
+        now - (serverTime === undefined ? 0 : Math.max(0, serverTime - p.seen)),
     }));
     const refresh = () => {
       const time = Date.now();

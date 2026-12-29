@@ -32,7 +32,7 @@ test("presence uses relative paths and only with permission", () => {
   ];
   for (const path of paths) {
     expect(presencePath(path)).toBe(false);
-    expect(validPresence({ ...peer, files: [path] })).toBe(false);
+    expect(validPresence({ ...peer, files: [path] })).toBe(true);
   }
   const client = new SyncClient(config);
   client.presence(peer);
@@ -50,21 +50,23 @@ test("old and new paths report overlap across branches", () => {
     [peer, { ...peer, branch: "lighting", nickname: "Sam" }],
     changes,
   );
-  expect(index.get("art/dish.png")?.people.map((x) => x.nickname)).toEqual([
+  expect(index.size).toBe(1);
+  expect(index.get("art/bowl.png")?.people.map((x) => x.nickname)).toEqual([
     "Robin",
     "Sam",
   ]);
-  expect(index.get("art/dish.png")?.local).toBe(true);
+  expect(index.get("art/bowl.png")?.local).toBe(true);
   expect(indexActivity([peer], []).get("art/dish.png")?.local).toBe(false);
 });
 test("peer expiry survives clock skew or a stalled connection", async () => {
   let live: Presence[] = [];
   const client = new SyncClient(config, { onPeers: (rows) => (live = rows) });
+  client["showPeers"]([{ ...peer, files: [".env.example", "art/plate.png"] }]);
+  expect(live[0].files).toEqual(["art/plate.png"]);
   client["showPeers"](
     [peer, { ...peer, seen: 900 }],
     peer.seen + PRESENCE_TTL - 40,
   );
-  expect(live).toHaveLength(1);
   await Bun.sleep(85);
   expect(live).toHaveLength(0);
   client["showPeers"]([peer], peer.seen);

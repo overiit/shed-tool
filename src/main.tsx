@@ -1390,7 +1390,7 @@ function Workbench({
     publish();
     const id = setInterval(publish, 750);
     return () => clearInterval(id);
-  }, [root, chat, ws.client, repo]);
+  }, [root, chat, ws.client, ws.client?.config.shareFilenames, repo]);
   const accountVersion = useRef(0);
   function refreshAccounts() {
     const version = ++accountVersion.current;

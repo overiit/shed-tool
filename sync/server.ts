@@ -23,6 +23,7 @@ import {
   isText,
   validEvent,
   validPresence,
+  presencePath,
   type Presence,
   type Project,
   type WriteEvent,
@@ -577,6 +578,7 @@ export function startSync(env: Env) {
             const data = await body(req, 32768);
             authorized();
             if (!validPresence(data)) return error("Invalid presence.");
+            if (data.files) data.files = data.files.filter(presencePath);
             const scoped = key.id + "/" + data.deviceId;
             if (peers.size >= 100 && !peers.has(scoped))
               return error("Too many active devices.", 429);

@@ -356,10 +356,20 @@ test("live activity, transient presence and media-backed handoff", async () => {
     x: 0.3,
     y: 0.6,
     typing: "Question",
-    files: ["game/plate.glb"],
+    files: ["game/plate.glb", ".env.example", "/home/name/config"],
   });
   const feed = await waiting;
   expect(feed.peers[0].typing).toBe("Question");
+  expect(feed.peers[0].files).toEqual(["game/plate.glb"]);
+  const next = request(scope + "events?revision=" + feed.revision + "&wait=2");
+  await request(scope + "presence", "POST", {
+    ...profile,
+    x: 0.3,
+    y: 0.6,
+    typing: "Question",
+    files: ["game/plate.glb"],
+  });
+  expect((await next).revision).not.toBe(feed.revision);
   expect(feed.events).toEqual([]);
   await request(scope + "presence/" + profile.deviceId, "DELETE");
   expect((await request(scope + "events")).peers).toEqual([]);

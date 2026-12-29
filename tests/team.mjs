@@ -108,6 +108,8 @@ try {
       });
       await connect(b, "Robin", observer);
       await peer.keyboard.press("Escape");
+      b.git("mv", "card-asd.gd", "counter.gd");
+      await b.title("Refresh");
       writeFileSync(join(a.repo, "dish.png"), Buffer.from("Replaced"));
       writeFileSync(join(a.repo, "card-asd.gd"), "var speed = 16\n");
       writeFileSync(join(a.repo, ".env"), "test");
@@ -126,17 +128,26 @@ try {
         .waitFor({ state: "hidden" });
       await b.snap("asset-presence");
       await b.title("Close assets");
+      await peer
+        .locator(".collision strong")
+        .filter({ hasText: "counter.gd" })
+        .waitFor();
       await b.btn("Review my changes");
       await peer.getByTitle("Refresh comparison").waitFor();
       await peer.keyboard.press("Escape");
       await b.btn("Files");
-      await peer.locator('.treeLabel[title="card-asd.gd"]').click();
+      await peer.locator('.treeLabel[title="counter.gd"]').click();
       await peer.locator(".fileEditor .fileNotice summary").click();
       await peer.getByTitle("Copy question for your team").waitFor();
       await b.snap("editor-presence");
       assert(presence.some((raw) => raw.includes("dish.png")));
       assert(
-        !presence.some((raw) => raw.includes(".env") || raw.includes("Users")),
+        !presence.some(
+          (raw) =>
+            raw.includes(".env") ||
+            raw.includes(a.repo.replaceAll("\\", "/")) ||
+            raw.includes(JSON.stringify(a.repo).slice(1, -1)),
+        ),
       );
       await btn("New private chat");
       await peer

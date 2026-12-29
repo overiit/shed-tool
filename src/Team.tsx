@@ -133,9 +133,10 @@ function SharingOptions({
         Share changed filenames with teammates
       </label>
       <small>
-        Shows project-relative paths of changed files, including new files,
-        while online. Private chats hide paths, typing and cursor. After a
-        private run, filenames stay hidden until this workspace is clean.
+        Shows up to 80 changed project-relative paths, including new files. Some
+        sensitive names are excluded. This applies while online. Private chats
+        hide paths, typing and cursor. After a private run, filenames stay
+        hidden until this workspace is clean.
       </small>
     </div>
   );
