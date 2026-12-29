@@ -116,3 +116,9 @@ curl -fsS http://127.0.0.1:4320/v1/version
 ```
 
 Compare the returned release with `$SHED_VERSION` and open a shared file. For recovery use the matching code and a fresh volume. Keep the original volume offline until you have verified project identity and attachments.
+
+## Developer checks
+
+`bun test tests/docker-context.test.ts` checks the server bundle against the Docker build inputs without starting Docker. It also runs as part of `bun run check`. When adding a server module, add its exact path to the allowlist in `.dockerignore` and make sure the Dockerfile copies it into the build stage.
+
+Linux CI runs `node tests/docker.mjs` with Compose and OpenSSL. After restoring a disposable server, a loopback HTTPS proxy tests certificate and hostname verification, version headers, project creation, joining by invitation, file transfer and revocation. The test trusts only its temporary certificate for those requests. It does not modify the machine's trust store or test your public DNS and proxy settings.

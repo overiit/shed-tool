@@ -109,6 +109,10 @@ the desktop with its bundled UI.
 
 ## Optional private R2 or S3 storage
 
+In **Team sync**, owners see free space on the server data volume, including a separate file volume if present. A warning appears below 1 GiB or 5% free. This is the filesystem view available to the server process. Hosting quotas can be lower, and separate mounts may share a pool. Directory scans skip symbolic links and report unknown totals when a managed directory or object is a link. Check the hosting provider before a large upload. A migration retains the source files, so switching to a bucket will not immediately free disk space.
+
+Open **Storage breakdown** for an on-demand snapshot across all projects. Server figures use file lengths for SQLite databases and logs and for managed local objects, including retained copies. They exclude unrelated files and backups. Indexed sizes count identical bytes once across projects. Attachments include files from chat, tasks and docs. Build parts include runner and playtest uploads, even unfinished ones. Files used by both are counted separately. Bucket figures reflect indexed data only. Check your provider for retained versions, actual usage and limits. These checks do not read file contents, contact the bucket or delete data.
+
 By default the server starts a private S3 service on a random loopback port. It supports signed object GET, HEAD and PUT requests for this project's attachments. Credentials rotate at each launch. Local data stays in `files/` below the server data directory. Existing files work in place. No separate daemon or cloud account is required.
 
 For shared projects we recommend a private hosted bucket. The owner can configure it in Team sync under **Attachment storage**.
@@ -208,7 +212,8 @@ without headers are treated as protocol 1. Runners must send both headers.
 | DELETE playtests/:id | Revoke a playtest. |
 | GET playtests/:token | Public download page. Append `/download` for the ZIP stream. |
 | GET session | Returns `{project:{id,name,repo},owner,storage,version}`. Pin the project ID. |
-| GET storage | Returns active storage (`local` or `remote`), public bucket metadata, file count and bytes, and `migration:{state,target?,copied,total}`. Poll during a move. |
+| GET storage | Returns active storage (`local` or `remote`), public bucket metadata, file count and bytes, and `migration:{state,target?,copied,total}`. Owners also get `capacity.database` and optionally `capacity.files` for a separate volume. Each is `{free,total}` in bytes or null if unavailable. Poll during a move. |
+| GET storage/usage | Owner only. Returns local `objects` and `databases` bytes, `indexed:{attachments,builds,shared,other}` bytes and `checked` in epoch milliseconds. Unavailable totals are null. The scan budgets five seconds and 100,000 entries per local directory. Concurrent uploads can change sizes during a scan. |
 | PUT storage/remote | Owner sends `{endpoint,bucket,region,accessKeyId,secretAccessKey}`. Returns storage status or 422 if verification fails. |
 | POST storage/migrate | Owner sends `{target:"local"}` or `{target:"remote"}`. Returns 202 and storage status. A busy server returns 409. |
 | POST storage/cancel | Owner requests cancellation at the next transfer boundary. Returns storage status. |

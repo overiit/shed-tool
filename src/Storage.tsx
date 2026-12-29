@@ -1,19 +1,27 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useMemo } from "react";
 import { HardDrive, Cloud } from "lucide-react";
-import type { SyncClient } from "../sync/client";
+import { HttpError, type SyncClient } from "../sync/client";
 import type { StorageStatus } from "../sync/storage-api";
 import { confirmAction } from "./confirm";
+import { formatBytes, StorageMeter } from "./StorageUsage";
 
 type Props = {
   client: SyncClient;
   owner: boolean;
   notify: (message: string) => void;
 };
-export function Storage({ client, owner, notify }: Props) {
+let view = 0;
+export function Storage(props: Props) {
+  const scope = useMemo(() => ++view, [props.client, props.owner]);
+  return <StorageSettings key={scope} {...props} />;
+}
+function StorageSettings({ client, owner, notify }: Props) {
   const [status, setStatus] = useState<StorageStatus>();
+  const [stale, setStale] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [refresh, check] = useState(0);
   const revision = useRef(0);
   const moving = status?.migration.state === "copying";
   useEffect(() => {
@@ -24,9 +32,16 @@ export function Storage({ client, owner, notify }: Props) {
       const version = revision.current;
       try {
         const next = await client.storage();
-        if (alive && version === revision.current) setStatus(next);
-      } catch {
-        if (alive && version === revision.current) setStatus(undefined);
+        if (alive && version === revision.current) {
+          setStatus(next);
+          setStale(false);
+        }
+      } catch (error) {
+        if (alive && version === revision.current) {
+          if (error instanceof HttpError && error.code < 500)
+            setStatus(undefined);
+          setStale(true);
+        }
       } finally {
         if (alive) timer = window.setTimeout(poll, moving ? 1200 : 10000);
       }
@@ -36,7 +51,7 @@ export function Storage({ client, owner, notify }: Props) {
       alive = false;
       clearTimeout(timer);
     };
-  }, [client, moving, busy]);
+  }, [client, moving, busy, refresh]);
   async function change(
     operation: () => Promise<StorageStatus>,
     message?: string,
@@ -62,20 +77,34 @@ export function Storage({ client, owner, notify }: Props) {
   const { active, remote, connected, migration } = status;
   const local = active === "local";
   const destination = local ? "hosted bucket" : "local server";
-  const disabled = busy || moving || status.verifying;
+  const disabled = busy || moving || status.verifying || stale;
   const name = local ? "Local S3" : remote?.bucket || "Hosted bucket";
-  const mb = (status.bytes / (1024 * 1024)).toLocaleString(undefined, {
-    maximumFractionDigits: 1,
-  });
   return (
     <section style={{ paddingBlock: 12, borderBlock: "1px solid var(--line)" }}>
-      <div className="row">
+      {stale && (
+        <p role="status">
+          Showing the last storage readings. Retrying automatically.
+        </p>
+      )}
+      <div className="row wrap">
         {local ? <HardDrive /> : <Cloud />}
-        <strong>{name}</strong>
+        <strong className="grow">{name}</strong>
         <small>
-          {status.count} files / {mb} MiB
+          {status.count} indexed {status.count === 1 ? "file" : "files"} /{" "}
+          {formatBytes(status.bytes)}
         </small>
       </div>
+      {owner && status.capacity && (
+        <StorageMeter
+          key={active}
+          capacity={status.capacity}
+          local={local}
+          connected={connected}
+          client={client}
+          refresh={refresh}
+          reload={() => check(refresh + 1)}
+        />
+      )}
       {!connected && (
         <p>
           {local
@@ -96,7 +125,7 @@ export function Storage({ client, owner, notify }: Props) {
           <progress value={migration.copied} max={migration.total || 1} />
           {owner && (
             <button
-              disabled={busy}
+              disabled={busy || stale}
               onClick={() => change(() => client.cancelMigration())}
             >
               Cancel migration
