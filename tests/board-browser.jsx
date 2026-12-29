@@ -16,6 +16,7 @@ function Fixture() {
       if (prev) Object.assign(prev, item);
       else project.entries.push(item);
       ws.save();
+      return true;
     },
   };
   return (
