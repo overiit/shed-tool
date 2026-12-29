@@ -2243,7 +2243,8 @@ function Workbench({
         roots={repo.worktrees
           .filter((t) => !t.prunable && !t.bare)
           .map((t) => t.path)}
-        close={close}
+        lock={lock}
+        close={() => setModal((old) => (old === "Copy local work" ? "" : old))}
       />
     ) : modal === "Team work" && !p.config ? (
       <Servers

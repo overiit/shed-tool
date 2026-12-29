@@ -77,3 +77,41 @@ test("commands, linked work, secrets and partial transfers are excluded", async 
     expect(await candidate(row, [])).toBeUndefined();
   }
 });
+
+test("ordinary project terms and docs links remain eligible", async () => {
+  const doc = entry(
+    "doc",
+    "Task-management and risk-assessment",
+    "Design token: blue. Visit https://example.test/users/1",
+  );
+  expect((await candidate(doc, []))?.title).toBe(doc.title);
+});
+test("files checked through the end, across boundaries and in both UTF-16 byte orders", async () => {
+  const doc = entry("doc", "Local notes");
+  for (const name of ["key.p12", "PRIVATE.JKS", "private.keystore"]) {
+    expect(
+      await candidate(
+        {
+          ...doc,
+          attachments: [{ name, url: "", file: new File(["test"], name) }],
+        },
+        [],
+      ),
+    ).toBeUndefined();
+  }
+  const text = Buffer.from("api_key=sample", "utf16le");
+  for (const data of [
+    text,
+    Buffer.from(text).swap16(),
+    new Blob([new Uint8Array(2 * 1024 * 1024 - 3), "db_pass=example"]),
+    new Blob(["\0", new Uint8Array(2 * 1024 * 1024), "secret: sample"]),
+  ]) {
+    const file = new File([data], "data.bin");
+    expect(
+      await candidate(
+        { ...doc, attachments: [{ name: file.name, file, url: "" }] },
+        [],
+      ),
+    ).toBeUndefined();
+  }
+});

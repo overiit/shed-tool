@@ -252,6 +252,9 @@ export class SyncClient {
   private readonly base: string;
   private readonly lifetime = new AbortController();
   private session?: Session;
+  get connected() {
+    return !!this.session && !this.signal.aborted;
+  }
   private startPromise?: Promise<Session>;
   private current?: PresenceInput;
   private lastPresence = "";

@@ -113,13 +113,22 @@ try {
             .click();
           await p.locator(".top[aria-label$=dining-room]").waitFor();
           await label("Message").fill("Look at the restaurant");
+          const upload = (match) =>
+            p.waitForResponse(
+              (response) =>
+                response.ok() &&
+                response.url().endsWith("/events") &&
+                response.request().method() === "POST" &&
+                response.request().postData()?.includes(match),
+            );
+          const sent = upload("Kitchen geometry inspected.");
           await title("Send");
           await p
             .getByText("Kitchen geometry inspected.", { exact: false })
             .first()
             .waitFor();
           await p.getByTitle("Send", { exact: true }).waitFor();
-          await p.waitForTimeout(1500);
+          await sent;
           await title("Switch project");
           const menu = p.locator(".projectMenu");
           await snap("team-and-local");
@@ -157,7 +166,10 @@ try {
             .waitFor();
           assert.equal(await p.locator(".taskCard").count(), 2);
           assert.equal(await p.getByText("Try a new camera angle").count(), 0);
-          await p.waitForTimeout(500);
+          await p.locator("aside").getByText("Team work").first().click();
+          await btn("Copy local work");
+          await p.getByText("Already copied").first().waitFor();
+          await btn("Cancel");
           p = await restart();
           await p.locator("aside").getByText("Team work").first().click();
           await btn("Copy local work");
@@ -170,9 +182,10 @@ try {
             .getByText(/Table lights stay warm/)
             .waitFor();
           await p.keyboard.press("Escape");
+          const saveDoc = upload("Kitchen lighting");
           await btn("Copy to team");
           await p.locator("dialog[open]").waitFor({ state: "hidden" });
-          await p.waitForTimeout(1500);
+          await saveDoc;
         } else {
           await p
             .locator(".serverProject")

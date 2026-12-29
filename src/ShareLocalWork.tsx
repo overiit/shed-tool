@@ -1,10 +1,16 @@
 import { useEffect, useState } from "react";
 import { BookOpenText, ListChecks, Paperclip } from "lucide-react";
-import { candidate, imported, type Candidate } from "./local-work";
+import {
+  blocked,
+  candidate,
+  imported,
+  safeTitle,
+  type Candidate,
+} from "./local-work";
 import { Preview, type Attachment } from "./media";
 import { recent } from "./projects";
 import type { Workspace } from "./session";
-import { storedLocalWork } from "./state";
+import { type Entry, storedLocalWork } from "./state";
 
 export function localSource(ws: Workspace) {
   if (!ws.p.config) return;
@@ -21,16 +27,19 @@ export function ShareLocalWork({
   projects,
   roots,
   close,
+  lock,
 }: {
   ws: Workspace;
   projects: Workspace[];
   roots: string[];
   close: () => void;
+  lock: (value: boolean) => void;
 }) {
   const source = localSource(ws);
-  const [rows, setRows] = useState<Candidate[]>(),
-    [selected, select] = useState<string[]>([]),
-    [skipped, skip] = useState(0),
+  const [rows, setRows] = useState<Entry[]>(),
+    [selected, select] = useState<Candidate[]>([]),
+    [skipped, skip] = useState<Record<string, string>>({}),
+    [retry, setRetry] = useState(false),
     [filter, search] = useState(""),
     [error, fail] = useState(""),
     [preview, show] = useState<Attachment>(),
@@ -53,19 +62,18 @@ export function ShareLocalWork({
       )
         throw Error("Choose the separate local project for this checkout.");
       const entries = local ? local.p.entries : await storedLocalWork(source);
-      const choices: Candidate[] = [];
-      let blocked = 0;
-      for (const row of entries) {
-        if (!active) return;
-        if (row.deleted || !["task", "doc"].includes(row.type)) continue;
-        const copy = await candidate(row, roots);
-        if (copy) choices.push(copy);
-        else blocked++;
+      if (!active) return;
+      const choices = entries.filter(
+        (row) => !row.deleted && ["task", "doc"].includes(row.type),
+      );
+      const reasons: Record<string, string> = {};
+      for (const row of choices) {
+        const reason = blocked(row, roots);
+        if (reason) reasons["id:" + row.id] = reason;
       }
-      if (active) {
-        setRows(choices);
-        skip(blocked);
-      }
+      setRows(choices);
+      skip(reasons);
+      select([]);
     }
     read().catch((e) => {
       if (active) fail(String(e));
@@ -80,28 +88,60 @@ export function ShareLocalWork({
     },
     [preview],
   );
-  const chosen =
-    rows?.filter((r) => selected.includes(r.id) && !imported(ws.p, r.id)) || [];
+  const chosen = selected.filter((row) => !imported(ws.p, row.id));
   const visible = rows?.filter(
     (r) =>
-      selected.includes(r.id) ||
-      (r.title + " " + r.type + " " + r.body)
-        .toLowerCase()
-        .includes(filter.trim().toLowerCase()),
+      !skipped["id:" + r.id] &&
+      (selected.some((row) => row.id === r.id) ||
+        (r.title + " " + r.type + " " + r.body)
+          .toLowerCase()
+          .includes(filter.trim().toLowerCase())),
   );
-  async function copy() {
-    if (
-      !chosen.length ||
-      !ws.readyToCopy ||
-      !client ||
-      ws.client !== client ||
-      source !== localSource(ws)
-    )
-      return;
-    wait(true);
-    fail("");
+  const rejected = rows?.filter((r) => skipped["id:" + r.id]);
+  function working(value: boolean) {
+    lock(value);
+    wait(value);
+  }
+  async function check(r: Entry) {
+    working(true);
     try {
+      const snapshot = await candidate(r, roots);
+      if (snapshot)
+        select((old) => [...old.filter((row) => row.id !== r.id), snapshot]);
+      else {
+        skip((old) => ({
+          ...old,
+          ["id:" + r.id]: "File unavailable, changed or potentially sensitive",
+        }));
+        fail("Could not include " + safeTitle(r) + ". See excluded items.");
+      }
+    } finally {
+      working(false);
+    }
+  }
+  function ready() {
+    return (
+      ws.readyToCopy &&
+      client &&
+      ws.client === client &&
+      source === localSource(ws)
+    );
+  }
+  async function copy() {
+    if (!chosen.length || !ready() || busy) return;
+    working(true);
+    fail("");
+    let count = 0;
+    try {
+      const checked: Candidate[] = [];
       for (const row of chosen) {
+        const valid = await candidate({ ...row, updated: 0 }, roots);
+        if (!valid)
+          throw Error("Check files in " + row.title + " before copying.");
+        checked.push(valid);
+      }
+      if (!ready()) throw Error("Reconnect and review your selection.");
+      for (const row of checked) {
         if (imported(ws.p, row.id)) continue;
         ws.edit({
           ...row,
@@ -111,17 +151,34 @@ export function ShareLocalWork({
             url: URL.createObjectURL(a.file!),
           })),
         });
+        count++;
       }
       await ws.flush(true);
       ws.notify(
-        "Queued " +
-          chosen.length +
-          " for sharing. Check Team sync for upload status.",
+        "Queued " + count + " for sharing. Check Team sync for upload status.",
       );
       close();
     } catch (e) {
-      fail(String(e));
-      wait(false);
+      setRetry(count > 0);
+      fail(
+        (count ? "Items may already be queued. Retry saving locally. " : "") +
+          String(e),
+      );
+    } finally {
+      working(false);
+    }
+  }
+  async function save() {
+    working(true);
+    try {
+      await ws.flush(true);
+      setRetry(false);
+      fail("");
+      close();
+    } catch (e) {
+      fail("Saving failed. " + String(e));
+    } finally {
+      working(false);
     }
   }
   return (
@@ -136,8 +193,9 @@ export function ShareLocalWork({
         </p>
         <small>
           Originals stay local. Later changes are separate. Chats, commands and
-          linked tasks are excluded. Check files for private information before
-          sharing.
+          linked tasks are excluded. Select to check files for common
+          credentials and preview them. Inspect private details yourself,
+          especially in binary and compressed files.
         </small>
         {rows && rows.length > 0 && (
           <input
@@ -157,6 +215,8 @@ export function ShareLocalWork({
           <div className="copyItems">
             {visible.map((r) => {
               const copied = imported(ws.p, r.id);
+              const saved = ws.p.entries.find((item) => item.id === r.id);
+              const checked = chosen.find((row) => row.id === r.id);
               return (
                 <div key={r.id} className="copyItem">
                   <label className="row">
@@ -164,20 +224,26 @@ export function ShareLocalWork({
                       aria-label={"Copy " + r.title}
                       type="checkbox"
                       disabled={copied || busy}
-                      checked={selected.includes(r.id) && !copied}
+                      checked={!!checked}
                       onChange={(e) =>
-                        select(
-                          e.target.checked
-                            ? [...selected, r.id]
-                            : selected.filter((id) => id !== r.id),
-                        )
+                        e.target.checked
+                          ? check(r)
+                          : select((old) =>
+                              old.filter((row) => row.id !== r.id),
+                            )
                       }
                     />
                     {r.type === "doc" ? <BookOpenText /> : <ListChecks />}
                     <strong className="grow">{r.title}</strong>
                     <small>
                       {copied
-                        ? "Already copied"
+                        ? !saved || saved.deleted
+                          ? "Previously removed"
+                          : saved.localOnly
+                            ? "Check team sync"
+                            : saved.awaitingEcho
+                              ? "Queued"
+                              : "Already copied"
                         : r.type === "doc"
                           ? "Doc"
                           : r.stage || "To do"}
@@ -191,7 +257,13 @@ export function ShareLocalWork({
                       <pre>{r.body}</pre>
                     </details>
                   )}
-                  {r.attachments.map((a, i) => (
+                  {!checked && r.attachments.length > 0 && (
+                    <small>
+                      {r.attachments.length} file(s)
+                      {!copied ? " / select to preview" : ""}
+                    </small>
+                  )}
+                  {checked?.attachments.map((a, i) => (
                     <button
                       key={i}
                       title={"Preview " + a.name}
@@ -208,28 +280,34 @@ export function ShareLocalWork({
             })}
           </div>
         )}
-        {skipped > 0 && (
-          <small>
-            Skipped {skipped} linked, sensitive or unsupported items. Missing or
-            oversized files stay with their originals.
-          </small>
+        {!!rejected?.length && (
+          <details>
+            <summary>Excluded items ({rejected.length})</summary>
+            {rejected.map((row) => (
+              <p key={row.id}>
+                <strong>{safeTitle(row)}</strong> / {skipped["id:" + row.id]}
+              </p>
+            ))}
+          </details>
         )}
         {!ws.readyToCopy && (
           <p>Wait for team sync to finish connecting before copying.</p>
         )}
       </section>
       <footer className="row">
-        <button onClick={close}>Cancel</button>
+        <button disabled={busy} onClick={close}>
+          {retry ? "Close" : "Cancel"}
+        </button>
         <small className="grow">
           {chosen.length} selected /{" "}
           {chosen.reduce((n, r) => n + r.attachments.length, 0)} files
         </small>
         <button
           className="primary"
-          onClick={copy}
-          disabled={!chosen.length || busy || !ws.readyToCopy}
+          onClick={retry ? save : copy}
+          disabled={busy || (!retry && (!chosen.length || !ws.readyToCopy))}
         >
-          Copy to team
+          {busy ? "Checking..." : retry ? "Retry saving" : "Copy to team"}
         </button>
       </footer>
       {preview && <Preview item={preview} close={() => show(undefined)} />}

@@ -178,8 +178,7 @@ export class Workspace {
       onStatus: (s) => {
         status = s;
         if (this.client === client) {
-          if (s.startsWith("Offline") || s === "Disconnected")
-            this.caughtUp = undefined;
+          if (!client.connected) this.caughtUp = undefined;
           this.status = s;
           this.render();
         }
