@@ -376,10 +376,9 @@ function App() {
   }
   useEffect(() => {
     const last = localStorage.getItem("last");
-    if (licensed)
-      restoreLocalHost()
-        .catch((e) => notify(String(e)))
-        .then(() => (last ? choose(last, "open", undefined, true) : undefined))
+    if (licensed) void restoreLocalHost().catch((e) => notify(String(e)));
+    if (licensed && last)
+      choose(last, "open", undefined, true)
         .catch((e) => notify(String(e)))
         .finally(() => restore(false));
     const flush = () => cache.current.forEach((w) => w.flush());

@@ -16,6 +16,12 @@ import {
   mkdirSync,
   lstatSync,
   readFileSync,
+  chmodSync,
+  closeSync,
+  fsyncSync,
+  linkSync,
+  openSync,
+  unlinkSync,
   writeFileSync,
   existsSync,
 } from "node:fs";
@@ -81,7 +87,7 @@ async function body(req: Request, limit = MAX_EVENT) {
   throw new Failure(400, "Expected a JSON object.");
 }
 
-export function startSync(env: Env, managed = false) {
+export function startSync(env: Env, sessionHash?: string) {
   const root = resolve(env.SHED_DATA || ".shed-sync");
   if (env.SHED_OWNER_KEY && !/^[\x21-\x7e]{24,256}$/.test(env.SHED_OWNER_KEY))
     throw Error(
@@ -112,12 +118,12 @@ export function startSync(env: Env, managed = false) {
   );
   const owner = db.query("SELECT id FROM keys WHERE owner=1").get();
   if (
-    managed &&
+    sessionHash &&
     owner &&
     !keyLookup.get(hash(env.SHED_OWNER_KEY || ""))?.owner
   ) {
     db.close();
-    throw Error("Private server owner key mismatch.");
+    throw new HostFailure("credential");
   }
   if (!owner || env.SHED_OWNER_KEY) {
     const token = env.SHED_OWNER_KEY || issue();
@@ -337,7 +343,9 @@ export function startSync(env: Env, managed = false) {
           const digest = hash(token.slice(7));
           const authorized = () => {
             const key = token.startsWith("Bearer ")
-              ? keyLookup.get(digest)
+              ? keyLookup.get(
+                  sessionHash === digest ? hash(env.SHED_OWNER_KEY!) : digest,
+                )
               : null;
             if (!key) throw new Failure(401, "Invalid or revoked key.");
             return key;
@@ -747,11 +755,27 @@ export function startSync(env: Env, managed = false) {
     },
   };
 }
-export async function managedServer() {
+class HostFailure extends Error {}
+
+function createOwnerKey(path: string) {
+  const pending = path + ".tmp";
+  if (existsSync(pending) && lstatSync(pending).isFile()) unlinkSync(pending);
+  const file = openSync(pending, "wx", 0o600);
+  try {
+    writeFileSync(file, randomBytes(32).toString("hex"));
+    fsyncSync(file);
+  } finally {
+    closeSync(file);
+  }
+  linkSync(pending, path);
+  unlinkSync(pending);
+}
+async function managedServer() {
   const input = createInterface({ input: process.stdin });
   const lines = input[Symbol.asyncIterator]();
   const first = await lines.next();
-  if (first.value !== "start") return;
+  const login = /^start ([a-f0-9]{64})$/.exec(first.value ?? "");
+  if (!login) throw Error();
   const folder = process.env.SHED_DATA;
   const port = Number(process.env.SHED_PORT);
   if (!folder || !Number.isInteger(port) || port < 1024 || port > 65535)
@@ -759,22 +783,30 @@ export async function managedServer() {
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const path = join(folder, "owner.key");
   if (!existsSync(path)) {
-    if (existsSync(join(folder, "shed.sqlite"))) throw Error();
-    writeFileSync(path, randomBytes(32).toString("hex"), {
-      mode: 0o600,
-      flag: "wx",
-    });
+    if (existsSync(join(folder, "shed.sqlite")))
+      throw new HostFailure("credential");
+    createOwnerKey(path);
   }
-  const info = lstatSync(path);
-  if (
-    !info.isFile() ||
-    info.nlink !== 1 ||
-    info.size !== 64 ||
-    (process.platform !== "win32" && info.mode & 0o077)
-  )
-    throw Error();
+  let info = lstatSync(path);
+  if (info.nlink === 2 && existsSync(path + ".tmp")) {
+    const pending = lstatSync(path + ".tmp");
+    if (
+      pending.isFile() &&
+      pending.ino === info.ino &&
+      pending.dev === info.dev
+    ) {
+      unlinkSync(path + ".tmp");
+      info = lstatSync(path);
+    }
+  }
+  if (!info.isFile() || info.nlink !== 1) throw new HostFailure("permissions");
+  if (info.size !== 64) throw new HostFailure("credential");
+  if (process.platform !== "win32" && info.mode & 0o077) {
+    chmodSync(path, 0o600);
+    if (lstatSync(path).mode & 0o077) throw new HostFailure("permissions");
+  }
   const key = readFileSync(path, "utf8");
-  if (!/^[a-f0-9]{64}$/.test(key)) throw Error();
+  if (!/^[a-f0-9]{64}$/.test(key)) throw new HostFailure("credential");
   const service = startSync(
     {
       SHED_DATA: folder,
@@ -782,9 +814,9 @@ export async function managedServer() {
       SHED_PORT: String(port),
       SHED_OWNER_KEY: key,
     },
-    true,
+    hash(login[1]),
   );
-  console.log("ready " + service.server.port);
+  console.log("ready " + service.server.port + " " + hash(key));
   await lines.next();
   await service.close();
 }
@@ -792,7 +824,13 @@ if (import.meta.main && process.argv.slice(2).includes("--managed")) {
   managedServer()
     .then(() => process.exit(0))
     .catch((e) => {
-      console.log(e?.code === "EADDRINUSE" ? "busy" : "failed");
+      console.log(
+        e instanceof HostFailure
+          ? e.message
+          : e?.code === "EADDRINUSE"
+            ? "busy"
+            : "failed",
+      );
       process.exit(1);
     });
 } else if (import.meta.main) {

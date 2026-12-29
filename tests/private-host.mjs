@@ -62,6 +62,18 @@ await desktop("private-host", async ({ p, label, btn, tmp, snap, restart }) => {
       .filter({ hasText: "Connected" })
       .waitFor();
   await online();
+  await btn("Settings");
+  await btn("Runners");
+  await btn("Pair a device");
+  await btn("Hide code");
+  await p.keyboard.press("Escape");
+  await settings();
+  await btn("Stop");
+  await btn("Continue");
+  await p.getByText("Stopped", { exact: true }).waitFor();
+  await btn("Start private server");
+  await p.getByText("Running at " + url).waitFor();
+  await online();
   p = await restart();
   await online();
   await settings();

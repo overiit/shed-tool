@@ -50,6 +50,9 @@ export function LocalHost({
         const value = await call<LocalServer | null>("host", "", "status");
         if (active) {
           setHost(value);
+          warn((message) =>
+            message.startsWith("Private server busy.") ? "" : message,
+          );
           if (value) change(new URL(value.url).port);
         }
       } catch (e) {

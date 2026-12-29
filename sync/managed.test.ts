@@ -1,6 +1,9 @@
+import { randomBytes, createHash } from "node:crypto";
 import { test, expect } from "bun:test";
 import {
   mkdtempSync,
+  linkSync,
+  chmodSync,
   readFileSync,
   rmSync,
   unlinkSync,
@@ -21,7 +24,8 @@ test("managed startup keeps the owner key private, survives restarts and refuses
   });
   const port = String(occupied.port);
   const url = "http://127.0.0.1:" + port;
-  async function run(status: string, check?: () => Promise<void>) {
+  async function run(status: string, check?: (token: string) => Promise<void>) {
+    const token = randomBytes(32).toString("hex");
     const proc = Bun.spawn(
       [process.execPath, join(import.meta.dir, "server.ts"), "--managed"],
       {
@@ -39,13 +43,13 @@ test("managed startup keeps the owner key private, survives restarts and refuses
     );
     const reader = proc.stdout.getReader();
     try {
-      proc.stdin.write("start\n");
+      proc.stdin.write("start " + token + "\n");
       await proc.stdin.flush();
       const first = await reader.read();
       expect(new TextDecoder().decode(first.value).trim() === status).toBe(
         true,
       );
-      await check?.();
+      await check?.(token);
     } finally {
       proc.stdin.end();
       expect(await proc.exited).toBe(status.startsWith("ready") ? 0 : 1);
@@ -54,25 +58,43 @@ test("managed startup keeps the owner key private, survives restarts and refuses
     }
   }
   try {
+    writeFileSync(path + ".tmp", "incomplete");
     await run("busy");
     expect(await (await fetch(url)).text()).toBe("taken");
     await occupied.stop(true);
     const key = readFileSync(path, "utf8");
     expect(key.length).toBe(64);
-    async function authorized() {
+    let previous = "";
+    const ready =
+      "ready " + port + " " + createHash("sha256").update(key).digest("hex");
+    async function authorized(token: string) {
+      if (previous)
+        expect(
+          (
+            await fetch(url + "/v1/session", {
+              headers: { Authorization: "Bearer " + previous },
+            })
+          ).status,
+        ).toBe(401);
+      previous = token;
       const res = await fetch(url + "/v1/session", {
-        headers: { Authorization: "Bearer " + key },
+        headers: { Authorization: "Bearer " + token },
       });
       expect(res.status).toBe(200);
       expect(((await res.json()) as { owner: boolean }).owner).toBe(true);
     }
-    await run("ready " + port, authorized);
+    await run(ready, authorized);
+    linkSync(path, path + ".tmp");
+    await run(ready, authorized);
+    writeFileSync(path, "bad");
+    await run("credential");
     writeFileSync(path, "0".repeat(64));
-    await run("failed");
+    await run("credential");
     unlinkSync(path);
-    await run("failed");
+    await run("credential");
     writeFileSync(path, key, { mode: 0o600 });
-    await run("ready " + port, authorized);
+    if (process.platform !== "win32") chmodSync(path, 0o644);
+    await run(ready, authorized);
   } finally {
     await occupied.stop(true);
     rmSync(dir, { recursive: true, force: true });

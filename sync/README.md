@@ -8,6 +8,8 @@ For private use in the desktop app, go to **Settings > Host sync > Start private
 
 The managed service listens on 127.0.0.1. Other computers need an HTTPS reverse proxy and the external URL. Use an invitation for each teammate. For a server that stays online after Shed exits, use the standalone service below. **Manual terminal server** retains the separate terminal-managed setup and prints its own key on first launch.
 
+The desktop stores an account handle and authenticates with a new session token each time the managed server starts. Runners pair once and keep their own credentials. Use the default user profile folder or ensure only your account can access a custom `SHED_SERVERS` path. On Windows the folder inherits its parent's permissions. The private key requires a filesystem supporting hard links.
+
 For a Linux server behind a domain, follow the [Docker Compose guide](../docs/docker.md). The instructions below cover running the server directly.
 
 Use `bun run sync` from the repository root or build a self-contained executable for the current host with `bun run sync:compile`. Run the resulting `shed-sync` binary in a private, writable location outside a public web root. No database or object storage service is required. The server uses Bun's [SQLite integration](https://bun.sh/docs/runtime/sqlite).

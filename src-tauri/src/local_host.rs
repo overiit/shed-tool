@@ -1,25 +1,32 @@
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
+
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, Command, Stdio};
-use std::sync::{mpsc, Mutex};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    mpsc, Mutex,
+};
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
-pub struct Host(Mutex<Option<Service>>);
+pub struct Host {
+    service: Mutex<Option<Service>>,
+    exiting: AtomicBool,
+}
 
 struct Service {
     port: u16,
     child: Child,
     handle: String,
     secret: String,
+    _lock: std::fs::File,
 }
 
 impl Drop for Service {
     fn drop(&mut self) {
         drop(self.child.stdin.take());
         let limit = Instant::now() + Duration::from_secs(3);
-        while Instant::now() < limit {
+        while !self.handle.is_empty() && Instant::now() < limit {
             if matches!(self.child.try_wait(), Ok(Some(_))) {
                 return;
             }
@@ -31,13 +38,35 @@ impl Drop for Service {
 }
 
 impl Service {
-    fn launch(port: u16) -> Result<Self, String> {
+    fn launch(port: u16, exiting: &AtomicBool) -> Result<Self, String> {
         let folder = std::env::var_os("SHED_SERVERS")
             .map(std::path::PathBuf::from)
             .or_else(|| std::env::home_dir().map(|p| p.join(".shed").join("servers")))
             .ok_or("Missing user directory")?
             .join("private")
             .join(port.to_string());
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder
+            .create(&folder)
+            .map_err(|_| "Cannot create the private server folder.")?;
+        let lock = std::fs::File::options()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(folder.join("host.lock"))
+            .map_err(|_| "Cannot lock the private server folder.")?;
+        lock.try_lock().map_err(|_| {
+            "This private server is already open. Stop it in the other Shed window first."
+        })?;
+        let mut token = [0; 32];
+        getrandom::fill(&mut token).map_err(|_| "Cannot start a private session.")?;
         let binary = std::env::current_exe()
             .map_err(|_| "Cannot locate Shed")?
             .with_file_name(format!("shed-sync{}", std::env::consts::EXE_SUFFIX));
@@ -73,7 +102,8 @@ impl Service {
             port,
             child,
             handle: String::new(),
-            secret: String::new(),
+            secret: hex::encode(token),
+            _lock: lock,
         };
         let stdout = host
             .child
@@ -90,10 +120,32 @@ impl Service {
             .stdin
             .as_mut()
             .ok_or("Missing host pipe")?
-            .write_all(b"start\n")
+            .write_all(format!("start {}\n", host.secret).as_bytes())
             .map_err(|_| "The sync server exited during startup.")?;
-        match recv.recv_timeout(Duration::from_secs(12)) {
-            Ok(Some(line)) if line == format!("ready {port}") => {}
+        let deadline = Instant::now() + Duration::from_secs(12);
+        let result = loop {
+            if exiting.load(Ordering::Acquire) {
+                return Err("Private server launch canceled.".into());
+            }
+            match recv.recv_timeout(Duration::from_millis(100)) {
+                Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() < deadline => continue,
+                result => break result,
+            }
+        };
+        match result {
+            Ok(Some(line)) if line.starts_with(&format!("ready {port} ")) => {
+                let hash = line.split(' ').next_back().unwrap_or_default();
+                if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err("Invalid private host response.".into());
+                }
+                host.handle = format!("local-host:{hash}");
+            }
+            Ok(Some(line)) if line == "credential" => {
+                return Err("Restore owner.key and its matching database together in the private server folder.".into());
+            }
+            Ok(Some(line)) if line == "permissions" => {
+                return Err("Use a private folder with a regular owner.key file, without links or shared access.".into());
+            }
             Ok(Some(line)) if line == "busy" => {
                 return Err(format!(
                     "Port {port} is already in use. Stop that service or choose a different port."
@@ -103,25 +155,34 @@ impl Service {
                 return Err("Could not start private sync. Check folder permissions, the owner key and that shed-sync matches this desktop.".into());
             }
         }
-        let secret = std::fs::read_to_string(folder.join("owner.key"))
-            .map_err(|_| "Cannot read private host credentials.")?;
-        if secret.len() != 64 || !secret.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err("Invalid private host credential.".into());
-        }
-        host.handle = format!(
-            "local-host:{}",
-            hex::encode(Sha256::digest(secret.as_bytes()))
-        );
-        host.secret = secret;
+
         Ok(host)
     }
 }
 impl Host {
     pub fn stop(&self) {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+        self.exiting.store(true, Ordering::Release);
+        let service = self
+            .service
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        drop(service);
     }
     pub fn request(&self, op: &str, args: Value) -> Result<Value, String> {
-        let mut guard = self.0.lock().map_err(|_| "Private host unavailable")?;
+        let deadline = Instant::now() + Duration::from_millis(100);
+        let mut guard = loop {
+            match self.service.try_lock() {
+                Ok(guard) => break guard,
+                Err(std::sync::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(2))
+                }
+                _ => return Err("Private server busy. Try again shortly.".into()),
+            }
+        };
+        if self.exiting.load(Ordering::Acquire) {
+            return Err("Shed is closing.".into());
+        }
         if let Some(host) = guard.as_mut() {
             if host
                 .child
@@ -144,11 +205,14 @@ impl Host {
                         return Err("Stop the current host before starting another.".into());
                     }
                 } else {
-                    *guard = Some(Service::launch(port)?);
+                    *guard = Some(Service::launch(port, &self.exiting)?);
                 }
             }
             "stop" => {
-                guard.take();
+                let host = guard.take();
+                drop(guard);
+                drop(host);
+                return Ok(Value::Null);
             }
             "status" => {}
             "authorize" => {
