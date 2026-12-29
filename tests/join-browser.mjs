@@ -11,7 +11,12 @@ await browserFixture("join-browser", async (a, open, origin) =>
       body: JSON.stringify({ label: "Contributor" }),
     }).then((r) => r.json());
     assert.ok(member.key);
-    for (const p of [a, await open()]) {
+    for (const p of [
+      a,
+      await open(() => {
+        window.ssh = true;
+      }),
+    ]) {
       const owner = p === a;
       const btn = (name) =>
         p.getByRole("button", { name, exact: true }).click();
@@ -25,7 +30,6 @@ await browserFixture("join-browser", async (a, open, origin) =>
         await p.locator(".taskCard").filter({ hasText: name }).waitFor();
       };
       try {
-        await p.evaluate((ssh) => (window.ssh = ssh), !owner);
         await p.locator(".navscroll").getByText("Tasks").first().click();
         await task("Local only");
         await p.getByTitle("Server projects", { exact: true }).click();
@@ -73,6 +77,8 @@ await browserFixture("join-browser", async (a, open, origin) =>
             .locator(".taskCard")
             .filter({ hasText: "Check reflections" })
             .waitFor();
+          assert.equal(await a.locator(".taskCard").count(), 2);
+          assert.equal(await p.locator(".taskCard").count(), 2);
           await p.keyboard.press("Control+Shift+o");
           const find = label("Find recent projects");
           await find.fill("local");
@@ -87,14 +93,24 @@ await browserFixture("join-browser", async (a, open, origin) =>
             .filter({ hasText: "Local only" })
             .waitFor();
           assert.equal(await p.locator(".taskCard").count(), 1);
+          const revoked = await fetch(new URL("v1/keys/" + member.id, url), {
+            method: "DELETE",
+            headers: { authorization: "Bearer " + key },
+          });
+          assert.ok(revoked.ok);
+          await p.getByTitle("Server projects", { exact: true }).click();
+          await p.locator(".serverDirectory [role=alert]").first().waitFor();
+          await p
+            .getByRole("button", { name: "Advanced connection", exact: true })
+            .waitFor();
         }
         assert.deepEqual(await p.evaluate(() => window.unknown || []), []);
       } catch (e) {
         console.error(
           (await p.locator("body").innerText())
-            .slice(-900)
             .replaceAll(key, "xxx")
-            .replaceAll(member.key, "xxx"),
+            .replaceAll(member.key, "xxx")
+            .slice(-900),
         );
         throw e;
       }

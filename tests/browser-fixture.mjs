@@ -4,6 +4,12 @@ import { once } from "node:events";
 import { chromium } from "playwright";
 import { execFileSync } from "node:child_process";
 export async function browserFixture(name, run) {
+  const assets = new Map(
+    ["/shed.svg", "/geist.woff2", "/geist-mono.woff2"].map((url) => [
+      url,
+      readFileSync("dist" + url),
+    ]),
+  );
   const content = execFileSync(
     "bun",
     ["build", "tests/" + name + ".jsx", "--target=browser", "--minify"],
@@ -13,12 +19,12 @@ export async function browserFixture(name, run) {
     executablePath: process.env.CHROMIUM,
   });
   const server = createServer((req, res) => {
-    if (["/shed.svg", "/geist.woff2", "/geist-mono.woff2"].includes(req.url)) {
+    if (assets.has(req.url)) {
       res.setHeader(
         "Content-Type",
         req.url.endsWith(".svg") ? "image/svg+xml" : "font/woff2",
       );
-      res.end(readFileSync("dist" + req.url));
+      res.end(assets.get(req.url));
       return;
     }
     res.setHeader("Content-Type", "text/html");
@@ -29,7 +35,7 @@ export async function browserFixture(name, run) {
     await once(server, "listening");
     const origin = "http://127.0.0.1:" + server.address().port;
     const errors = [];
-    async function open() {
+    async function open(init) {
       const page = await browser.newPage({
         viewport: { width: 1440, height: 940 },
       });
@@ -39,6 +45,7 @@ export async function browserFixture(name, run) {
         errors.push(error);
       });
       page.setDefaultTimeout(10000);
+      if (init) await page.addInitScript(init);
       await page.goto(origin);
       await page.addStyleTag({ path: "dist/style.css" });
       await page.addScriptTag({ content });

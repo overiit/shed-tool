@@ -379,6 +379,11 @@ export function Servers({
   const matchesFilter = (p: DirectoryProject) =>
     (p.name + " " + p.repo).toLowerCase().includes(filter.toLowerCase());
   const hiddenRows = archived?.filter(matchesFilter) || [];
+  const connection = manage && (
+    <button className="outline" onClick={manage}>
+      {config ? "Manage project sync" : "Advanced connection"}
+    </button>
+  );
   const availableRows = rows.filter(
     (p) => p.id !== emptyRoot || config?.projectId === p.id,
   );
@@ -862,9 +867,11 @@ export function Servers({
                   {filter
                     ? "No matching projects."
                     : owner
-                      ? ws && !config
+                      ? canShare
                         ? "Share the open project first. Then invite teammates to join."
-                        : "Open a repository to share it here."
+                        : savedMatch
+                          ? "Restore the archived project to resume sharing."
+                          : "Open a repository to share it here."
                       : "No projects yet. Ask the owner to share one."}
                 </p>
               )}
@@ -1074,11 +1081,7 @@ export function Servers({
               </div>
               <details className="serverOptions" key={host.url}>
                 <summary>Connection options</summary>
-                {manage && (
-                  <button className="outline" onClick={manage}>
-                    {config ? "Manage project sync" : "Advanced connection"}
-                  </button>
-                )}
+                {loaded && connection}
                 <button
                   disabled={busy}
                   onClick={() =>
@@ -1105,6 +1108,12 @@ export function Servers({
             </>
           )
         )}
+        {!localMode &&
+          !creating &&
+          !selected &&
+          !incoming &&
+          (!host || !loaded || form) &&
+          connection}
       </section>
     </section>
   );
@@ -1118,15 +1127,15 @@ function SharingScope({ local, remote }: { local: boolean; remote: boolean }) {
           <b>This computer</b>
           <span>
             Your local project keeps its chats and tasks. Both projects use the
-            same files.
+            same files. Copied items are independent.
           </span>
         </p>
       )}
       <p>
         <b>Team</b>
         <span>
-          Members see new team chats, attachments, tasks, docs, workspace names
-          and commit IDs, even before you push.
+          Members see new team chats, attachments, tasks, docs, workspace names,
+          branch names and commit IDs, even before you push.
         </span>
       </p>
       <p>

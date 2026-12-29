@@ -108,9 +108,9 @@ jobs:
             $status | Select-Object AntivirusSignatureVersion, AntivirusSignatureLastUpdated
             $output = & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File $app 2>&1
             $output
-            if ($output -match "skipped") {
-              Write-Output "::warning::Microsoft Defender skipped the Windows preview. No scan result for this binary."
-              "Windows preview antivirus check skipped by the host. No verdict." >> $env:GITHUB_STEP_SUMMARY
+            if (($output -match "skipped") -or !($output -match "found no threats")) {
+              Write-Output "::warning::Microsoft Defender did not confirm a scan of the Windows preview."
+              "Windows preview antivirus check unconfirmed. No verdict." >> $env:GITHUB_STEP_SUMMARY
             }
             if ($LASTEXITCODE -ne 0 -or !(Test-Path $app)) { throw "Windows scan failed." }
           } else {
