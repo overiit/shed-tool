@@ -2,7 +2,7 @@ import { ResponseText } from "./response";
 import { CatchUp } from "./TeamUpdates";
 import { NoteLinks, photoNotes } from "./PhotoNotes";
 import type { NoteView } from "./pins";
-import { Gallery, kind, type Attachment } from "./media";
+import { Gallery, reviewable, type Attachment } from "./media";
 import { activityFor, unseen } from "./catchup";
 import type { Update } from "./catchup";
 import { useEffect, useState, useRef } from "react";
@@ -523,7 +523,7 @@ export function Transcript({
           )}
           {openFile
             ? m.attachments
-                .filter((f) => !replies || kind(f) !== "Image")
+                .filter((f) => !replies || !reviewable(f))
                 .map((file, i) => (
                   <button
                     className="teamFile"
@@ -555,7 +555,7 @@ function TeamReplies({
   openFile: (item: Attachment) => void;
 }) {
   const { select, ws, attach, notes } = replies;
-  const files = message.attachments.filter((f) => kind(f) === "Image");
+  const files = message.attachments.filter(reviewable);
   const comments = messages.filter(
     (m) => m.parent === message.id && !m.pin,
   ).length;

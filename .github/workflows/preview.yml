@@ -2,7 +2,7 @@ name: Check Shed
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, studio-preview]
     paths:
       - ".github/workflows/preview.yml"
       - "src/**"
