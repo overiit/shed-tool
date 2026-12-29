@@ -34,7 +34,6 @@ import {
   ProjectSetup,
   ScriptReview,
   Hints,
-  LaunchMenu,
   WorkspaceTools,
   ShareGuide,
   isPreference,
@@ -2019,6 +2018,11 @@ function Workbench({
   const play = useCurrentVersion({
     findRunner,
     primaryLabel,
+    preview: activePreview || localTerms.findLast((t) => !!t.preview),
+    version: checking
+      ? undefined
+      : { head: repo.head, changed: repo.changes.length },
+    engine: engine || detected?.path,
     root,
     project: ws.id,
     notify,
@@ -3674,23 +3678,7 @@ function Workbench({
                           }
                         />
                       )}
-                      <div className="launch row" {...play.header}>
-                        {!play.visible && play.button}
-                        <LaunchMenu
-                          primary={primaryLabel}
-                          quiet={play.visible || !play.button}
-                          standalone={play.visible || !play.button}
-                          trusted={(item) =>
-                            Object.values(play.saved).includes(item)
-                          }
-                          running={(item) => !!runningCommand(item.body)}
-                          godot={godot}
-                          items={entries}
-                          launch={launch}
-                          review={play.run}
-                          more={() => setModal("Project actions")}
-                        />
-                      </div>
+                      {play.toolbar}
                     </>
                   )}
                 </header>
