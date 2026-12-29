@@ -32,6 +32,32 @@ mod tests;
 type Result<T> = std::result::Result<T, String>;
 const LIMIT: usize = 64 * 1024 * 1024;
 
+fn remote_address(root: &Path, remote: &str) -> Value {
+    let url = if remote.is_empty() {
+        String::new()
+    } else {
+        query(root, &["remote", "get-url", "--", remote]).unwrap_or_default()
+    };
+    let url = if let Some(https) = url.strip_prefix("https://") {
+        let (authority, path) = https.split_once('/').unwrap_or_default();
+        format!(
+            "https://{}/{path}",
+            authority.rsplit('@').next().unwrap_or_default()
+        )
+    } else {
+        url
+    };
+    let safe = regex::Regex::new(
+        r"^((https://|ssh://git@)[a-zA-Z0-9.-]+(:[0-9]+)?/|git@[a-zA-Z0-9.-]+:)[a-zA-Z0-9_./-]+$",
+    )
+    .unwrap();
+    if remote.is_empty() || safe.is_match(&url) {
+        json!(url)
+    } else {
+        Value::Null
+    }
+}
+
 fn err(e: io::Error) -> String {
     e.to_string()
 }
@@ -657,29 +683,7 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
         "remoteUrl" => {
             let branch = query(root, &["branch", "--show-current"])?;
             let remote = status::remote(root, &branch)?;
-            let url = if remote.is_empty() {
-                String::new()
-            } else {
-                query(root, &["remote", "get-url", "--", &remote]).unwrap_or_default()
-            };
-            let url = if let Some(https) = url.strip_prefix("https://") {
-                let (authority, path) = https.split_once('/').unwrap_or_default();
-                format!(
-                    "https://{}/{path}",
-                    authority.rsplit('@').next().unwrap_or_default()
-                )
-            } else {
-                url
-            };
-            let safe = regex::Regex::new(
-                r"^((https://|ssh://git@)[a-zA-Z0-9.-]+(:[0-9]+)?/|git@[a-zA-Z0-9.-]+:)[a-zA-Z0-9_./-]+$",
-            )
-            .unwrap();
-            return Ok(if remote.is_empty() || safe.is_match(&url) {
-                json!(url)
-            } else {
-                Value::Null
-            });
+            return Ok(remote_address(root, &remote));
         }
         "history" => return status::history(root, &args),
         "tracked" => {

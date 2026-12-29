@@ -12,7 +12,13 @@ type Tip = {
   missing: number;
   size: number;
 };
-type Info = { local: Tip; remote?: Tip; tracking?: string; relation?: string };
+type Info = {
+  local: Tip;
+  remote?: Tip;
+  tracking?: string;
+  relation?: string;
+  address?: string | null;
+};
 export const previewTitle = "Test primary version";
 
 export function PrimaryTest({
@@ -75,7 +81,7 @@ export function PrimaryTest({
   const tracking = info?.tracking;
   const source = tracking?.replace(/^refs\/remotes\//, "");
   const tip = remote ? info?.remote : info?.local;
-  const different = shared?.filter((r) => r.head !== tip?.sha);
+  const different = shared?.filter((r) => r.head && r.head !== tip?.sha);
   const [picked, pickProject] = useState("");
   const godot = tip?.projects.includes(picked) ? picked : tip?.projects[0];
   const command = useCommand || !godot;
@@ -275,6 +281,7 @@ export function PrimaryTest({
                         /{" "}
                         {new Date(Number(commit.date) * 1000).toLocaleString()}
                       </small>
+                      {shared && info.address && <small>{info.address}</small>}
                       <strong>{commit.title}</strong>
                       <code>{commit.sha.slice(0, 10)}</code>
                     </span>

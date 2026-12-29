@@ -1250,6 +1250,26 @@ fn shared_test_only_prepares_the_pushed_version() {
     let b = destination.as_path();
     query(a, &["switch", "-c", "playtest"]).unwrap();
     save(a, "scene", "shared");
+    query(
+        b,
+        &[
+            "remote",
+            "add",
+            "fork",
+            "https://user:example@host.test/team/fork.git",
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        remote_address(b, "fork"),
+        json!("https://host.test/team/fork.git")
+    );
+    query(b, &["config", "branch.playtest.remote", "origin"]).unwrap();
+    query(
+        b,
+        &["config", "branch.playtest.merge", "refs/heads/another"],
+    )
+    .unwrap();
     let mut args = json!({"branch":"playtest","shared":true});
     assert!(run(b, "sharedPreview", args.clone()).is_err());
     query(a, &["push", "origin", "playtest"]).unwrap();

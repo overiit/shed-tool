@@ -179,7 +179,7 @@ fn shared_tip(main: &Path, args: &Value, name: &str, op: &str) -> Result<Value> 
     }
     let tracking = format!("refs/remotes/{remote}/{name}");
     let current = if op == "sharedPreview" {
-        let (source, pushed) = shared::check(main, name, &remote);
+        let (source, pushed) = shared::check_tip(main, name, &remote, 600, true);
         match source {
             "live" => {
                 let sha = pushed.ok_or("Download failed. Check the branch again.")?;
@@ -240,7 +240,7 @@ fn shared_tip(main: &Path, args: &Value, name: &str, op: &str) -> Result<Value> 
             return Err("Check the shared version again.".into());
         }
     };
-    Ok(json!({"local":current,"tracking":tracking}))
+    Ok(json!({"local":current,"tracking":tracking,"address":remote_address(main, &remote)}))
 }
 
 pub(super) fn info(root: &Path, args: &Value, op: &str) -> Result<Value> {
