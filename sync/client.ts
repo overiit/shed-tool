@@ -145,7 +145,11 @@ export async function queueIdentity(config: Config) {
   );
 }
 export function sameLink(a: LinkIdentity, b: LinkIdentity) {
-  return !!a.projectId && a.projectId === b.projectId && a.url === b.url;
+  return (
+    !!a.projectId &&
+    a.projectId === b.projectId &&
+    endpoint(a.url) === endpoint(b.url)
+  );
 }
 export class HttpError extends Error {
   code: number;

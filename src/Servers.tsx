@@ -92,7 +92,8 @@ export function Servers({
     try {
       await fn();
     } catch (e) {
-      fail(await connectionError(e));
+      if (!(e instanceof DOMException && e.name === "AbortError"))
+        fail(await connectionError(e));
     } finally {
       wait(false);
     }

@@ -208,7 +208,34 @@ try {
             .locator('button[title="Server projects"]')
             .filter({ hasText: "Connected" })
             .waitFor();
-          await p.waitForTimeout(1200);
+          const projects = await fetch(new URL("v1/projects", url), {
+            headers: owner,
+          }).then((r) => r.json());
+          const shared = projects.find((row) =>
+            row.repo.includes("example.org"),
+          );
+          const events = new URL(
+            shared.path + "/v1/projects/" + shared.id + "/events",
+            url,
+          );
+          const deadline = Date.now() + 15000;
+          for (;;) {
+            const res = await fetch(events, { headers: owner });
+            assert.equal(res.status, 200);
+            const feed = await res.json();
+            const received = feed.events.filter(
+              (e) => e.payload?.title === "Queued after key rotation",
+            );
+            if (received.length) {
+              assert.equal(received.length, 1);
+              break;
+            }
+            assert(
+              Date.now() < deadline,
+              "Queued task never reached the server",
+            );
+            await p.waitForTimeout(100);
+          }
         }
       },
     );

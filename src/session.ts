@@ -5,6 +5,7 @@ import { runnerCall, type Device } from "../sync/runner-api";
 import {
   SyncClient,
   linkIdentity,
+  sameLink,
   type Config,
   type Session,
   type SyncEvent,
@@ -112,8 +113,7 @@ export class Workspace {
       next &&
       (old.key === next.key ||
         (!!old.queueId && old.queueId === next.queueId)) &&
-      old.url === next.url &&
-      old.projectId === next.projectId &&
+      sameLink(old, next) &&
       old.deviceId === next.deviceId
     )
       return;

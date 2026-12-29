@@ -56,7 +56,8 @@ test("reconnect retains only device and queue identity on the same link", async 
   expect(sameLink(last, b)).toBe(false);
   expect(sameLink(last, { ...a, projectId: "different" })).toBe(false);
   expect(sameLink(last, a)).toBe(true);
+  expect(sameLink(last, { ...a, url: a.url + "/" })).toBe(true);
   const updated = { ...a, key: "replacement" };
-  expect(await queueIdentity(updated)).not.toBe(last.queueId);
-  expect(await queueIdentity({ ...updated, ...last })).toBe(last.queueId);
+  expect(await queueIdentity(updated)).not.toBe(prior.queueId);
+  expect(await queueIdentity({ ...updated, ...last })).toBe(prior.queueId);
 });

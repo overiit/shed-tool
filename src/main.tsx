@@ -349,10 +349,7 @@ function App() {
     if (joining) {
       const { config, include } = joining;
       const prior = ws.p.config;
-      if (
-        prior &&
-        (prior.projectId !== config.projectId || prior.url !== config.url)
-      )
+      if (prior && !sameLink(prior, config))
         throw Error(
           "This repository is linked to another project. Disconnect it under Team sync first.",
         );
@@ -362,23 +359,29 @@ function App() {
       const last = prior || ws.p.previousLink;
       if (last && !sameLink(last, config))
         throw Error("Choose the original server and project to reconnect.");
+      const queueId = prior ? await queueIdentity(prior) : last?.queueId;
       if (
         last &&
         prior?.key !== config.key &&
         !(await confirmAction(
           "Reconnect this project as " +
             config.nickname +
-            "? Pending changes and attachments will be sent to " +
+            " on " +
             new URL(config.url).host +
-            " with the new connection. Other projects keep their existing connection.",
+            "? " +
+            (queueId && last.deviceId
+              ? "Pending changes and attachments will be sent under the new key. Use a key issued to you."
+              : "This older profile lacks queue information. Previously queued uploads may not be recovered automatically.") +
+            " Other projects keep their existing connection.",
         ))
       )
-        throw Error("Project connection unchanged.");
+        throw new DOMException("Project connection unchanged.", "AbortError");
+      if (prior) prior.queueId = queueId;
       await ws.connect({
         ...prior,
         ...config,
         deviceId: last?.deviceId || uuid(),
-        queueId: prior ? await queueIdentity(prior) : last?.queueId,
+        queueId,
       });
       cache.current.set(id, ws);
       if (local) ws.copyToTeam(local);
