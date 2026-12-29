@@ -4,7 +4,7 @@ import { git } from "./native";
 import { RecentBuilds } from "./RunnerBuilds";
 import { actionStatus } from "./RunnerProgress";
 import { buildHelp } from "./build-help";
-import { Activity, failedActivity } from "./Activity";
+import { Activity } from "./Activity";
 import type { Message, Chat } from "./state";
 import type { Workspace } from "./session";
 import type { Config } from "../sync/client";
@@ -141,7 +141,17 @@ export function RunnerResults({
   open?: (row: Message) => void;
 }) {
   const [id, select] = useState(runs[0]?.id ?? "all");
-  const current = runs.find((r) => r.id === id) ?? runs[0];
+  const selected = runs.find((r) => r.id === id);
+  if (id !== "all" && !selected && runs.length)
+    return (
+      <div>
+        <p>The selected run is no longer in recent history.</p>
+        <button className="outline" onClick={() => select(runs[0].id)}>
+          View latest run
+        </button>
+      </div>
+    );
+  const current = selected ?? runs[0];
   const all = id === "all" || !current;
   const help = !all && buildHelp(current);
   return (
@@ -197,7 +207,7 @@ export function RunnerResults({
                 </div>
                 {help && <p>{help.advice}</p>}
                 {current.state === "failed" &&
-                  !current.events.some(failedActivity) && (
+                  !current.events.some((e) => e.type === "error") && (
                     <small>
                       Open the original chat for the failure message.
                     </small>

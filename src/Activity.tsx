@@ -140,20 +140,18 @@ function Call({ e, working }: { e: EventLine; working: boolean }) {
     </details>
   );
 }
-export function failedActivity(e: EventLine) {
-  return (
-    e.type === "error" ||
-    ["failed", "error"].includes(e.status || "") ||
-    !!e.exitCode
-  );
-}
 export function Activity({ message }: { message: Message }) {
   const [expanded, toggle] = useState(false);
   const rows = mergeActivity(message.events.filter((e) => e.type !== "update"));
   const active = message.state === "working";
   const actions = rows.filter((e) => !e.usage);
   const latest = actions.at(-1);
-  const failures = actions.filter(failedActivity).length;
+  const failures = actions.filter(
+    (e) =>
+      e.type === "error" ||
+      ["failed", "error"].includes(e.status || "") ||
+      !!e.exitCode,
+  ).length;
   if (!rows.length && !active) return null;
   return (
     <details

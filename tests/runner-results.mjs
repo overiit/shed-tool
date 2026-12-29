@@ -151,7 +151,7 @@ await browserFixture("runner-results", async (p) => {
   }
   assert(
     !requests.some((r) =>
-      /submit|do-not-share|hidden-|Windows export|template missing|\.txt|\/link|6a974ec912e0|\/studio|2{40}|private-checkpoint/.test(
+      /submit|do-not-share|hidden-|Windows export|template missing|\.txt|\/link|6a974ec912e0|(?:\/|%2[Ff])studio|2{40}|private-checkpoint/.test(
         r,
       ),
     ),
