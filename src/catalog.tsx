@@ -1,5 +1,12 @@
+import { IdeaReview } from "./IdeaReview";
+import { available, linked, duplicate, usable } from "./idea-review";
 import { TaskBoard, confirmRemoveTask } from "./TaskBoard";
-import { proposed, dismissed, inPool } from "./investigation";
+import {
+  proposed,
+  dismissed,
+  inPool,
+  investigationChat,
+} from "./investigation";
 import { SuggestionPool, PoolTools } from "./SuggestionPool";
 import { RepoFiles, matchesFile, localFile, addFiles, fileDrop } from "./files";
 import { useMetadata, assetId, labels } from "./asset-meta";
@@ -32,6 +39,7 @@ async function dismissEditor(dirty: boolean, close: () => void) {
     close();
 }
 function Editor({
+  investigate,
   ws,
   row,
   save,
@@ -39,6 +47,7 @@ function Editor({
   start,
   close,
 }: {
+  investigate: Props["investigate"];
   close: () => void;
   start: (x: Entry) => void;
   ws: Workspace;
@@ -54,6 +63,16 @@ function Editor({
   const items = Array.from(
     new Set([...(stale ? [] : row.attachments), ...draft.attachments]),
   ).filter((a) => !removed.has(a));
+  const sources = [
+    row,
+    ...ws.p.entries.filter((e) => row.ideaIds?.includes(e.id) && inPool(e)),
+  ].filter((e) => e.investigation && usable(ws.p, e));
+  const exists =
+    inPool(draft) &&
+    (duplicate(ws.p, draft) ||
+      available(ws.p).find(
+        (task) => !inPool(task) && task.ideaIds?.includes(draft.id),
+      ));
   const pending = ws.missingCount(stale ? draft : row);
   const overLimit = items.length + pending > 128;
   const dirty =
@@ -153,6 +172,32 @@ function Editor({
             show={preview}
             remove={(i) => remove(new Set(removed).add(items[i]))}
           />
+          {exists && (
+            <small>
+              Matching task: {exists.title}. Use Review &amp; combine in the
+              pool to link it.
+            </small>
+          )}
+          {!inPool(row) && !!sources.length && (
+            <div className="ideaSources">
+              <small>Source investigations</small>
+              {sources.map((e) => (
+                <button
+                  type="button"
+                  key={e.id}
+                  disabled={!investigationChat(ws.p, e.investigation)}
+                  onClick={() =>
+                    dismissEditor(dirty, () => {
+                      close();
+                      investigate(e, e.investigation);
+                    })
+                  }
+                >
+                  {e.title}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         <footer className="row">
           <small className="grow">
@@ -193,7 +238,7 @@ function Editor({
             <button
               type="button"
               className="outline"
-              disabled={overLimit || !draft.title.trim()}
+              disabled={!!exists || overLimit || !draft.title.trim()}
               onClick={() => submit(false, lanes[0])}
             >
               Accept as task
@@ -255,6 +300,7 @@ export function Archive({ ws }: Pick<Props, "ws">) {
   );
 }
 export function Catalog({
+  repo,
   investigate,
   organize,
   ws,
@@ -275,8 +321,11 @@ export function Catalog({
   const [inspect, setInspect] = useState(
     () => localStorage.getItem("shed.poolView") === "inspect",
   );
+  const [review, setReview] = useState<Entry>();
+  const covered = linked(ws.p);
   const count = ws.p.entries.filter(
-    (e) => !e.deleted && inPool(e) && e.stage === proposed,
+    (e) =>
+      !e.deleted && !covered.has(e.id) && inPool(e) && e.stage === proposed,
   ).length;
   const search = useRef<HTMLInputElement>(null);
   function changeView(view: "board" | "list" | "suggestions") {
@@ -291,7 +340,9 @@ export function Catalog({
       (e) =>
         !e.deleted &&
         e.type === (task ? "task" : "doc") &&
-        (pool ? e.stage === (past ? dismissed : proposed) : !inPool(e)) &&
+        (pool
+          ? !covered.has(e.id) && e.stage === (past ? dismissed : proposed)
+          : !inPool(e)) &&
         searchText(
           [
             e.title,
@@ -321,9 +372,14 @@ export function Catalog({
       if (pool) changeView("board");
       create();
     } else if (task && focus) {
-      const target = ws.p.entries.find(
-        (e) => e.id === focus && !e.deleted && e.type === "task",
-      );
+      const target =
+        (covered.has(focus) &&
+          available(ws.p).find(
+            (e) => !inPool(e) && e.ideaIds?.includes(focus),
+          )) ||
+        ws.p.entries.find(
+          (e) => e.id === focus && !e.deleted && e.type === "task",
+        );
       if (target) {
         if (inPool(target) !== pool) changeView(pool ? "board" : "suggestions");
         setPast(target.stage === dismissed);
@@ -436,6 +492,7 @@ export function Catalog({
       </div>
       {pool ? (
         <SuggestionPool
+          review={setReview}
           key={JSON.stringify([q, scope, past, inspect])}
           ws={ws}
           inspect={inspect}
@@ -448,7 +505,15 @@ export function Catalog({
             Q("");
           }}
           searched={!!q.trim()}
-          edit={E}
+          edit={(row) =>
+            E(
+              covered.has(row.id)
+                ? available(ws.p).find(
+                    (e) => !inPool(e) && e.ideaIds?.includes(row.id),
+                  )
+                : row,
+            )
+          }
           preview={preview}
         />
       ) : !rows.length && q.trim() ? (
@@ -468,7 +533,15 @@ export function Catalog({
           filtered={!!q.trim()}
           list={list}
           create={create}
-          edit={E}
+          edit={(row) =>
+            E(
+              covered.has(row.id)
+                ? available(ws.p).find(
+                    (e) => !inPool(e) && e.ideaIds?.includes(row.id),
+                  )
+                : row,
+            )
+          }
           start={(row) => (row.thread ? open(row) : choose(row))}
         />
       ) : !current ? (
@@ -518,8 +591,18 @@ export function Catalog({
           </article>
         </div>
       )}
+      {review && (
+        <IdeaReview
+          ws={ws}
+          row={review}
+          repo={repo}
+          close={() => setReview(undefined)}
+          preview={preview}
+        />
+      )}
       {edit && (
         <Editor
+          investigate={investigate}
           key={edit.id}
           close={() => E(undefined)}
           start={(row) => (row.thread ? open(row) : choose(row))}

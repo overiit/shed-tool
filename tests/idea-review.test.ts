@@ -1,0 +1,144 @@
+import { test, expect } from "bun:test";
+import { blank, entry, addChat } from "../src/state";
+import {
+  assemble,
+  available,
+  duplicate,
+  likelyMatch,
+  photoEvidence,
+} from "../src/idea-review";
+import { proposed } from "../src/investigation";
+
+test("title comparisons suggest, but never silently accept, similar work", () => {
+  const p = blank();
+  const idea = { ...entry("task", "Mark the pickup zone"), stage: proposed };
+  p.entries.push(idea);
+  expect(likelyMatch(idea.title, "Highlight the pickup zone")).toBe(true);
+  expect(likelyMatch(idea.title, "Mark the end of day")).toBe(false);
+  expect(likelyMatch("Add timer", "Add clock")).toBe(false);
+  expect(duplicate(p, idea)).toBeUndefined();
+  const task = entry("task", "MARK the pickup-zone!");
+  p.entries.push(
+    { ...task, deleted: true },
+    { ...task, sharedProject: "team" },
+    { ...task, type: "doc" },
+  );
+  expect(duplicate(p, idea)).toBeUndefined();
+  p.entries.push(task);
+  expect(duplicate(p, idea)).toBe(task);
+  expect(idea.stage).toBe(proposed);
+});
+
+test("one task preserves photos, marks, source ids, stage and thread", () => {
+  const p = blank();
+  const file = new File(["data"], "photo.png");
+  const item = { name: file.name, file, url: "blob:first" };
+  const first = {
+    ...entry("task", "Ring a bell", "Give an audio cue"),
+    stage: proposed,
+    investigation: "review1",
+    attachments: [item],
+  };
+  const second = {
+    ...entry("task", "Mark the tile", "Tint the floor"),
+    stage: proposed,
+    investigation: "review2",
+    attachments: [item, { ...item, file: new File(["new"], file.name) }],
+  };
+  const task = {
+    ...entry("task", "Explain pickup"),
+    thread: "working",
+    stage: "Review",
+  };
+  const photo = {
+    ...item,
+    mark: { x: 0.5, y: 0.6, label: "50%, 60%", note: "Counter too dark" },
+  };
+  const reviewed = assemble(
+    task,
+    [first, second],
+    [
+      {
+        id: "mark",
+        label: photo.mark.label,
+        description: photo.mark.note,
+        item: photo,
+      },
+    ],
+    task.title,
+  );
+  expect(reviewed.thread).toBe(task.thread);
+  expect(reviewed.stage).toBe(task.stage);
+  expect(reviewed.attachments).toHaveLength(3);
+  expect(reviewed.body).toContain(first.body);
+  expect(reviewed.body).toContain(second.body);
+  expect(reviewed.body).toContain("Counter too dark");
+  expect(reviewed.ideaIds).toEqual([first.id, second.id]);
+  p.entries.push(first, second, reviewed);
+  expect(available(p)).toEqual([reviewed]);
+  reviewed.deleted = true;
+  expect(available(p)).toEqual([first, second]);
+  expect(first.attachments).toHaveLength(1);
+  const fresh = assemble(first, [first, second], [], "Combined");
+  expect(fresh.ideaIds).toEqual([second.id]);
+  expect(fresh.stage).toBe("To do");
+  expect(fresh.investigation).toBe("review1");
+  expect(assemble(second, [second], [], second.title, true).stage).toBe(
+    proposed,
+  );
+  expect(() =>
+    assemble(
+      { ...first, attachments: Array(129).fill(item) },
+      [],
+      [],
+      first.title,
+    ),
+  ).toThrow();
+});
+
+test("only notes from this project's visible messages can be included", () => {
+  const p = blank();
+  const chat = addChat(p, "main");
+  const file = {
+    name: "kitchen.png",
+    url: "blob:1",
+    mark: { x: 0.4, y: 0.3, label: "40%, 30%", note: "Check light" },
+  };
+  const m = {
+    id: "public",
+    author: "owner",
+    role: "user" as const,
+    events: [],
+    attachments: [file],
+    thread: chat.id,
+    branch: "main",
+    at: 1,
+    text: "",
+  };
+  p.messages.push(
+    m,
+    { ...m, id: "foreign", sharedProject: "other" },
+    Object.assign({ ...m, id: "secret" }, { privateChat: true }),
+    {
+      ...m,
+      id: "asset",
+      attachments: [Object.assign({ ...file }, { privateChat: true })],
+    },
+  );
+  const comment = {
+    ...m,
+    id: "note",
+    role: "comment" as const,
+    parent: m.id,
+    attachments: [],
+    text: "Counter",
+    pin: { name: file.name, image: 0, x: 0, y: 0.6 },
+  };
+  p.messages.push(comment);
+  expect(photoEvidence(p).map((e) => e.description)).toEqual([
+    "Check light",
+    "Counter",
+  ]);
+  Object.assign(chat, { privateChat: true });
+  expect(photoEvidence(p)).toEqual([]);
+});

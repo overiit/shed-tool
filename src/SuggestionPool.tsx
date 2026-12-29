@@ -1,3 +1,4 @@
+import { available, likelyMatch } from "./idea-review";
 import {
   ArrowUpRight,
   Check,
@@ -11,7 +12,12 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Pop } from "./controls";
-import { dismissed, proposed, investigationChat } from "./investigation";
+import {
+  dismissed,
+  proposed,
+  investigationChat,
+  inPool,
+} from "./investigation";
 import { Chips } from "./ui";
 import { kind, PreviewImage, type Attachment } from "./media";
 import type { Workspace } from "./session";
@@ -114,12 +120,14 @@ export function SuggestionPool({
   scope,
   inspect,
   searched,
+  review,
   clear,
   edit,
   preview,
   investigate,
 }: Pool & {
   searched: boolean;
+  review: (row: Entry) => void;
   clear: () => void;
   edit: (item: Entry) => void;
   preview: (item: Attachment) => void;
@@ -144,7 +152,8 @@ export function SuggestionPool({
     ws.edit({ ...row, stage });
     if (stage === lanes[0]) ws.notify("Added to the task board");
   };
-  const actions = (row: Entry) => (
+  const choices = available(ws.p);
+  const actions = (row: Entry, similar?: Entry) => (
     <div className="row wrap proposalFoot">
       {past ? (
         <button onClick={() => move(row, proposed)}>
@@ -154,7 +163,7 @@ export function SuggestionPool({
         <>
           <button
             className={inspect ? "primary" : "outline"}
-            onClick={() => move(row, lanes[0])}
+            onClick={() => (similar ? review(row) : move(row, lanes[0]))}
           >
             <Plus /> Accept as task
           </button>
@@ -172,6 +181,13 @@ export function SuggestionPool({
     </div>
   );
   function content(row: Entry) {
+    const similar =
+      choices.find(
+        (task) => !inPool(task) && likelyMatch(task.title, row.title),
+      ) ||
+      choices.find(
+        (task) => task.id !== row.id && likelyMatch(task.title, row.title),
+      );
     const parent =
       row.parentSuggestion &&
       ws.p.entries.find(
@@ -233,9 +249,26 @@ export function SuggestionPool({
             items={row.attachments.filter((item) => item !== cover)}
             show={preview}
           />
-          {!inspect && actions(row)}
+          {!past && (
+            <button className="reviewIdea" onClick={() => review(row)}>
+              {similar ? (
+                <>
+                  <span>
+                    Similar {inPool(similar) ? "idea" : "task"} /{" "}
+                    {similar.title}
+                  </span>
+                  <ChevronRight />
+                </>
+              ) : (
+                <>
+                  Review &amp; combine <ChevronRight />
+                </>
+              )}
+            </button>
+          )}
+          {!inspect && actions(row, similar)}
         </div>
-        {inspect && actions(row)}
+        {inspect && actions(row, similar)}
       </article>
     );
   }

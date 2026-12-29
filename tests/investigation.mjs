@@ -194,6 +194,79 @@ await desktop(
       .first()
       .waitFor();
     assert.equal(git("branch", "--show-current").trim(), "service");
+    await btn("Project docs");
+    await btn("New doc");
+    await label("Title").fill("Pickup rules");
+    await label("Description").fill("Leave space for two chefs.");
+    await btn("Save");
+    await tasks();
+    await btn("Board");
+    await btn("New task");
+    await label("Title").fill("Highlight the pickup zone");
+    await label("Description").fill(
+      "Keep the counter visible to both players.",
+    );
+    await btn("Save");
+    await btn("Suggestion pool");
+    await card(second)
+      .getByText("Similar task / Highlight the pickup zone")
+      .click();
+    await p.getByRole("checkbox", { name: "Ring a service bell" }).check();
+    await p.getByText("Recent commits / service").click();
+    await p
+      .getByLabel(/^Commit /)
+      .first()
+      .check();
+    await snap("idea-review");
+    await btn("Add to task");
+    assert.equal(await p.locator(".proposal").count(), 1);
+    await btn("Board");
+    assert.equal(await p.locator(".boardItem").count(), 2);
+    await p
+      .locator(".boardItem")
+      .filter({ hasText: "Highlight the pickup zone" })
+      .click();
+    await p.getByText("card-asd.gd", { exact: true }).first().waitFor();
+    await p.locator(".ideaSources").getByText(second).waitFor();
+    assert.equal(await p.locator(".ideaSources button").count(), 2);
+    assert.match(await label("Description").innerText(), /Commit /);
+    await p.keyboard.press("Escape");
+    await btn("Suggestion pool");
+    await card("Pause between rounds").getByText("Review & combine").click();
+    await label("Task title").fill("highlight the Pickup zone!");
+    assert(await p.getByRole("button", { name: "Create task" }).isDisabled());
+    await btn("Evidence only");
+    await p.getByText(/^Project docs \(/).click();
+    await p.getByRole("checkbox", { name: "Document / Pickup rules" }).check();
+    await p.getByText("Recent commits / service").click();
+    await p
+      .getByLabel(/^Commit /)
+      .first()
+      .check();
+    await btn("Add evidence");
+    await card("Pause between rounds")
+      .getByText(/Commit /)
+      .waitFor();
+    await card("Pause between rounds")
+      .getByText("Pickup rules.md", { exact: true })
+      .click();
+    await p
+      .locator("dialog.mediaDialog")
+      .getByText(/Leave space for two chefs/)
+      .waitFor();
+    await p.keyboard.press("Escape");
+    await tasks();
+    await btn("Board");
+    assert.equal(await p.locator(".boardItem").count(), 2);
+    await p.locator(".branchrow").first().click();
+    await p.locator(".treeNav").waitFor();
+    p = await restart();
+    await tasks();
+    await btn("Suggestion pool");
+    await card("Pause between rounds")
+      .getByText("Pickup rules.md", { exact: true })
+      .waitFor();
+    assert.equal(await p.locator(".proposal").count(), 1);
     console.log(
       "Investigation, concepts, refinement, promotion, dismissal, restart and clean Git state passed",
     );

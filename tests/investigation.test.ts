@@ -8,7 +8,7 @@ import {
 } from "../src/investigation";
 import { Workspace } from "../src/session";
 import { blank, addChat } from "../src/state";
-import { validEvent, type SyncEvent } from "../sync/protocol";
+import { desktopEvent, validEvent, type SyncEvent } from "../sync/protocol";
 
 test("an investigation transcript never includes private, unrelated or different-project messages", () => {
   const project = blank();
@@ -96,7 +96,7 @@ test("legacy feeds see only accepted tasks and current clients receive read-only
   row.stage = "Suggested";
   row.investigation = chat.id;
   first.edit(row);
-  first.edit({ ...row, stage: "To do" });
+  first.edit({ ...row, stage: "To do", ideaIds: ["idea-earlier"] });
   await first["pending"];
   expect(events.map((e) => e.kind)).toEqual([
     "investigation",
@@ -104,6 +104,12 @@ test("legacy feeds see only accepted tasks and current clients receive read-only
     "entry",
   ]);
   expect(events.every(validEvent)).toBe(true);
+  expect(
+    desktopEvent({
+      ...events[2],
+      payload: { ...events[2].payload, ideaIds: ["bad id"] },
+    }),
+  ).toBe(false);
   expect(validEvent({ ...events[0], kind: "message" })).toBe(false);
   expect(validEvent({ ...events[1], kind: "entry" })).toBe(false);
   other.p.lastSeq = 2;
@@ -114,6 +120,7 @@ test("legacy feeds see only accepted tasks and current clients receive read-only
   await other["pending"];
   await other["receive"](other.client!, events);
   expect(other.p.entries.map((e) => e.stage)).toEqual(["To do"]);
+  expect(other.p.entries[0].ideaIds).toEqual(["idea-earlier"]);
   expect(other.p.messages.length).toBe(1);
   expect(other.p.investigationCursor).toBe(4);
   const third = workspace("third");

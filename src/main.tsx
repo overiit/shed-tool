@@ -1861,7 +1861,11 @@ function Workbench({
   const idea =
     modal === "Investigation transcript"
       ? p.entries.find(
-          (row) => row.id === sourceIdea && !row.deleted && inPool(row),
+          (row) =>
+            row.id === sourceIdea &&
+            !row.deleted &&
+            row.type === "task" &&
+            !!row.investigation,
         )
       : undefined;
   const original = idea && investigationChat(p, idea.investigation);

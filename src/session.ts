@@ -539,6 +539,7 @@ export class Workspace {
         deleted: !conflict && !!v.deleted,
         stage: v.stage,
         investigation: v.investigation,
+        ideaIds: v.ideaIds,
         parentSuggestion: v.parentSuggestion,
         creator:
           v.type === "task"
