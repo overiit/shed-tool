@@ -168,13 +168,14 @@ export function startSync(env: Env) {
         project.id,
       );
     })();
-  let uploading = 0;
+  let uploading = 0,
+    checking = 0;
   const store = buildStore(registry, files);
   let sweeping: Promise<void> | undefined;
   function collect() {
-    if (!sweeping && !uploading && !files.busy)
+    if (!sweeping && !uploading && !checking && !files.busy)
       sweeping = store
-        .sweep(() => !uploading)
+        .sweep(() => !uploading && !checking)
         .catch(() =>
           console.warn(
             "Playtest cleanup will retry. Check storage permissions.",
@@ -345,8 +346,8 @@ export function startSync(env: Env) {
               if (hash(bytes) !== id)
                 return error("File checksum mismatch.", 422);
               if (
-                !registry.query("SELECT 1 FROM files WHERE id=?").get(id) ||
-                (part && !(await files.matches(id, bytes.byteLength)))
+                part ||
+                !registry.query("SELECT 1 FROM files WHERE id=?").get(id)
               )
                 await files.write(id, bytes);
               if (part) store.record(project.id, id, bytes.byteLength);
@@ -366,18 +367,18 @@ export function startSync(env: Env) {
             return await runners.handle({
               uploadPart: (id, valid, done) => upload(id, true, valid, done),
               reusePart: async (id, size, valid, done) => {
-                if (uploading >= 4 || files.busy || store.busy(id))
-                  return out({ reused: false });
-                uploading++;
+                if (checking >= 2 || files.busy || store.busy(id))
+                  return out({ reused: false, stop: true });
+                checking++;
                 try {
                   if (!(await files.matches(id, size)))
-                    return out({ reused: false });
+                    return out({ reused: false, stop: true });
                   if (!valid()) return error("Build upload not active.", 403);
                   store.record(project.id, id, size);
                   done(size);
                   return out({ id, reused: true });
                 } finally {
-                  uploading--;
+                  checking--;
                 }
               },
               createLink: builds.create,
@@ -457,7 +458,7 @@ export function startSync(env: Env) {
             }
             const input = method === "DELETE" ? {} : await body(req, 4096);
             authorized();
-            if (uploading || files.busy || sweeping)
+            if (uploading || checking || files.busy || sweeping)
               return error(
                 "Wait for active uploads or storage operations to finish.",
                 409,

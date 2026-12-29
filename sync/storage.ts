@@ -48,11 +48,20 @@ async function bounded<T>(operation: Promise<T>, seconds = 120) {
   }
 }
 
-async function verified(s3: S3Client, key: string, expected: RecordInfo) {
+async function verified(
+  s3: S3Client,
+  key: string,
+  expected: RecordInfo,
+  signal?: AbortSignal,
+) {
   if (expected.size < 0 || expected.size > MAX_FILE)
     throw Error("Invalid object size.");
   const bytes = new Uint8Array(expected.size);
   const reader = s3.file(key).stream().getReader();
+  const cancel = () => {
+    void reader.cancel().catch(() => {});
+  };
+  signal?.addEventListener("abort", cancel, { once: true });
   let total = 0;
   try {
     for (;;) {
@@ -62,7 +71,8 @@ async function verified(s3: S3Client, key: string, expected: RecordInfo) {
       total += value.byteLength;
     }
   } finally {
-    await reader.cancel().catch(() => {});
+    signal?.removeEventListener("abort", cancel);
+    cancel();
   }
   if (total !== expected.size || digest(bytes) !== expected.id)
     throw Error("Attachment verification failed.");
@@ -245,13 +255,20 @@ export function createStorage(
     },
     async matches(id: string, size: number) {
       if (!isFileId(id) || busy()) return false;
+      const request = new AbortController();
       try {
         await bounded(
-          verified(backend(state.active), prefix + id, { id, size }),
-          20,
+          verified(
+            backend(state.active),
+            prefix + id,
+            { id, size },
+            request.signal,
+          ),
+          4,
         );
         return true;
       } catch {
+        request.abort();
         return false;
       }
     },

@@ -13,6 +13,7 @@ import {
   mkdtempSync,
   realpathSync,
   existsSync,
+  lstatSync,
   statSync,
   rmSync,
 } from "node:fs";
@@ -121,7 +122,8 @@ export const runGitProcess = (
       clearTimeout(drain);
       clearTimeout(timer);
       signal?.removeEventListener("abort", abort);
-      const stdout = Buffer.concat(chunks).toString().trim();
+      const output = Buffer.concat(chunks).toString();
+      const stdout = args.includes("-z") ? output : output.trim();
       if (issue || code !== 0)
         reject(
           Object.assign(
@@ -464,6 +466,13 @@ async function runJob(
     note("Checking the workspace files");
     const checkoutGit = (...args: string[]) =>
       runGitProcess("git", args, root, undefined, signal);
+    if (work.kind === "action") {
+      const flags = await checkoutGit("ls-files", "-v", "-z");
+      if (/(?:^|\0)[Sa-z] /.test(flags))
+        throw Error(
+          "Builds need a complete checkout. Pair a full clone without sparse checkout, skip-worktree or assume-unchanged flags.",
+        );
+    }
     async function cleanAction() {
       if (work.kind !== "action" || work.patch) return false;
       const state = await checkoutGit(
@@ -525,34 +534,29 @@ async function runJob(
       await ignored(output, true);
     }
     if (work.kind === "action") {
-      const tracked = await checkoutGit(
-        "grep",
-        "-q",
-        "-E",
-        "-e",
-        "filter[[:space:]]*=[[:space:]]*lfs",
+      const assets = await checkoutGit(
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
         "--",
-        ".gitattributes",
-        ":(glob)**/.gitattributes",
-      )
-        .then(() => true)
-        .catch((e) => {
-          if (e.status === 1) return false;
-          throw e;
-        });
-      if (tracked) {
-        note("Checking Git LFS assets");
-        const listing = await checkoutGit("lfs", "ls-files", "--long").catch(
-          () => {
-            signal.throwIfAborted();
-            throw Error(
-              "Cannot check large files. Install Git LFS on this runner and check its access to the project.",
-            );
-          },
-        );
-        if (/^[a-f0-9]{64} - /m.test(listing))
+        ":(attr:filter=lfs)",
+      );
+      if (assets) note("Checking Git LFS assets");
+      for (const name of assets.split("\0")) {
+        signal.throwIfAborted();
+        if (!name) continue;
+        const path = join(root, name);
+        const stat = lstatSync(path, { throwIfNoEntry: false });
+        if (!stat?.isFile() || stat.size > 1024) continue;
+        if (
+          /^version https:\/\/(?:git-lfs\.github\.com|hawser\.github\.com)\/spec\/v1\r?\n(?:ext-.*\n)*oid sha256:[a-f0-9]{64}\r?\nsize [0-9]+\s*$/.test(
+            readFileSync(path, "utf8"),
+          )
+        )
           throw Error(
-            "Git LFS content is missing on this runner. Push large files, enable LFS downloads on the runner and retry.",
+            "Git LFS content is missing on this runner. Push large files, check LFS downloads and exclusions on the runner and retry.",
           );
       }
     }

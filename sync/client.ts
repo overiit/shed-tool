@@ -260,7 +260,7 @@ export async function uploadBuild(
         { method: "POST" },
         key,
         upload,
-        25000,
+        5000,
       )
         .then((r) => r.json())
         .catch((e) => {
@@ -275,6 +275,7 @@ export async function uploadBuild(
         progress(Math.floor((100 * (i + block.size)) / file.size));
         continue;
       }
+      if (!cached || cached.stop || cached.reused !== false) reuse = undefined;
     }
     for (let attempt = 0; ; attempt++) {
       upload.throwIfAborted();

@@ -70,13 +70,16 @@ detect secrets embedded in files, nested archives or executable code.
 
 Each export runs in a fresh worktree. Git and Git LFS reuse objects from
 the runner's existing clone. If an LFS pointer remains in place of a large
-file, check the runner's LFS credentials, push missing objects and retry.
+file, check the runner's LFS credentials and exclusions, push missing objects
+and retry. Use a full checkout, without sparse or skip-worktree entries.
 For folder exports, Shed packs large files first with fixed timestamps.
+Extract into a new folder because copy-if-newer tools may skip these files.
 This keeps more of the ZIP identical after a small edit. The server checks
 matching parts against the last unexpired successful build by this member
 on this runner, in this project, for the same action. It reads and hashes
 the stored parts, which may incur bucket reads. Missing or changed parts
-are uploaded. Older servers receive the complete build. No build folder,
+are uploaded. A slow or unavailable storage check switches to normal uploads
+for the rest of the job. Older servers receive the complete build. No build folder,
 agent credentials or working files are shared between jobs.
 
 To measure transfers with Git LFS installed, build the local shed-agent

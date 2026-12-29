@@ -3,6 +3,8 @@ import {
   mkdtempSync,
   mkdirSync,
   rmSync,
+  renameSync,
+  copyFileSync,
   writeFileSync,
   readFileSync,
   existsSync,
@@ -178,6 +180,11 @@ try {
     "legacy server",
     "source change",
     "missing LFS",
+    "excluded LFS",
+    "deleted LFS",
+    "renamed LFS",
+    "resized LFS",
+    "sparse checkout",
   ]) {
     legacy = phase === "legacy server";
     if (phase === "repeat")
@@ -185,6 +192,25 @@ try {
     if (phase === "scene edit")
       writeFileSync(join(source, "scene.txt"), "scene 2\n");
     if (phase === "source change") git(source, "restore", "scene.txt");
+    const texture = join(source, "textures.bin");
+    if (phase === "excluded LFS")
+      git(runner, "config", "lfs.fetchexclude", "*.bin");
+    if (phase === "deleted LFS") {
+      git(runner, "config", "--unset", "lfs.fetchexclude");
+      rmSync(texture);
+    }
+    if (phase === "renamed LFS") {
+      git(source, "restore", "textures.bin");
+      renameSync(texture, join(source, "new.bin"));
+    }
+    if (phase === "resized LFS") {
+      rmSync(join(source, "new.bin"));
+      writeFileSync(texture, asset.subarray(0, 123));
+    }
+    if (phase === "sparse checkout") {
+      git(source, "restore", "textures.bin");
+      git(runner, "sparse-checkout", "set", "--no-cone", "scene.txt");
+    }
     const snapshot = JSON.parse(
       execFileSync(worker, ["--repo", source, "--git", "runnerSnapshot"], {
         input: "{}\n",
@@ -192,6 +218,19 @@ try {
         env,
       }),
     );
+    if (phase === "resized LFS") {
+      const id = digest(asset.subarray(0, 123));
+      const path = join(
+        runner,
+        ".git",
+        "lfs",
+        "objects",
+        id.slice(0, 2),
+        id.slice(2, 4),
+      );
+      mkdirSync(path, { recursive: true });
+      copyFileSync(texture, join(path, id));
+    }
     const proc = launch(phase === "missing LFS");
     try {
       let device: Device | undefined;
@@ -213,7 +252,10 @@ try {
         id,
         device: device.id,
         kind: "action",
-        action: phase === "source change" ? "Edit" : "Export",
+        action:
+          phase === "source change" || /^(renamed|deleted|resized)/.test(phase)
+            ? "Edit"
+            : "Export",
       });
       await Promise.race([
         proc.exited,
@@ -223,7 +265,13 @@ try {
       ]);
       const ms = Math.round(performance.now() - began);
       const status = await runnerCall(owner, "status", { id });
-      if (phase === "missing LFS") {
+      if (phase === "sparse checkout") {
+        assert.equal(status.state, "failed");
+        assert.match(status.result.error, /complete checkout/);
+        assert.equal(bytes, 0);
+        continue;
+      }
+      if (phase === "missing LFS" || phase === "excluded LFS") {
         assert.equal(status.state, "failed");
         assert.match(status.result.error, /Git LFS content is missing/);
         assert.equal(bytes, 0);
@@ -235,13 +283,16 @@ try {
         "done",
         status.result.error || status.result.buildError,
       );
-      if (phase === "source change") {
-        assert.equal(snapshot.patch, "");
+      if (
+        phase === "source change" ||
+        /^(renamed|deleted|resized)/.test(phase)
+      ) {
+        assert.equal(snapshot.patch === "", phase === "source change");
         assert.match(
           Buffer.from(status.result.patch, "base64").toString(),
           /runner-proof.txt/,
         );
-        console.log("Returned untracked source changes as a patch.");
+        console.log("Returned untracked source changes as a patch.", phase);
         continue;
       }
       const result = await request(

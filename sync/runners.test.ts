@@ -1205,6 +1205,45 @@ test("build transfer retries a socket reset and rate limit, then cancels between
     globalThis.fetch = previous;
   }
 }, 10000);
+test("one slow probe switches the rest of the build to direct uploads", async () => {
+  setup();
+  const previous = globalThis.fetch;
+  const data = new Uint8Array(8388609);
+  data.set([80, 75, 3, 4]);
+  const calls: string[] = [];
+  try {
+    globalThis.fetch = (async (url: string, init: RequestInit) => {
+      calls.push(init.method!);
+      if (init.method === "POST")
+        return new Promise<Response>((_, reject) => {
+          init.signal!.addEventListener(
+            "abort",
+            () => reject(Error("timeout")),
+            { once: true },
+          );
+        });
+      return Response.json(
+        { id: url.split("/").pop() },
+        { headers: serverHeaders },
+      );
+    }) as typeof fetch;
+    const result = await uploadBuild(
+      new File([data], "test.zip"),
+      "http://127.0.0.1/",
+      "fixture",
+      new AbortController().signal,
+      () => {},
+      undefined,
+      () => {
+        throw Error("unexpected reuse");
+      },
+    );
+    expect(result.parts.length).toBe(2);
+    expect(calls).toEqual(["POST", "PUT", "PUT"]);
+  } finally {
+    globalThis.fetch = previous;
+  }
+}, 10000);
 test("runner build packages only new regular files in a bounded relative path", async () => {
   setup();
   for (const path of [
