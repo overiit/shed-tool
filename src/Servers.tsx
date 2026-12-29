@@ -41,6 +41,7 @@ import {
   directory,
   updateProject,
   HttpError,
+  GatewayError,
   sharedLinks,
   type SharedLink,
   projects,
@@ -108,6 +109,7 @@ export function Servers({
     [details, rememberSetup] = useState<Setup>(),
     [localMode, localOnly] = useState(false),
     [form, show] = useState(false),
+    [repair, repairMode] = useState(false),
     [busy, wait] = useState(false),
     [error, fail] = useState(""),
     [owner, isOwner] = useState(false),
@@ -289,13 +291,19 @@ export function Servers({
     try {
       await fn();
     } catch (e) {
-      if (!(e instanceof DOMException && e.name === "AbortError"))
+      if (
+        e instanceof HttpError &&
+        e.code === 401 &&
+        !(e instanceof GatewayError)
+      )
+        fail("Sign-in rejected. Use a new invitation or API key.");
+      else if (!(e instanceof DOMException && e.name === "AbortError"))
         fail(await connectionError(e));
     } finally {
       wait(false);
     }
   }
-  async function load(h: Host, save = false) {
+  async function load(h: Host, save: boolean | Host = false) {
     chooseLocal(undefined);
     ready(false);
     manageRow(undefined);
@@ -314,10 +322,11 @@ export function Servers({
     isOwner(owner);
     hideRoot(emptyRoot);
     if (save) {
-      await remember(h, true);
+      await remember(h, save);
       setHosts(await savedHosts());
     }
     ready(true);
+    repairMode(false);
     createdRow(undefined);
     list(data);
     select(h);
@@ -358,6 +367,12 @@ export function Servers({
           );
         }
         select(server);
+        if ("repair" in destination) {
+          repairMode(true);
+          address(server.url);
+          show(true);
+          return;
+        }
         const rows = await load(server);
         const row = rows.find((p) => p.id === destination.projectId);
         if (!row || row.repo !== destination.repo)
@@ -503,6 +518,7 @@ export function Servers({
     }
   }
   const add = () => {
+    repairMode(false);
     rememberSetup(undefined);
     localOnly(false);
     setup(false);
@@ -790,6 +806,7 @@ export function Servers({
               initial={{
                 url,
                 invitation: incoming,
+                repair,
                 nickname:
                   hosts.find((h) => incoming && h.url === base(incoming.url))
                     ?.nickname ||
@@ -808,7 +825,7 @@ export function Servers({
                 void run(() => load(h));
               }}
               cancel={host ? () => show(false) : undefined}
-              submit={(connect, invited) => {
+              submit={(connect, invited, previous) => {
                 if (invited) lockInvite?.(true);
                 void run(async () => {
                   const config = await connect();
@@ -820,7 +837,7 @@ export function Servers({
                   if (invited) {
                     setHosts(await savedHosts());
                   }
-                  const rows = await load(h, !invited);
+                  const rows = await load(h, previous || !invited);
                   if (details?.server === h.url) {
                     clearSetup();
                     rememberSetup(undefined);

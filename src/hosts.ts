@@ -7,17 +7,25 @@ export const base = (url: string) => projectUrl(url, "");
 export async function savedHosts() {
   return (await get<Host[]>(store)) || [];
 }
-export function remember(config: Config, replace = false) {
+export function checkSignIn(hosts: Host[], server: string, expected?: Host) {
+  const match = hosts.find((h) => h.url === server);
+  if (match?.key !== expected?.key || match?.nickname !== expected?.nickname)
+    throw Error(
+      "Your saved sign-in changed. Reopen Server projects and try again.",
+    );
+}
+export function remember(config: Config, replace: boolean | Host = false) {
   const host = {
     url: base(config.url),
     nickname: config.nickname,
     key: config.key,
   };
-  return update<Host[]>(store, (previous = []) =>
-    !replace && previous.some((h) => h.url === host.url)
+  return update<Host[]>(store, (previous = []) => {
+    if (typeof replace === "object") checkSignIn(previous, host.url, replace);
+    return !replace && previous.some((h) => h.url === host.url)
       ? previous
-      : [host, ...previous.filter((h) => h.url !== host.url)],
-  );
+      : [host, ...previous.filter((h) => h.url !== host.url)];
+  });
 }
 export function forgetHost(url: string) {
   return update<Host[]>(store, (prev = []) =>
