@@ -621,6 +621,7 @@ export function WorkspaceTools({
 
 export function LaunchMenu({
   primary,
+  workspace,
   standalone,
   quiet,
   trusted,
@@ -632,6 +633,7 @@ export function LaunchMenu({
   more,
 }: {
   primary?: string;
+  workspace?: (close: () => void) => ReactNode;
   standalone?: boolean;
   quiet?: boolean;
   trusted?: (item: Entry) => boolean;
@@ -672,6 +674,7 @@ export function LaunchMenu({
               onChange={(e) => Q(e.target.value)}
             />
           )}
+          {!q && workspace?.(close)}
           {!q && (
             <WorkspaceTools
               primary={primary}
