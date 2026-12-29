@@ -1,4 +1,5 @@
 import { Workspace } from "../src/session";
+import { connectProject } from "../src/reconnect";
 import { totals, cost } from "../src/usage";
 import { MessageStream } from "../sync/stream";
 import { test, expect } from "bun:test";
@@ -10,6 +11,95 @@ import { responseText } from "../src/response";
 import { actionStatus } from "../src/RunnerProgress";
 import type { Message } from "../src/state";
 
+test("a directory account cannot move a saved profile or its pending work across server or project boundaries", async () => {
+  const ws = new Workspace(
+    "kitchen",
+    blank(),
+    () => {},
+    () => {},
+  );
+  const first = {
+    url: "https://studio.example/team",
+    projectId: "abc",
+    key: "saved",
+    nickname: "Sam",
+    deviceId: "device",
+    queueId: "pending",
+  };
+  ws.p.config = first;
+  for (const other of [
+    { url: "https://studio.example/other" },
+    { projectId: "another" },
+  ]) {
+    await expect(
+      connectProject(ws, { ...first, ...other, key: "new" }, "open", "Kitchen"),
+    ).rejects.toThrow("original server and project");
+    expect(ws.p.config).toBe(first);
+  }
+  ws.p.config = undefined;
+  await expect(connectProject(ws, first, "open", "Kitchen")).rejects.toThrow(
+    "original server and project",
+  );
+  ws.jobs.set("main", {} as never);
+  await expect(connectProject(ws, first, "link", "Kitchen")).rejects.toThrow(
+    "local work stays private",
+  );
+  ws.p.config = first;
+  await expect(ws.connect({ ...first, key: "new" }, true)).rejects.toThrow(
+    "Finish active jobs",
+  );
+});
+test("opening a project under the same key preserves its nickname, presence settings and queue", async () => {
+  const ws = new Workspace(
+    "kitchen",
+    blank(),
+    () => {},
+    () => {},
+  );
+  const prior = {
+    url: "https://studio.example/team",
+    projectId: "abc",
+    key: "saved",
+    nickname: "Sam",
+    deviceId: "device",
+    queueId: "pending",
+    shareCursor: true,
+  };
+  ws.p.config = prior;
+  const connected: Array<typeof ws.p.config> = [];
+  ws.connect = async (next) => {
+    connected.push(next);
+  };
+  await connectProject(
+    ws,
+    {
+      ...prior,
+      nickname: "Another name",
+      deviceId: "other",
+      shareCursor: false,
+    },
+    "open",
+    "Kitchen",
+  );
+  expect(connected[0]).toBe(prior);
+  prior.projectId = crypto.randomUUID();
+  prior.url += "/p/" + prior.projectId;
+  await connectProject(
+    ws,
+    { ...prior, url: "https://studio.example/team" },
+    "open",
+    "Kitchen",
+  );
+  expect(connected[1]).toBe(prior);
+  await expect(
+    connectProject(
+      ws,
+      { ...prior, url: "https://studio.example/team/p/" + crypto.randomUUID() },
+      "open",
+      "Kitchen",
+    ),
+  ).rejects.toThrow("original server and project");
+});
 test("runner phases distinguish stale device, disconnected server and cancellation without publishing private job metadata", async () => {
   const p = blank();
   const ws = new Workspace(

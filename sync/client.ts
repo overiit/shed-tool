@@ -592,19 +592,29 @@ export class SyncClient {
       throw new HttpError(403, "Only the server owner can invite teammates.");
     return state.project;
   }
-  start(after = 0, cursorProject?: string): Promise<Session> {
+  start(
+    after = 0,
+    cursorProject?: string,
+    requireOnline = false,
+  ): Promise<Session> {
     if (!Number.isSafeInteger(after) || after < 0)
       return Promise.reject(Error("Invalid sync cursor."));
     if (this.signal.aborted) return Promise.reject(Error("Client stopped."));
-    this.startPromise ??= this.open(after, cursorProject).catch((error) => {
-      this.startPromise = undefined;
-      this.connection = failure(error);
-      this.report();
-      throw error;
-    });
+    this.startPromise ??= this.open(after, cursorProject, requireOnline).catch(
+      (error) => {
+        this.startPromise = undefined;
+        this.connection = failure(error);
+        this.report();
+        throw error;
+      },
+    );
     return this.startPromise;
   }
-  private async open(after: number, cursorProject?: string) {
+  private async open(
+    after: number,
+    cursorProject?: string,
+    requireOnline = false,
+  ) {
     this.report();
     let state: Session;
     try {
@@ -612,6 +622,7 @@ export class SyncClient {
     } catch (error) {
       const id = this.config.projectId;
       if (
+        requireOnline ||
         !id ||
         this.signal.aborted ||
         (error instanceof HttpError && error.code < 500 && error.code !== 426)

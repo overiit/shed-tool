@@ -378,6 +378,15 @@ summary {
 .surfaceDialog header h2 {
   margin: 0;
   font-size: 19px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 500px) {
+  .surfaceDialog .choiceFooter button {
+    width: 100%;
+  }
+  .surfaceDialog .choiceFooter .grow {
+    display: none;
+  }
 }
 .surfaceDialog .choice {
   white-space: normal;

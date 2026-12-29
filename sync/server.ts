@@ -799,7 +799,8 @@ function serve(
             const raw = JSON.stringify({ ...event, ...sender });
             const prior = findEvent.get(event.id);
             if (prior) {
-              if (prior.raw !== raw)
+              const { keyId, label } = JSON.parse(prior.raw);
+              if (prior.raw !== JSON.stringify({ ...event, keyId, label }))
                 return error(
                   "An event with that ID has different contents.",
                   409,
