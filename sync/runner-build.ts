@@ -2,7 +2,8 @@ import { Zip, ZipPassThrough } from "fflate";
 import { openPromise, parseExtraFields } from "yauzl";
 import { open, lstat, readdir, realpath, unlink } from "node:fs/promises";
 import { closeSync, openSync, writeSync, statfsSync } from "node:fs";
-import { join, basename, relative } from "node:path";
+import { execFileSync } from "node:child_process";
+import { join, basename, relative, resolve } from "node:path";
 import { uploadBuild } from "./client";
 
 import { outputPath } from "./runner-api";
@@ -118,6 +119,32 @@ async function inspect(root: string, path: string) {
     );
   return info;
 }
+export function macFreeBytes(output: string) {
+  const match = output.trimEnd().split("\n").at(-1)?.match(
+    /^.+?\s+\d+\s+\d+\s+(\d+)\s+\d+%\s+/,
+  );
+  if (!match) return;
+  const bytes = Number(match[1]) * 1024;
+  if (Number.isSafeInteger(bytes)) return bytes;
+}
+
+function archiveSpace(target: string, required: number) {
+  const { bavail, bsize } = statfsSync(target);
+  const available = bavail * bsize;
+  if (process.platform !== "darwin" || available >= required) return available;
+  try {
+    const report = execFileSync("/bin/df", ["-Pk", resolve(target)], {
+      encoding: "utf8",
+      env: { LC_ALL: "C" },
+      timeout: 3000,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return macFreeBytes(report) ?? available;
+  } catch {
+    return available;
+  }
+}
+
 export async function archiveOutput(
   root: string,
   path: string,
@@ -225,8 +252,8 @@ export async function archiveOutput(
     }
     await walk("");
     if (!contents.length) throw Error("Build output folder is empty.");
-    const { bavail, bsize } = statfsSync(target);
-    if (bavail * bsize < required + 32 * 1024 * 1024)
+    const minimum = required + 32 * 1024 * 1024;
+    if (archiveSpace(target, minimum) < minimum)
       throw Error("Not enough disk space on the runner to package the build.");
     contents.sort((a, b) => b.item.size - a.item.size);
     for (const { name, item } of contents) {

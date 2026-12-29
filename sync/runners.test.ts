@@ -1,6 +1,6 @@
 import { unzipSync, zipSync } from "fflate";
 import { downloadBuild, readPart } from "./artifact";
-import { archiveOutput, freshOutput } from "./runner-build";
+import { archiveOutput, freshOutput, macFreeBytes } from "./runner-build";
 import { BUILD_CHUNK, hash, request, uploadBuild } from "./client";
 import { runGitProcess, runRunner, sameDirectory } from "./runner";
 import { Database } from "bun:sqlite";
@@ -1570,6 +1570,13 @@ test("one slow probe switches the rest of the build to direct uploads", async ()
     globalThis.fetch = previous;
   }
 }, 10000);
+test("macOS disk checks use available KiB and reject invalid reports", () => {
+  const report = "Filesystem 1024-blocks Used Available Capacity Mounted on\n";
+  expect(macFreeBytes(report + "/dev/disk1s2 91000 30000 61000 33% /Volumes/Build Disk\n")).toBe(61000 * 1024);
+  expect(macFreeBytes(report + "/dev/disk1s2 91000 91000 0 100% /")).toBe(0);
+  expect(macFreeBytes(report)).toBeUndefined();
+  expect(macFreeBytes("invalid output")).toBeUndefined();
+});
 test("runner build packages only new regular files in a bounded relative path", async () => {
   setup();
   for (const path of [
