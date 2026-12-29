@@ -805,6 +805,28 @@
 .playCurrent .runLog.failure {
   color: var(--error, #ee9388);
 }
+.desktop .statusBar button.checkFailure {
+  color: var(--error, #ee9388);
+}
+.desktop .statusBar button.serviceLink {
+  color: var(--accent);
+}
+.desktop .statusBar :is(.checkFailure, .serviceLink) {
+  flex: none;
+  white-space: nowrap;
+}
+.dialogbody pre.recentOutput {
+  background: var(--side);
+  color: var(--text);
+  margin: 0;
+  padding: 12px;
+  max-height: 46vh;
+  overflow: auto;
+  user-select: text;
+  font:
+    12px/1.5 geist-mono,
+    monospace;
+}
 .shortcutField {
   display: grid;
   gap: 6px;

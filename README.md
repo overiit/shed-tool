@@ -94,6 +94,10 @@ The arrow beside the button opens the folder, editor, terminal or Godot. Use **B
 
 When reviewing an action, choose a workspace shortcut and **Save shortcut** to approve one-click launches here. **Run once** runs without saving. Commands can sync with teammates but approvals stay local to this checkout. Only trust projects and commands you have reviewed. The same command can run different code as project files change.
 
+When a running terminal prints a local web address such as `http://localhost:5173/`, click the address in the status bar to open it. Shed checks the port only after your click. It accepts plain HTTP or HTTPS addresses on localhost, 127.0.0.1 and [::1] with ports from 1024 to 65535. It skips credentials, paths, query strings and fragments. The address shows what a terminal printed. A different program may be using the same port.
+
+Click **Tests failed** or **Build failed** in the status bar to reopen the output without stopping your app. After closing the terminal tab, a short excerpt stays in memory for that workspace. A successful rerun, **Dismiss result** or quitting Shed clears it. These excerpts are never synced.
+
 ### Command line
 
 For headless use, install Git and the agent CLIs on the machine that runs them. Run `shed accounts` to check sign-in. From the project directory try these commands.

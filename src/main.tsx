@@ -102,6 +102,7 @@ import {
 } from "./state";
 import { Design } from "./Design";
 import { Modal, License, Projects, Resize } from "./ui";
+import { DevServices } from "./DevServices";
 import { Assets, Extensions } from "./panels";
 import { Installing, Updates, useUpdates } from "./Updates";
 import { Routes, Preview, type Attachment } from "./media";
@@ -3617,6 +3618,13 @@ function Workbench({
                       <small>{localTerms.length}</small>
                     )}
                   </button>
+                  <DevServices
+                    key={root}
+                    tabs={localTerms}
+                    checks={terminals.checks.get(ws)?.get(root)}
+                    notify={notify}
+                    activate={activate}
+                  />
                   <div className="grow" />
                   <button onClick={() => setModal("AI accounts")}>
                     {providers[chat.agent]} / Usage
