@@ -815,12 +815,12 @@ aside .switcher {
 .launch .primary {
   padding: 7px 11px;
 }
-.launch button:first-child:not(:only-child) {
+.launch > button:first-child:not(:only-child) {
   border-radius: 6px 0 0 6px;
   max-width: 185px;
   overflow: hidden;
 }
-.launch button + button {
+.launch > button + button {
   border-radius: 0 6px 6px 0;
   border-left: 1px solid #192e2244;
   padding-inline: 7px;
