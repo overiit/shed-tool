@@ -9,9 +9,18 @@ import { powerShellScript } from "../sync/action-shell";
 import { call } from "./native";
 import { useChecks } from "./DevServices";
 export type Program = {
-  name: "runner" | "sync" | "play" | "editor" | "auth";
+  name: "runner" | "sync" | "play" | "editor" | "auth" | "preview";
   args: string[];
   engine?: string;
+};
+export type PrimaryRun = {
+  branch: string;
+  sha: string;
+  tracking?: string;
+  remote: boolean;
+  approved: true;
+  prepare?: string;
+  pin?: boolean;
 };
 export type TerminalTab = {
   project: Workspace;
@@ -20,6 +29,7 @@ export type TerminalTab = {
   root: string;
   cmd?: string;
   program?: Program;
+  preview?: PrimaryRun;
   name?: string;
   exit?: number;
   stopped?: boolean;
@@ -46,6 +56,7 @@ export function useTerminalPool() {
         root={t.root}
         command={t.cmd}
         program={t.program}
+        preview={t.preview}
         service={(origin) =>
           update((prev) =>
             prev.map((row) =>
@@ -82,8 +93,10 @@ export function TerminalDock({ mount }: { mount: HTMLDivElement }) {
   );
 }
 const starting = new Map<string, Promise<void>>();
-export async function stopTerminal({ root, id }: TerminalTab) {
-  await starting.get(id);
+const preparing = new Map<string, () => void>();
+export async function stopTerminal({ root, id, preview }: TerminalTab) {
+  if (preview) preparing.get(id)?.();
+  else await starting.get(id);
   await call("pty", root, "stop", { id });
 }
 export function Shell({
@@ -92,12 +105,14 @@ export function Shell({
   root,
   command,
   program,
+  preview,
   ended,
 }: {
   id: string;
   root: string;
   command?: string;
   program?: Program;
+  preview?: PrimaryRun;
   service?: (origin: string) => void;
   ended: (code: number, launchFailed?: boolean, log?: string) => void;
 }) {
@@ -131,6 +146,11 @@ export function Shell({
       ready = false,
       off: (() => void) | undefined;
     let visible = false;
+    let cancelled = false;
+    if (preview)
+      preparing.set(id, () => {
+        cancelled = true;
+      });
     const obs = new ResizeObserver(() => {
       const shown = node.clientWidth > 0;
       if (shown && ready) {
@@ -165,11 +185,13 @@ export function Shell({
         data: number[];
         origin?: string;
         closed?: boolean;
+        warning?: string;
         exit?: number;
       }>("pty", ({ payload: e }) => {
         if (e.id === id) {
           if (e.origin) service?.(e.origin);
           else if (e.closed) {
+            if (e.warning) term.writeln("\r\n" + e.warning);
             ready = false;
             finished = true;
             term.writeln(
@@ -186,10 +208,22 @@ export function Shell({
         off();
         return;
       }
+      if (preview) {
+        term.writeln(
+          "Preparing a temporary copy of " + preview.sha.slice(0, 10) + "...",
+        );
+        await send("reservePreview");
+        if (stopped || cancelled) {
+          await send("close");
+          if (!stopped) ended(1);
+          return;
+        }
+      }
       const { initial } = await send("start", {
         program,
+        preview,
         command,
-        script: powerShellScript(command),
+        script: powerShellScript(preview?.prepare || command),
         cols: term.cols,
         rows: term.rows,
       });
@@ -217,10 +251,12 @@ export function Shell({
     const pending = start()
       .catch((e) => {
         if (stopped) return;
+        if (preview) void send("close").catch(() => {});
         fail(e);
         ended(1, true, String(e).slice(-12000));
       })
       .finally(() => {
+        preparing.delete(id);
         if (starting.get(id) === pending) starting.delete(id);
       });
     starting.set(id, pending);
@@ -231,6 +267,6 @@ export function Shell({
       term.dispose();
       void send("close").catch(() => {});
     };
-  }, [id, root, command, program]);
+  }, [id, root, command, program, preview]);
   return <div ref={host} className="pty" />;
 }

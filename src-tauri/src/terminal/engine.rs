@@ -68,6 +68,9 @@ fn system() -> Option<PathBuf> {
 }
 
 pub(super) fn select(root: &Path, path: &str, engine: Option<&str>) -> Result<PathBuf, String> {
+    choose(root, path, engine, false)
+}
+fn choose(root: &Path, path: &str, engine: Option<&str>, import: bool) -> Result<PathBuf, String> {
     let required = required(root, path)?;
     let app = engine
         .filter(|p| !p.is_empty())
@@ -75,9 +78,12 @@ pub(super) fn select(root: &Path, path: &str, engine: Option<&str>) -> Result<Pa
         .or_else(system)
         .filter(|p| p.is_absolute() && p.is_file())
         .ok_or("Godot not found. Open Project actions and select a Godot executable.")?;
-    if let Some(min) = version(&required) {
+    if let Some(min) = version(&required).or(if import { Some((4, 1)) } else { None }) {
         let (_, actual) = inspect(Command::new(&app), &["--version"], &AtomicBool::new(false))
             .filter(|(ok,_)| *ok).ok_or("Could not check the Godot version. Select the Godot executable in Project actions.")?;
+        if import && version(&actual).is_none_or(|v| v < (4, 1)) {
+            return Err("Automatic asset import needs Godot 4.1 or later. Select a newer engine or use a custom command.".into());
+        }
         if let Some((major, minor)) = version(&actual) {
             if (major, minor) < min {
                 return Err(format!("This project requires Godot {required}. Open Project actions and select Godot {required} instead of {major}.{minor}."));
@@ -85,6 +91,77 @@ pub(super) fn select(root: &Path, path: &str, engine: Option<&str>) -> Result<Pa
         }
     }
     Ok(app)
+}
+
+pub(super) fn preview(
+    root: &Path,
+    args: &Value,
+    project: &str,
+) -> Result<portable_pty::CommandBuilder, String> {
+    use portable_pty::CommandBuilder;
+    let app = choose(root, project, args["program"]["engine"].as_str(), true)?;
+    let prepare = args["preview"]["prepare"].as_str().unwrap_or("");
+    #[cfg(windows)]
+    let mut cmd = {
+        if args["preview"]["pin"] == true {
+            let name = app
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or("Missing engine filename")?;
+            let console = name
+                .strip_suffix("_win64.exe")
+                .map(|prefix| format!("{prefix}_win64_console.exe"))
+                .ok_or("Select a Windows Godot executable.")?;
+            let target = root.join(".context/tools/engine");
+            fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+            for file in [name, &console] {
+                let src = app.with_file_name(file);
+                if target.join(file).exists() || !src.is_file() {
+                    return Err(format!(
+                        "Cannot stage {file}. Check your selected Godot installation."
+                    ));
+                }
+                fs::copy(src, target.join(file)).map_err(|e| e.to_string())?;
+            }
+        }
+        let system = std::env::var_os("SystemRoot").ok_or("Missing Windows system path")?;
+        let mut cmd = CommandBuilder::new(executable("pwsh").unwrap_or_else(|| {
+            Path::new(&system).join("System32/WindowsPowerShell/v1.0/powershell.exe")
+        }));
+        let before = args["script"].as_str().unwrap_or(prepare);
+        let script = format!(
+            r#"$ErrorActionPreference='Stop'
+Write-Host 'Preparing Godot project...'
+{before}
+if (!$? -or $LASTEXITCODE) {{ exit 1 }}
+Write-Host 'Importing assets. Large projects may take a few minutes.'
+& $env:SHED_GODOT --headless --path $env:SHED_PROJECT --import | Out-Default
+if ($LASTEXITCODE) {{ exit $LASTEXITCODE }}
+Write-Host 'Starting Godot...'
+& $env:SHED_GODOT --path $env:SHED_PROJECT | Out-Default
+exit $LASTEXITCODE"#
+        );
+        cmd.args(["-NoLogo", "-NoProfile", "-Command", &script]);
+        cmd
+    };
+    #[cfg(unix)]
+    let mut cmd = {
+        let mut cmd = CommandBuilder::new("/bin/sh");
+        let script = format!(
+            r#"set -e
+echo 'Preparing Godot project...'
+{prepare}
+echo 'Importing assets. Large projects may take a few minutes.'
+"$SHED_GODOT" --headless --path "$SHED_PROJECT" --import
+echo 'Starting Godot...'
+exec "$SHED_GODOT" --path "$SHED_PROJECT""#
+        );
+        cmd.args(["-c", &script]);
+        cmd
+    };
+    cmd.env("SHED_GODOT", app);
+    cmd.env("SHED_PROJECT", project);
+    Ok(cmd)
 }
 
 #[cfg(test)]

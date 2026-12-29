@@ -261,3 +261,50 @@
 .dataTree summary {
   cursor: pointer;
 }
+.primaryTest {
+  display: grid;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.dialogbody .primaryTest :is(p, label, input, select) {
+  margin: 0;
+}
+.primaryTest :is(label:not(.row, .commitChoice), .commitChoice > span) {
+  display: grid;
+  gap: 6px;
+}
+.primaryTest .commitChoice {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  padding: 12px;
+  border-radius: var(--radius);
+}
+.primaryTest .commitChoice:has(:checked) {
+  border-color: var(--accent);
+}
+.primaryTest .commitChoice:has(input),
+.primaryTest summary {
+  cursor: pointer;
+}
+.primaryTest summary {
+  padding: 4px 0;
+}
+.primaryTest code {
+  padding: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+.primaryTest textarea {
+  min-height: 0;
+  resize: vertical;
+  font-family: monospace;
+}
+.primaryTest input[type="radio"] {
+  flex: none;
+  width: auto;
+  accent-color: var(--accent);
+}
