@@ -40,6 +40,7 @@ await browserFixture("feedback-browser", async (a, open, origin) =>
     await b.evaluate(() => (window.pending = true));
     await click("Test pushed version");
     await b.waitForFunction(() => window.pendingPreview);
+    await b.getByText(/Downloading pushed version.*10 min limit/).waitFor();
     await click("Cancel download");
     await b.waitForFunction(() => window.cancelled);
     await b.evaluate(() => (window.pending = false));
@@ -80,6 +81,13 @@ await browserFixture("feedback-browser", async (a, open, origin) =>
     await b.locator(".requestFilter").click();
     assert.equal(await b.locator(".sharedSpace").count(), 1);
     await b.locator(".teamQuestions button").click();
+    await b.getByTitle("Close thread").click();
+    await click("Reply to Ali");
+    assert(
+      await b
+        .getByPlaceholder("Reply to teammates only")
+        .evaluate((el) => el === document.activeElement),
+    );
     await b
       .getByPlaceholder("Reply to teammates only")
       .fill("The text is legible, but the timer gets lost in the shadows.");
@@ -94,6 +102,8 @@ await browserFixture("feedback-browser", async (a, open, origin) =>
     mkdirSync(".context/screens", { recursive: true });
     await a.screenshot({ path: ".context/screens/team-question.png" });
     await b.getByTitle("Close thread").click();
+    await b.locator(".lastComment").getByText("Robin").waitFor();
+    await b.screenshot({ path: ".context/screens/team-conversation.png" });
     await b.getByLabel("Find workspace or person").fill("tickets");
     assert.equal(await b.locator(".sharedSpace").count(), 1);
     await b.getByLabel("Find workspace or person").fill("");
@@ -106,9 +116,30 @@ await browserFixture("feedback-browser", async (a, open, origin) =>
     await b.locator(".requestFilter").waitFor({ state: "detached" });
     const replay = await open();
     await connect(replay, "Robin", member.key);
-    await replay.getByText(/replies/).click();
+    await replay.locator(".teamReply").click();
     await replay.getByText("Feedback closed", { exact: true }).waitFor();
     assert.equal(await replay.locator(".teamQuestions").count(), 0);
-    console.log("Feedback, replies, closure and replay passed");
+    await b.setViewportSize({ width: 1280, height: 840 });
+    await b.locator(".teamReply").click();
+    const draft = b.getByPlaceholder("Reply to teammates only");
+    await draft.fill("Keep the original draft");
+    const replyButton = b.getByRole("button", { name: "Reply to Ali" });
+    await replyButton.hover();
+    await a.evaluate(() => window.sendQuestion("Inspect the new timer."));
+    await b.locator(".teamPost").getByText("Inspect the new timer.").waitFor();
+    assert.equal(await draft.inputValue(), "Keep the original draft");
+    await click("Reply to Ali");
+    assert.equal(await draft.inputValue(), "Keep the original draft");
+    await b.mouse.move(1, 1);
+    await draft.focus();
+    await click("Reply to Ali");
+    await b.locator(".threadMsg").getByText("Inspect the new timer.").waitFor();
+    assert.equal(await draft.inputValue(), "");
+    await draft.fill("Second draft");
+    await b.locator(".teamReply").first().click();
+    assert.equal(await draft.inputValue(), "Keep the original draft");
+    console.log(
+      "Feedback, replies, draft switching, closure and replay passed",
+    );
   }),
 );

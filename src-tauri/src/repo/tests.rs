@@ -1274,7 +1274,25 @@ fn shared_test_only_prepares_the_pushed_version() {
     assert!(run(b, "sharedPreview", args.clone()).is_err());
     query(a, &["push", "origin", "playtest"]).unwrap();
     fs::write(b.join("scene"), "keep draft").unwrap();
+    run(b, "cancelPreview", json!({"id":"early-test"})).unwrap();
+    assert!(run(
+        b,
+        "sharedPreview",
+        json!({"id":"early-test","branch":"playtest"})
+    )
+    .unwrap_err()
+    .contains("cancelled"));
+    let hooks = b.join(".git/hooks");
+    fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join("reference-transaction");
+    fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
     let review = run(b, "sharedPreview", args.clone()).unwrap();
+    fs::remove_file(hook).unwrap();
     args["sha"] = review["local"]["sha"].clone();
     args["tracking"] = review["tracking"].clone();
     assert!(primary::prepare(b, &args).is_err());

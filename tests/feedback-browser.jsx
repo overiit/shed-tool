@@ -54,6 +54,8 @@ function Fixture() {
         {parent && chat && (
           <section className="discussionPane flexcol" style={{ width: 350 }}>
             <Discussion
+              focusReply
+              key={parent.id}
               ws={ws}
               chat={chat}
               parent={parent}
@@ -69,9 +71,10 @@ window.connectTeam = async (config) => {
   await ws.connect(config);
   root.render(<Fixture />);
 };
-window.sendQuestion = async () => {
-  const text =
-    "The evening lighting is ready. Here is the new view from the kitchen.";
+const id = crypto.randomUUID();
+window.sendQuestion = async (
+  text = "The evening lighting is ready. Here is the new view from the kitchen.",
+) => {
   return ws.client.publish(
     "message",
     {
@@ -84,7 +87,7 @@ window.sendQuestion = async () => {
       files: [],
       events: [],
     },
-    { thread: crypto.randomUUID(), branch: "lighting" },
+    { thread: id, branch: "lighting" },
   );
 };
 

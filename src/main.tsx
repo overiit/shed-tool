@@ -2109,6 +2109,7 @@ function Workbench({
       ) : (
         <Discussion
           key={parent.id}
+          focusReply={page === "Team work"}
           ws={ws}
           chat={discussionChat}
           parent={parent}
