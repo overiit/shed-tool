@@ -7,6 +7,7 @@ import { usable } from "./idea-review";
 import {
   useWorkspaceList,
   SharedWorkspaces,
+  type Report as SharedReport,
   visibleToTeam,
   Transcript,
   sharedTrees,
@@ -357,7 +358,11 @@ function App() {
     const saved =
       op === "profile"
         ? recent().find((p) => p.id === path) ||
-          (active && { id: active.id, path: active.key, title: leaf(active.key) })
+          (active && {
+            id: active.id,
+            path: active.key,
+            title: leaf(active.key),
+          })
         : undefined;
     if (joining && op === "profile" && !saved)
       throw Error("The saved project changed. Reopen Server projects.");
@@ -1597,9 +1602,21 @@ function Workbench({
     selectReport(id);
     setModal("Review run report");
   }
+  const [sharedTest, testShared] = useState<{
+    branch: string;
+    reports: SharedReport[];
+    root: string;
+  }>();
+  const sharedTestTitle = "Test pushed version";
+  const testing =
+    modal === sharedTestTitle && sharedTest?.root === root
+      ? sharedTest
+      : undefined;
   const activePreview = localTerms.find((t) => t.preview && t.exit == null);
   const primaryLabel = activePreview
-    ? "Show primary test"
+    ? activePreview.preview?.shared
+      ? "Show shared test"
+      : "Show primary test"
     : primary?.branch && !primary.bare && !primary.prunable
       ? previewTitle
       : undefined;
@@ -2898,17 +2915,18 @@ function Workbench({
           </button>
         </footer>
       </>
-    ) : modal === previewTitle && primary ? (
+    ) : (modal === previewTitle || testing) && primary ? (
       <PrimaryTest
-        key={JSON.stringify([root, primary.branch])}
+        key={JSON.stringify([root, primary.branch, testing?.branch])}
         root={root}
-        branch={primary.branch}
+        shared={testing?.reports}
+        branch={testing?.branch || primary.branch}
         engine={engine || detected?.path}
         run={play.saved.run?.body}
         prepare={play.saved.prepare?.body}
         close={close}
         open={
-          root !== primary.path
+          !testing && root !== primary.path
             ? () => {
                 close();
                 void openWorkspace(primary.path);
@@ -3936,6 +3954,17 @@ function Workbench({
                         (p.config ? (
                           <SharedWorkspaces
                             visit={teamVisit}
+                            running={activePreview?.preview?.branch}
+                            test={
+                              primary && !primary.bare
+                                ? (branch, reports) => {
+                                    if (activePreview)
+                                      return activate(activePreview.id);
+                                    testShared({ branch, reports, root });
+                                    setModal(sharedTestTitle);
+                                  }
+                                : undefined
+                            }
                             replies={{
                               ws,
                               notes,

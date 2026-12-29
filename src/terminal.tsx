@@ -16,6 +16,7 @@ export type Program = {
   engine?: string;
 };
 export type PrimaryRun = {
+  shared?: boolean;
   branch: string;
   sha: string;
   tracking?: string;

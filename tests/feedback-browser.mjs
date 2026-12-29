@@ -32,6 +32,37 @@ await browserFixture("feedback-browser", async (a, open, origin) =>
     assert(await a.getByLabel("Ask for feedback").isChecked());
     await a.getByText("Request feedback", { exact: true }).click();
     await b.locator(".teamQuestions").getByText(question).waitFor();
+    await a.evaluate(() => window.reportVersion());
+    await b.getByText(/Ali \/ bbbbbbbb/).waitFor();
+    const click = (name) =>
+      b.getByRole("button", { name, exact: true }).click();
+    assert.deepEqual(await b.evaluate(() => window.calls), []);
+    await click("Test pushed version");
+    await b.getByText(/reported a different commit/).waitFor();
+    await b.getByText(/Downloaded from origin\/lighting/).waitFor();
+    await b.screenshot({ path: ".context/screens/test-shared.png" });
+    await click("Test version");
+    await b
+      .getByRole("dialog", { name: "Confirm action" })
+      .getByText("Cancel")
+      .click();
+    assert.equal(await b.evaluate(() => window.started), undefined);
+    await click("Test version");
+    await click("Continue");
+    const launch = await b.evaluate(() => window.started);
+    assert.equal(launch.run.sha, "a".repeat(40));
+    assert.equal(launch.run.shared, true);
+    assert.equal(launch.program.name, "preview");
+    assert.equal(launch.run.tracking, "refs/remotes/origin/lighting");
+    await b.evaluate(() => (window.offline = true));
+    await click("Test pushed version");
+    await b.getByText(/Cannot verify/).waitFor();
+    assert(
+      await b
+        .getByRole("button", { name: "Test version", exact: true })
+        .isDisabled(),
+    );
+    await click("Cancel");
     await b.locator(".requestFilter").click();
     assert.equal(await b.locator(".sharedSpace").count(), 1);
     await b.locator(".teamQuestions button").click();

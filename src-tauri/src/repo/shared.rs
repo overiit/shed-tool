@@ -120,7 +120,7 @@ pub(super) fn remote_head(root: &Path, remote: &str, name: &str) -> Result<Optio
         .map(|(id, _)| id.to_owned()))
 }
 
-fn check(root: &Path, name: &str, remote: &str) -> (&'static str, Option<String>) {
+pub(super) fn check(root: &Path, name: &str, remote: &str) -> (&'static str, Option<String>) {
     if remote.is_empty() {
         return ("unconfigured", None);
     }
