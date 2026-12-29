@@ -449,6 +449,7 @@ export function Composer({
 }
 type FeedProps = {
   currentVersion?: React.ReactNode;
+  runningVersion?: boolean;
   suggestWorkspace?: (prompt: string) => void;
   actions: (name: string, cmd: string) => void;
   ws: Workspace;
@@ -463,6 +464,7 @@ type FeedProps = {
 };
 export function Feed({
   currentVersion,
+  runningVersion,
   suggestWorkspace,
   actions,
   ws,
@@ -726,8 +728,8 @@ export function Feed({
                   <Chips items={m.attachments} show={preview} />
                 ))}
               {m === end &&
-                m.role === "assistant" &&
-                m.state === "done" &&
+                (runningVersion ||
+                  (m.role === "assistant" && m.state === "done")) &&
                 currentVersion}
               {m.checkpoint && (
                 <div className="row">

@@ -40,7 +40,21 @@ test("local approvals are bound to an exact command in one checkout", () => {
     expect(approved(root, [{ ...run, title: "Different" }])).toEqual({});
     assignShortcut(root, root, build, "build");
     expect(approved(root, entries)).toEqual({ run, build });
+    const check = entry("action", "Tests", "bun test");
+    assignShortcut(root, root, check, "test");
+    expect(shortcuts(root, entries).lapsed).toBeUndefined();
+    expect(approved(root, [...entries, check])).toEqual({
+      run,
+      build,
+      test: check,
+    });
     assignShortcut(root, root, before, "prepare");
+    expect(approved(root, [...entries, check])).toEqual({
+      prepare: before,
+      build,
+      test: check,
+    });
+    assignShortcut(root, root, check, "");
     expect(approved(root, entries)).toEqual({ prepare: before, build });
     const renamed = [run, build, { ...before, title: "Peer update" }];
     expect(shortcuts(root, renamed).lapsed).toBe("prepare");

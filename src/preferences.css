@@ -798,6 +798,13 @@
   color: var(--text);
   min-height: 30px;
 }
+.playCurrent .runLog time {
+  color: var(--muted);
+  font-size: 11px;
+}
+.playCurrent .runLog.failure {
+  color: var(--error, #ee9388);
+}
 .shortcutField {
   display: grid;
   gap: 6px;
