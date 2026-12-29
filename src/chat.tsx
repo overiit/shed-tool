@@ -520,6 +520,7 @@ export function Composer({
   );
 }
 type FeedProps = {
+  welcome?: React.ReactNode;
   openRunnerHelp?: (page: "Runners" | "Changes" | "Files") => void;
   currentVersion?: React.ReactNode;
   runningVersion?: boolean;
@@ -538,6 +539,7 @@ type FeedProps = {
   repeat: () => void;
 };
 export function Feed({
+  welcome,
   openRunnerHelp,
   currentVersion,
   runningVersion,
@@ -598,26 +600,27 @@ export function Feed({
       }}
     >
       <div className="measure">
-        {!rows.length && (
-          <div className="empty">
-            <img src="/shed.svg" width="48" alt="" />
-            <h1>
-              {chat.investigation
-                ? "What should we investigate?"
-                : "What would you like to work on?"}
-            </h1>
-            <p>
-              {chat.branch} / {providers[chat.agent]}
-            </p>
-            <small>
-              {chat.privateChat
-                ? "Messages and notes stay out of team sync. Agents still use your local sign-in and can change shared files."
-                : chat.investigation
-                  ? "Ask for ideas or attach references. Suggestions stay off the board until you choose them."
-                  : "Use @ for files and folders. Comments stay with your team."}
-            </small>
-          </div>
-        )}
+        {!rows.length &&
+          (welcome ?? (
+            <div className="empty">
+              <img src="/shed.svg" width="48" alt="" />
+              <h1>
+                {chat.investigation
+                  ? "What should we investigate?"
+                  : "What would you like to work on?"}
+              </h1>
+              <p>
+                {chat.branch} / {providers[chat.agent]}
+              </p>
+              <small>
+                {chat.privateChat
+                  ? "Messages and notes stay out of team sync. Agents still use your local sign-in and can change shared files."
+                  : chat.investigation
+                    ? "Ask for ideas or attach references. Suggestions stay off the board until you choose them."
+                    : "Use @ for files and folders. Comments stay with your team."}
+              </small>
+            </div>
+          ))}
         {rows.map((m) => {
           const replies = all.filter((x) => x.parent === m.id && !x.pin);
           const gallery =

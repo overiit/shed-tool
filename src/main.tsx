@@ -1,3 +1,4 @@
+import { TeamArrival } from "./TeamArrival";
 import {
   canDiscover,
   saveDiscovered,
@@ -2045,6 +2046,35 @@ function Workbench({
     more: () => setModal("Project actions"),
   });
   const isNew = page === "New workspace";
+  const arrival =
+    showConnection &&
+    ws.session &&
+    !ws.session.owner &&
+    ws.readyToCopy &&
+    p.config &&
+    page === "Chat" &&
+    shelf !== "page" &&
+    !chat.privateChat &&
+    !chat.investigation &&
+    !p.messages.some((m) => m.thread === chat.id && !m.parent) ? (
+      <TeamArrival
+        ws={ws}
+        server={projectLabel({
+          id: ws.id,
+          path: ws.key,
+          server: serverBase(p.config.url),
+        })}
+        dismiss={() => showLinked(false)}
+        browse={() => {
+          showLinked(false);
+          void go("Team work");
+        }}
+        open={(item) => {
+          if (item.type === "handoff") return follow(item);
+          void go(item.type === "task" ? "Tasks" : "Docs", item.id);
+        }}
+      />
+    ) : undefined;
   const showWorkspaceTabs = !isNew && !pages.includes(page);
   const composer = (c: Chat, start = false) => (
     <Composer
@@ -3679,7 +3709,7 @@ function Workbench({
                     </>
                   )}
                 </header>
-                {showConnection && p.config && ws.session && (
+                {showConnection && !arrival && p.config && ws.session && (
                   <section
                     className="connectedProject row"
                     aria-label="Project connected"
@@ -3894,6 +3924,7 @@ function Workbench({
                       {page === "Chat" && shelf !== "page" && (
                         <section className="conversation channel flexcol grow">
                           <Feed
+                            welcome={arrival}
                             openRunnerHelp={(page) =>
                               page === "Runners" ? panel(page) : go(page)
                             }

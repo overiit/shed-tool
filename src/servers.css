@@ -1501,3 +1501,104 @@
 .chooseDestination .projectLocations button svg {
   color: var(--accent);
 }
+
+.teamArrival {
+  max-width: 700px;
+  margin: clamp(18px, 6vh, 85px) auto;
+  overflow-wrap: anywhere;
+}
+.teamArrival .connectedProject {
+  padding: 0;
+  background: none;
+  border: none;
+}
+.teamArrival h1 {
+  font-size: clamp(20px, 2vw, 27px);
+  letter-spacing: -0.03em;
+  margin: 18px 0 8px;
+  font-weight: 550;
+}
+.teamArrival p,
+.teamArrival small {
+  color: var(--muted);
+  margin: 0 0 14px;
+}
+.teamArrival .connectedProject small,
+.arrivalItem small {
+  margin: 0;
+}
+.teamArrival > small {
+  margin-top: 18px;
+  display: block;
+}
+.teamArrival .arrivalItem {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto 16px;
+  height: auto;
+  padding: 13px 6px;
+  gap: 12px;
+  align-items: center;
+  text-align: left;
+  border-radius: 0;
+  border-bottom: 1px solid var(--line);
+  white-space: normal;
+}
+.arrivalItem > span:first-of-type {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.arrivalItem > span:first-of-type > * {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.arrivalItem > svg:first-child {
+  color: var(--accent);
+}
+.arrivalItem > span:last-of-type {
+  font-size: 12px;
+}
+@media (max-width: 760px), (max-height: 800px) {
+  .teamArrival {
+    margin: 8px auto;
+  }
+  .teamArrival h1 {
+    margin: 10px 0 4px;
+    font-size: 21px;
+  }
+  .teamArrival p {
+    margin-bottom: 6px;
+  }
+  .teamArrival .arrivalItem {
+    padding: 9px 3px;
+    gap: 6px;
+  }
+  .teamArrival > small {
+    margin-top: 10px;
+  }
+  .teamArrival .connectedProject {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .teamArrival .connectedProject small {
+    flex: 1 1 98px;
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+@media (max-width: 620px) {
+  .teamArrival .arrivalItem {
+    grid-template-columns: minmax(0, 1fr) auto 14px;
+  }
+  .arrivalItem > svg:first-child {
+    display: none;
+  }
+  .arrivalItem > span:last-of-type {
+    color: var(--accent);
+  }
+}

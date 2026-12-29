@@ -185,6 +185,34 @@ await browserFixture("join-browser", async (a, open, origin) =>
           await notice.getByTitle("Dismiss connection notice").click();
           await p.setViewportSize({ width: 1440, height: 940 });
         } else {
+          const arrival = p.getByRole("region", {
+            name: "Welcome to the team",
+          });
+          await arrival
+            .getByRole("button", { name: /Test the counter/ })
+            .waitFor();
+          assert.equal(await arrival.getByText("Local only").count(), 0);
+          await arrival
+            .getByRole("button", { name: /Dinner lighting/ })
+            .waitFor();
+          await arrival
+            .getByRole("button", { name: /Your first playtest/ })
+            .waitFor();
+          await snap("team-arrival");
+          await p.setViewportSize({ width: 490, height: 720 });
+          assert(
+            await arrival.evaluate((el) => el.clientWidth >= el.scrollWidth),
+          );
+          await snap("arrival-narrow");
+          await p.setViewportSize({ width: 1440, height: 940 });
+          await arrival
+            .getByRole("button", { name: /Test the counter/ })
+            .click();
+          await label("Title").waitFor();
+          assert.equal(await label("Title").inputValue(), "Test the counter");
+          await p.keyboard.press("Escape");
+          await p.getByTitle("Back", { exact: true }).click();
+          await arrival.waitFor();
           await notice.getByRole("button", { name: "View team work" }).click();
         }
         await notice.waitFor({ state: "hidden" });
@@ -201,7 +229,53 @@ await browserFixture("join-browser", async (a, open, origin) =>
           await visibility.filter({ hasText: "Visible to team" }).waitFor();
         }
         await p.locator(".navscroll").getByText("Tasks").first().click();
-        if (owner) await task("Test the counter");
+        if (owner) {
+          await task("Test the counter");
+          const headers = { authorization: "Bearer " + key };
+          const rows = await fetch(new URL("v1/projects", url), {
+            headers,
+          }).then((r) => r.json());
+          const project = rows.find((p) => p.name === "Kitchen Studio");
+          assert(project);
+          const endpoint =
+            new URL(project.path, url).href +
+            "/v1/projects/" +
+            project.id +
+            "/events";
+          for (const data of [
+            {
+              type: "doc",
+              title: "Your first playtest",
+              body: "Start by playing the saved version.",
+            },
+            {
+              type: "handoff",
+              title: "Dinner lighting",
+              body: "c88ad103".repeat(5),
+              branch: "lighting",
+              handoffNote: "Can you read the menu?",
+            },
+          ]) {
+            const result = await fetch(endpoint, {
+              method: "POST",
+              headers,
+              body: JSON.stringify({
+                id: crypto.randomUUID(),
+                deviceId: "device-review",
+                nickname: "Robin",
+                branch: data.branch || "project",
+                kind: "entry",
+                payload: {
+                  id: crypto.randomUUID(),
+                  files: [],
+                  updated: Date.now(),
+                  ...data,
+                },
+              }),
+            });
+            assert.equal(result.status, 201);
+          }
+        }
         await p
           .locator(".taskCard")
           .filter({ hasText: "Test the counter" })
