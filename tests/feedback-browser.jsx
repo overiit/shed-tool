@@ -1,4 +1,4 @@
-import { useTerminalPool } from "../src/terminal";
+import { useTerminalPool, stopTerminal } from "../src/terminal";
 import { emit } from "@tauri-apps/api/event";
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
@@ -20,6 +20,27 @@ const local = [
 ];
 function Fixture() {
   const terminals = useTerminalPool();
+  window.shell = (mode) => {
+    window.mode = mode;
+    window.input = [];
+    window.releaseInput = undefined;
+    window.shellFailed = false;
+    terminals.start(ws, {
+      id: crypto.randomUUID(),
+      root: "/demo",
+      preview: {
+        branch: "lighting",
+        sha: "89ab3201955d42af6ceedd9d6f89d22f80041b25",
+        tracking: "refs/remotes/origin/lighting",
+        shared: true,
+        remote: false,
+        approved: true,
+      },
+      cmd: "test app",
+    });
+  };
+  window.shellFailed = !!terminals.tabs.at(-1)?.launchFailed;
+  window.stopShell = () => stopTerminal(terminals.tabs.at(-1));
   const [preview, review] = useState();
   const [parent, select] = useState();
   const [, render] = useState(0);
@@ -119,7 +140,15 @@ mockIPC(
   (cmd, { service, op, args }) => {
     if (service === "pty") {
       if (op === "reservePreview" || op === "close" || op === "resize") return;
+      if (op === "stop") return;
+      if (op === "input") {
+        window.input.push(args.data);
+        if (window.mode === "failed input") throw Error("Input rejected");
+        return new Promise((resolve) => (window.releaseInput = resolve));
+      }
       if (op === "start") {
+        if (window.mode === "failed start") throw Error("Command unavailable");
+        if (window.mode) return { initial: "test app & exit" };
         if (!args.preview?.shared) throw Error("Expected shared preview");
         return new Promise((resolve) => {
           window.launch = async () => {

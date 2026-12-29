@@ -106,6 +106,29 @@ await browserFixture("feedback-browser", async (a, open, origin) =>
     assert(!JSON.stringify(outgoing).includes("sentinel"));
     assert.equal(await localDraft.inputValue(), "private draft sentinel");
     await a.screenshot({ path: ".context/screens/team-review-result.png" });
+    for (const mode of ["failed start", "failed input", "cancel", "success"]) {
+      await a.evaluate((mode) => window.shell(mode), mode);
+      if (mode.startsWith("failed"))
+        await a.waitForFunction(() => window.shellFailed);
+      else {
+        await a.waitForFunction(() => !!window.releaseInput);
+        assert.equal(await a.locator(".testResult button").count(), 0);
+        if (mode === "cancel") await a.evaluate(() => window.stopShell());
+        await a.evaluate(() => window.releaseInput());
+      }
+      if (mode !== "failed start")
+        assert.deepEqual(await a.evaluate(() => window.input), [
+          "test app & exit",
+        ]);
+      if (mode !== "success")
+        assert.equal(await a.locator(".testResult button").count(), 0);
+    }
+    await a.getByRole("button", { name: "Pass", exact: true }).click();
+    await a.getByRole("button", { name: "Continue", exact: true }).click();
+    await b
+      .locator(".teamQuestions")
+      .getByText(/1 Pass \/ 1 Needs work/)
+      .waitFor();
     await localDraft.fill("");
     await b.getByTitle("Close thread").click();
     await b.evaluate(() => (window.offline = true));

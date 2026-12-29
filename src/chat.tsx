@@ -859,10 +859,11 @@ function TestResult({ ws, request }: { ws: Workspace; request: Message }) {
           No local test for this request yet. Choose Test pushed version in Team
           work, or reply without testing.
         </small>
-      ) : launch.sent ? (
+      ) : launch.reply ? (
         <small>
-          Result submitted for {launch.sha.slice(0, 8)}. Start a new test to
-          report again.
+          {launch.reply.sharedProject
+            ? "Result shared for " + launch.sha.slice(0, 8) + "."
+            : "Waiting to sync your result. See Sync status for details."}
         </small>
       ) : (
         <>
@@ -870,6 +871,12 @@ function TestResult({ ws, request }: { ws: Workspace; request: Message }) {
             Test command started for <code>{launch.sha.slice(0, 8)}</code>. Only
             report what you checked.
           </small>
+          {!!launch.exit && (
+            <small role="status">
+              Command exited with code {launch.exit}. Reply without a result if
+              you could not test it.
+            </small>
+          )}
           {ws.readyToCopy ? (
             <div className="row wrap">
               {(["Pass", "Needs work"] as const).map((value) => (

@@ -127,9 +127,9 @@ test("a result must reference a specific request, source and valid full revision
     { ...report, tested: "0".repeat(40) },
   ])
     expect(readFeedback(invalid)).toBeUndefined();
-  expect(requestsFor([message, note, source])[0].latest).toEqual({
-    ...report,
-    by: note.author,
+  expect(requestsFor([message, note, source])[0].summary).toEqual({
+    tested: run.sha,
+    text: note.author + " / Pass / ffffffff",
   });
   for (const change of [
     { parent: "other" },
@@ -139,7 +139,7 @@ test("a result must reference a specific request, source and valid full revision
     { branch: "dev" },
   ])
     expect(
-      requestsFor([note, source, { ...message, ...change }])[0].latest,
+      requestsFor([note, source, { ...message, ...change }])[0].summary,
     ).toBeUndefined();
 });
 test("launch is local to the connected team and cannot count future requests or private chats", () => {
@@ -158,7 +158,7 @@ test("launch is local to the connected team and cannot count future requests or 
   expect(testFor(ws, request)).toBeUndefined();
   const late = { ...request, id: "other" };
   p.messages.push(late);
-  started!();
+  started!.started();
   expect(testFor(ws, request)?.sha).toBe(run.sha);
   expect(testFor(ws, late)).toBeUndefined();
   ws.client = { ...ws.client } as typeof ws.client;
@@ -172,10 +172,10 @@ test("a new launch, closure or private switch invalidates an open confirmation",
       called = true;
       return false;
     };
-    prepareReview(ws, run)!();
+    prepareReview(ws, run)!.started();
     await shareResult(ws, request, "Pass", async () => {
       if (why === "launch")
-        prepareReview(ws, { ...run, sha: "a".repeat(40) })!();
+        prepareReview(ws, { ...run, sha: "a".repeat(40) })!.started();
       if (why === "close") p.messages.push({ ...close, thread: chat.id });
       if (why === "private") chat.privateChat = true;
       if (why === "offline") ws.status = "Offline";
@@ -184,4 +184,35 @@ test("a new launch, closure or private switch invalidates an open confirmation",
     });
     expect(called).toBe(false);
   }
+});
+
+test("conflicting reports stay visible in a consistent order across peers", () => {
+  const make = (
+    verdict: "Pass" | "Needs work",
+    id: string,
+    at: number,
+    tested = run.sha,
+  ) => {
+    const feedback = { verdict, request: note.id, tested };
+    return { ...note, id, at, feedback, text: resultText(feedback) };
+  };
+  const rows = [
+    note,
+    source,
+    make("Pass", "one", 2),
+    make("Needs work", "two", 2),
+    make("Pass", "old", 1, "a".repeat(40)),
+  ];
+  const summary = requestsFor(rows)[0].summary!;
+  expect(summary.text).toContain("1 Pass / 1 Needs work");
+  expect(summary.text).toContain("more versions");
+  expect(requestsFor(rows.reverse())[0].summary).toEqual(summary);
+});
+test("failed replacement does not discard an earlier start or claim its new SHA", () => {
+  const { ws, request } = setup();
+  const ticket = prepareReview(ws, run)!;
+  ticket.started();
+  ticket.exited(2);
+  prepareReview(ws, { ...run, sha: "a".repeat(40) })!.exited(1);
+  expect(testFor(ws, request)).toMatchObject({ sha: run.sha, exit: 2 });
 });

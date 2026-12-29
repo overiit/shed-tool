@@ -488,7 +488,7 @@ export function SharedWorkspaces({
                     <div className="teamQuestions">
                       {byBranch
                         .get(name)
-                        ?.map(({ source, request, latest }) => {
+                        ?.map(({ source, request, summary }) => {
                           const test = testFor(ws, request);
                           return (
                             <button
@@ -504,16 +504,15 @@ export function SharedWorkspaces({
                                   Feedback requested by {request.author}
                                 </small>
                                 <strong>{question(request)}</strong>
-                                {latest && (
+                                {summary && (
                                   <small
                                     className="lastResult"
-                                    title={latest.tested}
+                                    title={summary.tested}
                                   >
-                                    {latest.by} / {latest.verdict} /{" "}
-                                    {latest.tested.slice(0, 8)}
+                                    {summary.text}
                                   </small>
                                 )}
-                                {test && !test.sent && (
+                                {test && !test.reply && (
                                   <small>
                                     Share your result for {test.sha.slice(0, 8)}
                                   </small>

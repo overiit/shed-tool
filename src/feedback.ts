@@ -8,7 +8,7 @@ export type Feedback = "requested" | { close: string } | Review;
 export type Request = {
   source: Message;
   request: Message;
-  latest?: Review & { by: string };
+  summary?: { tested: string; text: string };
 };
 
 function commit(value: unknown): value is string {
@@ -53,7 +53,10 @@ export function readFeedback(value: unknown): Feedback | undefined {
 export function requestsFor(messages: Message[]) {
   const byId = new Map(messages.map((m) => [m.id, m]));
   const closed = new Set<string>();
-  const results = new Map<string, Review & { by: string }>();
+  const results = new Map<
+    string,
+    (Review & Pick<Message, "id" | "at" | "author">)[]
+  >();
   const active = new Map<string, Request>();
   for (const m of messages) {
     if (
@@ -85,8 +88,11 @@ export function requestsFor(messages: Message[]) {
         target.parent === m.parent &&
         target.branch === m.branch &&
         m.text === resultText(m.feedback)
-      )
-        results.set(target.id, { ...m.feedback, by: m.author });
+      ) {
+        let list = results.get(target.id);
+        if (!list) results.set(target.id, (list = []));
+        list.push({ ...m.feedback, id: m.id, author: m.author, at: m.at });
+      }
       continue;
     }
     const target = byId.get(m.feedback.close);
@@ -97,9 +103,29 @@ export function requestsFor(messages: Message[]) {
     )
       closed.add(target.id);
   }
-  for (const [id, result] of results) {
+  for (const [id, replies] of results) {
     const row = active.get(id);
-    if (row) row.latest = result;
+    if (!row) continue;
+    const latest = replies.reduce((prev, cur) =>
+      cur.at > prev.at || (cur.at === prev.at && cur.id > prev.id) ? cur : prev,
+    );
+    const { tested, verdict } = latest;
+    const matching = replies.filter((m) => m.tested === tested);
+    const pass = matching.filter((m) => m.verdict === "Pass").length;
+    const others = matching.length < replies.length;
+    const text =
+      matching.length === 1
+        ? latest.author + " / " + verdict
+        : pass + " Pass / " + (matching.length - pass) + " Needs work";
+    row.summary = {
+      tested,
+      text:
+        (others ? "Latest: " : "") +
+        text +
+        " / " +
+        tested.slice(0, 8) +
+        (others ? " (more versions in thread)" : ""),
+    };
   }
   return [...active.values()]
     .filter((r) => !closed.has(r.request.id))
@@ -119,8 +145,8 @@ type Launch = {
   thread: string;
   parent: string;
   text: string;
-  started: boolean;
-  sent?: boolean;
+  exit?: number;
+  reply?: Message;
 };
 const launches = new WeakMap<
   NonNullable<Workspace["client"]>,
@@ -159,7 +185,7 @@ export function prepareReview(ws: Workspace, run: PrimaryRun) {
     return;
   let records = launches.get(client);
   if (!records) launches.set(client, (records = new WeakMap()));
-  const pending: Launch[] = [];
+  const pending = new Map<Message, Launch>();
   for (const pair of requestsFor(ws.p.messages)) {
     if (pair.request.branch !== run.branch || !matches(ws, pair)) continue;
     const { branch, thread, text } = pair.request;
@@ -169,24 +195,28 @@ export function prepareReview(ws: Workspace, run: PrimaryRun) {
       thread,
       parent: pair.source.id,
       text,
-      started: false,
     };
-    records.set(pair.request, launch);
-    pending.push(launch);
+    pending.set(pair.request, launch);
   }
-  if (!pending.length) return;
-  ws.render();
-  return () => {
-    if (ws.client !== client) return;
-    for (const entry of pending) entry.started = true;
-    ws.render();
+  if (!pending.size) return;
+  return {
+    started() {
+      if (ws.client !== client) return;
+      for (const [request, launch] of pending) records.set(request, launch);
+      ws.render();
+    },
+    exited(code: number) {
+      if (ws.client !== client) return;
+      for (const launch of pending.values()) launch.exit = code;
+      ws.render();
+    },
   };
 }
 
 export function testFor(ws: Workspace, request: Message) {
   const launch = ws.client && launches.get(ws.client)?.get(request);
   if (
-    launch?.started &&
+    launch &&
     request.feedback === "requested" &&
     launch.thread === request.thread &&
     launch.parent === request.parent &&
@@ -206,7 +236,7 @@ export async function shareResult(
   confirm: (prompt: string) => Promise<boolean>,
 ) {
   const launch = testFor(ws, request);
-  if (!launch || launch.sent || !ws.readyToCopy) return;
+  if (!launch || launch.reply || !ws.readyToCopy) return;
   const report = { request: request.id, tested: launch.sha, verdict };
   const text = resultText(report);
   if (
@@ -225,14 +255,17 @@ export async function shareResult(
     !chat ||
     !matches(ws, pair) ||
     !ws.readyToCopy ||
-    launch.sent ||
+    launch.reply ||
     testFor(ws, request) !== launch
   )
     return ws.notify(
       "The request, test or connection changed. Review it again.",
     );
-  if (ws.postComment(chat, launch.parent, text, [], { feedback: report })) {
-    launch.sent = true;
+  const reply = ws.postComment(chat, launch.parent, text, [], {
+    feedback: report,
+  });
+  if (reply) {
+    launch.reply = reply;
     ws.render();
   }
 }

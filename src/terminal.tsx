@@ -34,7 +34,7 @@ export type TerminalTab = {
   cmd?: string;
   program?: Program;
   preview?: PrimaryRun;
-  onStarted?: () => void;
+  review?: ReturnType<typeof prepareReview>;
   name?: string;
   exit?: number;
   stopped?: boolean;
@@ -54,8 +54,8 @@ export function useTerminalPool() {
   ) => {
     const mount = document.createElement("div");
     mount.style.display = "contents";
-    const onStarted = tab.preview && prepareReview(project, tab.preview);
-    update((prev) => [...prev, { ...tab, project, mount, onStarted }]);
+    const review = tab.preview && prepareReview(project, tab.preview);
+    update((prev) => [...prev, { ...tab, project, mount, review }]);
   };
   const hosts = tabs.map((t) =>
     createPortal(
@@ -66,7 +66,7 @@ export function useTerminalPool() {
         program={t.program}
         report={t.report}
         preview={t.preview}
-        onStarted={t.onStarted}
+        onStarted={t.review?.started}
         before={
           t.shortcut === "build" || t.shortcut === "test"
             ? () => checks.before(t)
@@ -85,6 +85,7 @@ export function useTerminalPool() {
             : undefined
         }
         ended={(exit, launchFailed, log, metadata) => {
+          t.review?.exited(exit);
           checks.finished(t.id, exit, log || "", metadata);
           t.project.changedRoots.add(t.root);
           update((prev) =>
