@@ -40,6 +40,7 @@ export function Pop({
             el.hidePopover();
             return;
           }
+          onOpen?.();
           el.showPopover();
           const above = r.top > innerHeight - r.bottom;
           Object.assign(el.style, {
@@ -64,7 +65,6 @@ export function Pop({
         popover="auto"
         onToggle={(e) => {
           if (e.newState === "closed") onDismiss?.();
-          else onOpen?.();
         }}
         role="dialog"
         aria-label={title}

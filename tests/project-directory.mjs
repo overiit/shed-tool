@@ -66,6 +66,10 @@ await browserFixture("join-browser", async (p, open, origin) =>
     await available.getByText("Checking folders...").first().waitFor();
     assert(await available.locator("button").first().isDisabled());
     assert.equal(await available.getByText("Download").count(), 0);
+    await search.fill("film");
+    await search.press("Enter");
+    assert(await search.isVisible());
+    await search.fill("");
     assert.equal(await p.evaluate(() => window.reads), 1);
     await p.evaluate(() => window.finishScan());
     await available.getByText("Link folder").waitFor();
@@ -127,10 +131,11 @@ await browserFixture("join-browser", async (p, open, origin) =>
     await snap("project-directory-linked");
     await p.keyboard.press("Escape");
     await search.waitFor({ state: "hidden" });
-    await p.route("**/v1/projects?view=directory", (route) => route.abort(), {
-      times: 1,
-    });
+    const route = /\/v1\/projects\?view=directory$/;
+    await p.route(route, (req) => req.abort());
     await menu();
+    await p.getByText(/Playtest team unavailable/).waitFor();
+    await p.unroute(route);
     await click("Retry servers");
     await available.getByText("Cinematics").waitFor();
     console.log(

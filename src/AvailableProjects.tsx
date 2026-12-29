@@ -14,6 +14,7 @@ export type Destination = {
   folder?: string;
   repo: string;
   download: boolean;
+  incomplete: boolean;
 };
 type Result = {
   server: string;
@@ -27,8 +28,13 @@ function readRemote(path: string) {
   if (active) return active;
   const scan = git<string | null>(path, "remoteUrl").catch(() => null);
   scans.set(path, scan);
+  const clear = () => {
+    if (scans.get(path) === scan) scans.delete(path);
+  };
+  const timer = window.setTimeout(clear, 30000);
   void scan.then(() => {
-    window.setTimeout(() => scans.delete(path), 4000);
+    window.clearTimeout(timer);
+    window.setTimeout(clear, 4000);
   });
   return scan;
 }
@@ -74,7 +80,10 @@ export function AvailableProjects({
   const [remotes, found] = useState<Record<string, string>>({});
   const [incomplete, missingFolder] = useState(false);
   const [attempt, retry] = useState(0);
-  const folders = items.map((p) => p.path);
+  const folders = [...new Set(items.map((p) => p.path).filter(Boolean))];
+  const scope = JSON.stringify(
+    items.map((ref) => [ref.path, ref.server, ref.projectId]),
+  );
   useEffect(() => {
     set([]);
     wait(true);
@@ -137,7 +146,7 @@ export function AvailableProjects({
         if (!signal.aborted) wait(false);
       });
     return () => controller.abort();
-  }, [attempt]);
+  }, [attempt, scope]);
   const checking = folders.some((path) => !Object.hasOwn(remotes, path));
   const linked = new Set(
     items.map((item) => item.server + "#" + item.projectId),
@@ -166,14 +175,15 @@ export function AvailableProjects({
             const local = matchingFolders(row.repo, folders, remotes);
             const folder = local.length === 1 ? local[0] : undefined;
             const pending = !!row.repo && checking;
-            const download =
-              !pending && !incomplete && !!row.repo && !local.length;
+            const download = !pending && !!row.repo && !local.length;
             const action = pending
               ? "Checking folders..."
               : folder
                 ? "Link folder"
                 : download
-                  ? "Download"
+                  ? incomplete
+                    ? "Choose copy"
+                    : "Download"
                   : row.repo
                     ? "Choose folder"
                     : "Add";
@@ -181,6 +191,7 @@ export function AvailableProjects({
               <button
                 key={row.id}
                 type="button"
+                data-project
                 disabled={pending}
                 title={row.name + " / " + label}
                 onClick={() =>
@@ -190,6 +201,7 @@ export function AvailableProjects({
                     repo: row.repo,
                     folder,
                     download,
+                    incomplete,
                   })
                 }
               >

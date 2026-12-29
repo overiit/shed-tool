@@ -33,7 +33,7 @@ await desktop(
     await snap("switch-compact");
     assert(await recent.evaluate((el) => el.clientWidth >= el.scrollWidth));
     await label("Find a project").fill("no-such-project");
-    await recent.getByText("No recent projects match.").waitFor();
+    await recent.getByText("No matching projects.").waitFor();
     await label("Find a project").fill("demo");
     await p.keyboard.press("Enter");
     await p

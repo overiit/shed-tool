@@ -681,6 +681,14 @@ export function Servers({
         ) : selected ? (
           <>
             <h3>{selected.name}</h3>
+            {destination?.incomplete &&
+              selected.id === destination.projectId &&
+              clone && (
+                <small role="status">
+                  Some recent folders could not be checked. If you already have
+                  this project, choose I have the folder.
+                </small>
+              )}
             <ServerIdentity url={host!.url} />
             {selected.repo ? (
               <small>
