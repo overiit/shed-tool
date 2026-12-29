@@ -279,6 +279,15 @@ button .attachPlus svg:last-child {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.chatVisibility > span[data-live] {
+  color: var(--accent);
+}
+.chatVisibility:has(> span[data-live]) {
+  flex-wrap: wrap;
+}
+.chatVisibility:has(> span[data-live]) > span {
+  white-space: normal;
+}
 .composer .chatVisibility button {
   margin-left: auto;
   white-space: nowrap;

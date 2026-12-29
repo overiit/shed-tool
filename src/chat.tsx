@@ -88,7 +88,58 @@ function RunStatus({ message }: { message: Message }) {
     </button>
   );
 }
+function ConversationScope({
+  ws,
+  chat,
+  typing,
+  start,
+  newConversation,
+}: {
+  ws: Workspace;
+  chat: Chat;
+  typing: boolean;
+  start: boolean;
+  newConversation?: () => void;
+}) {
+  const linked = !!ws.p.config?.projectId;
+  const team = linked && !chat.privateChat;
+  const wasShared = !linked && !chat.privateChat && ws.p.previousLink;
+  const status = chat.privateChat
+    ? "File edits still affect the project."
+    : wasShared
+      ? "Earlier messages may still be visible to teammates."
+      : !team
+        ? "No team sync"
+        : !ws.client || ws.status !== "Connected"
+          ? "Offline. Check sync before sending."
+          : typing
+            ? "Draft visible while typing"
+            : !start && ws.client.config.shareTyping === true
+              ? "Draft preview paused"
+              : "Messages and files shared on send";
+  return (
+    <div className="chatVisibility">
+      {team || wasShared ? <Users /> : <LockKeyhole />}
+      <strong>
+        {team ? "Visible to team" : wasShared ? "Sync off" : "Only you"}
+      </strong>
+      <span title={status} data-live={typing || undefined}>
+        {status}
+      </span>
+      {newConversation && (linked || chat.privateChat) && (
+        <button type="button" onClick={newConversation}>
+          {chat.privateChat
+            ? linked
+              ? "New team chat"
+              : "New local chat"
+            : "New private chat"}
+        </button>
+      )}
+    </div>
+  );
+}
 export function Composer({
+  onTyping,
   openPool,
   newConversation,
   onSettled,
@@ -105,6 +156,7 @@ export function Composer({
   branch,
   start = false,
 }: {
+  onTyping?: (field: HTMLTextAreaElement) => void;
   openPool?: () => void;
   onSettled?: () => void;
   newConversation?: () => void;
@@ -206,27 +258,14 @@ export function Composer({
       data-private-chat={chat.privateChat || undefined}
       {...fileDrop((items) => add(...items))}
     >
-      {(chat.privateChat || ws?.p.config?.projectId) && (
-        <div className="chatVisibility">
-          {chat.privateChat ? <LockKeyhole /> : <Users />}
-          <strong>{chat.privateChat ? "Private chat" : "Team chat"}</strong>
-          <span>
-            {chat.privateChat
-              ? "Hidden from team sync"
-              : ws?.client
-                ? "Shared with " + (ws.session?.project.name || "your team")
-                : "Team sync disconnected"}
-          </span>
-          {newConversation && (
-            <button type="button" onClick={newConversation}>
-              {chat.privateChat
-                ? ws?.p.config?.projectId
-                  ? "New team chat"
-                  : "New local chat"
-                : "New private chat"}
-            </button>
-          )}
-        </div>
+      {ws && (
+        <ConversationScope
+          ws={ws}
+          chat={chat}
+          typing={!!onTyping}
+          start={start}
+          newConversation={newConversation}
+        />
       )}
       {chat.investigation && (
         <div className="researchMode row">
@@ -356,6 +395,7 @@ export function Composer({
         }}
         onChange={(e) => {
           chat.draft = e.target.value;
+          onTyping?.(e.currentTarget);
           refresh();
         }}
         onPaste={(e) => {

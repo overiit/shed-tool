@@ -1,3 +1,4 @@
+import { hideChanges } from "./private-paths";
 import {
   noReview,
   rememberText,
@@ -1739,6 +1740,7 @@ export class Workspace {
         project: this.client.config.projectId,
         keyId: this.session.keyId,
       };
+    if (privateChat || !this.p.config) hideChanges(root);
     if (privateChat) (this.p.privateRuns ??= {})[root] = m.id;
     if (device && action)
       m.remoteAction = {

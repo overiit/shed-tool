@@ -1080,3 +1080,26 @@
 .threadMsg p {
   overflow-wrap: anywhere;
 }
+
+.presenceChoices {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 0;
+}
+.presenceChoices label.row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.presenceChoices input {
+  flex: 0 0 15px;
+  accent-color: var(--accent);
+}
+.presenceChoices small {
+  display: block;
+  line-height: 1.55;
+  color: var(--hint);
+}
