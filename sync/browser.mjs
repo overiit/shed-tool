@@ -162,10 +162,8 @@ try {
       path: join(process.env.SHED_SCREENSHOTS, "team-owner.png"),
     });
   await alice.getByLabel("Member label").fill("Playtester");
-  await button(alice, "Test on this computer").click();
-  await button(alice, "Create test invitation").click();
-  await alice.getByText("Other ways to join").click();
-  const code = await alice.locator(".inviteMember code").last().innerText();
+  await button(alice, "Create invitation").click();
+  const code = await alice.locator("code:visible").innerText();
   await button(alice, "Done").click();
   await connect(bob, code, "Bob", true);
   assert.equal(await button(bob, "Create invitation").count(), 0);
@@ -187,14 +185,13 @@ try {
   const peer = await alice.evaluate(() => window.probe.peers[0]);
   assert.equal(peer.typing, undefined);
   assert.equal(peer.x, undefined);
-  assert.equal(peer.files, undefined);
+  assert.equal(peer.files[0], "tray.glb");
   await bob.evaluate(
     (c) =>
       window.probe.connect({
         ...c,
         shareCursor: true,
         shareTyping: true,
-        shareFilenames: true,
       }),
     bobConfig,
   );
@@ -276,7 +273,7 @@ try {
   assert.equal(await alice.evaluate(() => window.probe.events.length), 0);
   await bob.unroute("**/v1/version");
   await alice.waitForFunction(() => window.probe.events.length === 2);
-  await bob.getByText("Kitchen", { exact: true }).waitFor();
+  await bob.getByText("Default", { exact: true }).waitFor();
   const text = await alice.evaluate(
     async (id) => (await window.probe.client.download(id)).text(),
     media,
