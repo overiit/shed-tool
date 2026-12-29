@@ -899,6 +899,58 @@
 .dialogbody .runReport :is(label, p, select, textarea) {
   margin: 0;
 }
+.runTask .observations {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr));
+  gap: 12px;
+}
+.runTask textarea,
+.runTask input:not([type="checkbox"]) {
+  font: inherit;
+  font-size: 14px;
+  padding: 8px;
+  line-height: 1.4;
+  min-width: 0;
+  width: 100%;
+}
+.runTask label small {
+  display: block;
+}
+.runTask .taskProof {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+  padding: 16px;
+  background: var(--side);
+}
+.runTask .taskProof .tiptap h2 {
+  font-size: 14px;
+  line-height: 1.45;
+  padding: 12px 0 0;
+  color: var(--text);
+}
+.runTask .taskProof .tiptap ol {
+  margin: 2px 0;
+}
+.runTask .taskProof .tiptap p code {
+  display: inline;
+  padding: 1px 3px;
+}
+.runTask input:not([type="checkbox"]) {
+  margin: 0;
+}
+.runTask .taskProof summary {
+  cursor: pointer;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.runTask .taskProof pre {
+  white-space: pre-wrap;
+  font: inherit;
+  line-height: 1.5;
+  margin: 12px 0 0;
+}
 .desktop .statusBar button.checksButton[data-state="failed"],
 .projectChecks .checkOutcome[data-result="Failed"] {
   color: var(--error, #ee9388);

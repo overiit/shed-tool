@@ -2222,6 +2222,7 @@ function Workbench({
     ) : modal === "Review run report" ? (
       <RunReport
         runs={reports}
+        projectTitle={projectTitle}
         initial={reportId}
         chat={chat}
         shared={!!p.config && !chat.privateChat}
