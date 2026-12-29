@@ -69,6 +69,25 @@ await browserFixture("join-browser", async (a, open, origin) =>
           await btn("Link and open");
         }
         await p.locator("dialog[open]").waitFor({ state: "hidden" });
+        const notice = p.locator(".connectedProject");
+        await notice.getByText(/Kitchen Studio is shared/).waitFor();
+        await snap(owner ? "owner-connected" : "member-connected");
+        if (owner) {
+          await notice
+            .getByRole("button", { name: "Invite to server" })
+            .click();
+          await label("Member label").waitFor();
+          await p.keyboard.press("Escape");
+          await p.setViewportSize({ width: 490, height: 720 });
+          assert(
+            await notice.evaluate((el) => el.scrollWidth <= el.clientWidth),
+          );
+          await notice.getByTitle("Dismiss connection notice").click();
+          await p.setViewportSize({ width: 1440, height: 940 });
+        } else {
+          await notice.getByRole("button", { name: "View team work" }).click();
+        }
+        await notice.waitFor({ state: "hidden" });
         await p.locator(".navscroll").getByText("Tasks").first().click();
         if (owner) await task("Test the counter");
         await p
