@@ -25,6 +25,8 @@ test("separate profiles for each server and a local checkout", () => {
 });
 test("an older linked project still uses its path key after removal from recents", () => {
   expect(profileFor(path, a, [], a)).toBe(path);
+  expect(profileFor(path, undefined, [], a)).not.toBe(path);
+  expect(profileFor(path, undefined, [{ id: path, path }], a)).not.toBe(path);
   expect(profileFor(path, b, [], a)).not.toBe(path);
   expect(
     profileFor(path, undefined, [{ path, id: path, server: a.url }]),

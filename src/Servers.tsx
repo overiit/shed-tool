@@ -136,20 +136,25 @@ export function Servers({
     const paths = Array.from(
       new Set([current, ...recent.map((p) => p.path)]),
     ).filter(Boolean);
+    let stopped = false;
     async function scan() {
-      for (let i = 0; i < paths.length; i += 4) {
-        const results = await Promise.all(
-          paths
-            .slice(i, i + 4)
-            .map(async (p) => [
-              p,
-              await git<string>(p, "remoteUrl").catch(() => ""),
-            ]),
-        );
-        found((previous) => ({ ...previous, ...Object.fromEntries(results) }));
+      while (!stopped && paths.length) {
+        const p = paths.shift()!;
+        let timer = 0;
+        const remote = await Promise.race([
+          git<string>(p, "remoteUrl").catch(() => ""),
+          new Promise<string>((resolve) => {
+            timer = window.setTimeout(() => resolve(""), 6000);
+          }),
+        ]);
+        clearTimeout(timer);
+        if (!stopped) found((prev) => ({ ...prev, [p]: remote }));
       }
     }
-    void scan();
+    for (let i = 0; i < 4; i++) void scan();
+    return () => {
+      stopped = true;
+    };
   }, []);
   async function connect(
     row: DirectoryProject,
@@ -181,7 +186,7 @@ export function Servers({
         local,
         checkout,
         { ...host!, url: target, projectId: row.id },
-        created && include,
+        include && (created || (!checkout && current === local && !config)),
       );
     } catch (e) {
       if (
@@ -203,6 +208,16 @@ export function Servers({
     fail("");
   };
   const localProjects = recent.filter((p) => !p.server);
+  const copyChoice = (
+    <label className="row">
+      <input
+        type="checkbox"
+        checked={include}
+        onChange={(e) => share(e.target.checked)}
+      />
+      Include existing tasks, docs and actions with their files
+    </label>
+  );
   const visible = rows.filter(
     (p) =>
       (p.id !== emptyRoot || config?.projectId === p.id) &&
@@ -282,7 +297,7 @@ export function Servers({
                   key: config.key,
                 };
                 if (invited) {
-                  await remember(h);
+                  await remember(h, true);
                   setHosts(await savedHosts());
                   select(h);
                   list([]);
@@ -313,16 +328,10 @@ export function Servers({
               />
             </label>
             <small>
-              {origin || "No shareable remote. Teammates need a local copy."}
+              {origin ||
+                "No download available. Give each teammate a copy of the project folder."}
             </small>
-            <label className="row">
-              <input
-                type="checkbox"
-                checked={include}
-                onChange={(e) => share(e.target.checked)}
-              />
-              Include existing tasks, docs and actions with their files
-            </label>
+            {copyChoice}
             {skipped > 0 && (
               <small>
                 {skipped} previously shared items stay with their original
@@ -387,7 +396,7 @@ export function Servers({
             <h3>{selected.name}</h3>
             <small>
               {selected.repo ||
-                "No remote. Choose a local copy of this project."}
+                "Project files are not on this server. Ask the owner for a copy, then choose its folder."}
             </small>
             <div className="seg row">
               <button
@@ -397,7 +406,7 @@ export function Servers({
                   folder(matching(selected.repo) || current);
                 }}
               >
-                Use local folder
+                I have the folder
               </button>
               {selected.repo && (
                 <button
@@ -407,12 +416,12 @@ export function Servers({
                     folder("");
                   }}
                 >
-                  Clone repository
+                  Download a copy
                 </button>
               )}
             </div>
             <label>
-              {clone ? "New checkout path" : "Repository folder"}
+              {clone ? "Save to a new folder" : "Project folder"}
               <div className="row">
                 <input
                   className="grow"
@@ -440,9 +449,10 @@ export function Servers({
                 </button>
               </div>
             </label>
+            {current && !config && !clone && current === path && copyChoice}
             <p>
-              Linking shares workspace names, new chats, attachments and project
-              updates with all server members. Code travels through Git.
+              New chats, attachments and tasks are visible to server members.
+              Push your code to share changes to project files.
             </p>
             <div className="row">
               <button
@@ -454,7 +464,7 @@ export function Servers({
                   )
                 }
               >
-                {clone ? "Clone and link" : "Link and open"}
+                {clone ? "Download and open" : "Link and open"}
               </button>
               <button disabled={busy} onClick={() => pick(undefined)}>
                 Back
@@ -501,7 +511,10 @@ export function Servers({
                   <button
                     className="primary"
                     disabled={busy || !loaded || !(current in remotes)}
-                    onClick={() => create(true)}
+                    onClick={() => {
+                      share(false);
+                      create(true);
+                    }}
                   >
                     Share with server
                   </button>
@@ -547,6 +560,7 @@ export function Servers({
                     onClick={() => {
                       if (linked && manage) return manage();
                       if (saved) return void run(() => openProject(saved.id));
+                      share(false);
                       pick(row);
                       folder(local || "");
                       copy(!local && !!row.repo);
@@ -566,7 +580,7 @@ export function Servers({
                           : local
                             ? "Link project"
                             : row.repo
-                              ? "Clone"
+                              ? "Download"
                               : "Add folder"}
                     </small>
                     <ArrowRight />

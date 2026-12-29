@@ -121,6 +121,7 @@ export type Project = {
   active: Record<string, string>;
   titles: Record<string, string>;
   config?: Config;
+  previousLink?: Pick<Config, "url" | "projectId">;
   place?: Place;
   disabled: string[];
   searches: string[];
@@ -219,7 +220,8 @@ const messageKey = (key: string, id: string) =>
   JSON.stringify(["message", key, id]);
 const blobKey = (key: string, id: string) => JSON.stringify(["file", key, id]);
 export async function storedConfig(key: string) {
-  return (await get<Index | Project>(projectKey(key), db))?.config;
+  const record = await get<Index | Project>(projectKey(key), db);
+  return record?.config || record?.previousLink;
 }
 export async function load(key: string): Promise<Project> {
   const data = await get<Index | Project>(projectKey(key), db);
