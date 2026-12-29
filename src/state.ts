@@ -116,6 +116,10 @@ export type Entry = {
   reviewSource?: string;
   reviewFields?: ("title" | "body")[];
   reviewPending?: string;
+  reviewEvent?: string;
+  reviewBase?: string;
+  reviewOriginal?: string;
+  reviewProject?: string;
   pendingEvent?: string;
   awaitingEcho?: boolean;
   revision?: string;
@@ -152,6 +156,7 @@ export type TextVersion = Pick<
 >;
 export type Project = {
   beforeReview?: TextVersion[];
+  reviewBases?: Record<string, TextVersion[]>;
   privateRuns?: Record<string, string>;
   activity?: import("./catchup").Activity;
   teamTrees?: import("./SharedWorkspaces").Inventory[];
@@ -396,6 +401,19 @@ export async function load(key: string): Promise<Project> {
       entry.localOnly = true;
       entry.awaitingEcho = false;
     }
+  }
+  for (const copy of project.entries) {
+    if (
+      copy.reviewPending &&
+      !copy.reviewEvent &&
+      !project.entries.some(
+        (row) =>
+          row.id === copy.reviewSource &&
+          row.revision === copy.reviewPending &&
+          row.awaitingEcho,
+      )
+    )
+      copy.reviewPending = undefined;
   }
   project.replies ??= {};
   for (const chat of project.chats)

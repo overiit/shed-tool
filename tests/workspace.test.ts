@@ -1,3 +1,4 @@
+import { rememberText, clearText } from "../src/edit-review";
 import { Workspace } from "../src/session";
 import { connectProject } from "../src/reconnect";
 import { totals, cost } from "../src/usage";
@@ -464,14 +465,15 @@ for (const rejected of [true, false]) {
         id: "task",
         type: "task" as const,
         title: "Test",
-        body: "draft",
+        body: "base text",
+        sharedProject: "team",
         updated: 0,
         attachments: [],
         revision: "base",
       };
       p.entries.push({ ...task });
       p.entryHeads = { "id:task": "base" };
-      ws.edit({ ...task });
+      ws.edit({ ...task, body: "draft" });
       await ws["pending"];
       const payload = { ...p.entries[0], files: [] };
       const receive = (mine: boolean) =>
@@ -491,6 +493,7 @@ for (const rejected of [true, false]) {
       ws["reconcile"](client);
       expect(p.entries.map((e) => e.body)).toEqual(["remote", "draft"]);
       expect(p.entries[1].localOnly).toBe(rejected);
+      expect(p.entries[1].reviewFields).toEqual(["body"]);
       expect(p.entries.some((e) => e.awaitingEcho)).toBe(false);
     },
   );
@@ -697,4 +700,156 @@ test("discovered actions stay local through edits until shared", async () => {
   await ws["pending"];
   expect(sent).toBe(1);
   expect(p.entries[0].privateAction).toBeUndefined();
+});
+
+test("promoted suggestions keep local drafts private until shared with the same team", async () => {
+  const p = blank();
+  const ws = new Workspace(
+    "root",
+    p,
+    () => {},
+    () => {},
+  );
+  ws.save = () => {};
+  const uploads: unknown[] = [];
+  const client = (ws.client = {
+    config: { projectId: "team" },
+    profile: { deviceId: "me" },
+    publish: async (_: string, payload: unknown) => {
+      uploads.push(payload);
+      return "event";
+    },
+  } as unknown as NonNullable<Workspace["client"]>);
+  p.config = client.config;
+  const task = {
+    id: "idea",
+    type: "task" as const,
+    stage: "Suggested",
+    investigation: "chat",
+    title: "Check lighting",
+    body: "My private text",
+    localOnly: true,
+    revision: "offline",
+    sharedProject: "team",
+    updated: 0,
+    attachments: [],
+  };
+  p.entries.push(task);
+  ws["applyEvent"](client, {
+    kind: "entry",
+    deviceId: "peer",
+    seq: 2,
+    payload: {
+      ...task,
+      body: "Shared version",
+      stage: "To do",
+      revision: "published",
+      files: [],
+    },
+  } as unknown as Parameters<Workspace["applyEvent"]>[1]);
+  const copy = p.entries[1];
+  expect(copy.localOnly).toBe(true);
+  expect(copy.sharedProject).toBeUndefined();
+  ws.edit({ ...copy, stage: "Done" });
+  await ws["pending"];
+  expect(uploads.length).toBe(0);
+  p.config = { ...client.config, projectId: "other" };
+  expect(ws.shareLocal([copy.id])).toBe(0);
+  p.config = client.config;
+  expect(ws.shareLocal([copy.id])).toBe(1);
+  await ws["pending"];
+  expect(uploads.length).toBe(1);
+  expect(JSON.stringify(uploads)).not.toContain("reviewSource");
+  ws["applyEvent"](client, {
+    kind: "entry",
+    deviceId: "me",
+    seq: 3,
+    payload: uploads[0],
+  } as unknown as Parameters<Workspace["applyEvent"]>[1]);
+  expect(copy.localOnly).toBe(false);
+  expect(copy.awaitingEcho).toBe(false);
+  ws.client = undefined;
+  ws.edit({ ...copy, body: "Edited while offline" });
+  ws.edit({ ...copy, deleted: true });
+  expect(copy.sharedProject).toBe("team");
+  expect(copy.localOnly).toBe(true);
+  ws.client = client;
+  expect(ws.shareLocal([copy.id])).toBe(1);
+  await ws["pending"];
+  expect(uploads[1]).toMatchObject({ id: copy.id, deleted: true });
+});
+
+test("comparison history keeps shared revisions through offline edits and bounds total retained text", () => {
+  const p = blank();
+  const task = {
+    id: "task",
+    type: "doc" as const,
+    title: "Notes",
+    body: "x".repeat(100000),
+    revision: "shared",
+    sharedProject: "team",
+    updated: 0,
+    attachments: [],
+  };
+  rememberText(p, task);
+  for (let i = 0; i < 10; i++)
+    rememberText(p, { ...task, localOnly: true, revision: String(i) });
+  expect(
+    Object.values(p.reviewBases ?? {})
+      .flat()
+      .map((r) => r.revision),
+  ).toEqual(["shared"]);
+  for (let i = 0; i < 20; i++) rememberText(p, { ...task, id: String(i) });
+  expect(Object.keys(p.reviewBases ?? {})).toHaveLength(9);
+  clearText(p, "team");
+  expect(p.reviewBases).toEqual({});
+});
+
+test("repeated offline edits preserve the shared comparison base after a teammate edits the document", () => {
+  const p = blank();
+  const ws = new Workspace(
+    "root",
+    p,
+    () => {},
+    () => {},
+  );
+  ws.save = () => {};
+  const client = {
+    config: { projectId: "team" },
+    profile: { deviceId: "me" },
+  } as unknown as NonNullable<Workspace["client"]>;
+  p.config = client.config;
+  const task = {
+    id: "doc",
+    type: "doc" as const,
+    title: "Notes",
+    body: "Shared",
+    updated: 0,
+    revision: "base",
+    sharedProject: "team",
+    attachments: [],
+  };
+  p.entries.push({ ...task });
+  p.entryHeads = { "id:doc": "base" };
+  for (let i = 0; i < 8; i++) ws.edit({ ...p.entries[0], body: "Draft " + i });
+  ws.client = client;
+  ws["applyEvent"](client, {
+    kind: "entry",
+    deviceId: "peer",
+    seq: 2,
+    payload: {
+      ...task,
+      title: "Team notes",
+      revision: "peer",
+      baseRevision: "base",
+      files: [],
+    },
+  } as unknown as Parameters<Workspace["applyEvent"]>[1]);
+  ws["reconcile"](client);
+  expect(p.entries[1]).toMatchObject({
+    body: "Draft 7",
+    reviewFields: ["body"],
+    reviewSource: "doc",
+    localOnly: true,
+  });
 });

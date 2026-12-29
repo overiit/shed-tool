@@ -1,11 +1,14 @@
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import { Workspace } from "../src/session";
-import { blank } from "../src/state";
+import { blank, load } from "../src/state";
 import { SyncStatus } from "../src/SyncStatus";
 
-const project = blank();
-const ws = new Workspace("kitchen", project, () => {}, console.warn);
+let project = blank();
+const workspace = () =>
+  new Workspace("kitchen", project, () => {}, console.warn);
+let ws = workspace();
+const root = createRoot(document.getElementById("root"));
 function Fixture() {
   const [, draw] = useState(0);
   ws.render = () => draw((n) => n + 1);
@@ -23,7 +26,7 @@ function Fixture() {
 }
 window.connectTeam = async (config) => {
   await ws.connect(config);
-  createRoot(document.getElementById("root")).render(<Fixture />);
+  root.render(<Fixture />);
 };
 window.editTask = (input) =>
   ws.client.publish(
@@ -57,7 +60,43 @@ window.failSave = () => {
 };
 window.restore = async () => {
   await ws.flush(true);
-  const { load } = await import("../src/state");
+
   const p = await load(ws.id);
   return { entries: p.entries, backup: p.beforeReview };
+};
+
+window.restart = async () => {
+  ws.stopSync();
+  await ws.flush(true);
+  project = await load(ws.id);
+  ws = workspace();
+  await window.connectTeam(project.config);
+};
+window.ready = () => ws.readyToCopy;
+window.unlink = () => ws.disconnect();
+window.holdEcho = () => {
+  const receive = ws.receive.bind(ws);
+  const wait = new Promise((resolve) => (window.releaseEcho = resolve));
+  ws.receive = async (...args) => {
+    await wait;
+    return receive(...args);
+  };
+};
+window.delayBackup = () => {
+  const flush = ws.flush;
+  ws.flush = async (strict) => {
+    if (!strict) return flush(strict);
+    ws.flush = flush;
+    await flush(true);
+    await new Promise((resolve) => (window.releaseBackup = resolve));
+  };
+};
+window.rememberDraft = (id) =>
+  (window.draft = ws.entryDraft(project.entries.find((r) => r.id === id)));
+window.editLocal = async (id, change) => {
+  const draft = id
+    ? ws.entryDraft(project.entries.find((r) => r.id === id))
+    : window.draft;
+  ws.edit({ ...draft, ...change });
+  await ws.pending;
 };

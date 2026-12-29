@@ -1,3 +1,4 @@
+import { inReviewScope, savedText } from "./edit-review";
 import { useState, useEffect } from "react";
 import { Cloud, CloudOff, CloudAlert, Users } from "lucide-react";
 import { compatible } from "../sync/version";
@@ -98,15 +99,7 @@ export function SyncStatus({
     .sort((a, b) => Number(!!b.retry) - Number(!!a.retry));
   const pending = queue?.pending ?? 0;
   const local = linked ? ws.localEntries() : [];
-  const copies = linked
-    ? p.entries.filter(
-        (e) =>
-          !e.deleted &&
-          (e.type === "doc" || e.type === "task") &&
-          (e.sharedProject === p.config?.projectId || !e.sharedProject) &&
-          e.needsReview,
-      )
-    : [];
+  const copies = p.entries.filter((e) => e.needsReview && inReviewScope(e, p));
   const waiting =
     linked &&
     p.entries.some(
@@ -347,26 +340,6 @@ export function SyncStatus({
                       ))}
                     </>
                   )}
-                  {!!copies.length && (
-                    <>
-                      <strong>Review copies</strong>
-                      <p>
-                        Two versions were kept. Compare them before editing or
-                        archiving a copy.
-                      </p>
-                      {copies.map((item) => (
-                        <button
-                          key={item.id}
-                          onClick={() => {
-                            close();
-                            compare(item.id);
-                          }}
-                        >
-                          {item.title}
-                        </button>
-                      ))}
-                    </>
-                  )}
                   {!!local.length && (
                     <button onClick={() => open("Team sync")}>
                       <span>
@@ -382,13 +355,30 @@ export function SyncStatus({
                   )}
                 </>
               )}
+              {!!copies.length && (
+                <>
+                  <strong>Review copies</strong>
+                  <p>
+                    Two versions were kept. Compare them before editing or
+                    archiving a copy.
+                  </p>
+                  {copies.map((item) => (
+                    <button
+                      key={item.id}
+                      onClick={() => {
+                        close();
+                        compare(item.id);
+                      }}
+                    >
+                      {item.title}
+                      {item.reviewPending && " (update pending)"}
+                    </button>
+                  ))}
+                </>
+              )}
               <p>Push Git commits separately to share project files.</p>
               {error && <p role="alert">{error}</p>}
-              {p.beforeReview?.some(
-                (r) =>
-                  r.sharedProject ===
-                  (p.config?.projectId ?? p.previousLink?.projectId),
-              ) && (
+              {savedText(p) && (
                 <button
                   onClick={() => {
                     close();

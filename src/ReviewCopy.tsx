@@ -1,3 +1,5 @@
+import { clearText, inReviewScope, copyText as label } from "./edit-review";
+import { confirmAction } from "./confirm";
 import { useState, useRef, useEffect } from "react";
 import { ArrowUpRight, Check } from "lucide-react";
 import { Modal } from "./ui";
@@ -6,12 +8,7 @@ import type { Entry } from "./state";
 import { inPool } from "./investigation";
 
 function visible(row: Entry | undefined, ws: Workspace) {
-  return row &&
-    !row.deleted &&
-    (!row.sharedProject || row.sharedProject === ws.p.config?.projectId) &&
-    (row.type === "doc" || row.type === "task")
-    ? row
-    : undefined;
+  return row && inReviewScope(row, ws.p) ? row : undefined;
 }
 
 function readPair(ws: Workspace, id: string) {
@@ -43,14 +40,13 @@ function snapshot(row?: Entry) {
       row.body,
       row.stage,
       row.sharedProject,
+      row.reviewFields,
+      row.reviewPending,
+      row.reviewSource,
+      row.reviewOriginal,
+      row.reviewProject,
     ]
   );
-}
-
-function label(row: Entry, field: Field) {
-  return field === "title" && row.reviewSource
-    ? row.title.replace(/ \((?:conflict|local) copy\)$/, "")
-    : row[field];
 }
 
 export function ReviewCopy({
@@ -76,7 +72,16 @@ export function ReviewCopy({
     go(row.type === "doc" ? "Docs" : "Tasks", row.id);
   };
   const blocked = () => {
-    if (!project || !original || !copy) return "The original is unavailable.";
+    if (!project)
+      return "This project is offline. Keep both or reconnect to share edits.";
+    if (!original || !copy) return "The original is unavailable.";
+    if (copy.reviewPending)
+      return "Waiting for the team to receive your update.";
+    if (
+      copy.reviewSource !== original.id ||
+      (copy.reviewProject ?? copy.sharedProject) !== project
+    )
+      return "This copy is not linked to this team.";
     if (original.needsReview || inPool(original) || inPool(copy))
       return "Review suggestions or other outstanding copies separately.";
     if (!copy.reviewFields)
@@ -84,6 +89,7 @@ export function ReviewCopy({
     if (!ws.readyToCopy || ws.client?.config.projectId !== project)
       return "Reconnect and wait for sync to finish before sharing edits.";
     for (const row of [original, copy]) {
+      if (row === copy && !row.sharedProject && row.localOnly) continue;
       if (row.localOnly || row.sharedProject !== project)
         return "Local text stays private. Review it in Team sync first.";
       if (ws.missingCount(row))
@@ -98,6 +104,10 @@ export function ReviewCopy({
     }
     return "";
   };
+  const newer = original && copy && original.revision !== copy.reviewOriginal;
+  const warning = newer
+    ? "The original changed since this copy was saved. Someone may already have applied these edits. "
+    : "";
   const reason = blocked();
   const editable = !reason;
   const [saving, setSaving] = useState(false);
@@ -109,7 +119,7 @@ export function ReviewCopy({
     };
   }, []);
   function valid() {
-    if (!active.current || !copy || changed || !project) return false;
+    if (!active.current || !copy || changed) return false;
     const latest = readPair(ws, id);
     if (
       latest.copy !== copy ||
@@ -130,19 +140,48 @@ export function ReviewCopy({
     if (saving || !copy || !valid()) return;
     if (chosen.length) {
       if (!original || blocked()) return;
+      const team = ws.session?.project.name || "your team";
+      const fields = chosen
+        .map((k) => (k === "body" ? "description" : k))
+        .join(" and ");
+      if (
+        !(await confirmAction(
+          warning +
+            "Share the selected text and replace the full " +
+            fields +
+            " in the original for everyone in " +
+            team +
+            "? The previous text will be saved on this device.",
+        ))
+      )
+        return;
+      if (!valid() || blocked()) return;
       const { id, revision, title, body, updated, sharedProject } = original;
       const previous = ws.p.beforeReview;
       const history = [
         { id, revision, title, body, updated, sharedProject },
-        ...(previous || []).filter((r) => r.revision !== revision),
-      ].slice(0, 10);
+        ...(previous || [])
+          .filter(
+            (r) =>
+              r.sharedProject === project &&
+              !(r.id === id && r.revision === revision),
+          )
+          .slice(0, 9),
+        ...(previous || []).filter((r) => r.sharedProject !== project),
+      ];
+      function rollback() {
+        if (ws.p.beforeReview === history) {
+          ws.p.beforeReview = previous;
+          ws.save();
+        }
+      }
       setSaving(true);
       warn("");
       ws.p.beforeReview = history;
       try {
         await ws.flush(true);
       } catch {
-        if (ws.p.beforeReview === history) ws.p.beforeReview = previous;
+        rollback();
         warn(
           "The original could not be saved on this device. Nothing was shared.",
         );
@@ -150,10 +189,12 @@ export function ReviewCopy({
       } finally {
         setSaving(false);
       }
-      if (!valid() || blocked()) return;
+      if (!valid() || blocked() || ws.p.beforeReview !== history)
+        return rollback();
       const draft = ws.entryDraft(original);
       for (const key of chosen) draft[key] = label(copy, key);
       if (!draft.title.trim() || ws.edit(draft) !== true) {
+        rollback();
         warn(
           "Could not update the original. Both versions are still available.",
         );
@@ -270,6 +311,7 @@ export function ReviewCopy({
                 </article>
               ))}
             </div>
+            {newer && <p role="alert">{warning}</p>}
             {original && reason && <p role="status">{reason}</p>}
             {changed ? (
               <div role="alert">
@@ -312,7 +354,10 @@ export function ReviewCopy({
           <button
             className="primary"
             disabled={
-              saving || changed || !project || (!!chosen.length && !editable)
+              saving ||
+              changed ||
+              !!copy.reviewPending ||
+              (!!chosen.length && !editable)
             }
             onClick={apply}
           >
@@ -340,8 +385,11 @@ export function BeforeReview({
     <Modal title="Text before updates" close={close}>
       <section className="copyReview">
         <p>
-          The last ten replacements on this device. Select text to copy it back
-          into a task or document.
+          {rows?.length
+            ? "The last ten replacements on this device. Select text to copy it back into a task or document."
+            : "No replacements saved yet."}{" "}
+          Shed also keeps recent task and document text on this device to
+          compare overlapping edits.
         </p>
         {notice && <small role="status">{notice}</small>}
         {rows?.map((row, i) => (
@@ -371,6 +419,26 @@ export function BeforeReview({
           </details>
         ))}
       </section>
+      <footer className="row">
+        <button
+          onClick={async () => {
+            if (
+              project &&
+              (await confirmAction(
+                "Clear previous text and comparison history for this project on this device? Some future edits may need manual review. Current tasks and documents will stay unchanged.",
+              ))
+            ) {
+              clearText(ws.p, project);
+              ws.save();
+              close();
+            }
+          }}
+        >
+          Clear saved text
+        </button>
+        <span className="grow" />
+        <button onClick={close}>Close</button>
+      </footer>
     </Modal>
   );
 }
