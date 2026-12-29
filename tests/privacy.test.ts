@@ -51,7 +51,7 @@ test("private messages never enter the sync stream or upload queue", async () =>
   secret.state = "done";
   ws["publish"](secret);
   ws.comment(privateChat, secret.id, "Private comment");
-  ws.comment(team, secret.id, "Comment on private thread");
+  expect(ws.comment(team, secret.id, "Comment on private thread")).toBe(false);
   expect(project.messages).toHaveLength(2);
   const transfer = chipsForThread(privateChat, [secret]);
   expect(transfer.every((file) => file.privateChat)).toBe(true);
@@ -66,7 +66,17 @@ test("private messages never enter the sync stream or upload queue", async () =>
   await expect(ws.send("root", team)).rejects.toThrow("private attachments");
   await ws["pending"];
   expect(sent).toHaveLength(0);
-  ws.comment(team, "public-message", "Shared note");
+  project.chats.splice(project.chats.indexOf(privateChat), 1);
+  ws["publish"](secret);
+  ws["publish"]({ ...secret, thread: team.id, privateChat: true });
+  project.messages.push({
+    ...secret,
+    id: "public-message",
+    thread: team.id,
+    text: "Public message",
+    attachments: [],
+  });
+  expect(ws.comment(team, "public-message", "Shared note")).toBe(true);
   await ws["pending"];
   expect(sent).toHaveLength(1);
   expect(JSON.stringify(sent)).not.toContain("Private");

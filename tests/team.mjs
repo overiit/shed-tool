@@ -33,7 +33,9 @@ try {
     if (!invite) {
       await p.getByLabel("Share my cursor").check();
       await p.getByLabel(/Show teammates my unsent/).check();
-      await p.getByLabel(/Hide changed filenames/).check();
+      const filenames = p.getByLabel(/Share changed filenames/);
+      assert(!(await filenames.isChecked()));
+      await filenames.check();
     }
     await p.getByLabel(/I trust this server/).check();
     if (!invite) {
@@ -118,6 +120,7 @@ try {
       .getByText(/Team sync shares workspace names/)
       .waitFor({ state: "hidden" });
     await a.snap("private-chat");
+    writeFileSync(join(a.repo, "local-review.txt"), "Private edit");
     writeFileSync(join(a.tmp, "finish-project"), "done");
     await p
       .locator("article")
@@ -156,6 +159,8 @@ try {
       .locator(".chatVisibility")
       .getByText("Team chat", { exact: true })
       .waitFor();
+    await delay(1050);
+    assert(!sent.some((s) => s.includes("local-review.txt")));
     await a.snap("team-chat");
     await p.locator("aside").getByText("Tasks").first().click();
     await btn("New task");

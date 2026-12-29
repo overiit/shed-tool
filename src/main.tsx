@@ -790,8 +790,17 @@ function Workbench({
     const counter = ++version.current;
     let received = false;
     try {
+      const privateRun = !ws.jobs.has(root) && ws.p.privateRuns?.[root];
       const next = await git<Repo>(root, "status");
       if (current.current !== root || counter !== version.current) return;
+      if (
+        privateRun &&
+        !next.changes.length &&
+        ws.p.privateRuns?.[root] === privateRun
+      ) {
+        delete ws.p.privateRuns[root];
+        ws.save();
+      }
       ws.changedRoots.delete(root);
       snapshots.remember(next);
       received = true;
@@ -1367,7 +1376,7 @@ function Workbench({
         branch,
         thread: chat.id,
         ...pointer.current,
-        files: ws.isPrivate(ws.jobs.get(root)?.message.thread)
+        files: ws.p.privateRuns?.[root]
           ? undefined
           : repo.changes.slice(0, 80).map((x) => x.path),
         typing: chat.draft.slice(0, 1024),
@@ -2301,6 +2310,7 @@ function Workbench({
                   messages: p.messages
                     .filter(
                       (m) =>
+                        !m.privateChat &&
                         !ws.isPrivate(m.thread) &&
                         m.role !== "comment" &&
                         Date.now() - m.at < 86400000,

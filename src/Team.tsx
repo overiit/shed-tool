@@ -92,7 +92,7 @@ function VersionCheck({ address }: { address: string }) {
 }
 type PresenceOptions = Pick<
   Config,
-  "shareTyping" | "shareCursor" | "hideFilenames"
+  "shareTyping" | "shareCursor" | "shareFilenames"
 >;
 function SharingOptions({
   value,
@@ -125,14 +125,17 @@ function SharingOptions({
         <input
           type="checkbox"
           style={{ width: 15 }}
-          checked={!!value.hideFilenames}
+          checked={!!value.shareFilenames}
           onChange={(e) =>
-            change({ ...value, hideFilenames: e.target.checked })
+            change({ ...value, shareFilenames: e.target.checked })
           }
         />
-        Hide changed filenames from presence
+        Share changed filenames for collision warnings
       </label>
-      <small>Private chats always hide typing, cursor and changed files.</small>
+      <small>
+        Private chats hide typing and cursor. After a private run, filenames
+        stay hidden until this workspace is clean.
+      </small>
     </div>
   );
 }
@@ -343,7 +346,7 @@ export function Team({
   const [options, setOptions] = useState<PresenceOptions>({
     shareTyping: config?.shareTyping,
     shareCursor: config?.shareCursor,
-    hideFilenames: config?.hideFilenames,
+    shareFilenames: config?.shareFilenames,
   });
   const [auth, setAuth] = useState<"key" | "code">("key");
   const [secret, setSecret] = useState("");

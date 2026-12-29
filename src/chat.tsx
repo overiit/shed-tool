@@ -769,12 +769,16 @@ export function Discussion({
     ws.save();
   }, [ws, parent.id, text, files]);
   const rows = [parent, ...ws.p.messages.filter((x) => x.parent === parent.id)];
-  const addReplyFiles = (items: Attachment[]) =>
+  const addReplyFiles = (items: Attachment[]) => {
+    if (!chat.privateChat && items.some((a) => a.privateChat))
+      return ws.notify(
+        "Private attachments cannot be posted in a team thread.",
+      );
     F((before) => {
-      if (!chat.privateChat && items.some((a) => a.privateChat)) return before;
       const next = before.slice();
       return addFiles(next, ...items) ? next : before;
     });
+  };
   return (
     <>
       <header className="row">
@@ -876,7 +880,7 @@ export function Discussion({
             <button
               disabled={!text.trim() && !files.length}
               onClick={() => {
-                ws.comment(chat, parent.id, text, files);
+                if (!ws.comment(chat, parent.id, text, files)) return;
                 T("");
                 F([]);
               }}

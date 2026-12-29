@@ -42,7 +42,7 @@ export type Config = {
   nickname: string;
   deviceId?: string;
   shareTyping?: boolean;
-  hideFilenames?: boolean;
+  shareFilenames?: boolean;
   shareCursor?: boolean;
 };
 export type Handlers = {
@@ -502,7 +502,7 @@ export class SyncClient {
       x: fraction(data.x),
       y: fraction(data.y),
       typing: this.config.shareTyping ? data.typing?.slice(0, 2048) : undefined,
-      files: this.config.hideFilenames
+      files: !this.config.shareFilenames
         ? undefined
         : data.files?.filter((f) => isText(f, 1024)).slice(0, 128),
     };

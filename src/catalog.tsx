@@ -421,7 +421,7 @@ export function Catalog({
           ws={ws}
           preview={preview}
           save={(e, removed) => {
-            ws.edit(e, removed);
+            if (!ws.edit(e, removed)) return;
             S(e.id);
             E(undefined);
           }}
