@@ -44,9 +44,11 @@ export function visibleProfiles(projects: Workspace[], items = recent()) {
     if (!ws || !ref.server) return ref;
     return {
       ...ref,
-      title: ws.session?.project.name || ref.title,
+      title:
+        ws.session?.storage === "Offline"
+          ? ref.title
+          : ws.session?.project.name || ref.title,
       offline:
-        ref.offline ||
         ws.status.startsWith("Offline") ||
         ws.status === "Disconnected" ||
         ws.status === "Local",
@@ -98,7 +100,10 @@ export function describeProject(ws: Workspace): ProjectRef {
     server: c && projectUrl(c.url, ""),
     offline: !!c && !ws.p.config,
     projectId: c?.projectId,
-    title: ws.session?.project.name || previous?.title,
+    title:
+      ws.session?.storage === "Offline"
+        ? previous?.title
+        : ws.session?.project.name || previous?.title,
   };
 }
 

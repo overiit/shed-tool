@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  visibleProfiles,
   profileFor,
   projectLabel,
   projectName,
@@ -57,4 +58,28 @@ test("invitation links do not send codes as request parameters", () => {
   expect(() => parseInvite(link.replace("https:", "http:"))).toThrow();
   expect(() => parseInvite(link.replace("#", "?x=y#"))).toThrow();
   expect(() => parseInvite(link.replace(code, ""))).toThrow();
+});
+
+test("a live profile overrides stale offline state and keeps the last known name", () => {
+  const ref = {
+    id: path,
+    path,
+    server: a.url,
+    title: "Kitchen",
+    offline: true,
+  };
+  const current = {
+    id: path,
+    status: "Connected",
+    session: { storage: "Live", project: { name: "Kitchen" } },
+  };
+  const read = () =>
+    visibleProfiles(
+      [current as unknown as import("../src/session").Workspace],
+      [ref],
+    )[0];
+  expect(read().offline).toBe(false);
+  current.status = "Offline";
+  current.session = { storage: "Offline", project: { name: "Offline" } };
+  expect(read()).toMatchObject({ title: "Kitchen", offline: true });
 });
