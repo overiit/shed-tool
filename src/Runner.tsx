@@ -188,14 +188,14 @@ export function Runner({
     await run(async () => {
       const flags = specs
         ? specs.length
-          ? actionArgs(specs)
+          ? ["--merge-actions", ...actionArgs(specs)]
           : ["--clear-actions"]
         : [];
       if (
         specs &&
         !(await confirmAction(
           specs.length
-            ? "Replace the commands saved on this computer? Authorized users will be able to run these commands against their own workspace files and receive configured outputs."
+            ? "Save these commands on this computer? Matching names replace existing commands. Authorized users can run them against their own workspace files and receive configured outputs."
             : "Remove all saved commands from this computer?",
         ))
       )
@@ -383,7 +383,7 @@ export function Runner({
                     })}
                   </div>
                 )}
-                {active && !ready && (
+                {active && !ready && !locked && (
                   <small>Switch to this computer to keep working.</small>
                 )}
                 {owner && (

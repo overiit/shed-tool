@@ -112,6 +112,11 @@ try {
   await p.getByText("Continue", { exact: true }).click();
   await p.getByLabel("Playtest link").waitFor();
   await p.getByText("Set up", { exact: true }).click();
+  await p.getByText("Add command", { exact: true }).click();
+  await p.getByTitle("Remove action").click();
+  await p.getByText("Clear saved actions", { exact: true }).click();
+  await p.getByText("Starting will remove saved actions.").waitFor();
+  await p.getByText("Keep saved actions").click();
   await p.getByLabel("Use project action").selectOption("build");
   await p.getByLabel("Output folder").fill("build/windows");
   await shot("setup");
@@ -120,6 +125,7 @@ try {
   const args = JSON.parse(await p.locator("body").getAttribute("data-args"));
   assert.equal(args[args.indexOf("--repo") + 1], "/main");
   assert(args.includes("Build Windows=build/windows"));
+  assert(args.includes("--merge-actions"));
   console.log("New runner action and stable restart path passed");
 } finally {
   await browser.close();

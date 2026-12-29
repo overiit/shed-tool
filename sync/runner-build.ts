@@ -1,6 +1,6 @@
 import { Zip, ZipPassThrough } from "fflate";
 import { open, lstat, readdir, realpath } from "node:fs/promises";
-import { closeSync, openSync, writeSync } from "node:fs";
+import { closeSync, openSync, writeSync, statfsSync } from "node:fs";
 import { join, basename, relative } from "node:path";
 import { uploadBuild } from "./client";
 
@@ -43,6 +43,7 @@ export async function archiveOutput(
   signal: AbortSignal,
 ) {
   signal.throwIfAborted();
+  root = await realpath(root);
   path = outputPath(path);
   const info = await inspect(root, path);
   if (info.isFile()) {
@@ -85,6 +86,11 @@ export async function archiveOutput(
             "Build folder is too large. Supply a ZIP up to 8 GiB instead.",
           );
         const entry = new ZipPassThrough(name);
+        const { bavail, bsize } = statfsSync(root);
+        if (bavail * bsize < item.size + 32 * 1024 * 1024)
+          throw Error(
+            "Not enough disk space on the runner to package the build.",
+          );
         entry.os = 3;
         entry.attrs = (item.mode & 0o100777) << 16;
         const handle = await open(join(root, path, name), "r");
@@ -148,5 +154,6 @@ export async function sendBuild(
         previous = percent;
       }
     },
+    (attempt) => note("Retrying build upload (" + attempt + " of 9)"),
   );
 }

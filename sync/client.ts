@@ -229,6 +229,7 @@ export async function uploadBuild(
   key: string,
   upload: AbortSignal,
   progress: (percent: number) => void,
+  retry?: (attempt: number) => void,
 ) {
   const chunk = 8 * 1024 * 1024;
   if (
@@ -261,16 +262,16 @@ export async function uploadBuild(
           120000,
         );
         if ((await ack.json()).id !== id)
-          throw Error("Upload verification failed.");
+          throw new HttpError(422, "Upload verification failed.");
         break;
       } catch (e) {
         const transient =
           e instanceof HttpError
             ? e.code === 408 || e.code === 429 || e.code >= 500
-            : e instanceof TypeError ||
-              (e instanceof DOMException && e.name === "TimeoutError");
-        if (!transient || attempt >= 5 || upload.aborted) throw e;
-        await pause(upload, delay(attempt));
+            : e instanceof Error;
+        if (!transient || attempt >= 9 || upload.aborted) throw e;
+        retry?.(attempt + 1);
+        await pause(upload, Math.min(8000, delay(attempt)));
       }
     }
     parts.push(id);

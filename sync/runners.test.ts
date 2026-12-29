@@ -1,10 +1,10 @@
 import { unzipSync } from "fflate";
 import { archiveOutput, freshOutput } from "./runner-build";
-import { request } from "./client";
+import { request, uploadBuild } from "./client";
 import { runGitProcess, runRunner } from "./runner";
 import { Database } from "bun:sqlite";
 import { runnerAccounts } from "./runner-accounts";
-import { VERSION } from "./version";
+import { VERSION, serverHeaders } from "./version";
 import { afterEach, expect, test } from "bun:test";
 import {
   mkdtempSync,
@@ -479,6 +479,7 @@ test.skipIf(!existsSync(worker))(
     let progress = 0,
       uploaded = 0,
       finish = 0;
+    let refuseBuild = false;
     const proxy = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -497,6 +498,8 @@ test.skipIf(!existsSync(worker))(
           }
           return new Response(null, { status: 503 });
         }
+        if (path.includes("/runners/parts/") && refuseBuild)
+          return new Response(null, { status: 413 });
         if (path.includes("/runners/parts/") && ++uploaded === 1)
           return new Response(null, { status: 503 });
         const deliver = path.endsWith("/finish");
@@ -541,7 +544,11 @@ test.skipIf(!existsSync(worker))(
             : ["--action", "Verify=" + action, "--output", "Verify=release"]),
           "--once",
         ],
-        { stdout: "pipe", stderr: "pipe", env },
+        {
+          stdout: "pipe",
+          stderr: "pipe",
+          env: { ...(env ?? process.env), TEMP: dir, TMP: dir, TMPDIR: dir },
+        },
       );
     let proc = run();
     try {
@@ -596,6 +603,20 @@ test.skipIf(!existsSync(worker))(
       ).json();
       const reviewer = { url: owner.url, key: other.key };
       expect(await runnerCall(reviewer, "builds")).toEqual([]);
+      const privateDownload = (key: string) =>
+        request(
+          owner.url + "/v1/runners/download",
+          { method: "POST", body: JSON.stringify({ id }) },
+          key,
+        );
+      await expect(privateDownload(reviewer.key)).rejects.toThrow(
+        "unavailable",
+      );
+      const privateBytes = await (
+        await privateDownload(owner.key)
+      ).arrayBuffer();
+      expect(privateBytes.byteLength).toEqual(builds[0].bytes);
+      expect(unzipSync(new Uint8Array(privateBytes))["game.txt"]).toBeDefined();
       await expect(
         runnerCall(reviewer, "link", { id, days: 1 }),
       ).rejects.toThrow("unavailable");
@@ -654,6 +675,31 @@ test.skipIf(!existsSync(worker))(
       expect((await runnerCall(owner, "status", { id: resumed })).state).toBe(
         "done",
       );
+      refuseBuild = true;
+      proc = run(process.env);
+      const refused = crypto.randomUUID();
+      await runnerCall(owner, "submit", {
+        ...snapshot,
+        id: refused,
+        device: device.id,
+        kind: "action",
+        action: "Verify",
+      });
+      expect(await proc.exited).toBe(0);
+      const receipt = await runnerCall(owner, "status", { id: refused });
+      expect(receipt.state).toBe("done");
+      expect(receipt.result.buildError).toContain("413");
+      expect(receipt.result.patch).toBe(done.result.patch);
+      const retained = git(remote, "worktree", "list", "--porcelain")
+        .split("\n")
+        .filter((x) => x.startsWith("worktree "))[1]
+        ?.slice(9);
+      expect(
+        resolve(retained).startsWith(resolve(dir) + (win ? "\\" : "/")),
+      ).toBe(true);
+      expect(existsSync(join(retained, "release", "game.txt"))).toBe(true);
+      git(remote, "worktree", "remove", "--force", retained);
+      refuseBuild = false;
       const interrupted = crypto.randomUUID();
       const attrs = join(remote, ".git", "info", "attributes");
       const started = join(remote, ".git", "slow-checkout").replaceAll(
@@ -879,6 +925,46 @@ test("a background process cannot hold a completed checkout open", async () => {
   expect(Date.now() - start).toBeLessThan(5000);
 }, 10000);
 
+test("build transfer retries a socket reset and rate limit, then cancels between verified parts", async () => {
+  setup();
+  const previous = globalThis.fetch;
+  const data = new Uint8Array(8388609);
+  data.set([80, 75, 3, 4]);
+  const cancelled = new AbortController();
+  let attempts = 0;
+  const seen: string[] = [];
+  try {
+    globalThis.fetch = (async (url: string) => {
+      if (++attempts === 1)
+        throw Object.assign(Error("reset"), { code: "ECONNRESET" });
+      if (attempts === 2) return new Response(null, { status: 429 });
+      const id = url.split("/").pop()!;
+      seen.push(id);
+      return Response.json({ id }, { headers: serverHeaders });
+    }) as typeof fetch;
+    const file = new File([data], "test.zip");
+    const transfer = () =>
+      uploadBuild(
+        file,
+        "http://127.0.0.1/",
+        "fixture",
+        cancelled.signal,
+        () => {},
+      );
+    const result = await transfer();
+    expect(result.parts.length).toBe(2);
+    expect(result.parts).toEqual(seen);
+    expect(attempts).toBe(4);
+    await expect(
+      uploadBuild(file, "http://127.0.0.1/", "fixture", cancelled.signal, () =>
+        cancelled.abort(),
+      ),
+    ).rejects.toThrow();
+    expect(attempts).toBe(5);
+  } finally {
+    globalThis.fetch = previous;
+  }
+}, 10000);
 test("runner build packages only new regular files in a bounded relative path", async () => {
   setup();
   for (const path of [
@@ -918,7 +1004,14 @@ test("runner build packages only new regular files in a bounded relative path", 
   rmSync(destination);
   mkdirSync(join(dir, "ready"));
   writeFileSync(join(dir, "ready", "example.exe"), Buffer.alloc(500000, 2));
-  await archiveOutput(dir, "ready", destination, new AbortController().signal);
+  const alias = join(dir, "root-alias");
+  symlinkSync(dir, alias, win ? "junction" : "dir");
+  await archiveOutput(
+    alias,
+    "ready",
+    destination,
+    new AbortController().signal,
+  );
   expect(unzipSync(readFileSync(destination))["example.exe"].byteLength).toBe(
     500000,
   );

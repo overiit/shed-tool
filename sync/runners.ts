@@ -11,6 +11,7 @@ type Route = {
     done: (size: number) => void,
   ) => Promise<Response>;
   createLink: (data: Record<string, unknown>) => unknown;
+  download: (build: { name: string; parts: string; bytes: number }) => Response;
   path: string;
   req: Request;
   authorized: () => Member;
@@ -84,6 +85,7 @@ export class RunnerRoutes {
     project,
     uploadPart,
     createLink,
+    download,
   }: Route) {
     const db = this.db;
     const stamp = (id: string) =>
@@ -470,18 +472,19 @@ export class RunnerRoutes {
     }
     const data = await body(req, 4096);
     const sender = authorized();
-    if (action === "link") {
+    if (action === "link" || action === "download") {
       const build =
         isId(data.id) &&
         db
           .query<
-            { name: string; parts: string; revision: string },
+            { name: string; parts: string; revision: string; bytes: number },
             [string, number, string, number]
           >(
-            "SELECT b.name,b.parts,b.revision FROM runner_builds b JOIN runner_jobs j ON j.id=b.job WHERE b.job=? AND b.expires>? AND j.state='done' AND (j.sender=? OR ?=1)",
+            "SELECT b.name,b.parts,b.revision,b.bytes FROM runner_builds b JOIN runner_jobs j ON j.id=b.job WHERE b.job=? AND b.expires>? AND j.state='done' AND (j.sender=? OR ?=1)",
           )
           .get(data.id, Date.now(), sender.id, sender.owner);
       if (!build) return error("Build unavailable or expired.", 404);
+      if (action === "download") return download(build);
       const link = createLink({
         ...build,
         parts: JSON.parse(build.parts),

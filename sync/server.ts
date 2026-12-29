@@ -363,6 +363,7 @@ export function startSync(env: Env) {
             return await runners.handle({
               uploadPart: (id, valid, done) => upload(id, true, valid, done),
               createLink: builds.create,
+              download: (build) => builds.downloadBuild(build, headers),
               path,
               req,
               authorized,

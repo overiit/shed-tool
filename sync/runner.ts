@@ -118,7 +118,12 @@ export const runGitProcess = (
       signal?.removeEventListener("abort", abort);
       const stdout = Buffer.concat(chunks).toString().trim();
       if (issue || code !== 0)
-        reject(Object.assign(Error(issue || "Git failed"), { stdout }));
+        reject(
+          Object.assign(Error(issue || "Git failed"), {
+            stdout,
+            status: issue ? undefined : code,
+          }),
+        );
       else resolve(stdout);
     });
     proc.stdin.on("error", () => {});
@@ -460,7 +465,27 @@ async function runJob(
       );
     await progress();
     signal.throwIfAborted();
-    if (output) await freshOutput(root, output);
+    async function ignored(path: string, before: boolean) {
+      try {
+        await runGitProcess(
+          "git",
+          ["check-ignore", "--", path, ...(before ? [path + "/"] : [])],
+          root,
+          undefined,
+          signal,
+        );
+      } catch (e) {
+        signal.throwIfAborted();
+        if ((e as { status?: number }).status !== 1) throw e;
+        throw Error(
+          "Add " + path + " to .gitignore before building. No build was sent.",
+        );
+      }
+    }
+    if (output) {
+      await freshOutput(root, output);
+      await ignored(output, true);
+    }
     retain = true;
     if (work.kind === "action") note("Running " + work.action);
     const started = Date.now();
@@ -468,30 +493,32 @@ async function runJob(
     signal.throwIfAborted();
     if (output && !result.error) {
       preserveBuild = true;
-      note("Packaging " + output);
-      await runGitProcess(
-        "git",
-        ["check-ignore", "-q", "--", output],
-        root,
-        undefined,
-        signal,
-      ).catch(() => {
-        throw Error(
-          "Add the build path to .gitignore before uploading it. No build was sent.",
+      await ignored(output, false);
+      try {
+        note("Packaging " + output);
+        const zip = await archiveOutput(
+          root,
+          output,
+          join(folder, "build-" + work.head.slice(0, 8) + ".zip"),
+          signal,
         );
-      });
-      const zip = await archiveOutput(
-        root,
-        output,
-        join(folder, "build-" + work.head.slice(0, 8) + ".zip"),
-        signal,
-      );
-      result.build = await sendBuild(zip, config, id, signal, note);
-      result.text =
-        work.action +
-        " finished in " +
-        Math.max(1, Math.round((Date.now() - started) / 1000)) +
-        "s. Open Runners > Recent builds to get a playtest link within 24 hours.";
+        console.log("Prepared ZIP:", zip);
+        result.build = await sendBuild(zip, config, id, signal, note);
+        result.text =
+          work.action +
+          " finished in " +
+          Math.max(1, Math.round((Date.now() - started) / 1000)) +
+          "s. Open Runners > Recent builds within 24 hours.";
+      } catch (e) {
+        signal.throwIfAborted();
+        result.buildError =
+          e instanceof Error ? bounded(e.message) : "Build transfer failed.";
+        result.text +=
+          " The build could not be delivered. " +
+          result.buildError +
+          " See the runner terminal to recover the files.";
+        event({ type: "warning", text: result.text });
+      }
     }
     note("Checking for changes");
     const changes = await workerGit(
@@ -514,7 +541,9 @@ async function runJob(
     } while (!signal.aborted && (pending || events.length));
     signal.throwIfAborted();
     const delivered = await finish({ ...result, patch: changes.patch });
-    retain = !!delivered.cancel && (!!changes.patch || preserveBuild);
+    retain =
+      !!result.buildError ||
+      (!!delivered.cancel && (!!changes.patch || preserveBuild));
     console.log("Finished", id);
   } catch (e) {
     const msg = limit?.aborted
@@ -597,6 +626,7 @@ export async function runRunner(argv: string[]) {
       action: { type: "string", multiple: true },
       output: { type: "string", multiple: true },
       "clear-actions": { type: "boolean" },
+      "merge-actions": { type: "boolean" },
       account: { type: "string", multiple: true },
       "clear-accounts": { type: "boolean" },
       once: { type: "boolean" },
@@ -648,10 +678,17 @@ export async function runRunner(argv: string[]) {
     : undefined;
   if (v["clear-actions"] && (v.action || v.output))
     throw Error("Choose --action or --clear-actions.");
-  const specs: string[] =
+  let specs: string[] =
     v.action || (v["clear-actions"] ? [] : stored?.actions || []);
-  const outputSpecs: string[] =
+  let outputSpecs: string[] =
     v.output || (v.action || v["clear-actions"] ? [] : stored?.outputs || []);
+  if (v["merge-actions"]) {
+    if (!v.action) throw Error("Supply --action when merging saved commands.");
+    const changed = new Set(v.action.map((item) => item.split("=")[0]));
+    const keep = (item: string) => !changed.has(item.split("=")[0]);
+    specs = [...(stored?.actions || []).filter(keep), ...specs];
+    outputSpecs = [...(stored?.outputs || []).filter(keep), ...outputSpecs];
+  }
   if (v.account && v["clear-accounts"])
     throw Error("Choose --account or --clear-accounts.");
   const mappings: string[] =

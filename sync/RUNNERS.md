@@ -36,7 +36,9 @@ choose **Add command** or pick a project action. Review its exact command.
 Enter the new output folder or ZIP, relative to the project root. Add this
 path to `.gitignore` so build files stay out of source changes. Leave output
 blank for tests that only need logs. Start the paired runner to save the
-list on that computer.
+list on that computer. The desktop replaces only commands with matching
+names. Removing a new row leaves saved actions alone. Choose **Clear saved
+actions** explicitly to remove all commands on the next start.
 
 The CLI equivalent for a project with an export script is
 
@@ -47,7 +49,8 @@ shed-runner --server https://sync.example.org --repo "/path/to/project" --action
 Use the full server address including its project path. On Windows,
 `--action "Build=./scripts/export.ps1 windows"` invokes PowerShell. Other
 Windows commands use cmd.exe. Linux and macOS commands use /bin/sh.
-Supplying `--action` replaces saved commands and output paths. Omit both
+Supplying `--action` replaces saved commands and output paths. Include
+`--merge-actions` to replace only matching names. Omit both
 flags to reuse them. Use `--clear-actions` to remove them all.
 
 After a successful build, Shed packages the specified folder or uploads
@@ -59,10 +62,18 @@ For app bundles that rely on symlinks, create a ZIP in your build script.
 Check prebuilt archives for secrets and unsafe paths yourself.
 
 The person who started the build and the server owner can find it under
-**Runners > Recent builds** for up to 24 hours. **Create link** gives access
-to anyone with the link for one day. Copy the link to download in a browser.
+**Runners > Recent builds** for up to 24 hours. **Download ZIP** uses your
+account. Webviews without streaming file access support private downloads
+up to 512 MiB. **Create link** gives access to anyone with the link for one
+day. Copy it to download in another browser.
 Revoke it early in **Share a playtest**. No public link exists until you
-create one. A failed transfer retains the checkout on the runner for recovery.
+create one.
+
+If delivery fails, the runner returns the source changes separately. Check
+the runner terminal for the retained checkout and prepared ZIP. You can
+retry that ZIP using **Share a playtest** on the runner computer. After
+recovering the files, remove the temporary checkout with Git and delete
+its temporary ZIP. Retained workspaces are never deleted automatically.
 
 ## Matching versions
 

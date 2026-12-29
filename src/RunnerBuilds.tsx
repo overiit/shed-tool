@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { Clipboard, PackageOpen, Plus, Trash2 } from "lucide-react";
-import { endpoint, type Config } from "../sync/client";
+import { Clipboard, Download, PackageOpen, Plus, Trash2 } from "lucide-react";
+import { endpoint, request, type Config } from "../sync/client";
 import { runnerCall, outputPath, type RunnerBuild } from "../sync/runner-api";
 import type { Entry } from "./state";
 import { confirmAction } from "./confirm";
@@ -53,7 +53,7 @@ export function HostActions({
       <p>
         {specs
           ? list.length
-            ? "Starting replaces saved actions. Review commands before giving teammates access."
+            ? "Starting saves these commands and replaces matching names. Other actions stay available."
             : "Starting will remove saved actions."
           : "Stop your runner before changing commands. Leave this empty to keep saved actions."}
       </p>
@@ -74,7 +74,13 @@ export function HostActions({
               </label>
               <button
                 title="Remove action"
-                onClick={() => update(list.filter((_, n) => n !== i))}
+                onClick={() =>
+                  update(
+                    list.length === 1
+                      ? undefined
+                      : list.filter((_, n) => n !== i),
+                  )
+                }
               >
                 <Trash2 />
               </button>
@@ -150,22 +156,76 @@ export function RecentBuilds({
     [link, show] = useState<{ url: string; id: string }>();
   useEffect(() => {
     const abort = new AbortController();
-    runnerCall<RunnerBuild[]>(config, "builds", undefined, abort.signal)
-      .then((result) => {
-        if (!abort.signal.aborted) {
-          set(result);
-          warn("");
-        }
-      })
-      .catch((e) => {
-        if (!abort.signal.aborted)
-          warn(
-            "Could not load builds. Check the server version and connection. " +
-              String(e),
-          );
-      });
-    return () => abort.abort();
+    let timer: number;
+    const poll = () =>
+      runnerCall<RunnerBuild[]>(config, "builds", undefined, abort.signal)
+        .then((result) => {
+          if (!abort.signal.aborted) {
+            set(result);
+          }
+        })
+        .catch((e) => {
+          if (!abort.signal.aborted)
+            warn(
+              "Could not load builds. Check the server version and connection. " +
+                String(e),
+            );
+        })
+        .finally(() => {
+          if (!abort.signal.aborted) timer = window.setTimeout(poll, 5000);
+        });
+    void poll();
+    return () => {
+      abort.abort();
+      clearTimeout(timer);
+    };
   }, [config, refresh]);
+  async function download(build: RunnerBuild) {
+    wait(true);
+    warn("");
+    try {
+      const picker = (
+        window as Window & {
+          showSaveFilePicker?: (options: {
+            suggestedName: string;
+          }) => Promise<FileSystemFileHandle>;
+        }
+      ).showSaveFilePicker;
+      if (!picker && build.bytes > 512 * 1024 * 1024)
+        throw Error(
+          "This browser cannot save a large download. Create a playtest link to download in another browser.",
+        );
+      const handle = picker
+        ? await picker.call(window, { suggestedName: build.name })
+        : undefined;
+      const response = await request(
+        endpoint(config.url) + "/v1/runners/download",
+        { method: "POST", body: JSON.stringify({ id: build.id }) },
+        config.key,
+        undefined,
+        1800000,
+      );
+      if (handle && response.body)
+        await response.body.pipeTo(await handle.createWritable());
+      else {
+        const zip = await response.blob();
+        if (zip.size !== build.bytes)
+          throw Error("Incomplete download. Please retry.");
+        const link = document.createElement("a");
+        link.download = build.name;
+        link.href = URL.createObjectURL(zip);
+        document.body.append(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+      }
+    } catch (e) {
+      if (!(e instanceof DOMException && e.name === "AbortError"))
+        warn(String(e));
+    } finally {
+      wait(false);
+    }
+  }
   async function share(build: RunnerBuild) {
     if (
       !(await confirmAction(
@@ -197,8 +257,8 @@ export function RecentBuilds({
   return (
     <div className="runnerList">
       <p>
-        Builds stay here for 24 hours. Create a link when you are ready to
-        download or share one.
+        Download privately for up to 24 hours. Create a playtest link only when
+        you want to share a build.
       </p>
       {config.url.startsWith("http:") && (
         <small>
@@ -220,6 +280,14 @@ export function RecentBuilds({
               <strong>{build.name}</strong>
               <small>{build.revision}</small>
             </div>
+            <button
+              className="outline"
+              disabled={busy}
+              onClick={() => download(build)}
+            >
+              <Download />
+              Download ZIP
+            </button>
             <button
               className="outline"
               disabled={busy}
