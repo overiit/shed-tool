@@ -171,7 +171,13 @@ try {
     await btn("Revision notes");
     await label("Handoff note").fill("Test the kitchen with two controllers.");
     await btn("Share handoff");
-    await delay(1800);
+    await p.getByLabel("Handoff note").waitFor({ state: "hidden" });
+    for (
+      let i = 0;
+      i < 150 && !sent.some((s) => s.includes("Image checked."));
+      i++
+    )
+      await delay(100);
     assert.doesNotMatch(
       sent.join(" "),
       /Internal notes|Queue fixture|inspect serving counts|Private typing|private-review|Private reply|Planning first pass|Queued turn complete/,

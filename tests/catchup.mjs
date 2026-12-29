@@ -73,7 +73,7 @@ try {
       await label("Message").fill("Unsent private draft");
       const team = async (page) =>
         page.locator("aside").getByText("Team work").first().click();
-      await p.locator("aside").getByText("Tasks").first().click();
+      await p.locator(".navscroll").getByText("Tasks").first().click();
       await p.locator(".taskCard").filter({ hasText: "First sync" }).waitFor();
       await btn("New task");
       await label("Title").fill("My own update");
