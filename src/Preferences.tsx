@@ -448,6 +448,7 @@ export function WorkspaceTools({
 }
 
 export function LaunchMenu({
+  workspace,
   standalone,
   quiet,
   trusted,
@@ -458,6 +459,7 @@ export function LaunchMenu({
   review,
   more,
 }: {
+  workspace?: (close: () => void) => ReactNode;
   standalone?: boolean;
   quiet?: boolean;
   trusted?: (item: Entry) => boolean;
@@ -498,6 +500,7 @@ export function LaunchMenu({
               onChange={(e) => Q(e.target.value)}
             />
           )}
+          {!q && workspace?.(close)}
           {!q && <WorkspaceTools godot={godot} launch={launch} close={close} />}
           {[...groups].map(([group, list]) => (
             <section key={group}>

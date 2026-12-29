@@ -27,7 +27,6 @@ import {
   Preferences,
   ProjectSetup,
   Hints,
-  LaunchMenu,
   WorkspaceTools,
   ShareGuide,
   isPreference,
@@ -1939,6 +1938,10 @@ function Workbench({
   }
   const entries = p.entries.filter((x) => !x.deleted);
   const play = useCurrentVersion({
+    version: checking
+      ? undefined
+      : { head: repo.head, changed: repo.changes.length },
+    engine: engine || detected?.path,
     root,
     project: ws.key,
     notify,
@@ -3515,22 +3518,7 @@ function Workbench({
                       ) : (
                         <GitActions {...gitProps} />
                       )}
-                      <div className="launch row" {...play.header}>
-                        {!play.visible && play.button}
-                        <LaunchMenu
-                          quiet={play.visible || !play.button}
-                          standalone={play.visible || !play.button}
-                          trusted={(item) =>
-                            Object.values(play.saved).includes(item)
-                          }
-                          running={(item) => !!runningCommand(item.body)}
-                          godot={godot}
-                          items={entries}
-                          launch={launch}
-                          review={play.run}
-                          more={() => setModal("Project actions")}
-                        />
-                      </div>
+                      {play.toolbar}
                     </>
                   )}
                 </header>

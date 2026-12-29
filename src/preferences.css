@@ -800,6 +800,57 @@
 .playCurrent .launch.row {
   margin: 0;
 }
+.playCurrent .runSource,
+.playCurrent .runResult {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 12px;
+  color: var(--muted);
+}
+.playCurrent .runSource > :last-child {
+  white-space: nowrap;
+}
+.playCurrent .runSource > :last-child::before {
+  content: "/";
+  margin-right: 8px;
+}
+.playCurrent .runResult {
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.workspaceRunMenu > small {
+  display: block;
+  padding: 6px 10px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.runResult button.runLog {
+  flex-wrap: wrap;
+  max-width: 100%;
+  white-space: normal;
+  min-width: 0;
+  text-align: left;
+  justify-content: flex-start;
+  height: auto;
+  padding-block: 6px;
+}
+.runResult button.runLog code {
+  font: 12px geist-mono, monospace;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+.runResult button.runLog span + span,
+.runResult button.runLog code + span {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.runResult button.stopRun {
+  font-size: 12px;
+  min-height: 30px;
+}
 .playCurrent .runBranch {
   color: var(--muted);
   font:
@@ -827,7 +878,7 @@
   color: var(--muted);
   font-size: 11px;
 }
-.playCurrent .runLog.failure {
+.runResult .runLog.failure {
   color: var(--error, #ee9388);
 }
 .desktop .statusBar button.checkFailure {

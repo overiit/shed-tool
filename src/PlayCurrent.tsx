@@ -12,7 +12,7 @@ import {
   FileText,
 } from "lucide-react";
 import { Pop } from "./controls";
-import { WorkspaceTools } from "./Preferences";
+import { LaunchMenu, WorkspaceTools } from "./Preferences";
 import { shortcuts, type Shortcut } from "./play-shortcuts";
 import type { Entry } from "./state";
 import type { TerminalTab } from "./terminal";
@@ -111,6 +111,8 @@ export function ChooseShortcut({
 }
 
 export function useCurrentVersion({
+  version,
+  engine,
   root,
   project,
   notify,
@@ -129,6 +131,8 @@ export function useCurrentVersion({
   more,
   report,
 }: {
+  version?: { head: string; changed: number };
+  engine?: string;
   root: string;
   project: string;
   notify: (message: string) => void;
@@ -186,6 +190,9 @@ export function useCurrentVersion({
   const [pending, setPending] = useState<{
     root: string;
     branch: string;
+    project: string;
+    godot?: string;
+    engine?: string;
     id: string;
     action: Entry;
   }>();
@@ -204,7 +211,16 @@ export function useCurrentVersion({
       if (shortcuts(root, items, project).saved.prepare !== prep)
         return review(prep);
       const id = terminal(prep.body, false, prep.title, "prepare");
-      if (id) setPending({ root, branch, id, action: { ...prep } });
+      if (id)
+        setPending({
+          root,
+          branch,
+          project,
+          godot,
+          engine,
+          id,
+          action: { ...prep },
+        });
     } else launch("play", godot);
   };
   const last = (match: (t: TerminalTab) => boolean) =>
@@ -219,7 +235,9 @@ export function useCurrentVersion({
       ),
     testing || last((t) => t.shortcut === "test"),
     builder || last((t) => t.shortcut === "build"),
-  ];
+  ].filter(
+    (tab, i, all): tab is TerminalTab => !!tab && all.indexOf(tab) === i,
+  );
   const currentBuild = pending && tabs.find((t) => t.id === pending.id);
   const pendingRef = useRef(pending);
   pendingRef.current = pending;
@@ -238,12 +256,15 @@ export function useCurrentVersion({
       !currentBuild ||
       pending.root !== root ||
       pending.branch !== branch ||
+      pending.project !== project ||
+      pending.godot !== godot ||
+      (pending.engine !== engine && (!!engine || currentBuild.exit != null)) ||
       pending.action.title !== saved.prepare?.title ||
       pending.action.id !== saved.prepare?.id ||
       pending.action.body !== saved.prepare?.body
     ) {
       notify(
-        "Playtest cancelled because the workspace, terminal or command changed.",
+        "Playtest cancelled because the workspace, engine, terminal or command changed.",
       );
       setPending(undefined);
       return;
@@ -257,6 +278,8 @@ export function useCurrentVersion({
   }, [
     pending,
     currentBuild,
+    engine,
+    project,
     root,
     branch,
     saved.prepare,
@@ -282,6 +305,13 @@ export function useCurrentVersion({
       if (tab.shortcut === "test") return "Tests: " + verb.toLowerCase();
       return verb;
     }
+    if (tab.shortcut === "prepare") {
+      if (tab.exit == null)
+        return tab === currentBuild
+          ? "Building before play"
+          : "Preparing workspace";
+      return tab.exit ? "Build failed. Game not started" : "Build output";
+    }
     if (tab.shortcut === "test")
       return tab.exit == null
         ? "Testing..."
@@ -294,10 +324,23 @@ export function useCurrentVersion({
         : tab.exit === 0
           ? "Build output"
           : "Build failed";
-    if (tab.exit == null) return "View output";
-    if (tab.exit !== 0) return "View error";
-    return "View output";
+    if (tab.exit == null) return tab.program ? "Playing" : "Running";
+    if (tab.exit !== 0) return tab.program ? "Playtest failed" : "Run failed";
+    return tab.program ? "Playtest ended" : "Run ended";
   }
+  const source = version
+    ? version.changed
+      ? version.changed +
+        (version.changed === 1
+          ? " local change included"
+          : " local changes included")
+      : "Saved files"
+    : "Workspace files";
+  const context = [
+    "Runs files saved in this workspace, including uncommitted changes. Unsaved drafts are excluded.",
+    branch + (version?.head ? " / " + version.head.slice(0, 8) : ""),
+    root,
+  ].join("\n");
   const control = (inline: boolean) => {
     const label = buttonLabel(inline);
     const Icon = job
@@ -314,7 +357,12 @@ export function useCurrentVersion({
             ? label
             : builder && saved.prepare
               ? "Wait for the current build to finish"
-              : primary?.body || label
+              : canPlay && !saved.run && !lapsed
+                ? (primary?.body || label) +
+                  "\n" +
+                  context +
+                  "\nUses your normal saves. Other versions of this game may share them."
+                : (primary?.body || label) + "\n" + context
         }
         onClick={start}
       >
@@ -353,6 +401,75 @@ export function useCurrentVersion({
     };
   }, []);
   const buildLabel = game ? "Build full game" : "Build app";
+  function previousRun({ report }: TerminalTab) {
+    if (!report?.revision || !version?.head) return;
+    if (report.revision !== version.head)
+      return "From " + report.revision.slice(0, 8);
+    if (report.branch !== branch) return "From " + report.branch;
+    if (report.changed !== undefined && report.changed !== version.changed)
+      return "Edits changed since launch";
+  }
+  const logs = (close?: () => void) =>
+    outputs.map((tab) => {
+      const failed = !!tab.exit && !tab.stopped;
+      if (close && !failed && tab.exit != null) return null;
+      const active = tab.exit == null;
+      const revision = previousRun(tab);
+      const label = status(tab);
+      const stopLabel = active && !tab.stopped && tab === builder ? "Stop build" : undefined;
+      return (
+        <div className="runResult" key={tab.id}>
+          <button
+            className={"runLog" + (failed ? " failure" : "")}
+            onClick={() => {
+              close?.();
+              activate(tab.id);
+            }}
+            title={
+              "Show output: " +
+              (tab.name || label) +
+              (tab.report?.revision
+                ? "\nAt launch: " +
+                  tab.report.branch +
+                  " / " +
+                  tab.report.revision.slice(0, 8) +
+                  ". Rerun after editing."
+                : "")
+            }
+          >
+            {failed ? <CircleAlert /> : <Terminal />}
+            <span>{label}</span>
+            {revision && <code>{revision}</code>}
+            {failed ? (
+              <span>View error</span>
+            ) : active ? (
+              <span>Log</span>
+            ) : tab.finished ? (
+              <time dateTime={new Date(tab.finished).toISOString()}>
+                {new Date(tab.finished).toLocaleTimeString([], {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
+              </time>
+            ) : null}
+          </button>
+          {stopLabel && !close && (
+            <button className="stopRun" onClick={() => stop(tab)}>
+              <Square />
+              {stopLabel}
+            </button>
+          )}
+        </div>
+      );
+    });
+  const menu = (close: () => void) => (
+    <div className="workspaceRunMenu">
+      <small title={context}>
+        {branch} / {source}
+      </small>
+      {logs(close)}
+    </div>
+  );
   const inline = (
     <section className="playCurrent" aria-label="Current version">
       <div className="launch row" ref={observeRun}>
@@ -443,33 +560,14 @@ export function useCurrentVersion({
           {testing ? "Stop tests" : saved.test ? "Test" : "Review test command"}
         </button>
       )}
-      <span className="runBranch" title={"Runs files saved on disk in " + root}>
-        <GitBranch />
-        {branch}
+      <span className="runSource" title={context}>
+        <span className="runBranch">
+          <GitBranch />
+          {branch}
+        </span>
+        <span>{source}</span>
       </span>
-      {outputs.map((tab, i) => {
-        if (!tab || outputs.indexOf(tab) !== i) return null;
-        const failed = !!tab.exit && !tab.stopped;
-        return (
-          <button
-            key={tab.id}
-            className={"runLog" + (failed ? " failure" : "")}
-            onClick={() => activate(tab.id)}
-            title={"Show output: " + tab.name}
-          >
-            {failed ? <CircleAlert /> : <Terminal />}
-            {status(tab)}
-            {tab.finished && (
-              <time dateTime={new Date(tab.finished).toISOString()}>
-                {new Date(tab.finished).toLocaleTimeString([], {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })}
-              </time>
-            )}
-          </button>
-        );
-      })}
+      {logs()}
       {report && (
         <button className="runLog" title="Review run report" onClick={report}>
           <FileText />
@@ -478,16 +576,36 @@ export function useCurrentVersion({
       )}
     </section>
   );
+  const button = game || saved.run || lapsed || job ? control(false) : null;
+  const standalone = visible || !button;
+  const toolbar = (
+    <div className="launch row" {...header}>
+      {!visible && button}
+      <LaunchMenu
+        workspace={visible ? undefined : menu}
+        quiet={standalone}
+        standalone={standalone}
+        trusted={(item) => Object.values(saved).includes(item)}
+        running={(item) =>
+          tabs.some((t) => t.exit == null && t.cmd === item.body)
+        }
+        godot={godot}
+        items={items}
+        launch={launch}
+        review={run}
+        more={more}
+      />
+    </div>
+  );
   return {
     inline,
+    toolbar,
     project,
     setup,
     stop,
     review,
-    visible,
-    header,
     running: !!(job || builder || testing),
-    button: game || saved.run || lapsed || job ? control(false) : null,
+    button,
     saved,
     blocked,
     stored,
