@@ -16,6 +16,7 @@ export type Target = {
   device: Device;
   config: Config;
   action?: string;
+  review?: NonNullable<Message["remoteAction"]>["source"];
   terminal?: "done" | "failed" | "cancelled";
 };
 export const deviceOS = (platform: string) => {
@@ -27,19 +28,6 @@ export const deviceOS = (platform: string) => {
   };
   return [labels[os] || os, arch].filter(Boolean).join(" / ");
 };
-export const actionConsent = (device: Device, action: string) =>
-  "Run " +
-  action +
-  " on " +
-  device.name +
-  " (" +
-  deviceOS(device.platform) +
-  ")?\n\nYour non-ignored workspace changes go through the sync server. Returned edits apply here after a checkpoint. Only use a trusted computer.\n\n" +
-  (device.builds?.includes(action)
-    ? "A private build ZIP goes to your server for up to 24 hours. No public link is created."
-    : "Only changes and logs will return. Ignored build files will be removed.") +
-  "\n\nDevice ID " +
-  device.id;
 
 export function resultFiles(result: {
   media?: { name: string; data: string }[];
@@ -190,6 +178,17 @@ export async function runRemote(
     checkpoint: message.checkpoint,
   });
   signal.throwIfAborted();
+  if (action) {
+    if (
+      !target.review ||
+      target.review.head !== snapshot.head ||
+      target.review.tree !== snapshot.tree
+    )
+      throw Error(
+        "Workspace changed since review. No workspace files were sent. Review the command again in Runners.",
+      );
+    if (progress) progress.source = target.review;
+  }
   const request = action
     ? undefined
     : {

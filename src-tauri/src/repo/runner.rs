@@ -31,6 +31,29 @@ fn snapshot(root: &Path, args: &Value, head: &str, tree: &str) -> Result<Value> 
     if patch.len() > MAX_PATCH / 4 * 3 {
         return Err(TOO_LARGE.into());
     }
+    if args["review"] == true {
+        let names = query(
+            root,
+            &[
+                "diff",
+                "--name-status",
+                "-z",
+                "--no-renames",
+                "--no-ext-diff",
+                "--no-textconv",
+                base,
+                tree,
+                "--",
+            ],
+        )?;
+        let mut fields = names.split_terminator('\0');
+        let mut changes = Vec::new();
+        while let Some(status) = fields.next() {
+            let path = fields.next().ok_or("Incomplete runner file list")?;
+            changes.push(json!({"status":status,"path":path}));
+        }
+        return Ok(json!({"head":head, "tree":tree, "changes":changes}));
+    }
     Ok(json!({"head":head,"tree":tree,"patch":STANDARD.encode(patch)}))
 }
 fn delta(root: &Path, from: &str, to: &str) -> Result<Vec<u8>> {

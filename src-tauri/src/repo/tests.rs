@@ -376,6 +376,35 @@ fn primary_fetch_only_updates_tracking() {
 }
 
 #[test]
+fn runner_review_describes_the_saved_files_without_sending_patch_data() {
+    let (_temp, root) = repo();
+    save(&root, "map", "base");
+    save(&root, "old scene", "remove");
+    save(&root, ".gitignore", "private\n");
+    let review = || run(&root, "runnerSnapshot", json!({"review":true})).unwrap();
+    assert_eq!(review()["changes"], json!([]));
+    fs::write(root.join("private"), "ignored").unwrap();
+    fs::write(root.join("new art.png"), [0, 255, 1]).unwrap();
+    fs::remove_file(root.join("old scene")).unwrap();
+    fs::write(root.join("map"), "changed").unwrap();
+    let details = review();
+    assert_eq!(
+        details["changes"],
+        json!([
+            {"path":"map","status":"M"},
+            {"path":"new art.png","status":"A"},
+            {"path":"old scene","status":"D"}
+        ])
+    );
+    assert!(details.get("patch").is_none());
+    let sent = run(&root, "runnerSnapshot", json!({})).unwrap();
+    assert_eq!(details["head"], sent["head"]);
+    assert_eq!(details["tree"], sent["tree"]);
+    fs::write(root.join("map"), "late edit").unwrap();
+    assert_ne!(review()["tree"], details["tree"]);
+}
+
+#[test]
 fn remote_runner_patch_roundtrip() {
     let (_temp, root) = repo();
     save(&root, "map", "base");
