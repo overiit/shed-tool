@@ -1,7 +1,8 @@
 import { useEffect, useState, useRef } from "react";
 import { GitBranch, ArrowDownToLine, Copy, RefreshCw } from "lucide-react";
 import { git, slug, type Repo, type Tree } from "./native";
-import type { Report } from "./SharedWorkspaces";
+import { visibleToTeam, type Report } from "./SharedWorkspaces";
+import { hasEditorDraft } from "./Editor";
 import { addChat, uuid, type Entry, type Message } from "./state";
 import type { Workspace } from "./session";
 
@@ -62,6 +63,7 @@ type Review = {
   dirty: boolean;
   path?: string;
   missing: boolean;
+  draft?: boolean;
 };
 const short = (sha: string) => sha.slice(0, 8);
 
@@ -94,11 +96,15 @@ export function SharedRevision({
     };
   }, []);
   useEffect(() => {
+    if (handoffChanged()) return;
     let active = true;
     setInfo(undefined);
     fail("");
     git<Review>(root, "sharedRevision", { name, expected })
-      .then((v) => {
+      .then(async (v) => {
+        if (v.path && !v.missing && (await hasEditorDraft(v.path))) {
+          v = { ...v, dirty: true, draft: true };
+        }
         if (active) setInfo(v);
       })
       .catch((e) => {
@@ -129,26 +135,61 @@ export function SharedRevision({
   const localTitle =
     same && !info?.dirty ? "Open workspace" : "Open my version";
   const canCopy = info?.target && (!same || info.dirty) && !get;
+  function handoffChanged() {
+    return (
+      row.type === "handoff" &&
+      !ws.p.entries.some(
+        (e) =>
+          e.id === row.id &&
+          e.type === "handoff" &&
+          !e.deleted &&
+          e.sharedProject === project &&
+          e.branch === name &&
+          e.body === expected &&
+          e.thread === row.thread &&
+          e.updated === row.updated,
+      )
+    );
+  }
+  const sourceChat = () =>
+    row.thread &&
+    ws.p.messages.some(
+      (m) =>
+        m.thread === row.thread && m.branch === name && visibleToTeam(m, ws),
+    ) &&
+    ws.p.chats.find(
+      (c) => c.id === row.thread && c.branch === name && !c.privateChat,
+    );
+  const stale = handoffChanged();
+  const [includeChat, copyChat] = useState(true);
+  const mediaUnavailable =
+    !!row.thread && canCopy && ws.waitingForMedia(row.thread);
   async function apply(choice: "update" | "local" | "copy" | "get") {
     if ((!info && choice !== "local") || busy) return;
     fail("");
     wait(
       choice === "update" ? "Updating workspace..." : "Opening workspace...",
     );
+    let completed = "";
     try {
       const ensure = () => {
         if (!active.current || !project || ws.p.config?.projectId !== project)
           throw Error("Reconnect this project before opening team work.");
+        if (handoffChanged())
+          throw Error(
+            "This revision changed. Open the latest handoff in Team work.",
+          );
       };
       ensure();
       const target =
         choice === "local" ? info?.local || local?.head : info?.target;
       if (!target) throw Error("Check the version again.");
       let path = info ? info.path : local?.path,
-        thread = row.thread,
+        thread = sourceChat() ? row.thread : undefined,
         branch = name;
       const p = ws.p;
       if (choice === "copy") {
+        if (!includeChat || mediaUnavailable) thread = undefined;
         if (thread && ws.waitingForMedia(thread))
           throw Error(
             "Retry missing attachments in Team sync before copying this chat.",
@@ -167,6 +208,7 @@ export function SharedRevision({
           partial.current = { branch, path: dest.path, target };
         }
         ({ branch, path } = partial.current);
+        completed = "Created " + branch + " in " + path + ". ";
       } else if (!path) {
         if (!info) throw Error("Check this workspace again.");
         path = (
@@ -177,10 +219,16 @@ export function SharedRevision({
             expected: choice === "local" ? undefined : info.local || target,
           })
         ).path;
+        completed = "Checked out " + name + " in " + path + ". ";
       }
       if (!path) throw Error("Could not locate this workspace.");
       ensure();
       if (choice === "update" && info) {
+        if (await hasEditorDraft(path))
+          throw Error(
+            "Save or discard your draft in Files before updating. Check again to open a separate copy.",
+          );
+        ensure();
         if (ws.jobs.has(path))
           throw Error(
             "Wait for the running agent before updating this workspace.",
@@ -191,22 +239,36 @@ export function SharedRevision({
           local: info.local,
           remote: info.remote,
         });
+        completed =
+          "Updated " + name + " to " + short(target) + " in " + path + ". ";
       }
       const actual = await git<Repo>(path, "status");
       ensure();
       if (
         actual.branch !== branch ||
+        (expected &&
+          choice === "local" &&
+          same &&
+          !info?.dirty &&
+          (actual.head !== expected ||
+            actual.changes.length ||
+            actual.operation ||
+            (await hasEditorDraft(path)))) ||
         (choice !== "local" && actual.head !== target)
       )
         throw Error("This workspace changed. Check again before opening it.");
+      ensure();
+      if (
+        thread &&
+        (!sourceChat() || (choice === "copy" && ws.waitingForMedia(thread)))
+      )
+        throw Error("The shared conversation or its attachments changed.");
       if (choice === "copy" && partial.current?.chat) {
         thread = partial.current.chat;
       } else if (choice === "copy" && thread) {
         const rows = p.messages.filter(
           (m) =>
-            m.thread === thread &&
-            m.branch === name &&
-            m.sharedProject === project,
+            m.thread === thread && m.branch === name && visibleToTeam(m, ws),
         );
         const c = addChat(p, branch);
         c.title = p.chats.find((x) => x.id === thread)?.title || row.title;
@@ -220,11 +282,11 @@ export function SharedRevision({
       await open(path, thread);
     } catch (e) {
       fail(
-        (choice === "copy" && partial.current
-          ? "Created " +
-            partial.current.branch +
-            ". Retry to continue in that copy. "
-          : "") + String(e),
+        completed +
+          (completed && choice === "copy" && !handoffChanged()
+            ? "Retry to continue in that copy. "
+            : "") +
+          String(e),
       );
     } finally {
       wait("");
@@ -239,17 +301,23 @@ export function SharedRevision({
         <GitBranch />
         <strong className="grow">{name}</strong>
         <button
-          disabled={busy || (!error && !info)}
+          disabled={busy || stale || (!error && !info)}
           onClick={() => retry(attempt + 1)}
         >
           <RefreshCw />
           Check again
         </button>
       </div>
-      {!info && !error && (
+      {!info && !error && !stale && (
         <p role="status">Checking your workspace and the latest push...</p>
       )}
-      {info && (
+      {stale && (
+        <p role="alert">
+          This revision changed. Close this window and select the latest
+          handoff.
+        </p>
+      )}
+      {info && !stale && (
         <>
           <div className="revisionCompare">
             <div>
@@ -258,7 +326,11 @@ export function SharedRevision({
                 {info.local ? short(info.local) : "No local branch"}
               </strong>
               <span>{info.localSummary}</span>
-              {info.dirty && <small>Local edits or pending operation</small>}
+              {info.draft ? (
+                <small>Unsaved draft in Files</small>
+              ) : (
+                info.dirty && <small>Local edits or pending operation</small>
+              )}
             </div>
             <div>
               <small>
@@ -268,12 +340,31 @@ export function SharedRevision({
                     ? "Latest push"
                     : "Last downloaded"}
               </small>
-              <strong>
+              <strong title={info.target}>
                 {info.target ? short(info.target) : "Unavailable"}
               </strong>
               <span>{info.summary}</span>
             </div>
           </div>
+          {expected && info.target && (
+            <section className="resumeSource">
+              {row.handoffNote && <p>{row.handoffNote}</p>}
+              <small>
+                {get
+                  ? "Open " +
+                    name +
+                    " in a new folder. Your current files stay in place."
+                  : canCopy
+                    ? "A separate copy starts a local branch at " +
+                      short(expected) +
+                      " and leaves your files untouched."
+                    : "Open this version on the existing " +
+                      name +
+                      " branch."}{" "}
+                Uncommitted edits stay on your teammate's device.
+              </small>
+            </section>
+          )}
           {info.source === "unconfigured" && (
             <p>Add a Git remote in Project setup to download shared work.</p>
           )}
@@ -320,7 +411,7 @@ export function SharedRevision({
             </p>
           )}
           {same && !info.dirty && <p>Your local copy matches this version.</p>}
-          {info.dirty && !info.missing && (
+          {info.dirty && !info.missing && !(expected && canCopy) && (
             <p>
               Keep your edits here.{" "}
               {canCopy
@@ -343,58 +434,81 @@ export function SharedRevision({
                     : "Use a separate copy to keep your current version."}
             </p>
           )}
-          {canCopy && row.thread && (
+          {expected && row.thread && !sourceChat() && (
             <small>
-              A separate copy includes a snapshot of the shared chat.
+              The shared chat is unavailable on this device. You can continue
+              with the files.
             </small>
           )}
+          {canCopy &&
+            sourceChat() &&
+            !partial.current?.chat &&
+            (mediaUnavailable ? (
+              <small>
+                Chat attachments are still missing. A separate copy will open
+                with files only. Retry attachments in Team sync to include the
+                chat.
+              </small>
+            ) : (
+              <label className="row">
+                <input
+                  type="checkbox"
+                  checked={includeChat}
+                  disabled={busy}
+                  onChange={(e) => copyChat(e.target.checked)}
+                />
+                <span>Include shared chat in the separate copy</span>
+              </label>
+            ))}
         </>
       )}
       {error && <p role="alert">{error}</p>}
       {running && <p role="status">{running}</p>}
-      <div className="row wrap">
-        {get && (
-          <button
-            className="primary"
-            disabled={busy}
-            onClick={() => apply("get")}
-          >
-            <ArrowDownToLine />
-            Get workspace
-          </button>
-        )}
-        {update && (
-          <button
-            className="primary"
-            disabled={busy}
-            onClick={() => apply("update")}
-          >
-            <ArrowDownToLine />
-            Update and open
-          </button>
-        )}
-        {canCopy && (
-          <button
-            className={update ? "outline" : "primary"}
-            disabled={busy}
-            onClick={() => apply("copy")}
-          >
-            <Copy />
-            {partial.current?.target === info?.target
-              ? "Resume separate copy"
-              : "Open separate copy"}
-          </button>
-        )}
-        {hasLocal && (
-          <button
-            className={same && !info?.dirty ? "primary" : "outline"}
-            disabled={busy}
-            onClick={() => apply("local")}
-          >
-            {localTitle}
-          </button>
-        )}
-      </div>
+      {!stale && (
+        <div className="row wrap">
+          {get && (
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={() => apply("get")}
+            >
+              <ArrowDownToLine />
+              Get workspace
+            </button>
+          )}
+          {update && (
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={() => apply("update")}
+            >
+              <ArrowDownToLine />
+              Update and open
+            </button>
+          )}
+          {canCopy && (
+            <button
+              className={update ? "outline" : "primary"}
+              disabled={busy}
+              onClick={() => apply("copy")}
+            >
+              <Copy />
+              {partial.current?.target === info?.target
+                ? "Resume separate copy"
+                : "Open separate copy"}
+            </button>
+          )}
+          {hasLocal && (
+            <button
+              className={same && !info?.dirty ? "primary" : "outline"}
+              disabled={busy}
+              onClick={() => apply("local")}
+            >
+              {localTitle}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
