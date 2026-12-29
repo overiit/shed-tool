@@ -1,3 +1,4 @@
+import { requestsFor, question } from "./feedback";
 import { ResponseText } from "./response";
 import { CatchUp } from "./TeamUpdates";
 import { NoteLinks, photoNotes } from "./PhotoNotes";
@@ -109,6 +110,7 @@ export function visibleToTeam(m: Message, ws: Workspace) {
 }
 type Replies = {
   ws: Workspace;
+  thread?: string;
   notes?: NoteView;
   select: (m?: Message | NoteView) => void;
   attach: (file: Attachment) => void;
@@ -147,6 +149,7 @@ export function SharedWorkspaces({
   const [reading, readPane] = useState(!!selected);
   function pick(name: string, thread = "") {
     choose(name);
+    replies.select();
     selectTopic(thread);
     readPane(true);
     view("Workspaces");
@@ -154,6 +157,7 @@ export function SharedWorkspaces({
   useEffect(() => {
     if (selected) {
       filter("");
+      filterRequests(false);
       pick(selected);
     }
   }, [selected, visit]);
@@ -202,6 +206,7 @@ export function SharedWorkspaces({
     )
       return fail("This conversation is no longer shared.");
     filter("");
+    filterRequests(false);
     pick(row.branch, row.kind === "message" ? row.id : "");
     read();
     requestAnimationFrame(() =>
@@ -234,9 +239,26 @@ export function SharedWorkspaces({
     if (!list) threads.set(chat.branch, (list = []));
     list.push(chat);
   }
+  const asks = requestsFor(messages).filter((r) =>
+    threads.get(r.source.branch)?.some((c) => c.id === r.source.thread),
+  );
+  const byBranch = new Map<string, typeof asks>();
+  for (const entry of asks) {
+    const key = entry.source.branch;
+    let rows = byBranch.get(key);
+    if (!rows) byBranch.set(key, (rows = []));
+    rows.push(entry);
+  }
+  const [requestsOnly, filterRequests] = useState(false);
+  useEffect(() => {
+    if (!asks.length) filterRequests(false);
+  }, [asks.length]);
   const names = query.trim().toLowerCase().split(/\s+/);
   const hits = [...groups].filter(([key, group]) => {
+    const open = byBranch.get(key) || [];
+    if (requestsOnly && !open.length) return false;
     const text = [
+      ...open.flatMap((r) => [r.request.author, question(r.request)]),
       key,
       group.title,
       ...group.names,
@@ -260,7 +282,10 @@ export function SharedWorkspaces({
   }, [branch, name, current?.id, topic]);
   useEffect(() => {
     replies.select();
-  }, [tab, current?.id, reading]);
+  }, [tab, name, reading]);
+  useEffect(() => {
+    if (replies.thread && current?.id !== replies.thread) replies.select();
+  }, [current?.id, replies.thread]);
   const here = local.find((t) => t.branch === name);
   const jump = (thread?: string) =>
     follow({ ...entry("task", name), branch: name, thread }, info?.reports);
@@ -309,6 +334,15 @@ export function SharedWorkspaces({
                 filter(e.target.value);
               }}
             />
+            {(asks.length > 0 || requestsOnly) && (
+              <button
+                className="requestFilter"
+                aria-pressed={requestsOnly}
+                onClick={() => filterRequests(!requestsOnly)}
+              >
+                Ready for feedback <strong>{asks.length}</strong>
+              </button>
+            )}
             <div className="teamResults">
               {hits.map(([key, g]) => (
                 <button
@@ -316,11 +350,21 @@ export function SharedWorkspaces({
                   className="sharedSpace"
                   data-team-branch={key}
                   aria-pressed={name === key}
-                  onClick={() => pick(key)}
+                  onClick={() =>
+                    pick(
+                      key,
+                      key === name && !requestsOnly
+                        ? current?.id
+                        : byBranch.get(key)?.[0].source.thread,
+                    )
+                  }
                 >
                   <GitBranch />
                   <span className="grow">
                     <strong title={g.title}>{g.title}</strong>
+                    {byBranch.has(key) && (
+                      <small className="requestLabel">Ready for feedback</small>
+                    )}
                     <small>{[...g.names].join(", ") || "This device"}</small>
                   </span>
                   {ws.peers.some((p) => p.branch === key) ? (
@@ -373,12 +417,18 @@ export function SharedWorkspaces({
                     <ArrowRight />
                   </button>
                 </div>
-                <small>
-                  {name}
-                  {here?.head
-                    ? " / " + here.head.slice(0, 8) + " on this device"
-                    : ""}
-                </small>
+                {(name !== info.title || here?.head) && (
+                  <small>
+                    {[
+                      name !== info.title ? name : "",
+                      here?.head
+                        ? here.head.slice(0, 8) + " on this device"
+                        : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" / ")}
+                  </small>
+                )}
                 {info.reports?.map((report) => (
                   <small key={report.device}>
                     {report.nickname} / {report.head.slice(0, 8)}
@@ -391,7 +441,10 @@ export function SharedWorkspaces({
                   <select
                     aria-label="Shared conversation"
                     value={current?.id}
-                    onChange={(e) => selectTopic(e.target.value)}
+                    onChange={(e) => {
+                      replies.select();
+                      selectTopic(e.target.value);
+                    }}
                   >
                     {topics.map((c) => (
                       <option key={c.id} value={c.id}>
@@ -409,6 +462,27 @@ export function SharedWorkspaces({
               </div>
               {current ? (
                 <>
+                  {byBranch.has(name) && (
+                    <div className="teamQuestions">
+                      {byBranch.get(name)?.map(({ source, request }) => (
+                        <button
+                          key={request.id}
+                          onClick={() => {
+                            selectTopic(source.thread);
+                            replies.select(source);
+                          }}
+                        >
+                          <MessageSquare />
+                          <span>
+                            <small>
+                              Feedback requested by {request.author}
+                            </small>
+                            <strong>{question(request)}</strong>
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   <Transcript
                     key={current.id}
                     replies={replies}
