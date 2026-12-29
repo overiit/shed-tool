@@ -668,6 +668,7 @@ export class Workspace {
         baseRevision: v.baseRevision,
         type: v.type,
         needsReview: conflict || prior?.needsReview,
+        reviewSource: conflict ? v.id : prior?.reviewSource,
         title: v.title + (conflict ? " (conflict copy)" : ""),
         body: v.body,
         updated: v.updated,
@@ -704,6 +705,8 @@ export class Workspace {
           const copy = {
             ...this.entryDraft(prior),
             id: conflictId(prior.revision),
+            needsReview: true,
+            reviewSource: prior.id,
             title: prior.title + " (conflict copy)",
             pendingEvent: undefined,
             awaitingEcho: false,
@@ -755,6 +758,7 @@ export class Workspace {
           ...local,
           id: uuid(),
           needsReview: true,
+          reviewSource: local.id,
           title: local.title + " (local copy)",
           revision: uuid(),
           baseRevision: undefined,
@@ -924,6 +928,7 @@ export class Workspace {
       const copy = structuredClone({
         ...item,
         needsReview: undefined,
+        reviewSource: undefined,
         ...delta?.payload,
         ...("role" in item &&
           this.p.chats.find((c) => c.id === item.thread)?.investigation && {
@@ -1069,6 +1074,7 @@ export class Workspace {
         (row.revision !== prior.revision || row.updated !== prior.updated)
       ) {
         copy = true;
+        row.reviewSource = prior.id;
         row.id = uuid();
         row.needsReview = true;
         row.title += " (conflict copy)";
@@ -1105,7 +1111,7 @@ export class Workspace {
         prior?.needsReview &&
         (prior.title !== row.title || prior.body !== row.body)
       )
-        delete row.needsReview;
+        row.needsReview = undefined;
       row.revision = uuid();
     }
     row.sharedProject =

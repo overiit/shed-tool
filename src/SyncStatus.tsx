@@ -3,6 +3,7 @@ import { Cloud, CloudOff, CloudAlert, Users } from "lucide-react";
 import { compatible } from "../sync/version";
 import type { FailedItem } from "../sync/outbox";
 import type { Workspace } from "./session";
+import { ReviewCopy } from "./ReviewCopy";
 import { Pop } from "./controls";
 
 type Queue = {
@@ -80,6 +81,7 @@ export function SyncStatus({
 }) {
   const { client, session, status, p } = ws;
   const { queue, refresh } = useQueue(ws);
+  const [review, compare] = useState<string>();
   const [busy, wait] = useState(false);
   const [error, warn] = useState("");
   const linked = !!p.config;
@@ -356,7 +358,7 @@ export function SyncStatus({
                           key={item.id}
                           onClick={() => {
                             close();
-                            go(item.type === "doc" ? "Docs" : "Tasks", item.id);
+                            compare(item.id);
                           }}
                         >
                           {item.title}
@@ -393,6 +395,15 @@ export function SyncStatus({
           );
         }}
       </Pop>
+      {review && (
+        <ReviewCopy
+          key={review}
+          ws={ws}
+          id={review}
+          go={go}
+          close={() => compare(undefined)}
+        />
+      )}
       <button onClick={() => panel("Server projects")} title="Server projects">
         <Users />
         Server projects
