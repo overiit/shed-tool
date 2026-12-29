@@ -116,6 +116,11 @@ export async function desktop(name, run, liveReview = false, checkout) {
         : ["shed-sync.exe", "shed-runner.exe", "shed-agent.exe"])
         copyFileSync(resolve("out/package", file), join(tmp, file));
     }
+    if (name === "runner-host") {
+      env.SHED_RUNNER_STORE = join(tmp, "runner-store");
+      for (const file of ["shed-runner.exe", "shed-agent.exe"])
+        copyFileSync(resolve("out/package", file), join(tmp, file));
+    }
     async function launch() {
       const port = await freePort();
       child = spawn(exe, [], {

@@ -4,30 +4,34 @@ Start with two checkouts of the same project. Git and the relevant tools (Codex,
 Claude Code, Godot, a compiler) must be installed on the runner. Sign in to the
 agent CLI on that computer. Keep the runner and agent executables together.
 
-1. Connect the desktop app to your sync server. In **Runners > Set up**, choose **Pair a device**.
-2. On the runner, use the displayed command with the checkout path and one-time
-   code. For a first test, add an action to show the checkout status.
+1. Connect the desktop app to your sync server. In **Runners > Set up**, choose **This computer** or **Another device**. Choose what this device may run. For local setup, enter an optional name, add any commands, then choose **Pair this computer** and skip to step 3.
+2. On a remote runner, open a terminal in the checkout. Use the displayed command. Replace the sample server URL below with the HTTPS address of your project, including its project path. A loopback address works only on the same machine. Choose **Create pairing code**, then **Copy code**. Paste it into the hidden prompt. Keep the terminal open.
 
    ```sh
-   shed-runner --server https://sync.example.org --repo "/path/to/project" --pair CODE --action "Check=git status --short"
+   shed-runner --server https://sync.example.org --repo . --allow actions --action "Check=git status --short" --pair-stdin
    ```
 
-3. Match the ID printed in the terminal with the ID in Runners. Approve access
-   for the owner alone or also one trusted member key. Codes expire in ten minutes.
+3. Match the ID printed in the terminal with the ID under **Devices > Approve device**. Choose the owner alone or also one trusted member key. Codes expire in ten minutes and work once. Use **Cancel code** to invalidate an unused code. Avoid putting the code in shell history. Keep server API keys off runner machines.
 4. Choose **Use runner** for agent requests from this workspace. To run just
    one build or test, click its name on a ready device. Your chat stays on
    the original computer. Follow progress and stop work from chat.
 5. Check the returned files in Changes and playtest locally. Select This computer
    to go back to local execution. Disconnecting resets device selections.
 
-On later starts, omit `--pair CODE`. Commands are saved privately on the
+On later starts, omit `--pair-stdin`. Commands are saved privately on the
 runner. Omit `--action` to reuse them or pass a new list to replace them.
 The runner accepts multiple named actions and executes only commands configured
 on that computer. The GUI can pair or restart this computer with saved actions.
 Set `SHED_GIT_TIMEOUT_SECONDS` to change the ten minute per-command Git timeout. If invoking the internal shed-agent protocol directly, keep stdin open until the result. Closing it cancels work. Use `--timeout SECONDS` to cap a job including setup (zero means unlimited). Use `--once` to exit after one job, `--worker PATH` to locate shed-agent and
 `--state-dir DIR` to override the default private credential directory
 `~/.shed/runners`. Keep that directory outside the checkout. Revoke a device
-from Runners to cancel jobs and invalidate its credential.
+from Runners to cancel jobs and invalidate its credential. You can also set `SHED_RUNNER_STORE` to a private folder outside any checkout.
+
+## Access and recovery
+
+- At pairing time, `--allow actions` permits named commands only, `--allow agents` permits agent jobs only, and `--allow both` permits both. The default is both. The server owner can narrow this in **Manage access**. Changing the scope cancels active jobs. A runner enforces its original limit even if the server does not support scopes. These limits control job types. Agents and scripts still run with the machine user's permissions and may execute code. Only allow trusted users and trusted repositories.
+- If the runner goes offline, check the device's network and terminal. Restart from the same checkout and project address without a pairing code. In chat, select **This computer** to continue locally.
+- If the device is revoked, stop it, check with the server owner, and pair again with a fresh code. A new pairing replaces saved credentials, commands and account mappings for this checkout. Revoke the old registration before replacing it.
 
 ## Bring a build back from a runner
 

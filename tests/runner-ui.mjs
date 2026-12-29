@@ -13,6 +13,19 @@ try {
     "X-Shed-Protocol": "1",
     "X-Shed-Min-Protocol": "1",
   };
+  await p.route("**/v1/version", (r) =>
+    r.fulfill({ headers, json: { protocol: 1, minimum: 1, release: "0.2.0" } }),
+  );
+  const phrase = "pair_" + "z".repeat(43);
+  await p.route("**/v1/runners/pair", (r) =>
+    r.fulfill({
+      headers,
+      json: { code: phrase, expires: Date.now() - 600000, ttlMs: 600000 },
+    }),
+  );
+  await p.route("**/v1/runners/cancel-pair", (r) =>
+    r.fulfill({ headers, json: { removed: true } }),
+  );
   const shot = async (label) => {
     await p.evaluate(() => document.fonts.ready);
     const dialog = p.locator("dialog").first();
@@ -56,6 +69,8 @@ try {
           id: "win",
           name: "Kitchen PC",
           platform: "win32 / x64",
+          scope: "actions",
+          limit: "actions",
           approved: true,
           online: true,
           actions: ["Build Windows", "Check the project"],
@@ -94,6 +109,14 @@ try {
     ),
   });
   await p.getByText("Profile", { exact: true }).waitFor();
+  assert.equal(
+    await p
+      .locator(".runnerCard")
+      .filter({ hasText: "Kitchen PC" })
+      .getByRole("button", { name: "Use runner" })
+      .count(),
+    0,
+  );
   await shot("devices");
   assert(await p.getByRole("button", { name: /Run tests/ }).isDisabled());
   await p.setViewportSize({ width: 375, height: 720 });
@@ -112,6 +135,31 @@ try {
   await p.getByText("Continue", { exact: true }).click();
   await p.getByLabel("Playtest link").waitFor();
   await p.getByText("Set up", { exact: true }).click();
+  await p.getByPlaceholder("Use this computer's name").fill("My PC");
+  await p.getByRole("button", { name: "Another device" }).click();
+  await p.getByLabel("New device can run").selectOption("actions");
+  await p.getByRole("button", { name: "Create pairing code" }).click();
+  await p.getByRole("button", { name: "Copy code" }).waitFor();
+  await p
+    .getByRole("button", { name: /View devices|Review pending devices/ })
+    .click();
+  await p.getByText("Set up", { exact: true }).click();
+  await p.getByRole("button", { name: "Copy code" }).waitFor();
+  assert(!(await p.locator("body").innerText()).includes(phrase));
+  assert.match(
+    await p.locator(".runnerSettings code").innerText(),
+    /--allow actions .*--pair-stdin/,
+  );
+  await shot("remote");
+  await p.getByRole("button", { name: "Cancel code" }).click();
+  await p.getByText("Code cancelled.").waitFor();
+  await p.getByRole("button", { name: "This computer" }).click();
+  assert.equal(
+    await p.getByPlaceholder("Use this computer's name").inputValue(),
+    "My PC",
+  );
+  await p.getByLabel("New device can run").selectOption("both");
+  await shot("local");
   await p.getByText("Add command", { exact: true }).click();
   await p.getByTitle("Remove action").click();
   await p.getByText("Clear saved actions", { exact: true }).click();

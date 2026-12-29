@@ -4,10 +4,11 @@ import {
   Server,
   RefreshCw,
   Play,
-  Copy,
   PackageOpen,
   Check,
 } from "lucide-react";
+import { Scope, DeviceHelp, RunnerSetup } from "./RunnerSetup";
+import { allowed, type RunnerScope } from "../sync/runner-scope";
 import type { Workspace } from "./session";
 import type { Chat } from "./state";
 import { runnerCall, type Device } from "../sync/runner-api";
@@ -81,14 +82,15 @@ export function Runner({
   const [keys, setKeys] = useState<AccessKey[]>([]);
   const [clearMappings, setClearMappings] = useState(false);
   const [mappings, setMappings] = useState<string[]>([]);
-  const [pair, setPair] = useState("");
+  const [scopes, setScopes] = useState<Record<string, RunnerScope>>({});
   const [grant, setGrant] = useState<Record<string, string>>({});
+  const [verified, verify] = useState("");
   const [tick, refresh] = useState(0);
   const [busy, wait] = useState(false);
   const selected = ws.targets.get(root);
   const locked = busy || ws.jobs.has(root);
   useEffect(() => {
-    setPair("");
+    setScopes({});
     update(undefined);
     go("Devices");
     setKeys([]);
@@ -97,6 +99,7 @@ export function Runner({
     setClearMappings(false);
     setMappings([]);
     setGrant({});
+    verify("");
     setDevices([]);
   }, [client]);
   useEffect(() => {
@@ -183,9 +186,22 @@ export function Runner({
     showChat?.();
   }
 
-  async function start(code?: string) {
+  async function start(scope?: RunnerScope, name?: string) {
     if (!launch) return;
     await run(async () => {
+      if (scope === "actions" && !specs?.length)
+        throw Error(
+          "Add a build or test command to pair an actions-only runner.",
+        );
+      if (
+        !scope &&
+        specs?.length === 0 &&
+        devices.length &&
+        devices.every((d) => d.limit === "actions")
+      )
+        throw Error(
+          "A builds and tests runner needs a command. Keep saved actions or add a new command before restarting.",
+        );
       const flags = specs
         ? specs.length
           ? ["--merge-actions", ...actionArgs(specs)]
@@ -195,13 +211,29 @@ export function Runner({
         specs &&
         !(await confirmAction(
           specs.length
-            ? "Save these commands on this computer? Matching names replace existing commands. Authorized users can run them against their own workspace files and receive configured outputs."
+            ? "Save these commands on this computer? A new pairing replaces all saved commands. Restarting only replaces matching commands. Approved users can run them on their own files and receive configured outputs."
             : "Remove all saved commands from this computer?",
         ))
       )
         return;
       if (ws.client !== client) return;
-      launch([...localArgs, ...flags, ...(code ? ["--pair", code] : [])]);
+      if (
+        scope &&
+        !(await confirmAction(
+          "Pair this computer? Stop and revoke any old pairing first. This replaces the saved runner commands and login mappings on this computer. Match the ID in Devices before approving.",
+        ))
+      )
+        return;
+      const code = scope
+        ? (await runnerCall(connection, "pair", {})).code
+        : undefined;
+      if (ws.client !== client) return;
+      launch([
+        ...localArgs,
+        ...flags,
+        ...(name ? ["--name", name] : []),
+        ...(code && scope ? ["--allow", scope, "--pair", code] : []),
+      ]);
     });
   }
   const labels: Record<string, string> = {
@@ -212,7 +244,11 @@ export function Runner({
   return (
     <section className="runnerPanel">
       <header className="row">
-        <nav className="row grow">
+        <div
+          className="row grow runnerTabs"
+          role="group"
+          aria-label="Runner pages"
+        >
           {[
             "Devices",
             "Recent builds",
@@ -229,7 +265,7 @@ export function Runner({
               {value}
             </button>
           ))}
-        </nav>
+        </div>
         <button title="Refresh runners" onClick={() => refresh((n) => n + 1)}>
           <RefreshCw />
         </button>
@@ -279,6 +315,7 @@ export function Runner({
           )}
           {devices.map((device) => {
             const active = selected?.id === device.id;
+            const scope = scopes[device.id] ?? device.scope ?? "both";
             const ready =
               device.online &&
               device.approved &&
@@ -316,84 +353,115 @@ export function Runner({
                             ? "Busy"
                             : "Ready"}
                   </span>
-                  {device.approved && (
-                    <button
-                      className={active ? "" : "outline"}
-                      aria-pressed={active}
-                      disabled={locked || !ready || active}
-                      onClick={() => select(device)}
-                    >
-                      {active ? (
-                        <>
-                          <Check />
-                          Selected
-                        </>
-                      ) : (
-                        "Use runner"
-                      )}
-                    </button>
-                  )}
+                  {device.approved &&
+                    allowed(device.scope ?? "both", "agent") && (
+                      <button
+                        className={active ? "" : "outline"}
+                        aria-pressed={active}
+                        disabled={locked || !ready || active}
+                        onClick={() => select(device)}
+                      >
+                        {active ? (
+                          <>
+                            <Check />
+                            Selected
+                          </>
+                        ) : (
+                          "Use runner"
+                        )}
+                      </button>
+                    )}
                 </div>
-                {device.approved && device.actions.length > 0 && (
-                  <div className="runnerActions">
-                    {device.actions.map((action) => {
-                      const build = device.builds?.includes(action);
-                      return (
-                        <button
-                          key={action}
-                          disabled={locked || !ready}
-                          onClick={() =>
-                            run(async () => {
-                              if (
-                                !(await confirmAction(
-                                  "Run " +
-                                    action +
-                                    " on " +
-                                    device.name +
-                                    " with your current workspace files? " +
-                                    (build
-                                      ? "The build ZIP will be uploaded to your sync server. No playtest link is created automatically."
-                                      : "Only changes and logs will return. Ignored build files will be removed."),
-                                ))
-                              )
-                                return;
-                              if (ws.client !== client) return;
-                              showChat?.();
-                              try {
-                                await ws.send(
-                                  root,
-                                  chat,
-                                  false,
-                                  action,
-                                  device,
-                                );
-                              } catch (e) {
-                                ws.notify(String(e));
-                              } finally {
-                                refreshRepo?.();
-                              }
-                            })
-                          }
-                        >
-                          {build ? <PackageOpen /> : <Play />}
-                          <span className="grow">{action}</span>
-                          <small>{build ? "Build ZIP" : "Run once"}</small>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-                {active && !ready && !locked && (
-                  <small>Switch to this computer to keep working.</small>
-                )}
+                <DeviceHelp device={device} />
+                {device.approved &&
+                  allowed(device.scope ?? "both", "action") &&
+                  device.actions.length > 0 && (
+                    <div className="runnerActions">
+                      {device.actions.map((action) => {
+                        const build = device.builds?.includes(action);
+                        return (
+                          <button
+                            key={action}
+                            disabled={locked || !ready}
+                            onClick={() =>
+                              run(async () => {
+                                if (
+                                  !(await confirmAction(
+                                    "Run " +
+                                      action +
+                                      " on " +
+                                      device.name +
+                                      " with your current workspace files? " +
+                                      (build
+                                        ? "The build ZIP will be uploaded to your sync server. No playtest link is created automatically."
+                                        : "Only changes and logs will return. Ignored build files will be removed."),
+                                  ))
+                                )
+                                  return;
+                                if (ws.client !== client) return;
+                                showChat?.();
+                                try {
+                                  await ws.send(
+                                    root,
+                                    chat,
+                                    false,
+                                    action,
+                                    device,
+                                  );
+                                } catch (e) {
+                                  ws.notify(String(e));
+                                } finally {
+                                  refreshRepo?.();
+                                }
+                              })
+                            }
+                          >
+                            {build ? <PackageOpen /> : <Play />}
+                            <span className="grow">{action}</span>
+                            <small>{build ? "Build ZIP" : "Run once"}</small>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                {active &&
+                  (!ready || device.scope === "actions") &&
+                  !locked && (
+                    <small>Switch to this computer to keep working.</small>
+                  )}
                 {owner && (
                   <details>
                     <summary>
                       {device.approved ? "Manage access" : "Approve device"}
                     </summary>
                     <small style={{ overflowWrap: "anywhere" }}>
-                      Match this ID to the runner terminal before approving.{" "}
-                      {device.id}
+                      Device ID {device.id}
+                    </small>
+                    {!device.approved && (
+                      <label className="row">
+                        <input
+                          type="checkbox"
+                          checked={verified === device.id}
+                          onChange={(e) =>
+                            verify(e.target.checked ? device.id : "")
+                          }
+                        />
+                        The ID matches the runner terminal
+                      </label>
+                    )}
+                    {device.scope && device.limit === "both" && (
+                      <Scope
+                        value={scope}
+                        limit={device.limit}
+                        label={"Allow on " + device.name}
+                        onChange={(v) =>
+                          setScopes({ ...scopes, [device.id]: v })
+                        }
+                      />
+                    )}
+                    <small>
+                      Only give trusted people access. Work runs with this
+                      computer's permissions.
                     </small>
                     <div className="row wrap">
                       <select
@@ -412,14 +480,27 @@ export function Runner({
                       </select>
                       <button
                         className="primary"
-                        disabled={busy}
+                        disabled={
+                          busy ||
+                          (!device.approved &&
+                            (verified !== device.id || !device.online))
+                        }
                         onClick={() =>
                           run(async () => {
+                            if (
+                              device.busy &&
+                              !(await confirmAction(
+                                "Changing access may cancel active work. Continue?",
+                              ))
+                            )
+                              return;
+                            if (client !== ws.client) return;
                             await runnerCall(connection, "approve", {
+                              scope: device.scope ? scope : undefined,
                               id: device.id,
                               access: grant[device.id] ?? device.access,
                             });
-                            setPair("");
+                            setScopes({});
                           })
                         }
                       >
@@ -440,8 +521,9 @@ export function Runner({
                             await runnerCall(connection, "revoke", {
                               id: device.id,
                             });
-                            for (const [path, d] of ws.targets)
-                              if (d.id === device.id) ws.targets.delete(path);
+                            ws.notify(
+                              "Runner removed. Select This computer or another device to continue.",
+                            );
                             ws.render();
                           })
                         }
@@ -458,13 +540,29 @@ export function Runner({
             !loading &&
             !devices.some((d) => d.id === selected.id) && (
               <p>
-                Selected runner unavailable. Choose a device or return to this
-                computer.
+                {selected.name} was removed or your access changed. Choose Use
+                locally, select another device or ask the owner to restore
+                access.
               </p>
             )}
         </div>
-      ) : (
-        <div className="runnerList">
+      ) : null}
+      {(owner || launch) && (
+        <RunnerSetup
+          active={tab === "Set up"}
+          key={JSON.stringify([
+            connection.url,
+            connection.projectId,
+            ws.session?.keyId,
+          ])}
+          connection={connection}
+          owner={!!owner}
+          launch={!!launch}
+          start={start}
+          busy={busy}
+          devices={devices}
+          review={() => go("Devices")}
+        >
           {launch && (
             <HostActions entries={ws.p.entries} specs={specs} update={update} />
           )}
@@ -488,72 +586,15 @@ export function Runner({
               <code>{root}</code>.
             </p>
           )}
-          {launch && (
-            <button className="outline" disabled={busy} onClick={() => start()}>
-              <Play /> Restart a paired runner here
-            </button>
-          )}
-          {owner && (
-            <>
-              <p>
-                Install shed-runner and shed-agent on a trusted device with a
-                checkout of this project. The device connects outbound. Only
-                approve machines you recognize. Anyone with an approved key can
-                run agent work and configured actions with the runner user's
-                permissions.
-              </p>
-              {!pair ? (
-                <button
-                  className="outline"
-                  disabled={busy}
-                  onClick={() =>
-                    run(async () => {
-                      const result = await runnerCall(connection, "pair", {});
-                      if (ws.client === client) setPair(result.code);
-                    })
-                  }
-                >
-                  Pair a device
-                </button>
-              ) : (
-                <>
-                  <small>
-                    Single-use code, expires in 10 minutes. On the other machine
-                    run
-                  </small>
-                  <code
-                    style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
-                  >
-                    shed-runner --server {connection.url} --repo PATH --pair{" "}
-                    {pair}
-                  </code>
-                  <div className="row wrap">
-                    <button
-                      className="outline"
-                      onClick={() =>
-                        run(async () => {
-                          await navigator.clipboard.writeText(pair);
-                          ws.notify("Pairing code copied");
-                        })
-                      }
-                    >
-                      <Copy />
-                      Copy code
-                    </button>
-                    {launch && (
-                      <button className="primary" onClick={() => start(pair)}>
-                        Pair this computer
-                      </button>
-                    )}
-                    <button onClick={() => setPair("")}>Hide code</button>
-                  </div>
-                </>
-              )}
-            </>
-          )}
-        </div>
+        </RunnerSetup>
       )}
-      {(error || pollError) && <p role="alert">{error || pollError}</p>}
+      {(error || pollError) && (
+        <p role="alert">
+          {error ||
+            "Could not reach the runner list. Check Team sync and refresh. " +
+              pollError}
+        </p>
+      )}
     </section>
   );
 }

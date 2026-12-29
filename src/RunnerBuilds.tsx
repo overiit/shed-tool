@@ -53,9 +53,9 @@ export function HostActions({
       <p>
         {specs
           ? list.length
-            ? "Starting saves these commands and replaces matching names. Other actions stay available."
+            ? "Pairing saves only these commands. Restarting keeps other saved actions."
             : "Starting will remove saved actions."
-          : "Stop your runner before changing commands. Leave this empty to keep saved actions."}
+          : "Stop the runner first. Restart with this empty to keep saved actions."}
       </p>
       {list.map((spec, i) => {
         const set = (key: keyof JobSpec, value: string) =>

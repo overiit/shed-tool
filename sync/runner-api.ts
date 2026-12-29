@@ -5,6 +5,7 @@ import {
   HttpError,
   type Config,
 } from "./client";
+import type { RunnerScope } from "./runner-scope";
 export type Device = {
   id: string;
   name: string;
@@ -19,6 +20,8 @@ export type Device = {
   release?: string;
   protocol?: number;
   compatible?: boolean;
+  limit?: RunnerScope;
+  scope?: RunnerScope;
 };
 export type RunnerBuild = {
   id: string;
