@@ -276,7 +276,7 @@ try {
   assert.equal(await alice.evaluate(() => window.probe.events.length), 0);
   await bob.unroute("**/v1/version");
   await alice.waitForFunction(() => window.probe.events.length === 2);
-  await bob.getByText("Default", { exact: true }).waitFor();
+  await bob.getByText("Kitchen", { exact: true }).waitFor();
   const text = await alice.evaluate(
     async (id) => (await window.probe.client.download(id)).text(),
     media,
