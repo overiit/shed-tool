@@ -1,0 +1,157 @@
+.noteLinks {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.noteLinks button {
+  display: block;
+  font-size: 12px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+}
+.pinImage button.photoMarker,
+.pinImage span.photoMarker,
+.photoEntry .noteNumber {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  width: 25px;
+  min-width: 25px;
+  height: 25px;
+  min-height: 25px;
+  border-radius: 50%;
+  font-size: 13px;
+  font-weight: 650;
+  background: var(--accent);
+  color: #23190b;
+}
+.pinImage .photoMarker {
+  position: absolute;
+  translate: -50% -50%;
+  z-index: 1;
+  border: 1.5px solid #2d2111;
+  box-shadow: 0 2px 6px #0007;
+  user-select: none;
+}
+.pinImage .photoMarker[data-done="true"] {
+  background: #c9c4b8;
+}
+.pinImage .photoMarker:hover,
+.pinImage .photoMarker[aria-current="true"],
+.pinImage span.photoMarker {
+  outline: 2px solid #fff9;
+  z-index: 1;
+}
+.channel .feed .gallery.pinFocus .pinImage img {
+  max-height: 39vh;
+}
+.channel .gallery .pinImage button.photoMarker:hover {
+  color: #23190b;
+  background: #ffd085;
+}
+.channel .gallery .pinHint {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 2px auto;
+  min-height: 23px;
+}
+.gallery .pinHint svg,
+.noteTools button svg,
+.photoSource svg {
+  width: 14px;
+  height: 14px;
+}
+.photoSource {
+  font-size: 12px;
+  color: var(--muted);
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.photoSource span {
+  max-width: 48%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.photoSource span:last-child {
+  margin-left: auto;
+}
+.photoEntry {
+  display: flex;
+  padding: 12px 0;
+  gap: 12px;
+}
+.photoEntry + .photoEntry {
+  border-top: 1px solid var(--line);
+}
+.photoEntry[data-active="false"] .noteNumber {
+  background: var(--hover);
+  color: var(--text);
+}
+.photoList {
+  overflow: auto;
+  min-height: 0;
+  padding: 0 5px;
+}
+.photoLine {
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.photoLine p {
+  white-space: pre-wrap;
+  margin: 6px 0 11px;
+}
+.photoLine small {
+  font-size: 11px;
+  color: var(--muted);
+}
+.photoEntry .grow > div:first-child {
+  cursor: pointer;
+}
+.photoEntry .grow > .photoLine {
+  border-left: 1px solid var(--line);
+  padding-left: 13px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+.noteTools {
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.noteTools button {
+  font-size: 12px;
+  min-height: 28px;
+  padding: 4px 7px;
+  gap: 6px;
+}
+.noteTools button:first-child {
+  border: 1px solid var(--line);
+}
+.photoForm {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+}
+.photoForm textarea {
+  width: 100%;
+  height: 80px;
+  resize: vertical;
+  min-height: 48px;
+  max-height: 25vh;
+  padding: 9px;
+  line-height: 1.45;
+}
+.photoSmall {
+  display: none;
+}
+@media (max-width: 760px) {
+  .photoSmall {
+    display: block;
+  }
+  .photoSmall img {
+    display: block;
+    max-height: 22vh;
+    max-width: 100%;
+  }
+}

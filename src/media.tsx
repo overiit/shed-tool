@@ -262,10 +262,12 @@ function Player({
   item,
   preview,
   attach,
+  notes,
 }: {
   item: Attachment;
   preview: Attachment;
   attach?: (item: Attachment) => void;
+  notes?: ImageNotes;
 }) {
   const [mark, setMark] = useState<Mark | undefined>(item.mark),
     [note, setNote] = useState(""),
@@ -435,10 +437,11 @@ function Player({
               src={preview.url}
               onError={onError}
               onClick={(e) => {
-                if (!attach) return;
+                if (!attach && !notes) return;
                 const r = e.currentTarget.getBoundingClientRect(),
                   x = (e.clientX - r.left) / r.width,
                   y = (e.clientY - r.top) / r.height;
+                if (notes) return notes.place(x, y);
                 pick({
                   x,
                   y,
@@ -452,11 +455,20 @@ function Player({
                 style={{ left: mark.x * 100 + "%", top: mark.y! * 100 + "%" }}
               />
             )}
+            {notes?.markers}
           </div>
-          {attach && !editing && (
-            <small className="hint">
-              Click anywhere on the image to comment
-            </small>
+          {notes ? (
+            <button className="pinHint" onClick={() => notes.place(0.5, 0.5)}>
+              <MessageSquare />
+              Click a spot to leave a note
+            </button>
+          ) : (
+            attach &&
+            !editing && (
+              <small className="hint">
+                Click anywhere on the image to comment
+              </small>
+            )
           )}
           {form}
           {saved}
@@ -483,7 +495,14 @@ function Player({
       );
   }
 }
+type ImageNotes = {
+  markers: React.ReactNode;
+  place: (x: number, y: number) => void;
+  active: boolean;
+  close: () => void;
+};
 type Props = {
+  notes?: (item: Attachment) => ImageNotes;
   items: Attachment[];
   attach?: (item: Attachment) => void;
   open?: (item: Attachment) => void;
@@ -528,13 +547,14 @@ function DownloadFile({ item }: { item: Attachment }) {
   );
 }
 
-export function Gallery({ items, attach, open }: Props) {
+export function Gallery({ items, attach, open, notes }: Props) {
   const openFile = useContext(EditorOpen);
   const [index, select] = useState(0);
   const item = items[index] ?? items[0];
   const preview = usePreview(item);
+  const imageNotes = kind(item) === "Image" ? notes?.(item) : undefined;
   return (
-    <figure className="gallery">
+    <figure className={"gallery" + (imageNotes?.active ? " pinFocus" : "")}>
       {items.length > 1 && (
         <div className="row mediaTabs">
           {items.map((a, i) => (
@@ -545,6 +565,7 @@ export function Gallery({ items, attach, open }: Props) {
               aria-pressed={i === index}
               onClick={(e) => {
                 const panel = e.currentTarget.closest("figure");
+                if (i !== index && imageNotes?.active) imageNotes.close();
                 select(i);
                 requestAnimationFrame(() =>
                   panel?.scrollIntoView({ block: "nearest" }),
@@ -566,6 +587,7 @@ export function Gallery({ items, attach, open }: Props) {
           item={item}
           preview={preview}
           attach={attach}
+          notes={imageNotes}
         />
       )}
       <figcaption {...draggableFile(item)} className="row">

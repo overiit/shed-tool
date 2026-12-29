@@ -56,6 +56,8 @@ export type EventLine = {
 export type Message = {
   investigationRequest?: { id: string; concepts: boolean };
   usageSource?: "local" | "runner" | "shared";
+  pin?: import("./pins").Pin;
+  resolved?: boolean;
   privateChat?: boolean;
   sharedProject?: string;
   live?: {
@@ -128,7 +130,14 @@ export type Project = {
   closedPaths?: Record<string, string>;
   workspaceModes?: Record<string, WorkspaceMode>;
   taskView?: "board" | "list" | "suggestions";
-  replies: Record<string, { text: string; attachments: Attachment[] }>;
+  replies: Record<
+    string,
+    {
+      text: string;
+      attachments: Attachment[];
+      photo?: import("./pins").NoteView;
+    }
+  >;
   cursorProject?: string;
   investigationCursor?: number;
   deferredEntries?: Record<string, Entry & { baseline?: boolean }>;
