@@ -112,6 +112,13 @@ export type Entry = {
   creator?: string;
   handoffNote?: string;
   needsReview?: boolean;
+  reviewSource?: string;
+  reviewFields?: ("title" | "body")[];
+  reviewPending?: string;
+  reviewEvent?: string;
+  reviewBase?: string;
+  reviewOriginal?: string;
+  reviewProject?: string;
   pendingEvent?: string;
   awaitingEcho?: boolean;
   revision?: string;
@@ -142,7 +149,13 @@ export type Place = {
   shelf?: "page" | "panel" | null;
 };
 export type WorkspaceMode = "pinned" | "hidden" | "archived";
+export type TextVersion = Pick<
+  Entry,
+  "id" | "revision" | "title" | "body" | "sharedProject" | "updated"
+>;
 export type Project = {
+  beforeReview?: TextVersion[];
+  reviewBases?: Record<string, TextVersion[]>;
   activity?: import("./catchup").Activity;
   teamTrees?: import("./SharedWorkspaces").Inventory[];
   recentTrees?: string[];
@@ -386,6 +399,19 @@ export async function load(key: string): Promise<Project> {
       entry.localOnly = true;
       entry.awaitingEcho = false;
     }
+  }
+  for (const copy of project.entries) {
+    if (
+      copy.reviewPending &&
+      !copy.reviewEvent &&
+      !project.entries.some(
+        (row) =>
+          row.id === copy.reviewSource &&
+          row.revision === copy.reviewPending &&
+          row.awaitingEcho,
+      )
+    )
+      copy.reviewPending = undefined;
   }
   project.replies ??= {};
   for (const chat of project.chats)
