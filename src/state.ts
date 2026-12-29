@@ -168,7 +168,7 @@ export function nameChat(p: Project, c: Chat, title: string, manual = false) {
   const base = title.replace(/\s+/g, " ").trim().slice(0, 75) || "New chat";
   const used = new Set(
     p.chats
-      .filter((x) => x !== c && x.branch === c.branch)
+      .filter((x) => x !== c && !x.closed && x.branch === c.branch)
       .map((x) => x.title.toLowerCase()),
   );
   let next = base,
@@ -176,6 +176,25 @@ export function nameChat(p: Project, c: Chat, title: string, manual = false) {
   while (used.has(next.toLowerCase())) next = base + " " + ++n;
   c.title = next;
   if (manual) c.manualTitle = true;
+}
+export function reopenChat(p: Project, c: Chat) {
+  if (!c.closed) return;
+  if (
+    p.chats.some(
+      (other) =>
+        !other.closed &&
+        other.branch === c.branch &&
+        other.title.toLowerCase() === c.title.toLowerCase(),
+    )
+  )
+    nameChat(
+      p,
+      c,
+      !c.manualTitle && /^New chat(?: \d+)?$/.test(c.title)
+        ? "New chat"
+        : c.title,
+    );
+  c.closed = false;
 }
 export function chatFor(p: Project, branch: string, id = p.active[branch]) {
   let chat =
