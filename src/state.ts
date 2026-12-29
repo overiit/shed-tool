@@ -74,7 +74,13 @@ export type Message = {
   at: number;
   attachments: Attachment[];
   events: EventLine[];
-  runnerOrigin?: { url: string; project: string; keyId: string };
+  runnerOrigin?: {
+    url: string;
+    project: string;
+    keyId: string;
+    recovery?:
+      "unconfirmed" | "unavailable" | "access" | "expired" | "done" | "failed";
+  };
   remoteAction?: {
     name: string;
     device: string;
