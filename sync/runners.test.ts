@@ -263,6 +263,9 @@ test("one-use pairing, per-runner access and cancellation", async () => {
   await expect(
     runnerCall(owner, "submit", { ...job, action: "not available" }),
   ).rejects.toThrow();
+  await expect(
+    runnerCall(owner, "submit", { ...job, expectsZip: false }),
+  ).rejects.toThrow("output settings changed");
   const lost = { ...job, kind: "action" as const, id: crypto.randomUUID() };
   const proxy = Bun.serve({
     hostname: "127.0.0.1",
@@ -305,14 +308,41 @@ test("one-use pairing, per-runner access and cancellation", async () => {
     (await runnerCall(runner, "ack", { ...ack, claim: "duplicate" })).accepted,
   ).toBe(false);
   expect((await runnerCall(runner, "next", {})).task).toBeNull();
+  await runnerCall(runner, "progress", {
+    id: job.id,
+    batch: "legacy",
+    events: [],
+  });
+  const legacy = await runnerCall(owner, "status", { id: job.id });
+  expect(legacy.stage).toBeUndefined();
+  expect(legacy.state).toBe("running");
+  expect(legacy.heartbeatMs).toBeGreaterThanOrEqual(0);
   const progress = {
     id: job.id,
     batch: "one",
+    stage: "uploading",
+    percent: 42,
     events: [{ text: "ok", type: "tool" }],
   };
   await runnerCall(runner, "progress", progress);
   await runnerCall(runner, "progress", progress);
   const status = { id: job.id };
+  const live = await runnerCall(owner, "status", status);
+  expect(live).toMatchObject({
+    stage: "uploading",
+    percent: 42,
+    state: "running",
+  });
+  expect(live.heartbeatMs).toBeGreaterThanOrEqual(0);
+  expect(live.result).toEqual({});
+  expect((await runnerCall(runner, "ack", ack)).accepted).toBe(true);
+  await runnerCall(runner, "progress", {
+    id: job.id,
+    batch: "two",
+    stage: "bad",
+    events: [],
+  });
+  expect((await runnerCall(owner, "status", status)).stage).toBe("uploading");
   expect((await runnerCall(owner, "status", status)).events).toEqual(
     progress.events,
   );
@@ -430,6 +460,12 @@ test("reuse only matches a live prior export by the same sender, project, device
   expect(initial.reuse).toBe(false);
   await initial.put();
   await initial.finish();
+  const selected = "builds?job=" + initial.id;
+  expect(
+    (await runnerCall(owner, selected)).map((row: { id: string }) => row.id),
+  ).toEqual([initial.id]);
+  expect(await runnerCall({ ...owner, key: member.key }, selected)).toEqual([]);
+  expect(await runnerCall(owner, "builds?job=other")).toEqual([]);
   for (const next of [
     () => start(device, member.key),
     () => start(device, owner.key, "Preview"),
@@ -472,7 +508,26 @@ test("reuse only matches a live prior export by the same sender, project, device
   const stale = await start();
   expect(stale.reuse).toBe(false);
   expect((await stale.probe()).reused).toBe(false);
-  await stale.cancel();
+  const schedule = new Database(join(dir, "server", "shed.sqlite"));
+  try {
+    schedule
+      .query("UPDATE runner_jobs SET updated=? WHERE id=?")
+      .run(Date.now() - 61000, stale.id);
+  } finally {
+    schedule.close();
+  }
+  const stopped = await runnerCall(owner, "status", { id: stale.id });
+  expect(stopped).toMatchObject({ state: "failed", result: { expired: true } });
+  expect(stopped.heartbeatMs).toBeUndefined();
+  expect(
+    (
+      await runnerCall(device, "progress", {
+        id: stale.id,
+        batch: "late",
+        events: [],
+      })
+    ).cancel,
+  ).toBe(true);
 }, 15000);
 test("parallel devices keep jobs separate and page logs before the final patch", async () => {
   const owner = setup();

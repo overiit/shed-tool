@@ -22,6 +22,7 @@ import {
   type JobSpec,
 } from "./RunnerBuilds";
 import { RunnerAccounts } from "./Accounts";
+import { actionConsent, deviceOS } from "./runner-client";
 
 type Props = {
   ws: Workspace;
@@ -74,6 +75,8 @@ export function Runner({
   const client = ws.client;
   const owner = ws.session?.owner;
   const [tab, go] = useState("Devices");
+  const [capability, filter] = useState("all");
+  const [platform, system] = useState("");
   const [specs, update] = useState<JobSpec[]>();
   const [loading, setLoading] = useState(true);
   const [devices, setDevices] = useState<Device[]>([]);
@@ -93,6 +96,8 @@ export function Runner({
     setScopes({});
     update(undefined);
     go("Devices");
+    filter("all");
+    system("");
     setKeys([]);
     setLoading(true);
     setError("");
@@ -236,11 +241,21 @@ export function Runner({
       ]);
     });
   }
-  const labels: Record<string, string> = {
-    win32: "Windows",
-    darwin: "macOS",
-    linux: "Linux",
-  };
+  const platforms = [
+    ...new Set(devices.map((d) => deviceOS(d.platform))),
+  ].sort();
+  const visible = devices.flatMap((device) => {
+    if (platform && deviceOS(device.platform) !== platform) return [];
+    if (capability === "all") return [device];
+    if (!device.approved) return [];
+    const scope = device.scope ?? "both";
+    if (capability === "agent") return allowed(scope, "agent") ? [device] : [];
+    if (!allowed(scope, "action")) return [];
+    const actions = device.actions.filter(
+      (action) => !!device.builds?.includes(action) === (capability === "zip"),
+    );
+    return actions.length ? [{ ...device, actions }] : [];
+  });
   return (
     <section className="runnerPanel">
       <header className="row">
@@ -313,15 +328,54 @@ export function Runner({
               )}
             </div>
           )}
-          {devices.map((device) => {
+          {(devices.length > 0 || platform || capability !== "all") && (
+            <div className="row wrap runnerFilters">
+              <select
+                className="grow"
+                aria-label="Runner capability"
+                value={capability}
+                onChange={(e) => filter(e.target.value)}
+              >
+                <option value="all">All capabilities</option>
+                <option value="zip">Build a ZIP</option>
+                <option value="check">Run a command</option>
+                <option value="agent">Run an agent</option>
+              </select>
+              <select
+                className="grow"
+                aria-label="Runner platform"
+                value={platform}
+                onChange={(e) => system(e.target.value)}
+              >
+                <option value="">All platforms</option>
+                {platforms.map((os) => (
+                  <option key={os}>{os}</option>
+                ))}
+              </select>
+            </div>
+          )}
+          {!loading && devices.length > 0 && !visible.length && (
+            <p>
+              No devices match these filters.{" "}
+              <button
+                onClick={() => {
+                  system("");
+                  filter("all");
+                }}
+              >
+                Show all
+              </button>
+            </p>
+          )}
+          {visible.map((device) => {
             const active = selected?.id === device.id;
             const scope = scopes[device.id] ?? device.scope ?? "both";
             const ready =
               device.online &&
               device.approved &&
               device.compatible !== false &&
+              !pollError &&
               !device.busy;
-            const [os, arch] = device.platform.split(" / ");
             return (
               <section
                 key={device.id}
@@ -334,8 +388,7 @@ export function Runner({
                     <strong>{device.name}</strong>
                     <small title={"Protocol " + device.protocol}>
                       {[
-                        labels[os] || os,
-                        arch,
+                        deviceOS(device.platform),
                         device.release && "v" + device.release,
                       ]
                         .filter(Boolean)
@@ -343,17 +396,20 @@ export function Runner({
                     </small>
                   </div>
                   <span className="runnerState" data-ready={ready}>
-                    {device.compatible === false
-                      ? "Update runner"
-                      : !device.approved
-                        ? "Needs approval"
-                        : !device.online
-                          ? "Offline"
-                          : device.busy
-                            ? "Busy"
-                            : "Ready"}
+                    {pollError
+                      ? "Status unknown"
+                      : device.compatible === false
+                        ? "Update runner"
+                        : !device.approved
+                          ? "Needs approval"
+                          : !device.online
+                            ? "Offline"
+                            : device.busy
+                              ? "Busy"
+                              : "Ready"}
                   </span>
-                  {device.approved &&
+                  {(capability === "all" || capability === "agent") &&
+                    device.approved &&
                     allowed(device.scope ?? "both", "agent") && (
                       <button
                         className={active ? "" : "outline"}
@@ -373,7 +429,8 @@ export function Runner({
                     )}
                 </div>
                 <DeviceHelp device={device} />
-                {device.approved &&
+                {capability !== "agent" &&
+                  device.approved &&
                   allowed(device.scope ?? "both", "action") &&
                   device.actions.length > 0 && (
                     <div className="runnerActions">
@@ -387,14 +444,7 @@ export function Runner({
                               run(async () => {
                                 if (
                                   !(await confirmAction(
-                                    "Run " +
-                                      action +
-                                      " on " +
-                                      device.name +
-                                      " with your current workspace files? " +
-                                      (build
-                                        ? "The build ZIP will be uploaded to your sync server. No playtest link is created automatically."
-                                        : "Only changes and logs will return. Ignored build files will be removed."),
+                                    actionConsent(device, action),
                                   ))
                                 )
                                   return;

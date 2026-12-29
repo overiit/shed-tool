@@ -278,7 +278,7 @@ export async function sendBuild(
   config: { url: string; key: string },
   job: string,
   signal: AbortSignal,
-  note: (text: string) => void,
+  note: (text: string, percent?: number) => void,
   reuse = false,
 ) {
   const zip = Bun.file(file);
@@ -295,7 +295,7 @@ export async function sendBuild(
     signal,
     (percent) => {
       if (percent === 100 || percent >= previous + 5) {
-        note("Uploading build: " + percent + "%");
+        note("Uploading build: " + percent + "%", percent);
         previous = percent;
       }
     },
