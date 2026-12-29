@@ -131,7 +131,14 @@ try {
     while (!test()) {
       assert(
         child.exitCode === null && Date.now() < end,
-        "Runner stopped or timed out",
+        "Runner stopped or timed out during " +
+          (times.started
+            ? "execution"
+            : times.checked
+              ? "file checks"
+              : times.prepare
+                ? "checkout"
+                : "pickup"),
       );
       await delay(20);
     }
@@ -230,6 +237,17 @@ try {
       checkout: avg("checkout"),
       checks: avg("checks"),
       total: avg("total"),
+      byPhase: Object.fromEntries(
+        ["failure", "retry", "repeat"].map((phase) => {
+          const group = warm.filter((s) => s.phase === phase);
+          return [
+            phase,
+            Math.round(
+              group.reduce((sum, s) => sum + s.total, 0) / group.length,
+            ),
+          ];
+        }),
+      ),
     }),
   );
 } finally {

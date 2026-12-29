@@ -224,10 +224,12 @@ test("idle runners wake for work and reauthenticate before receiving it", async 
   });
   await runnerCall(owner, "approve", { id });
   expect((await runnerCall(runner, "next", {})).pollAgain).toBeUndefined();
-  const waiting = [
+  const wait = () => [
     runnerCall(runner, "next", { wait: true }),
     runnerCall(runner, "next", { wait: true }),
   ];
+  const started = performance.now();
+  const waiting = wait();
   expect((await Promise.race(waiting)).pollAgain).toBeUndefined();
   const job = {
     device: id,
@@ -244,7 +246,23 @@ test("idle runners wake for work and reauthenticate before receiving it", async 
     task: null,
     pollAgain: true,
   });
+  expect(performance.now() - started).toBeLessThan(1500);
+  expect((await runnerCall(runner, "next", { wait: true })).task.id).toBe(
+    job.id,
+  );
+  await runnerCall(owner, "cancel", { id: job.id });
+  expect(
+    (await runnerCall(runner, "next", { wait: true, checkVersion: 1 }))
+      .pollAgain,
+  ).toBeUndefined();
+  const revoked = wait();
+  expect((await Promise.race(revoked)).pollAgain).toBeUndefined();
   await runnerCall(owner, "revoke", { id });
+  expect((await Promise.all(revoked)).find((r) => r.cancel)).toEqual({
+    approved: false,
+    cancel: true,
+  });
+
   await expect(runnerCall(runner, "next", { wait: true })).rejects.toThrow(
     "revoked",
   );

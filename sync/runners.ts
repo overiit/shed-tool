@@ -348,11 +348,13 @@ export class RunnerRoutes {
         const wait = data.wait === true && !task && !this.waiting.has(d.id);
         if (wait && !requestCheck && data.actions === undefined) {
           await this.waitForJob(d.id, req.signal);
+          if (!runner()?.approved)
+            return out({ approved: false, cancel: true });
           return out({ approved: true, task: null, pollAgain: true });
         }
         return out({
           approved: true,
-          pollAgain: (wait && data.check === undefined) || undefined,
+          pollAgain: (wait && data.actions !== undefined) || undefined,
           requestCheck: requestCheck || undefined,
           task: task?.task ?? null,
           sender: task?.sender,
@@ -815,6 +817,7 @@ export class RunnerRoutes {
           "UPDATE runner_jobs SET state='cancelled',payload='',result='{}' WHERE device=? AND state IN ('queued','running')",
         ).run(data.id);
       }).immediate();
+      this.waiting.get(current.id)?.();
       return out({ removed: true });
     }
     return error("Unknown runner route.", 404);
