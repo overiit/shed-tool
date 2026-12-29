@@ -33,7 +33,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { once } from "node:events";
 import { endpoint, HttpError, checkServer } from "./client";
 import { APP_VERSION, PROTOCOL, describeVersion } from "./version";
-import { isText } from "./protocol";
+import { isText, type RunnerStage } from "./protocol";
 import { runnerAccounts } from "./runner-accounts";
 import { validScope, allowed } from "./runner-scope";
 import {
@@ -371,7 +371,10 @@ async function runJob(
     bytes += size;
   };
   const id = work.id;
-  const note = (text: string) => {
+  let stage: RunnerStage = "preparing";
+  let percent: number | undefined;
+  const note = (text: string, next?: RunnerStage) => {
+    if (next) stage = next;
     console.log(text);
     event({ type: "runner", text });
   };
@@ -394,7 +397,11 @@ async function runJob(
       dropped = false;
     }
     try {
-      const r = await runnerCall(config, "progress", pending);
+      const r = await runnerCall(config, "progress", {
+        ...pending,
+        stage,
+        percent,
+      });
       pending = undefined;
       if (r.cancel) controller.abort();
       lastSuccess = Date.now();
@@ -433,6 +440,14 @@ async function runJob(
   let added = false,
     retain = false;
   try {
+    if (
+      work.kind === "action" &&
+      work.expectsZip !== undefined &&
+      work.expectsZip !== !!output
+    )
+      throw Error(
+        "Build output settings changed. Review this command in Runners.",
+      );
     if (work.kind === "agent")
       work.request = accounts(sender, work.request || {});
     if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(work.head))
@@ -448,7 +463,7 @@ async function runJob(
       signal.throwIfAborted();
       if (e instanceof Error && e.message === "Git timed out") throw e;
       try {
-        note("Fetching the missing commit from origin");
+        note("Fetching the missing commit from origin", "fetching");
         await prepareGit("fetch", "--no-tags", "origin");
         await prepareGit("cat-file", "-e", work.head + "^{commit}");
       } catch (e) {
@@ -463,7 +478,7 @@ async function runJob(
     added = true;
     await prepareGit("worktree", "add", "--detach", "--", root, work.head);
     signal.throwIfAborted();
-    note("Checking the workspace files");
+    note("Checking the workspace files", "checking");
     const checkoutGit = (...args: string[]) =>
       runGitProcess("git", args, root, undefined, signal);
     if (work.kind === "action") {
@@ -561,11 +576,12 @@ async function runJob(
       }
     }
     retain = true;
+    stage = "running";
     if (work.kind === "action") note("Running " + work.action);
     const started = Date.now();
     const result = await execute(work, worker, root, actions, signal, event);
     signal.throwIfAborted();
-    note("Checking for changes");
+    note("Checking for changes", "collecting");
     const changes = (await cleanAction())
       ? { patch: "" }
       : await workerGit(
@@ -592,7 +608,7 @@ async function runJob(
           );
         preserveBuild = true;
         await ignored(output, false);
-        note("Packaging " + output);
+        note("Packaging " + output, "packaging");
         const zip = await archiveOutput(
           root,
           output,
@@ -600,7 +616,18 @@ async function runJob(
           signal,
         );
         console.log("Prepared ZIP:", zip);
-        result.build = await sendBuild(zip, config, id, signal, note, reuse);
+        stage = "uploading";
+        result.build = await sendBuild(
+          zip,
+          config,
+          id,
+          signal,
+          (text, uploaded) => {
+            if (uploaded !== undefined) percent = uploaded;
+            note(text);
+          },
+          reuse,
+        );
         result.text =
           work.action +
           " finished in " +
@@ -610,13 +637,16 @@ async function runJob(
         signal.throwIfAborted();
         result.buildError =
           e instanceof Error ? bounded(e.message) : "Build transfer failed.";
-        result.text +=
-          " The build could not be delivered. " +
+        result.text =
+          "Build ZIP unavailable. " +
           result.buildError +
-          " See the runner terminal to recover the files.";
+          (preserveBuild
+            ? " See the runner terminal to recover the files."
+            : "");
         event({ type: "warning", text: result.text });
       }
     }
+    stage = "finishing";
     do {
       while (!signal.aborted && (sending || Date.now() < retryAt))
         await delay(50);

@@ -148,9 +148,11 @@ export function HostActions({
 export function RecentBuilds({
   config,
   refresh,
+  job,
 }: {
   config: Config;
   refresh: number;
+  job?: string;
 }) {
   const [builds, set] = useState<RunnerBuild[]>(),
     [loadError, report] = useState(""),
@@ -161,10 +163,15 @@ export function RecentBuilds({
     const abort = new AbortController();
     let timer: number;
     const poll = () =>
-      runnerCall<RunnerBuild[]>(config, "builds", undefined, abort.signal)
+      runnerCall<RunnerBuild[]>(
+        config,
+        job ? "builds?job=" + encodeURIComponent(job) : "builds",
+        undefined,
+        abort.signal,
+      )
         .then((result) => {
           if (!abort.signal.aborted) {
-            set(result);
+            set(job ? result.filter((row) => row.id === job) : result);
             report("");
           }
         })
@@ -176,14 +183,15 @@ export function RecentBuilds({
             );
         })
         .finally(() => {
-          if (!abort.signal.aborted) timer = window.setTimeout(poll, 5000);
+          if (!abort.signal.aborted && !job)
+            timer = window.setTimeout(poll, 5000);
         });
     void poll();
     return () => {
       abort.abort();
       clearTimeout(timer);
     };
-  }, [config, refresh]);
+  }, [config, refresh, job]);
   const active = useRef<AbortController | null>(null);
   const [saving, setSaving] = useState<{ name: string; percent: number }>();
   useEffect(() => () => active.current?.abort(), [config]);
@@ -243,10 +251,12 @@ export function RecentBuilds({
   }
   return (
     <div className="runnerList">
-      <p>
-        Download privately for up to 24 hours. Create a playtest link only when
-        you want to share a build.
-      </p>
+      {!job && (
+        <p>
+          Download privately for up to 24 hours. Create a playtest link only
+          when you want to share a build.
+        </p>
+      )}
       {config.url.startsWith("http:") && (
         <small>
           These links only work on this computer. Connect via HTTPS to share
@@ -278,7 +288,9 @@ export function RecentBuilds({
       {!loadError && !builds && <small>Loading builds...</small>}
       {builds?.length === 0 && (
         <p>
-          No builds yet. Run a command with an output folder on a paired device.
+          {job
+            ? "This private download has expired, was removed or is no longer available to your account."
+            : "No builds yet. Run a command with an output folder on a paired device."}
         </p>
       )}
       {builds?.map((build) => (
@@ -331,8 +343,12 @@ export function RecentBuilds({
             </button>
           </div>
           <small>
-            {(build.bytes / 1048576).toFixed(2)} MiB / Available until{" "}
-            {new Date(build.expires).toLocaleString()}
+            {build.bytes < 1024
+              ? build.bytes + " bytes"
+              : build.bytes < 1048576
+                ? (build.bytes / 1024).toFixed(1) + " KiB"
+                : (build.bytes / 1048576).toFixed(2) + " MiB"}{" "}
+            / Available until {new Date(build.expires).toLocaleString()}
           </small>
           {link?.id === build.id && (
             <div className="row">

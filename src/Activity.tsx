@@ -163,15 +163,18 @@ export function Activity({ message }: { message: Message }) {
       <summary>
         {active && <LoaderCircle className="toolSpin" />}
         <span>
-          {active
-            ? latest
-              ? activityLabel(latest).label
-              : "Starting " + message.author
-            : actions.length
-              ? actions.length + (actions.length === 1 ? " action" : " actions")
-              : "Usage"}
+          {message.remoteAction
+            ? "Runner log"
+            : active
+              ? latest
+                ? activityLabel(latest).label
+                : "Starting " + message.author
+              : actions.length
+                ? actions.length +
+                  (actions.length === 1 ? " action" : " actions")
+                : "Usage"}
         </span>
-        {active && <small>Live</small>}
+        {active && !message.remoteAction && <small>Live</small>}
         {!!failures && (
           <small className="actionFailures">
             <CircleAlert />

@@ -7,6 +7,71 @@ import { searchPath, searchText, visibleFile, defaults } from "../src/search";
 import { chatFor, blank, addChat } from "../src/state";
 import { readFields } from "../src/suggestions";
 import { responseText } from "../src/response";
+import { actionStatus } from "../src/RunnerProgress";
+import type { Message } from "../src/state";
+
+test("runner phases distinguish stale device, disconnected server and cancellation without publishing private job metadata", async () => {
+  const p = blank();
+  const ws = new Workspace(
+    "root",
+    p,
+    () => {},
+    () => {},
+  );
+  const data: string[] = [];
+  ws.client = {
+    config: { projectId: "abc" },
+    publish: async (_kind: string, entry: unknown) => {
+      data.push(JSON.stringify(entry));
+      return "event";
+    },
+  } as unknown as NonNullable<Workspace["client"]>;
+  const now = 100000;
+  const job: NonNullable<Message["remoteAction"]> = {
+    name: "Export",
+    device: "Kitchen",
+    platform: "win32",
+    stage: "uploading",
+    checked: now,
+    beat: now,
+    percent: 45,
+    zip: true,
+  };
+  const m: Message = {
+    id: "test",
+    thread: "design",
+    branch: "main",
+    role: "assistant",
+    author: "Kitchen",
+    text: "",
+    at: now,
+    events: [],
+    attachments: [],
+    state: "working",
+    remoteAction: job,
+  };
+  expect(actionStatus(m, now)).toBe("Uploading build (45%)");
+  job.beat = now - 12000;
+  expect(actionStatus(m, now)).toBe("Waiting for runner");
+  expect(actionStatus(m, now + 12000)).toBe("Waiting for server");
+  job.contact = "stopping";
+  expect(actionStatus(m, now)).toBe("Requesting cancellation");
+  job.contact = "unknown";
+  expect(actionStatus(m, now)).toBe("Outcome unknown");
+  delete job.contact;
+  job.artifact = {
+    url: "https://studio.example",
+    project: "abc",
+    keyId: "owner",
+  };
+  m.state = "done";
+  expect(actionStatus(m, now)).toBe("Build ready");
+  ws["publish"](m);
+  await ws["pending"];
+  expect(data.length).toBe(1);
+  expect(data[0]).not.toContain("studio.example");
+  expect(data[0]).not.toContain("remoteAction");
+});
 
 test("workspace names avoid branch and namespace collisions", () => {
   expect(

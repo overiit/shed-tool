@@ -68,6 +68,24 @@ bundles that rely on symlinks, build an installer or disk image and place
 that in the output folder. Inspect the contents before sharing. Shed cannot
 detect secrets embedded in files, nested archives or executable code.
 
+Open **Runners > Devices** and filter by capability and host platform.
+Choose **Build a ZIP** to see commands that return a download. The platform
+is the computer running the command. A cross-compiled game may target a
+different platform. Check the command and device before confirming. One-off
+actions leave your agent selection unchanged.
+
+The chat shows the last reported job phase, time since the runner's last
+heartbeat and a cancel control. Older servers may only report a running
+job. A connection error retries the status check without sending the job
+again. If contact is lost, check the device before starting another job.
+Cancellation stops active server work, but an offline runner may still be
+stopping. Failed builds leave returned edits as a patch for manual review.
+
+For a completed export, choose **View build** in the original conversation
+to save the private ZIP or create a separate playtest link. The download
+belongs to the original project and account. A chat message does not grant
+anyone access to the build.
+
 Each export runs in a fresh worktree. Git and Git LFS reuse objects from
 the runner's existing clone. If an LFS pointer remains in place of a large
 file, check the runner's LFS credentials and exclusions, push missing objects
@@ -197,6 +215,14 @@ If the desktop exits during a job, reconnect to the same server and open the int
 Previous tool summaries accompany remote chats. Raw earlier command output stays on the client. If a stopped job left edits, the runner prints its retained checkout path. Inspect it using `git worktree list` and commit or copy any needed changes before removing the checkout with `git worktree remove PATH`.
 
 ## Verification
+
+On Windows, build the desktop with its bundled UI and the debug worker,
+then run `bun run sync:compile`,
+`bun build --compile sync/runner.ts --outfile out/shed-runner` and
+`node tests/runner-progress.mjs`. Set `SHED_EXE` and `SHED_WORKER` for
+custom binary paths. The test pairs a disposable clone, interrupts status
+requests, checks a real export and verifies that cancellation and missing
+output do not silently repeat work.
 
 Build the debug worker with `cargo build --manifest-path src-tauri/Cargo.toml --bin shed-agent`.
 Run `bun test sync/runners.test.ts` for enrollment, access, cancellation, log

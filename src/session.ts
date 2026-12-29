@@ -2,6 +2,7 @@ import { inventory } from "./SharedWorkspaces";
 import { listen } from "@tauri-apps/api/event";
 import { recoverRunner, runRemote, type Target } from "./runner-client";
 import { runnerCall, type Device } from "../sync/runner-api";
+import { allowed } from "../sync/runner-scope";
 import {
   SyncClient,
   type Config,
@@ -703,6 +704,7 @@ export class Workspace {
         ...delta?.payload,
         attachments: undefined,
         runnerOrigin: undefined,
+        remoteAction: undefined,
         checkpoint: undefined,
         sharedProject: undefined,
         localOnly: undefined,
@@ -896,6 +898,10 @@ export class Workspace {
     const job = this.jobs.get(root);
     if (!job) return;
     job.stop = true;
+    if (job.message.remoteAction) {
+      job.message.remoteAction.contact = "stopping";
+      this.render();
+    }
     job.preparation.abort();
     while (!job.remote && job.started && this.jobs.get(root) === job) {
       if (
@@ -983,6 +989,12 @@ export class Workspace {
     if (!client || !eligible()) return;
     if (cancel) {
       const result = await runnerCall(client.config, "cancel", { id: m.id });
+      if (!eligible()) return;
+      if (result.state === "cancelled") {
+        if (m.remoteAction) m.remoteAction.contact = "cancelled";
+        delete m.runnerOrigin;
+        this.save();
+      }
       this.notify(
         result.state === "cancelled"
           ? "Cancellation requested"
@@ -992,7 +1004,17 @@ export class Workspace {
     }
     const saved = await recoverRunner(client.config, m.id);
     if (!eligible()) return;
-    const wasFailed = m.state === "failed";
+    const wasFailed = !m.remoteAction && m.state === "failed";
+    if (m.remoteAction) {
+      m.remoteAction.contact = saved.cancelled
+        ? "cancelled"
+        : saved.expired
+          ? "expired"
+          : undefined;
+      m.remoteAction.ended = Date.now();
+      if (saved.artifact) m.remoteAction.artifact = m.runnerOrigin;
+    }
+    delete m.runnerOrigin;
     if (saved.text && saved.text !== m.text)
       m.text = wasFailed
         ? [m.text, saved.text].filter(Boolean).join("\n\n")
@@ -1014,7 +1036,11 @@ export class Workspace {
       type: "recovered",
       text: "Recovered result. No changes applied.",
     });
-    m.state = wasFailed || saved.failed ? "failed" : "done";
+    m.state = saved.cancelled
+      ? "interrupted"
+      : wasFailed || saved.failed
+        ? "failed"
+        : "done";
     this.publish(m);
     this.save();
   }
@@ -1027,7 +1053,12 @@ export class Workspace {
       AbortSignal.timeout(2500),
     );
     return devices.filter(
-      (d) => d.approved && d.online && !d.busy && d.actions.length,
+      (d) =>
+        d.approved &&
+        d.online &&
+        !d.busy &&
+        d.actions.length &&
+        allowed(d.scope ?? "both", "action"),
     );
   }
   async send(
@@ -1112,6 +1143,14 @@ export class Workspace {
         url: this.client.config.url,
         project: this.client.config.projectId,
         keyId: this.session.keyId,
+      };
+    if (device && action)
+      m.remoteAction = {
+        name: action,
+        device: device.name,
+        platform: device.platform,
+        zip: !!device.builds?.includes(action),
+        stage: "local",
       };
     this.p.messages.push(user, m);
     this.publish(user);
@@ -1275,6 +1314,7 @@ export class Workspace {
             job.preparation.signal,
             event,
             () => this.flush(true),
+            this.render,
           )
         : await call("agent", root, "run", request);
       clearTimeout(tail);
@@ -1330,12 +1370,19 @@ export class Workspace {
     } catch (e) {
       if (job.stop) return;
       m.state = "failed";
-      m.text += "\n" + String(e);
+      m.text +=
+        m.remoteAction && e instanceof Error ? e.message : "\n" + String(e);
       this.notify(String(e));
     } finally {
       clearTimeout(tail);
       release?.();
       if (job.stop || m.state === "working") m.state = "interrupted";
+      if (m.remoteAction) {
+        if (m.remoteAction.stage === "local") delete m.runnerOrigin;
+        m.remoteAction.ended = Date.now();
+        if (m.remoteAction.contact === "stopping")
+          m.remoteAction.contact = m.runnerOrigin ? "unknown" : "cancelled";
+      }
       this.changedRoots.add(root);
       this.jobs.delete(root);
       if (this.viewing !== m.thread) {

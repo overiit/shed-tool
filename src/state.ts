@@ -67,6 +67,20 @@ export type Message = {
   attachments: Attachment[];
   events: EventLine[];
   runnerOrigin?: { url: string; project: string; keyId: string };
+  remoteAction?: {
+    name: string;
+    device: string;
+    platform: string;
+    zip: boolean;
+    stage:
+      import("../sync/protocol").RunnerStage | "local" | "sending" | "queued";
+    contact?: "retrying" | "unknown" | "stopping" | "cancelled" | "expired";
+    checked?: number;
+    beat?: number;
+    percent?: number;
+    ended?: number;
+    artifact?: Message["runnerOrigin"];
+  };
   checkpoint?: string;
   state?: "working" | "done" | "interrupted" | "failed";
 };
