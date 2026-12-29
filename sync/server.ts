@@ -23,6 +23,7 @@ import {
   isId,
   isText,
   validEvent,
+  MAX_BUNDLE,
   validPresence,
   type Presence,
   type Project,
@@ -52,9 +53,9 @@ class Failure extends Error {
   }
 }
 
-async function body(req: Request, limit = MAX_EVENT) {
+async function payload(req: Request, limit: number) {
   const reader = req.body?.getReader();
-  if (!reader) throw new Failure(400, "Expected a JSON body.");
+  if (!reader) throw new Failure(400, "Request body required.");
   const chunks: Uint8Array[] = [];
   let bytes = 0;
   while (true) {
@@ -67,8 +68,13 @@ async function body(req: Request, limit = MAX_EVENT) {
     }
     chunks.push(part.value);
   }
+  return Buffer.concat(chunks);
+}
+
+async function body(req: Request, limit = MAX_EVENT) {
+  const raw = await payload(req, limit);
   try {
-    const parsed = JSON.parse(Buffer.concat(chunks).toString());
+    const parsed = JSON.parse(raw.toString());
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
       return parsed;
   } catch {}
@@ -142,6 +148,9 @@ export function startSync(env: Env) {
   const files = createStorage(db, root, project.id, env);
 
   const registry = db;
+  const copyTable =
+    "CREATE TABLE IF NOT EXISTS project_copy(slot INTEGER PRIMARY KEY CHECK(slot=1),sha TEXT NOT NULL,branch TEXT NOT NULL,head TEXT NOT NULL,published INTEGER NOT NULL,data BLOB NOT NULL)";
+  registry.exec(copyTable);
   const byId = db.query<Project, [string]>(
     "SELECT id,name,repo FROM project WHERE id=?",
   );
@@ -218,6 +227,10 @@ export function startSync(env: Env) {
       db.query("ATTACH DATABASE ? AS directory").run(join(root, "shed.sqlite"));
     }
     const runners = new RunnerRoutes(db);
+    if (db !== registry) db.exec(copyTable);
+    const copyInfo = db.query<{ sha: string }, []>(
+      "SELECT sha,branch,head,published,length(data) AS size FROM project_copy WHERE slot=1",
+    );
     const addEvent = db.query(
       "INSERT INTO events(id,created,raw) VALUES(?,?,?)",
     );
@@ -389,6 +402,7 @@ export function startSync(env: Env) {
               const unused =
                 rootProject.name === "Default" &&
                 !rootProject.repo &&
+                !registry.query("SELECT 1 FROM project_copy LIMIT 1").get() &&
                 !registry.query("SELECT 1 FROM events LIMIT 1").get();
               return out({
                 owner: !!key.owner,
@@ -522,6 +536,77 @@ export function startSync(env: Env) {
           if (!path.startsWith("projects/" + project.id + "/"))
             return error("Unknown project.", 404);
           const resource = path.slice(("projects/" + project.id + "/").length);
+          if (resource === "bundle" || resource.startsWith("bundle/")) {
+            if (project.repo && method !== "DELETE")
+              return error("Use the configured Git remote instead.", 409);
+            if (method === "GET" && resource === "bundle")
+              return out({ copy: copyInfo.get() });
+            const sha = resource.slice(7);
+            if (!isFileId(sha)) return error("Choose a valid project copy.");
+            const changed = () =>
+              error(
+                "This project copy changed. Reopen the project and review it again.",
+                409,
+              );
+            if (method === "GET") {
+              const row = db
+                .query<{ data: Uint8Array }, [string]>(
+                  "SELECT data FROM project_copy WHERE slot=1 AND sha=?",
+                )
+                .get(sha);
+              if (!row) return changed();
+              if (row.data.length > MAX_BUNDLE || hash(row.data) !== sha)
+                return error(
+                  "The stored copy is damaged. Ask the owner to publish it again.",
+                  422,
+                );
+              return new Response(new Uint8Array(row.data), {
+                headers: {
+                  ...headers,
+                  "Content-Type": "application/octet-stream",
+                },
+              });
+            }
+            if (!key.owner)
+              return error(
+                "Only the owner can publish or remove a project copy.",
+                403,
+              );
+            if (method === "DELETE") {
+              if (
+                !db
+                  .query("DELETE FROM project_copy WHERE slot=1 AND sha=?")
+                  .run(sha).changes
+              )
+                return changed();
+              return out({ removed: true });
+            }
+            if (method === "PUT") {
+              const bytes = await payload(req, MAX_BUNDLE);
+              if (!authorized().owner)
+                return error("Owner access required.", 403);
+              const header =
+                /^# v2 git bundle\n([a-f0-9]{40}) refs\/heads\/(main|master)\n\nPACK\x00\x00\x00\x02/.exec(
+                  bytes.subarray(0, 100).toString("latin1"),
+                );
+              if (
+                !header ||
+                bytes.length < header[0].length + 24 ||
+                hash(bytes) !== sha
+              )
+                return error("Invalid project copy.", 422);
+              if (
+                (copyInfo.get()?.sha ?? "") !==
+                (url.searchParams.get("previous") ?? "")
+              )
+                return changed();
+              db.query(
+                "INSERT OR REPLACE INTO project_copy VALUES(1,?,?,?,?,?)",
+              ).run(sha, header[2], header[1], Date.now(), bytes);
+              return out({ copy: copyInfo.get() }, 201);
+            }
+            return error("Unsupported method.", 405);
+          }
           if (method === "POST" && resource === "events") {
             const event: WriteEvent = await body(req);
             authorized();

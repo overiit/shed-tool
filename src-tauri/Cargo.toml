@@ -14,6 +14,7 @@ reqwest = {version = "0.13", default-features=false, features=["native-tls","jso
 tokio = { version = "1", features = ["time"] }
 hex = "0.4"
 sha2 = "0.11"
+flate2 = "1"
 semver = "1"
 
 tauri = { version = "2", features = ["protocol-asset"] }
@@ -32,7 +33,6 @@ toml = { version = "1", default-features = false, features = ["parse", "std"] }
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.28", features = ["signal", "process"] }
-flate2 = "1"
 tar = "0.4"
 
 [profile.dev]

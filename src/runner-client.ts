@@ -7,15 +7,10 @@ import {
 } from "../sync/runner-api";
 import { HttpError, type Config } from "../sync/client";
 import type { EventLine, Message } from "./state";
-import { git, leaf } from "./native";
+import { git, leaf, binary } from "./native";
 import { localFile } from "./files";
 
 export type Target = { device: Device; config: Config; action?: string };
-function binary(data: string) {
-  if (typeof Uint8Array.fromBase64 === "function")
-    return Uint8Array.fromBase64(data);
-  return Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
-}
 
 function resultFiles(result: { media?: { name: string; data: string }[] }) {
   const files: Message["attachments"] = [];

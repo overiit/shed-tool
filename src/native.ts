@@ -54,6 +54,11 @@ export function git<T = any>(
   return call("git", root, op, args);
 }
 export const leaf = (path: string) => path.split(/[/\\]/).pop() || path;
+export function binary(data: string) {
+  if (typeof Uint8Array.fromBase64 === "function")
+    return Uint8Array.fromBase64(data);
+  return Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+}
 export function asset(root: string, path: string): Attachment {
   return {
     name: leaf(path),

@@ -4,6 +4,8 @@ use std::io::{self, Read, Seek, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
+#[path = "repo/bundle.rs"]
+mod bundle;
 #[path = "repo/checkpoint.rs"]
 mod checkpoint;
 #[path = "repo/maintenance.rs"]
@@ -582,6 +584,7 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
             std::fs::create_dir_all(root).map_err(err)?;
             query(root, &["init", "-b", "main"])?;
         }
+        "bundleInstall" => return bundle::install(root, &args),
         "clone" => clone_repo(root, field(&args, "url")?)?,
         _ => {}
     }
@@ -591,6 +594,7 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
     }
     let root = top.as_path();
     let value = match op {
+        "bundlePreview" | "bundleExport" => return bundle::prepare(root, op, &args),
         "init" | "clone" | "status" | "open" => return status::info(root),
         "remoteUrl" => {
             let branch = query(root, &["branch", "--show-current"])?;
