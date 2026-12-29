@@ -112,7 +112,7 @@ import { preferences, FilePrefs, FileSettings, visibleFile } from "./search";
 import { Pop } from "./controls";
 import { Composer, Feed, Discussion } from "./chat";
 import { Archive, Catalog, Universal, Inspector } from "./catalog";
-import { Team } from "./Team";
+import { Team, OwnerTools } from "./Team";
 import { Compare } from "./Compare";
 import {
   TerminalDock,
@@ -422,7 +422,14 @@ function App() {
           </button>{" "}
           {directory && (
             <Modal title="Server projects" close={() => showDirectory(false)}>
-              <Servers recent={recent()} link={link} />
+              <Servers
+                recent={recent()}
+                link={link}
+                openProject={async (id) => {
+                  await choose(id, "open", undefined, true);
+                  showDirectory(false);
+                }}
+              />
             </Modal>
           )}
           <Projects remove={removeProject} recent={recent()} choose={choose} />
@@ -1937,18 +1944,27 @@ function Workbench({
         recent={recent()}
         ws={ws}
         link={link}
+        openProject={async (id) => {
+          await choose(id, "open", undefined, id !== ws.id);
+          close();
+        }}
+        invite={() => panel("Share project")}
         manage={() => panel("Team sync")}
       />
     ) : modal === "Share project" ? (
       <>
+        {ws.client && ws.session?.owner ? (
+          <OwnerTools compact client={ws.client} notify={notify} />
+        ) : (
+          <ShareGuide connected={!!ws.client} owner={false} select={setModal} />
+        )}
+        <p>
+          Give teammates Git access or a copy of the folder. Push the branch
+          when you want others to run your changes.
+        </p>
         {ws.client && (
           <Playtests client={ws.client} revision={buildLabel} notify={notify} />
         )}
-        <ShareGuide
-          connected={!!ws.client}
-          owner={!!ws.session?.owner}
-          select={setModal}
-        />
       </>
     ) : modal === "Resuming workspace" || modal === "Suspending workspace" ? (
       <p role="status">
@@ -2214,6 +2230,11 @@ function Workbench({
         recent={recent()}
         ws={ws}
         link={link}
+        openProject={async (id) => {
+          await choose(id, "open", undefined, id !== ws.id);
+          close();
+        }}
+        invite={() => panel("Share project")}
         manage={() => panel("Team sync")}
       />
     ) : modal === "Team work" ? (

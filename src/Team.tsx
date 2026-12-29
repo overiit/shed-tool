@@ -123,10 +123,12 @@ function SharingOptions({
   );
 }
 
-function OwnerTools({
+export function OwnerTools({
   client,
   notify,
+  compact = false,
 }: {
+  compact?: boolean;
   client: SyncClient;
   notify: Props["notify"];
 }) {
@@ -138,10 +140,12 @@ function OwnerTools({
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const refresh = async () => setKeys(await client.keys());
+  const refresh = async () => {
+    if (!compact) setKeys(await client.keys());
+  };
   useEffect(() => {
     void refresh().catch((e) => setError(errorText(e)));
-  }, [client]);
+  }, [client, compact]);
   async function run(action: () => Promise<void>) {
     setError("");
     setBusy(true);
@@ -177,7 +181,14 @@ function OwnerTools({
     }
   };
   return (
-    <section style={{ borderTop: "1px solid var(--line)", paddingTop: 16 }}>
+    <section
+      className="inviteMember"
+      style={
+        compact
+          ? undefined
+          : { borderTop: "1px solid var(--line)", paddingTop: 16 }
+      }
+    >
       <h3 className="row">
         <Users />
         Invite a teammate
@@ -186,6 +197,14 @@ function OwnerTools({
         Members can view and update every project on this server. Only the owner
         can add a project.
       </p>
+      {["127.0.0.1", "localhost", "[::1]"].includes(
+        new URL(client.config.url).hostname,
+      ) && (
+        <p className="localWarning">
+          This address works only on this computer. Connect through your
+          server's HTTPS address before inviting another device.
+        </p>
+      )}
       {issued ? (
         <div>
           <p>
@@ -196,14 +215,20 @@ function OwnerTools({
           </p>
           <code style={{ userSelect: "all" }}>{issued.value}</code>
           <p style={muted}>
-            Send the server address and this {issued.kind.toLowerCase()}{" "}
-            privately. Save it before leaving this screen.
+            {issued.expires
+              ? "Send the link privately. Paste it in Server projects on the receiving device."
+              : "Save the key and server address privately before leaving this screen."}
           </p>
-          <div className="row">
-            <button className="outline" onClick={() => copy(client.config.url)}>
-              <Clipboard />
-              Address
-            </button>
+          <div className="row wrap">
+            {!compact && (
+              <button
+                className="outline"
+                onClick={() => copy(client.config.url)}
+              >
+                <Clipboard />
+                Address
+              </button>
+            )}
             {issued.expires && (
               <button
                 className="primary"
@@ -241,18 +266,20 @@ function OwnerTools({
               onChange={(e) => setLabel(e.target.value)}
             />
           </label>
-          <label>
-            Access method
-            <select
-              value={mode}
-              onChange={(e) => setMode(e.target.value as Grant["kind"])}
-            >
-              <option value="Invitation">
-                Single-use code, valid for 24 hours
-              </option>
-              <option value="API key">Member API key</option>
-            </select>
-          </label>
+          {!compact && (
+            <label>
+              Access method
+              <select
+                value={mode}
+                onChange={(e) => setMode(e.target.value as Grant["kind"])}
+              >
+                <option value="Invitation">
+                  Single-use code, valid for 24 hours
+                </option>
+                <option value="API key">Member API key</option>
+              </select>
+            </label>
+          )}
           {mode === "API key" && (
             <label>
               Custom key (optional)
@@ -273,51 +300,55 @@ function OwnerTools({
           </button>
         </form>
       )}
-      <div className="row" style={{ marginTop: 16 }}>
-        <strong className="grow">Member keys ({keys.length})</strong>
-        <button
-          title="Refresh keys"
-          disabled={busy}
-          onClick={() => run(async () => {})}
-        >
-          <RefreshCw />
-        </button>
-      </div>
-      {keys.map((k) => (
-        <div key={k.id} className="row">
-          <span className="grow" style={{ overflowWrap: "anywhere" }}>
-            {k.label} <small style={muted}>{k.id.slice(0, 8)}</small>
-          </span>
-          <button
-            title={"Copy member ID for " + k.label}
-            onClick={() => void copy(k.id, "Member ID copied")}
-          >
-            <Clipboard />
-          </button>
-          {confirm === k.id ? (
-            <>
-              <button onClick={() => setConfirm("")}>Cancel</button>
-              <button
-                className="outline"
-                disabled={busy}
-                onClick={() =>
-                  run(async () => {
-                    await client.revoke(k.id);
-                    setConfirm("");
-                    notify("Member key revoked");
-                  })
-                }
-              >
-                Confirm revoke
-              </button>
-            </>
-          ) : (
-            <button disabled={busy} onClick={() => setConfirm(k.id)}>
-              Revoke
+      {!compact && (
+        <>
+          <div className="row" style={{ marginTop: 16 }}>
+            <strong className="grow">Member keys ({keys.length})</strong>
+            <button
+              title="Refresh keys"
+              disabled={busy}
+              onClick={() => run(async () => {})}
+            >
+              <RefreshCw />
             </button>
-          )}
-        </div>
-      ))}
+          </div>
+          {keys.map((k) => (
+            <div key={k.id} className="row">
+              <span className="grow" style={{ overflowWrap: "anywhere" }}>
+                {k.label} <small style={muted}>{k.id.slice(0, 8)}</small>
+              </span>
+              <button
+                title={"Copy member ID for " + k.label}
+                onClick={() => void copy(k.id, "Member ID copied")}
+              >
+                <Clipboard />
+              </button>
+              {confirm === k.id ? (
+                <>
+                  <button onClick={() => setConfirm("")}>Cancel</button>
+                  <button
+                    className="outline"
+                    disabled={busy}
+                    onClick={() =>
+                      run(async () => {
+                        await client.revoke(k.id);
+                        setConfirm("");
+                        notify("Member key revoked");
+                      })
+                    }
+                  >
+                    Confirm revoke
+                  </button>
+                </>
+              ) : (
+                <button disabled={busy} onClick={() => setConfirm(k.id)}>
+                  Revoke
+                </button>
+              )}
+            </div>
+          ))}
+        </>
+      )}
       {error && <p role="alert">{error}</p>}
     </section>
   );

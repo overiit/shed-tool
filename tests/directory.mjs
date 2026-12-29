@@ -22,6 +22,7 @@ try {
     body: JSON.stringify({ label: "Contributor" }),
   }).then((r) => r.json());
   assert.ok(member.key);
+  let code;
   for (const author of ["Ali", "Bo"]) {
     await desktop(
       "directory-" + author,
@@ -44,11 +45,13 @@ try {
           await btn("Save");
         }
         await title("Server projects");
+        if (first) await snap("connect-server");
         await label("Server address").fill(url);
         await label("API key").fill(first ? key : member.key);
         await label("Nickname").fill(author);
         await btn("Connect server");
         if (first) {
+          await snap("directory-first-share");
           await btn("Share with server");
           await p
             .getByText("https://example.org/studio/kitchen.git", {
@@ -64,6 +67,13 @@ try {
             .filter({ hasText: "Linked" })
             .waitFor();
           await snap("server-directory");
+          await btn("Invite a teammate");
+          await label("Member label").fill("Chris");
+          await btn("Create invitation");
+          await p
+            .getByRole("button", { name: "Copy invitation link" })
+            .waitFor();
+          code = await p.locator(".inviteMember code").textContent();
           await p.keyboard.press("Escape");
           await p.locator("aside").getByText("Tasks").first().click();
           await btn("New task");
@@ -117,7 +127,10 @@ try {
             .waitFor();
           assert.equal(await p.locator(".taskCard").count(), 2);
         } else {
-          await btn("Link project");
+          await p
+            .locator(".serverProject")
+            .filter({ hasText: "Link project" })
+            .click();
           assert.equal(
             await label("Local checkout").inputValue(),
             repo.replaceAll("\\", "/"),
@@ -169,12 +182,6 @@ try {
     (r) => r.json(),
   );
   const shared = projects.find((row) => row.repo.includes("example.org"));
-  const target = new URL(shared.path + "/v1/invites", url);
-  const { code } = await fetch(target, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ label: "Chris" }),
-  }).then((r) => r.json());
   assert.ok(code);
   await desktop(
     "invite-welcome",

@@ -139,3 +139,98 @@
     width: 60%;
   }
 }
+
+.surfaceDialog:has(.projectBrowser) {
+  width: min(840px, 96vw);
+}
+.surfaceDialog:has(.projectBrowser) > .dialogbody {
+  gap: 0;
+}
+.inviteMember .localWarning {
+  color: var(--accent);
+}
+.inviteMember form {
+  display: grid;
+  gap: 14px;
+}
+.inviteMember form button {
+  justify-self: start;
+}
+.projectBrowser {
+  display: grid;
+  grid-template-columns: minmax(155px, 26%) minmax(0, 1fr);
+  min-height: min(380px, 62vh);
+  text-align: left;
+}
+.projectLocations {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  padding: 18px 14px 0 0;
+  border-right: 1px solid var(--line);
+}
+.projectLocations small {
+  margin: 18px 10px 6px;
+  color: var(--muted);
+}
+.projectLocations button {
+  justify-content: flex-start;
+  padding-inline: 10px;
+  min-height: 36px;
+  gap: 10px;
+}
+.projectLocations span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.projectLocations [aria-current="true"] {
+  background: var(--hover);
+  color: var(--accent);
+}
+.projectBrowser .serverDirectory {
+  padding: 18px 0 0 24px;
+}
+.serverDirectory .serverProject > small {
+  color: var(--accent);
+}
+.directoryFoot {
+  margin-top: auto;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.directoryFoot button {
+  color: var(--muted);
+}
+.directoryHead h3 {
+  overflow-wrap: anywhere;
+}
+.serverDirectory .progressNotice {
+  color: var(--accent);
+}
+@media (max-width: 690px) {
+  .projectBrowser {
+    display: block;
+  }
+  .projectLocations {
+    overflow-x: auto;
+    flex-direction: row;
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+    padding: 8px 0;
+  }
+  .projectLocations button {
+    max-width: 190px;
+    flex: none;
+  }
+  .projectLocations small {
+    display: none;
+  }
+  .projectBrowser .serverDirectory {
+    padding: 14px 0 0;
+  }
+  .serverDirectory .serverShare {
+    flex-wrap: wrap;
+  }
+}
