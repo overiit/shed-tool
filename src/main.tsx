@@ -1882,6 +1882,24 @@ function Workbench({
       <General project={ws.key} />
     ) : modal === "Welcome to your project" || modal === "Project setup" ? (
       <ProjectSetup
+        key={root}
+        local={{
+          root,
+          paths,
+          entries,
+          save: (items) => {
+            for (const item of items) {
+              p.entries.push({
+                ...entry("action", item.title, item.command),
+                localOnly: true,
+                actionGroup: "Project scripts",
+              });
+            }
+            save();
+            close();
+            notify("Saved in Project actions. Nothing was run.");
+          },
+        }}
         project={leaf(ws.key)}
         skip={close}
         submit={(item) => {

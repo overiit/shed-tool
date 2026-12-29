@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Download,
   Archive,
@@ -18,6 +18,8 @@ import {
   ShieldCheck,
   Users,
 } from "lucide-react";
+import { call } from "./native";
+import { profile, suggestions, type Suggestion } from "./project-profile";
 import { Pop } from "./controls";
 import type { Entry } from "./state";
 import { searchText } from "./search";
@@ -118,50 +120,215 @@ export function General({ project }: { project: string }) {
     </>
   );
 }
+type LocalSetup = {
+  root: string;
+  paths: string[];
+  entries: Entry[];
+  save: (items: Suggestion[]) => void;
+};
+function LocalActions({
+  local,
+  skip,
+}: {
+  local: LocalSetup;
+  skip: () => void;
+}) {
+  const { root, paths, entries } = local;
+  const kind = useMemo(() => profile(paths), [paths]);
+  const [items, setItems] = useState<Suggestion[]>();
+  const [checked, select] = useState<string[]>([]);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const saved = (command: string) =>
+    entries.some(
+      (e) => e.type === "action" && !e.deleted && e.body.trim() === command,
+    );
+  const picked =
+    items?.filter(
+      (item) => !saved(item.command) && checked.includes(item.command),
+    ) ?? [];
+  const inspect = async () => {
+    setLoading(true);
+    setError("");
+    select([]);
+    try {
+      const text =
+        kind === "JavaScript"
+          ? await call<string>("assets", root, "readText", {
+              path: "package.json",
+            })
+          : "";
+      setItems(suggestions(kind, paths, text));
+    } catch (e) {
+      setItems(undefined);
+      setError(String(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+  return (
+    <>
+      <p>
+        {items?.length
+          ? "Choose the actions you want in this project. Saving them won't run any commands."
+          : kind === "JavaScript"
+            ? "Read package.json to find development, build and test commands."
+            : "Use project files to suggest build and test commands."}{" "}
+        {!items?.length &&
+          "This stays on your computer. Nothing runs during setup."}
+      </p>
+      {error && <p role="alert">{error}</p>}
+      {!!items?.length && (
+        <>
+          <div className="setupOptions">
+            {items.map(({ command, title, scripts }) => {
+              const exists = saved(command);
+              return (
+                <label key={command} className="prefLine">
+                  <input
+                    type="checkbox"
+                    aria-label={title}
+                    disabled={exists}
+                    checked={exists || checked.includes(command)}
+                    onChange={(event) =>
+                      select(
+                        event.target.checked
+                          ? [...checked, command]
+                          : checked.filter((value) => value !== command),
+                      )
+                    }
+                  />
+                  <div>
+                    <div className="row wrap">
+                      <strong className="grow">
+                        {title}
+                        {exists ? " (already saved)" : ""}
+                      </strong>
+                      <code>{command}</code>
+                    </div>
+                    {scripts?.map((script) => (
+                      <small key={script}>{script}</small>
+                    ))}
+                  </div>
+                </label>
+              );
+            })}
+          </div>
+          <small>
+            Find saved commands in Project actions. Commands can run project
+            code and download dependencies when launched. Review the current
+            files before running.
+          </small>
+        </>
+      )}
+      {items?.length === 0 && (
+        <p role="status">
+          No standard commands found at the project root. Add one under Project
+          actions or ask an agent to inspect the project.
+        </p>
+      )}
+      <footer className="row">
+        <button onClick={skip}>Skip setup</button>
+        <div className="grow" />
+        <button
+          className={items ? "" : "primary"}
+          onClick={inspect}
+          disabled={loading}
+        >
+          {loading ? "Reading..." : items ? "Check again" : "Find actions"}
+        </button>
+        {!!items?.length && (
+          <button
+            className="primary"
+            disabled={!picked.length || loading}
+            onClick={() => local.save(picked)}
+          >
+            Save selected
+          </button>
+        )}
+      </footer>
+    </>
+  );
+}
 export function ProjectSetup({
+  local,
   project,
   submit,
   skip,
 }: {
+  local?: LocalSetup;
   project: string;
   submit: (value: Attachment) => void;
   skip: () => void;
 }) {
   const [picked, set] = useState(defaultSetup);
+  const [agent, chooseAgent] = useState(false);
+  const kind = useMemo(() => profile(local?.paths ?? []), [local?.paths]);
+  const game = ["Godot", "Unity", "Unreal"].includes(kind);
+  const offline = local && !game && kind !== "Other";
   return (
     <section className="projectSetup">
       <h3>Get started with {project}</h3>
-      <p>
-        Choose what to inspect. Review the attached prompt and pick your agent
-        before starting a new workspace.
-      </p>
-      {setupPrompts.map(({ title }, i) => (
-        <label className="prefLine" key={title}>
-          <input
-            type="checkbox"
-            checked={picked.includes(i)}
-            onChange={() =>
-              set(
-                picked.includes(i)
-                  ? picked.filter((x) => x !== i)
-                  : [...picked, i],
-              )
-            }
-          />
-          <strong>{title}</strong>
-        </label>
-      ))}
-      <footer className="row">
-        <button onClick={skip}>Skip setup</button>
-        <div className="grow" />
-        <button
-          className="primary"
-          disabled={!picked.length}
-          onClick={() => submit(promptAttachment(projectSetup(picked)))}
-        >
-          Continue to workspace
-        </button>
-      </footer>
+      {offline && (
+        <div className="row wrap setupChoice">
+          <small className="grow">
+            {kind === "JavaScript" && local.paths.includes("tsconfig.json")
+              ? "TypeScript"
+              : kind}{" "}
+            project
+          </small>
+          <div
+            className="taskSwitch row"
+            role="group"
+            aria-label="Setup method"
+          >
+            <button aria-pressed={!agent} onClick={() => chooseAgent(false)}>
+              On this computer
+            </button>
+            <button aria-pressed={agent} onClick={() => chooseAgent(true)}>
+              Ask an agent
+            </button>
+          </div>
+        </div>
+      )}
+      {offline && !agent ? (
+        <LocalActions key={kind} local={local} skip={skip} />
+      ) : (
+        <>
+          <p>
+            {game ? kind + " game. " : ""}Choose what to inspect. Review the
+            attached prompt and pick your agent before starting a new workspace.
+          </p>
+          {setupPrompts.map(({ title }, i) => (
+            <label className="prefLine" key={title}>
+              <input
+                type="checkbox"
+                checked={picked.includes(i)}
+                onChange={() => {
+                  chooseAgent(true);
+                  set(
+                    picked.includes(i)
+                      ? picked.filter((x) => x !== i)
+                      : [...picked, i],
+                  );
+                }}
+              />
+              <strong>{title}</strong>
+            </label>
+          ))}
+          <footer className="row">
+            <button onClick={skip}>Skip setup</button>
+            <div className="grow" />
+            <button
+              className="primary"
+              disabled={!picked.length}
+              onClick={() => submit(promptAttachment(projectSetup(picked)))}
+            >
+              Continue to workspace
+            </button>
+          </footer>
+        </>
+      )}
     </section>
   );
 }
