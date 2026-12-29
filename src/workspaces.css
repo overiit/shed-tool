@@ -158,6 +158,7 @@
   display: none;
 }
 .navscroll .newSplit.launch {
+  height: 36px;
   margin: 6px 0 8px;
 }
 .shell .navscroll > .group {
@@ -219,7 +220,7 @@
   flex: 1;
 }
 .navscroll .newSplit.launch > button:nth-child(2) {
-  height: 36px;
+  width: 36px;
 }
 .shell aside > .sidebtn.missingLink {
   flex: none;

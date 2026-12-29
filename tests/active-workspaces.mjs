@@ -54,6 +54,17 @@ await browserFixture("join-browser", async (_, open) => {
   const rows = p.locator(".workspaceList .branchrow");
   const add = p.getByTitle("Add workspace from branch", { exact: true });
   await add.waitFor();
+  const appearance = (button) =>
+    button.evaluate((el) => ({
+      height: el.offsetHeight,
+      color: getComputedStyle(el.querySelector("svg")).color,
+    }));
+  const more = p.getByTitle("More creation options");
+  const create = p.getByRole("button", { name: "New workspace", exact: true });
+  assert.deepEqual(await appearance(more), await appearance(create));
+  await more.click();
+  await p.getByRole("button", { name: "Investigate", exact: true }).waitFor();
+  await p.keyboard.press("Escape");
   assert.equal(await rows.count(), 1);
   const choose = async (query, title) => {
     await add.click();
@@ -71,7 +82,7 @@ await browserFixture("join-browser", async (_, open) => {
   assert.equal(await rows.count(), 2);
   await choose("oven", "Kitchen Shadows 2");
   await choose("light/sun", "Kitchen Shadows 3");
-  await p.getByRole("button", { name: "New workspace", exact: true }).click();
+  await create.click();
   await p.getByLabel("Workspace prompt").fill("Light the baking area");
   await p.getByRole("button", { name: "Create empty workspace" }).click();
   await rows.filter({ hasText: "Kitchen Shadows 4" }).waitFor();
@@ -99,7 +110,7 @@ await browserFixture("join-browser", async (_, open) => {
     clip: { x: 0, y: 0, width: 400, height: 740 },
   });
   await p.evaluate(() => (window.offline = true));
-  await p.getByRole("button", { name: "New workspace", exact: true }).click();
+  await create.click();
   await p.getByLabel("Workspace prompt").fill("Offline workspace");
   await p.getByRole("button", { name: "Create empty workspace" }).click();
   await rows.filter({ hasText: "offline-workspace" }).waitFor();
