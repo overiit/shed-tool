@@ -54,8 +54,16 @@ await desktop("services", async ({ p, label, btn, title, tmp }) => {
     .waitFor();
   await title("Terminal");
   await btn("Close Sync " + port);
-  await p.waitForTimeout(1000);
-  await assert.rejects(fetch(url));
+  const until = Date.now() + 10000;
+  while (true) {
+    try {
+      await fetch(url, { signal: AbortSignal.timeout(1000) });
+    } catch (e) {
+      if (e.cause?.code === "ECONNREFUSED") break;
+    }
+    assert(Date.now() < until, "Manual server did not stop");
+    await p.waitForTimeout(150);
+  }
   console.log(
     "Manual server connected and shared the project, stayed live while hidden and stopped on close",
   );

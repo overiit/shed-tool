@@ -17,7 +17,12 @@ export const hash = (bytes: string | Uint8Array) =>
   createHash("sha256").update(bytes).digest("hex");
 const pendingName =
   /^owner\.key\.[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.tmp$/;
-const files = { link: linkSync, remove: unlinkSync };
+const files = {
+  link: linkSync,
+  remove: unlinkSync,
+  flush: flushFolder,
+  list: (root: string) => readdirSync(root),
+};
 
 export function stageOwner(path: string) {
   const token = randomBytes(32).toString("hex");
@@ -52,8 +57,9 @@ export function setupOwner(
   db: Database,
   root: string,
   supplied?: string,
-  io = files,
+  overrides: Partial<typeof files> = {},
 ) {
+  const io = { ...files, ...overrides };
   const path = join(root, "owner.key");
   const owner = db
     .query<{ digest: string }, []>("SELECT digest FROM keys WHERE owner=1")
@@ -63,6 +69,7 @@ export function setupOwner(
       io.remove(pending);
     } catch {}
   };
+  let linked = false;
   const publish = (pending: string, digest?: string) => {
     try {
       io.link(pending, path);
@@ -73,7 +80,8 @@ export function setupOwner(
       }
       throw e;
     }
-    flushFolder(root);
+    linked = true;
+    io.flush(root);
     cleanup(pending);
   };
   try {
@@ -81,9 +89,11 @@ export function setupOwner(
       db.query(
         "INSERT INTO keys VALUES('owner','Owner',?,1) ON CONFLICT(id) DO UPDATE SET digest=excluded.digest",
       ).run(hash(supplied));
+      return false;
     }
     let recovered = false;
-    for (const name of readdirSync(root)) {
+    let unmatched = false;
+    for (const name of io.list(root)) {
       if (!pendingName.test(name)) continue;
       const pending = join(root, name);
       const info = lstatSync(pending, { throwIfNoEntry: false });
@@ -98,28 +108,51 @@ export function setupOwner(
         cleanup(pending);
         continue;
       }
+      if (info.size < 64) {
+        cleanup(pending);
+        continue;
+      }
       if (
-        !supplied &&
-        owner &&
-        info.size === 64 &&
-        hash(readFileSync(pending)) === owner
+        info.nlink !== 1 ||
+        (process.platform !== "win32" && info.mode & 0o077)
       ) {
-        if (final) continue;
-        if (
-          info.nlink !== 1 ||
-          (process.platform !== "win32" && info.mode & 0o077)
-        )
-          throw Object.assign(Error(), { code: "EPERM" });
-        publish(pending);
-        recovered = true;
-      } else cleanup(pending);
+        console.warn(
+          "A staged owner key was kept but cannot be installed. Check for extra hard links and restrict permissions to the server account before restarting.",
+        );
+        continue;
+      }
+      let candidate;
+      try {
+        candidate = hash(readFileSync(pending));
+      } catch {
+        console.warn(
+          "A staged owner key could not be read. Check file permissions before restarting.",
+        );
+        continue;
+      }
+      if (!owner || candidate !== owner) {
+        unmatched = true;
+        continue;
+      }
+      if (final) {
+        console.warn(
+          "A staged key matches the database but owner.key is already present. Stop the server, check the volume, move the conflicting owner.key to a private backup and restart.",
+        );
+        continue;
+      }
+      publish(pending);
+      recovered = true;
     }
-    if (owner || supplied) return recovered;
+    if (unmatched)
+      console.warn(
+        "Unmatched staged owner keys were preserved. Check the original database and volume before rotating keys.",
+      );
+    if (owner) return recovered;
     if (lstatSync(path, { throwIfNoEntry: false }))
       throw Object.assign(Error(), { code: "EEXIST" });
     const pending = path + "." + randomUUID() + ".tmp";
     const digest = stageOwner(pending);
-    flushFolder(root);
+    io.flush(root);
     db.query("INSERT INTO keys VALUES('owner','Owner',?,1)").run(digest);
     publish(pending, digest);
     return true;
@@ -127,6 +160,12 @@ export function setupOwner(
     const code = (e as NodeJS.ErrnoException).code;
     const label =
       code && /^[A-Z0-9_]{2,40}$/.test(code) ? " (" + code + ")" : "";
+    if (linked)
+      throw Error(
+        "Installed owner.key but could not flush the data folder" +
+          label +
+          ". Restart with the same data folder before changing credentials.",
+      );
     throw Error(
       supplied
         ? "Cannot set the server owner key" +
