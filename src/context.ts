@@ -10,8 +10,11 @@ export function chipsForThread(chat: Chat, rows: Message[]) {
       [a.source || a.name, a.mark?.label, a.mark?.note].join(" "),
     ),
   ].join("\n\n");
-  return [
+  const attachments = [
     localFile(new File([body], "thread.md", { type: "text/markdown" })),
     ...files,
   ];
+  return chat.privateChat
+    ? attachments.map((a) => ({ ...a, privateChat: true }))
+    : attachments;
 }

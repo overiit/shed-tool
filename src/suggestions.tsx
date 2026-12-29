@@ -287,7 +287,7 @@ export function Suggestions({
             Review {prompt} on {label}
           </button>
         ))}
-      {!!actions.length && (
+      {!!actions.length && !chat.privateChat && (
         <section className="proposals" aria-label="Suggested project actions">
           <header>
             <Terminal />

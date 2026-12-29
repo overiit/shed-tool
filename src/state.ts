@@ -6,7 +6,13 @@ export const uuid = () => crypto.randomUUID();
 export const providers = ["Codex", "Claude Code"];
 export type QueuedPrompt = Pick<
   Chat,
-  "draft" | "agent" | "choices" | "attachments" | "delegate" | "readonly"
+  | "draft"
+  | "agent"
+  | "choices"
+  | "attachments"
+  | "delegate"
+  | "readonly"
+  | "privateChat"
 > & {
   concepts?: boolean;
   id: string;
@@ -19,6 +25,7 @@ export type QueuedPrompt = Pick<
 };
 export type Chat = {
   investigation?: { concepts: boolean };
+  privateChat?: boolean;
   handoff?: string;
   note?: string;
   queue?: QueuedPrompt[];
@@ -49,6 +56,7 @@ export type EventLine = {
 export type Message = {
   investigationRequest?: { id: string; concepts: boolean };
   usageSource?: "local" | "runner" | "shared";
+  privateChat?: boolean;
   sharedProject?: string;
   live?: {
     project: string;
@@ -108,6 +116,7 @@ export type Place = {
 };
 export type WorkspaceMode = "pinned" | "hidden" | "archived";
 export type Project = {
+  privateRuns?: Record<string, string>;
   teamTrees?: import("./SharedWorkspaces").Inventory[];
   recentTrees?: string[];
   suspendedPlaces?: Record<string, Place>;

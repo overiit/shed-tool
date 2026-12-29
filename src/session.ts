@@ -88,6 +88,19 @@ export class Workspace {
   results = new Map<string, { root: string; message: Message }>();
   viewing?: string;
   generatingNotes = new Set<string>();
+  isPrivate(thread?: string) {
+    return (
+      !!thread && this.p.chats.some((c) => c.id === thread && c.privateChat)
+    );
+  }
+  private restricted(row: Entry | SharedMessage) {
+    return (
+      ("role" in row &&
+        (row.privateChat || !this.p.chats.some((c) => c.id === row.thread))) ||
+      this.isPrivate(row.thread) ||
+      row.attachments.some((a) => a.privateChat)
+    );
+  }
   changedRoots = new Set<string>();
   private pending = Promise.resolve();
   private writeTimer = 0;
@@ -314,6 +327,7 @@ export class Workspace {
       this.interrupted.delete(m);
       const live = m.live;
       if (
+        this.restricted(m) ||
         !live?.local ||
         m.state !== "interrupted" ||
         live.id !== m.id ||
@@ -340,6 +354,7 @@ export class Workspace {
   }
   private applyEvent(client: SyncClient, e: SyncEvent) {
     const v = e.payload;
+    if (this.isPrivate(e.thread) || this.isPrivate(v.thread)) return;
     const mine =
       e.deviceId === client.profile.deviceId && e.keyId === this.session?.keyId;
     const descriptors: Upload[] = v.files.filter(
@@ -732,6 +747,7 @@ export class Workspace {
     );
   }
   private publish(row: Entry | SharedMessage) {
+    if (this.restricted(row)) return;
     const client = this.publishingClient();
     if (!client) return;
     const revision = "type" in row ? row.revision : undefined;
@@ -834,7 +850,9 @@ export class Workspace {
     };
     const history =
       "type" in row && row.type === "handoff" && row.thread
-        ? this.p.messages.filter((m) => m.thread === row.thread).map(share)
+        ? this.p.messages
+            .filter((m) => m.thread === row.thread && !this.restricted(m))
+            .map(share)
         : [];
     const send = share(row);
     this.pending = this.pending
@@ -860,6 +878,7 @@ export class Workspace {
     this.p.entries.filter(
       (e) =>
         e.type !== "handoff" &&
+        !this.restricted(e) &&
         (!e.deleted || !!e.sharedProject) &&
         (!e.sharedProject ||
           (e.localOnly && e.sharedProject === this.p.config?.projectId)),
@@ -894,6 +913,10 @@ export class Workspace {
     return rows.length;
   };
   edit = (row: Entry & RemoteRow, removed?: ReadonlySet<Attachment>) => {
+    if (this.restricted(row)) {
+      this.notify("Private chat content cannot be shared with the project.");
+      return false;
+    }
     let copy = false;
     const prior: (Entry & RemoteRow) | undefined = this.p.entries.find(
       (e) => e.id === row.id,
@@ -958,6 +981,7 @@ export class Workspace {
       this.restoreMedia(this.client, row);
     this.publish(row);
     this.save();
+    return true;
   };
   comment = (
     chat: Chat,
@@ -965,7 +989,26 @@ export class Workspace {
     text: string,
     attachments: Attachment[] = [],
   ) => {
+    const source = this.p.messages.find((m) => m.id === parent);
+    if (
+      !source ||
+      source.thread !== chat.id ||
+      !this.p.chats.some((c) => c.id === chat.id)
+    ) {
+      this.notify(
+        "This message is no longer in this chat. Copy your draft before leaving.",
+      );
+      return false;
+    }
+    if (
+      !chat.privateChat &&
+      (this.restricted(source) || attachments.some((a) => a.privateChat))
+    ) {
+      this.notify("Private content cannot be posted in a team thread.");
+      return false;
+    }
     const m: Message = {
+      privateChat: chat.privateChat,
       id: uuid(),
       role: "comment",
       branch: chat.branch,
@@ -975,11 +1018,14 @@ export class Workspace {
       at: Date.now(),
       author: this.client?.profile.nickname || "You",
       events: [],
-      attachments,
+      attachments: chat.privateChat
+        ? attachments.map((a) => ({ ...a, privateChat: true }))
+        : attachments,
     };
     this.p.messages.push(m);
     this.publish(m);
     this.save();
+    return true;
   };
   stop = async (root: string) => {
     const job = this.jobs.get(root);
@@ -1004,6 +1050,7 @@ export class Workspace {
     if (!chat.draft.trim() && !chat.attachments.length)
       throw Error("Write a message or attach a file first.");
     const item: QueuedPrompt = {
+      privateChat: chat.privateChat,
       id: uuid(),
       root,
       draft: chat.draft,
@@ -1014,7 +1061,7 @@ export class Workspace {
       delegate: chat.delegate,
       readonly: chat.readonly,
       concepts: chat.investigation?.concepts,
-      target: this.targets.get(root)?.id,
+      target: chat.privateChat ? undefined : this.targets.get(root)?.id,
       server: this.client?.config.url,
       project: this.client?.config.projectId,
       member: this.session?.keyId,
@@ -1029,8 +1076,10 @@ export class Workspace {
   private checkTarget(root: string, chat: Chat, item: QueuedPrompt) {
     if (
       item.root !== root ||
+      (item.privateChat && !chat.privateChat) ||
       item.branch !== chat.branch ||
-      item.target !== this.targets.get(root)?.id ||
+      item.target !==
+        (chat.privateChat ? undefined : this.targets.get(root)?.id) ||
       (item.target != null &&
         (item.server !== this.client?.config.url ||
           item.project !== this.client?.config.projectId ||
@@ -1070,7 +1119,7 @@ export class Workspace {
     result: Parameters<typeof resultFiles>[0]["media"],
   ) {
     const request = m.investigationRequest;
-    if (!request || m.state !== "done") return;
+    if (!request || m.state !== "done" || this.restricted(m)) return;
     const user = this.p.messages.find((row) => row.id === request.id);
     const images = request.concepts ? resultFiles({ media: result }) : [];
     const { ideas, answer } = readProposals(
@@ -1165,9 +1214,14 @@ export class Workspace {
   ) {
     if (queued) this.checkTarget(root, c, queued);
     const input = queued ?? c;
+    const privateChat = c.privateChat || this.isPrivate(c.id);
+    if (privateChat && (action || once))
+      throw Error("Private chats run only on this device.");
+    if (!privateChat && input.attachments.some((a) => a.privateChat))
+      throw Error("Remove private attachments before sending a team message.");
+    const device = privateChat ? undefined : (once ?? this.targets.get(root));
     if (action && c.investigation)
       throw Error("Runner actions cannot run in an investigation.");
-    const device = once ?? this.targets.get(root);
     const concepts =
       !!c.investigation &&
       !device &&
@@ -1203,6 +1257,7 @@ export class Workspace {
       agent = input.agent,
       choice = input.choices[agent];
     const user: Message = {
+      privateChat,
       id: uuid(),
       thread,
       branch,
@@ -1222,7 +1277,12 @@ export class Workspace {
                   : "Review the attachments."),
       at,
       author: this.client?.profile.nickname || "You",
-      attachments: action || continuing ? [] : input.attachments,
+      attachments:
+        action || continuing
+          ? []
+          : privateChat
+            ? input.attachments.map((a) => ({ ...a, privateChat: true }))
+            : input.attachments,
       events: [],
     };
     if (queued) {
@@ -1260,6 +1320,7 @@ export class Workspace {
         project: this.client.config.projectId,
         keyId: this.session.keyId,
       };
+    if (privateChat) (this.p.privateRuns ??= {})[root] = m.id;
     this.p.messages.push(user, m);
     this.publish(user);
     this.publish(m);
@@ -1340,7 +1401,12 @@ export class Workspace {
         if (job.stop) return;
       }
       history.reverse();
-      if (this.client && !job.remote?.action && !options.readOnly) {
+      if (
+        this.client &&
+        !this.restricted(m) &&
+        !job.remote?.action &&
+        !options.readOnly
+      ) {
         const devices = (await this.devices().catch(() => [])).map(
           ({ name, platform, actions }) => ({ name, platform, actions }),
         );
@@ -1461,7 +1527,10 @@ export class Workspace {
           const path = await call<string>("assets", root, "media", {
             path: file,
           });
-          m.attachments.push(asset(root, path));
+          m.attachments.push({
+            ...asset(root, path),
+            privateChat: m.privateChat || this.isPrivate(m.thread),
+          });
         } catch (e) {
           m.events.push({ id: m.id, type: "error", text: String(e) });
         }

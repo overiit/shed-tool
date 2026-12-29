@@ -530,7 +530,7 @@ export function Catalog({
               Q("");
               ws.notify?.("Cleared filters to show the new task.");
             }
-            ws.edit(e, removed);
+            if (!ws.edit(e, removed)) return;
             S(e.id);
             E(undefined);
           }}

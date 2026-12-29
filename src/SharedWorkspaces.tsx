@@ -109,7 +109,10 @@ export function SharedWorkspaces({
         names: new Set(),
       });
   const messages = ws.p.messages.filter(
-    (m) => m.sharedProject === ws.p.config?.projectId,
+    (m) =>
+      !ws.isPrivate(m.thread) &&
+      !!m.sharedProject &&
+      m.sharedProject === ws.p.config?.projectId,
   );
   for (const m of messages)
     if (!groups.has(m.branch))
