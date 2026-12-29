@@ -61,6 +61,7 @@ let legacy = false;
 const proxy = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
+  idleTimeout: 60,
   async fetch(req) {
     const path = new URL(req.url).pathname;
     const data = await req.arrayBuffer();
@@ -89,7 +90,12 @@ const proxy = Bun.serve({
         },
       });
     }
-    return response;
+    const headers = new Headers(response.headers);
+    headers.delete("content-encoding");
+    headers.delete("content-length");
+    headers.delete("transfer-encoding");
+    const body = response.body ? await response.arrayBuffer() : null;
+    return new Response(body, { status: response.status, headers });
   },
 });
 try {
@@ -168,8 +174,8 @@ try {
       {
         env: skip ? { ...env, GIT_LFS_SKIP_SMUDGE: "1" } : env,
         stdin: first ? new Blob([ticket.code + "\n"]) : "ignore",
-        stdout: "pipe",
-        stderr: "pipe",
+        stdout: "inherit",
+        stderr: "inherit",
       },
     );
   let first = true;
@@ -231,6 +237,7 @@ try {
       mkdirSync(path, { recursive: true });
       copyFileSync(texture, join(path, id));
     }
+    console.log("Testing", phase);
     const proc = launch(phase === "missing LFS");
     try {
       let device: Device | undefined;
@@ -260,7 +267,7 @@ try {
       await Promise.race([
         proc.exited,
         delay(60000, undefined, { ref: false }).then(() => {
-          throw Error("Runner timed out.");
+          throw Error("Runner timed out during " + phase);
         }),
       ]);
       const ms = Math.round(performance.now() - began);
@@ -316,7 +323,9 @@ try {
     } finally {
       if (proc.exitCode === null) {
         proc.kill();
+        const timer = setTimeout(() => proc.kill("SIGKILL"), 5000);
         await proc.exited;
+        clearTimeout(timer);
       }
     }
   }
