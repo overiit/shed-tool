@@ -25,7 +25,7 @@ export const extensions: Extension[] = [
   {
     id: "models",
     label: "3D assets",
-    description: "Include GLB, glTF, OBJ and STL in Assets.",
+    description: "Include Blender sources, GLB, glTF, OBJ and STL in Assets.",
     apply: (e) => {
       if (e.asset && kind(e.asset) === "Model") e.category = "Model";
     },

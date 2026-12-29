@@ -356,3 +356,72 @@ body:has(.fileDragging) .composer {
   white-space: nowrap;
   min-width: max-content;
 }
+.blendInfo {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  background: var(--raised);
+  border-radius: 8px;
+  min-width: 0;
+  container-type: inline-size;
+}
+.blendHeader {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.blendHeader > img,
+.blendHeader > svg {
+  width: min(128px, 34cqw);
+  height: min(128px, 34cqw);
+  object-fit: contain;
+  background: var(--panel);
+  border-radius: 6px;
+}
+.blendHeader > svg {
+  padding: 20px;
+  color: var(--muted);
+}
+.blendHeader > div {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+.blendHeader strong {
+  font-size: 14px;
+}
+.blendHeader small {
+  margin-bottom: 5px;
+}
+.blendInfo summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+}
+.blendInfo details {
+  min-width: 0;
+  max-height: 160px;
+  overflow: auto;
+}
+.blendInfo code {
+  display: block;
+  overflow-wrap: anywhere;
+  margin-top: 5px;
+  font-size: 12px;
+}
+.blendObjects {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.blendObjects > * {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
