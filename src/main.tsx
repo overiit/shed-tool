@@ -1,4 +1,8 @@
-import { canDiscover, profiles as projectKinds } from "./project-profile";
+import {
+  canDiscover,
+  saveDiscovered,
+  profiles as projectKinds,
+} from "./project-profile";
 import { SyncStatus } from "./SyncStatus";
 import { summaryPrompt, unseen } from "./catchup";
 import { PhotoNotes } from "./PhotoNotes";
@@ -656,6 +660,7 @@ function Workbench({
     [shortcut, setShortcut] = useState<Shortcut | "">(""),
     [shortcutError, setShortcutError] = useState(""),
     [choice, setChoice] = useState<Shortcut>("run"),
+    [setupOrigin, setSetupOrigin] = useState("Project actions"),
     [runCmd, setRunCmd] = useState(""),
     [actionName, setActionName] = useState("");
   const menu = useContext(RightClick),
@@ -2361,34 +2366,15 @@ function Workbench({
           paths,
           entries,
           back: modal === "Find project actions",
+          notify,
           save: async (items) => {
-            const added: Entry[] = items.map((item) => ({
-              ...entry("action", item.title, item.command),
-              localOnly: true,
-              privateAction: true,
-              actionGroup: "Project scripts",
-            }));
-            if (
-              current.current !== root ||
-              added.some((item) =>
-                p.entries.some(
-                  (row) =>
-                    row.type === "action" &&
-                    !row.deleted &&
-                    row.body.trim() === item.body,
-                ),
-              )
-            )
-              throw Error("The project changed. Check again.");
-            p.entries.push(...added);
+            if (current.current !== root)
+              throw Error("The workspace changed. Check again.");
             try {
-              await ws.flush(true);
-            } catch (error) {
-              p.entries = p.entries.filter((row) => !added.includes(row));
+              await saveDiscovered(p, items, () => ws.flush(true));
+            } finally {
               ws.render();
-              throw error;
             }
-            ws.render();
             if (current.current !== root) return;
             if (modal === "Welcome to your project")
               localStorage.setItem("setup." + ws.key, "done");
@@ -2396,7 +2382,7 @@ function Workbench({
               old !== modal
                 ? old
                 : modal === "Find project actions"
-                  ? shortcutTitles[choice]
+                  ? setupOrigin
                   : "",
             );
             notify("Saved in Project actions. Nothing was run.");
@@ -2404,9 +2390,7 @@ function Workbench({
         }}
         project={projectTitle}
         skip={
-          modal === "Find project actions"
-            ? () => setModal(shortcutTitles[choice])
-            : close
+          modal === "Find project actions" ? () => setModal(setupOrigin) : close
         }
         submit={(item) => {
           void newWorkspace(
@@ -2813,7 +2797,10 @@ function Workbench({
         slot={choice}
         discover={
           canDiscover(projectKinds(paths))
-            ? () => setModal("Find project actions")
+            ? () => {
+                setSetupOrigin(shortcutTitles[choice]);
+                setModal("Find project actions");
+              }
             : undefined
         }
         reset={
@@ -3092,7 +3079,13 @@ function Workbench({
             </div>
           ))}
         {canDiscover(projectKinds(paths)) && (
-          <button className="choice" onClick={() => setModal("Project setup")}>
+          <button
+            className="choice"
+            onClick={() => {
+              setSetupOrigin("Project actions");
+              setModal("Find project actions");
+            }}
+          >
             Find project actions locally
           </button>
         )}

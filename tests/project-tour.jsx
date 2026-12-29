@@ -1,3 +1,5 @@
+import { saveDiscovered } from "../src/project-profile";
+import { blank } from "../src/state";
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import { Modal } from "../src/ui";
@@ -12,7 +14,8 @@ window.scripts = {
   verify: "bun tools/verify.ts",
   deploy: "publish",
 };
-window.saved = [];
+const project = blank();
+window.saved = project.entries;
 window.__TAURI_INTERNALS__ = {
   invoke: async (op, payload) => {
     window.calls.push({ op, payload });
@@ -24,6 +27,7 @@ window.__TAURI_INTERNALS__ = {
       throw Error("Unexpected request");
     if (window.delay)
       await new Promise((resolve) => (window.release = resolve));
+    if (window.failRead) throw Error("Read temporarily unavailable");
     return JSON.stringify({ scripts: window.scripts });
   },
 };
@@ -71,14 +75,7 @@ function Fixture() {
             entries: window.saved,
             back: page === "Find project actions",
             save: async (items) => {
-              window.saved.push(
-                ...items.map(({ command, title }) => ({
-                  id: command,
-                  body: command,
-                  title,
-                  type: "action",
-                })),
-              );
+              await saveDiscovered(project, items, async () => {});
               choose();
             },
           }}

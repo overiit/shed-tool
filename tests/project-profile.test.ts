@@ -1,6 +1,8 @@
+import { blank } from "../src/state";
 import { test, expect } from "bun:test";
 import {
   profiles,
+  saveDiscovered,
   suggestions,
   canDiscover,
   scriptKey,
@@ -136,4 +138,46 @@ test("long script definitions cannot hide hooks in a truncated preview", () => {
       JSON.stringify({ scripts: { dev: "check\u202e" } }),
     )[0],
   ).toContain("\\u202e");
+});
+
+test("oversized hooks only hide the affected commands", () => {
+  const notices: string[] = [];
+  const selected = suggestions(
+    "JavaScript",
+    [],
+    JSON.stringify({
+      scripts: {
+        dev: "vite",
+        predev: "x".repeat(8193),
+        test: "check\u007f\u061c\u00ad",
+      },
+    }),
+    (m) => notices.push(m),
+  );
+  expect(notices[0]).toContain("Skipped dev");
+  expect(selected).toHaveLength(1);
+  expect(selected[0].scripts).toEqual(['test = "check\\u007f\\u061c\\u00ad"']);
+});
+test("local actions roll back failed writes, omit script text and block duplicates", async () => {
+  const p = blank();
+  const items = detect(["bun.lock"], {
+    scripts: { test: "private script body" },
+  });
+  await expect(
+    saveDiscovered(p, items, async () => {
+      throw Error("quota");
+    }),
+  ).rejects.toThrow("quota");
+  expect(p.entries).toHaveLength(0);
+  await saveDiscovered(p, items, async () => {});
+  expect(p.entries[0]).toMatchObject({
+    body: "bun run test",
+    localOnly: true,
+    privateAction: true,
+  });
+  expect(JSON.stringify(p.entries)).not.toContain("private script body");
+  await expect(saveDiscovered(p, items, async () => {})).rejects.toThrow(
+    "Check again",
+  );
+  expect(p.entries).toHaveLength(1);
 });

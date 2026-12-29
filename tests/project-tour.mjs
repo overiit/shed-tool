@@ -13,6 +13,11 @@ await browserFixture("project-tour", async (p) => {
   await p.getByText(/2 selected/).waitFor();
   assert.equal(await p.getByText(/publish/).count(), 0);
   await p.screenshot({ path: ".context/screens/project-tour.png" });
+  await p.evaluate(() => (window.failRead = true));
+  await button("Save selected").click();
+  await p.getByText(/Read temporarily unavailable/).waitFor();
+  assert(await box("Check").isChecked());
+  await p.evaluate(() => (window.failRead = false));
   await p.evaluate(() => (window.scripts.precheck = "bun tools/new.ts"));
   await button("Save selected").click();
   await p.getByText(/commands changed/).waitFor();

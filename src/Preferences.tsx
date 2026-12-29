@@ -238,6 +238,7 @@ type LocalSetup = {
   entries: Entry[];
   save: (items: Suggestion[]) => Promise<void>;
   back?: boolean;
+  notify?: (message: string) => void;
 };
 function LocalActions({
   local,
@@ -272,10 +273,13 @@ function LocalActions({
     setError("");
     const next: Suggestion[] = [];
     const errors: string[] = [];
+    const notices: string[] = [];
     for (const kind of kinds) {
       try {
         const text = kind === "JavaScript" ? await readPackage(root) : "";
-        next.push(...suggestions(kind, paths, text));
+        next.push(
+          ...suggestions(kind, paths, text, (notice) => notices.push(notice)),
+        );
       } catch (e) {
         errors.push(String(e));
       }
@@ -295,17 +299,24 @@ function LocalActions({
       try {
         await local.save(picked);
       } catch (e) {
-        setError("Could not save actions. " + String(e));
+        const message = "Could not save actions. " + String(e);
+        if (active.current) setError(message);
+        else local.notify?.(message);
       } finally {
         setLoading(false);
       }
+      return;
+    }
+    if (recheck && errors.length) {
+      setError([...errors, ...notices].join(" "));
+      setLoading(false);
       return;
     }
     if (recheck)
       errors.unshift("The commands changed. Review them again before saving.");
     select([]);
     setItems(next);
-    setError(errors.join(" "));
+    setError([...errors, ...notices].join(" "));
     setLoading(false);
   };
   return (

@@ -1,3 +1,4 @@
+import { entry, type Project } from "./state";
 export type Suggestion = {
   title: string;
   command: string;
@@ -114,8 +115,8 @@ function scriptLines(scripts: Record<string, string>, key: string) {
       name +
       " = " +
       JSON.stringify(scripts[name]).replace(
-        /[\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g,
-        (ch) => "\\u" + ch.charCodeAt(0).toString(16),
+        /[\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g,
+        (ch) => "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"),
       ),
   );
 }
@@ -136,7 +137,11 @@ export function previewScript(key: string, text: string) {
   return scriptLines(scripts, key);
 }
 
-function fromPackage(paths: string[], text: string) {
+function fromPackage(
+  paths: string[],
+  text: string,
+  notice?: (value: string) => void,
+) {
   const data = manifest(text);
   const runner = manager(paths, data?.packageManager);
   const scripts = data?.scripts;
@@ -150,23 +155,29 @@ function fromPackage(paths: string[], text: string) {
       /no test specified/i.test(body)
     )
       return [];
-    return [
-      {
-        title,
-        command: runner + " run " + key,
-        scripts: scriptLines(scripts, key),
-      },
-    ];
+    try {
+      return [
+        {
+          title,
+          command: runner + " run " + key,
+          scripts: scriptLines(scripts, key),
+        },
+      ];
+    } catch (e) {
+      notice?.("Skipped " + key + ". " + String(e));
+      return [];
+    }
   });
 }
 export function suggestions(
   kind: Kind,
   paths: string[],
   manifest = "",
+  notice?: (value: string) => void,
 ): Suggestion[] {
   switch (kind) {
     case "JavaScript":
-      return fromPackage(paths, manifest);
+      return fromPackage(paths, manifest, notice);
     case "Tauri":
       return [
         {
@@ -207,5 +218,35 @@ export function suggestions(
         : [];
     default:
       return [];
+  }
+}
+
+export async function saveDiscovered(
+  p: Project,
+  items: Suggestion[],
+  flush: () => Promise<unknown>,
+) {
+  const commands = new Set(
+    p.entries
+      .filter((row) => row.type === "action" && !row.deleted)
+      .map((row) => row.body.trim()),
+  );
+  const added = items.map((item) => {
+    if (commands.has(item.command))
+      throw Error("The project changed. Check again.");
+    commands.add(item.command);
+    return {
+      ...entry("action", item.title, item.command),
+      localOnly: true,
+      privateAction: true,
+      actionGroup: "Project scripts",
+    };
+  });
+  p.entries.push(...added);
+  try {
+    await flush();
+  } catch (error) {
+    p.entries = p.entries.filter((row) => !added.some((item) => item === row));
+    throw error;
   }
 }
