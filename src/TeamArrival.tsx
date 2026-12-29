@@ -14,6 +14,8 @@ export function arrivalItems(p: Project) {
   const id = p.config?.projectId;
   const recent = new Map<Entry["type"], Entry>();
   if (!id) return [];
+  const now = Date.now();
+  const time = (e: Entry) => (e.updated > now ? 0 : e.updated);
   for (const e of p.entries) {
     if (
       e.deleted ||
@@ -29,7 +31,13 @@ export function arrivalItems(p: Project) {
     } else if (e.type === "handoff") {
       if (!e.branch || !commit(e.body)) continue;
     } else if (e.type !== "doc") continue;
-    if ((recent.get(e.type)?.updated ?? -1) < e.updated) recent.set(e.type, e);
+    const last = recent.get(e.type);
+    if (
+      !last ||
+      time(last) < time(e) ||
+      (time(last) === time(e) && e.id > last.id)
+    )
+      recent.set(e.type, e);
   }
   return [recent.get("handoff"), recent.get("task"), recent.get("doc")].filter(
     (e): e is Entry => !!e,

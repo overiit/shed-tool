@@ -2066,12 +2066,13 @@ function Workbench({
         })}
         dismiss={() => showLinked(false)}
         browse={() => {
-          showLinked(false);
-          void go("Team work");
+          void go("Team work")
+            .then(() => showLinked(false))
+            .catch(fail);
         }}
         open={(item) => {
           if (item.type === "handoff") return follow(item);
-          void go(item.type === "task" ? "Tasks" : "Docs", item.id);
+          void go(item.type === "task" ? "Tasks" : "Docs", item.id).catch(fail);
         }}
       />
     ) : undefined;
