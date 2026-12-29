@@ -5,12 +5,14 @@ import type { Attachment } from "./media";
 import type { Chat } from "./state";
 import type { TerminalTab } from "./terminal";
 import { runSummary, runTitle } from "./run-report";
+import { RunTask } from "./RunTask";
 
 type Draft = { summary: string; output?: string; include: boolean };
 export function RunReport({
   runs,
   initial,
   chat,
+  projectTitle,
   shared,
   close,
   attach,
@@ -18,6 +20,7 @@ export function RunReport({
   runs: TerminalTab[];
   initial: string;
   chat: Chat;
+  projectTitle: string;
   shared: boolean;
   close: () => void;
   attach: (file: Attachment) => void;
@@ -106,6 +109,13 @@ export function RunReport({
       <footer className="row">
         <button onClick={close}>Cancel</button>
         <div className="grow" />
+        <RunTask
+          key={run.id}
+          run={run}
+          chat={chat}
+          projectTitle={projectTitle}
+          finish={close}
+        />
         <button
           className="primary"
           disabled={!draft.summary.trim()}

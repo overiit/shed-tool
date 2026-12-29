@@ -245,6 +245,11 @@ export function Shell({
       }
       if (before) {
         metadata = await before();
+        if (report) {
+          report.branch = metadata.revision?.branch || "unverified";
+          report.revision = metadata.revision?.head || "";
+          report.changed = metadata.revision?.dirty;
+        }
         if (stopped || cancelled) {
           if (!stopped) ended(1);
           return;
