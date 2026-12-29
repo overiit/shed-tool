@@ -29,6 +29,7 @@ import {
 import type { Attachment } from "./media";
 import { localFile } from "./files";
 import { withPrompts } from "./prompts";
+import { readPin } from "./pins";
 
 type Job = {
   remote?: Target;
@@ -39,6 +40,7 @@ type Job = {
   started: boolean;
 };
 type Upload = {
+  position?: number;
   name: string;
   source?: string;
   hash?: string;
@@ -321,8 +323,9 @@ export class Workspace {
     if (this.isPrivate(e.thread) || this.isPrivate(v.thread)) return;
     const mine =
       e.deviceId === client.profile.deviceId && e.keyId === this.session?.keyId;
-    const descriptors: Upload[] = v.files.filter(
-      (file: { unavailable?: boolean }) => !file.unavailable,
+    const descriptors: Upload[] = v.files.flatMap(
+      (file: Upload & { unavailable?: boolean }, position: number) =>
+        file.unavailable ? [] : [{ ...file, position }],
     );
     const unavailable = v.files.length !== descriptors.length;
     const incoming = descriptors.length
@@ -404,6 +407,11 @@ export class Workspace {
         text: v.text + (unavailable ? "\n\n[Attachment unavailable]" : ""),
         author: v.role === "assistant" ? v.author || "Agent" : e.nickname,
         parent: v.parent,
+        pin: v.role === "comment" && v.parent ? readPin(v.pin) : undefined,
+        resolved:
+          v.role === "comment" && v.parent && typeof v.resolved === "boolean"
+            ? v.resolved
+            : undefined,
         state: v.state,
         at: v.at ?? e.created,
         events: v.events,
@@ -651,7 +659,7 @@ export class Workspace {
           source: f.source,
         };
       if (!current()) return;
-      attachment.sharedIndex = index;
+      attachment.sharedIndex = f.position ?? index;
       row.attachments = [...row.attachments, attachment].sort(
         (a, b) => sharedPosition(a) - sharedPosition(b),
       );
@@ -899,6 +907,14 @@ export class Workspace {
     parent: string,
     text: string,
     attachments: Attachment[] = [],
+  ) => !!this.postComment(chat, parent, text, attachments);
+
+  postComment = (
+    chat: Chat,
+    parent: string,
+    text: string,
+    attachments: Attachment[] = [],
+    note?: Pick<Message, "pin" | "resolved">,
   ) => {
     const source = this.p.messages.find((m) => m.id === parent);
     if (
@@ -922,6 +938,8 @@ export class Workspace {
       privateChat: chat.privateChat,
       id: uuid(),
       role: "comment",
+      pin: note?.pin,
+      resolved: note?.resolved,
       branch: chat.branch,
       thread: chat.id,
       parent,
@@ -936,7 +954,7 @@ export class Workspace {
     this.p.messages.push(m);
     this.publish(m);
     this.save();
-    return true;
+    return m;
   };
   stop = async (root: string) => {
     const job = this.jobs.get(root);

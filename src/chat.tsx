@@ -25,7 +25,9 @@ import {
   ChevronsDown,
 } from "lucide-react";
 import { chipsForThread } from "./context";
-import { type Attachment, Gallery } from "./media";
+import { type Attachment, Gallery, kind } from "./media";
+import { photoNotes } from "./PhotoNotes";
+import type { NoteView } from "./pins";
 import { FileMenu, Prompt, localFile, addFiles, fileDrop } from "./files";
 import { AgentControl, Voice } from "./controls";
 import { Chips } from "./ui";
@@ -416,6 +418,8 @@ export function Composer({
   );
 }
 type FeedProps = {
+  notes?: NoteView;
+  selectNotes?: (view?: NoteView) => void;
   suggestWorkspace?: (prompt: string) => void;
   actions: (name: string, cmd: string) => void;
   ws: Workspace;
@@ -429,6 +433,8 @@ type FeedProps = {
   repeat: () => void;
 };
 export function Feed({
+  notes: activeNotes,
+  selectNotes,
   suggestWorkspace,
   actions,
   ws,
@@ -498,7 +504,15 @@ export function Feed({
           </div>
         )}
         {rows.map((m) => {
-          const replies = all.filter((x) => x.parent === m.id);
+          const replies = all.filter((x) => x.parent === m.id && !x.pin);
+          const gallery =
+            m.role === "assistant"
+              ? m.attachments
+              : m.attachments.filter((a) => kind(a) === "Image");
+          const other =
+            m.role === "assistant"
+              ? []
+              : m.attachments.filter((a) => kind(a) !== "Image");
           const text = m.role === "assistant" ? responseText(m.text) : m.text;
           const addMessage = () =>
             chipsForThread(chat, [{ ...m, text }]).forEach(attach);
@@ -666,16 +680,19 @@ export function Feed({
                 />
               )}
               {m.state === "interrupted" && <small>{m.state}</small>}
-              {m.attachments.length > 0 &&
-                (m.role === "assistant" ? (
-                  <Gallery
-                    items={m.attachments}
-                    attach={attach}
-                    open={preview}
-                  />
-                ) : (
-                  <Chips items={m.attachments} show={preview} />
-                ))}
+              {gallery.length > 0 && (
+                <Gallery
+                  items={gallery}
+                  notes={
+                    selectNotes
+                      ? photoNotes(m, all, activeNotes, selectNotes)
+                      : undefined
+                  }
+                  attach={attach}
+                  open={preview}
+                />
+              )}
+              {other.length > 0 && <Chips items={other} show={preview} />}
               {m.checkpoint && (
                 <div className="row">
                   <button onClick={review}>Review changes</button>
@@ -768,7 +785,12 @@ export function Discussion({
     else return;
     ws.save();
   }, [ws, parent.id, text, files]);
-  const rows = [parent, ...ws.p.messages.filter((x) => x.parent === parent.id)];
+  const rows = [
+    parent,
+    ...ws.p.messages.filter(
+      (x) => x.thread === chat.id && x.parent === parent.id && !x.pin,
+    ),
+  ];
   const addReplyFiles = (items: Attachment[]) => {
     if (!chat.privateChat && items.some((a) => a.privateChat))
       return ws.notify(

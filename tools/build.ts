@@ -49,6 +49,7 @@ const css = await Promise.all(
     "src/navigation.css",
     "src/servers.css",
     "src/chat-extra.css",
+    "src/photo-notes.css",
     "src/editor.css",
     "src/board.css",
     "src/workspaces.css",

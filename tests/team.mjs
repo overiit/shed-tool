@@ -1,7 +1,7 @@
 import { desktop } from "./harness.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { once } from "node:events";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -90,6 +90,14 @@ try {
     await btn("Create invitation");
     invitation = await p.locator("dialog code:visible").last().innerText();
     await p.keyboard.press("Escape");
+    const spot = p.locator(".feed .pinImage img").first();
+    await spot.click();
+    await label("New note").fill("Can the order counter stand out more?");
+    await btn("Add note");
+    await btn("Mark done");
+    await btn("Reopen");
+    await title("Close notes");
+    assert.equal(await p.locator(".composer .draftFile").count(), 0);
     const sent = [];
     p.on("request", (r) => {
       if (r.url().startsWith(url) && r.postDataBuffer())
@@ -109,11 +117,18 @@ try {
     await p
       .locator(".composer input[type=file]")
       .first()
-      .setInputFiles({
-        name: "private-review.txt",
-        mimeType: "text/plain",
-        buffer: Buffer.from("Internal notes"),
-      });
+      .setInputFiles([
+        {
+          name: "private-review.txt",
+          mimeType: "text/plain",
+          buffer: Buffer.from("Internal notes"),
+        },
+        {
+          name: "dish.png",
+          mimeType: "image/png",
+          buffer: readFileSync(join(a.repo, "dish.png")),
+        },
+      ]);
     await label("Message").press("Enter");
     await p.locator(".messageQueue").getByText("private-review.txt").waitFor();
     await p
@@ -126,6 +141,10 @@ try {
       .locator("article")
       .filter({ hasText: "Queued turn complete." })
       .waitFor();
+    await p.locator(".feed .pinImage img").first().click();
+    await label("New note").fill("Private pin");
+    await btn("Add note");
+    await title("Close notes");
     await p
       .locator(".feed article")
       .first()
@@ -174,7 +193,7 @@ try {
     await delay(1800);
     assert.doesNotMatch(
       sent.join(" "),
-      /Internal notes|Queue fixture|inspect serving counts|Private typing|private-review|Private reply|Planning first pass|Queued turn complete/,
+      /Internal notes|Queue fixture|inspect serving counts|Private typing|private-review|Private reply|Private pin|Planning first pass|Queued turn complete/,
     );
     assert(sent.some((s) => s.includes("Image checked.")));
   });
@@ -224,6 +243,18 @@ try {
     await btn("Add choices to chat");
     assert.match(await a.label("Message").inputValue(), /Brightness = 1/);
     await snap("offline-handoff");
+    const count = await p.locator(".feed article").count();
+    await p.locator(".feed .photoMarker").first().click();
+    await p.getByText("Can the order counter stand out more?").waitFor();
+    await a.label("Reply to note 1").fill("I would increase the contrast.");
+    await p.locator(".photoForm button").click();
+    await p.getByText("I would increase the contrast.").waitFor();
+    await snap("playtest-notes");
+    assert.equal(await p.locator(".composer .draftFile").count(), 0);
+    await p.locator(".photoEntry").getByText("Attach to chat").click();
+    await p.locator(".composer .draftFile").getByText("thread.md").waitFor();
+    assert.equal(await p.locator(".feed article").count(), count);
+    await title("Close notes");
     await btn("Project actions");
     await p.getByRole("button", { name: "More actions" }).click();
     await p.locator("dialog").getByText("Playtest").first().waitFor();

@@ -52,6 +52,8 @@ export type EventLine = {
   status?: string;
 };
 export type Message = {
+  pin?: import("./pins").Pin;
+  resolved?: boolean;
   privateChat?: boolean;
   sharedProject?: string;
   live?: {
