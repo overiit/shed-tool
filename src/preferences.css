@@ -281,6 +281,7 @@
   font-size: 12px;
 }
 .projectSetup .setupOptions small {
+  overflow-wrap: anywhere;
   font-size: 12px;
   white-space: pre-wrap;
   font-family: monospace;

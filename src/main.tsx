@@ -1887,15 +1887,22 @@ function Workbench({
           root,
           paths,
           entries,
-          save: (items) => {
-            for (const item of items) {
-              p.entries.push({
-                ...entry("action", item.title, item.command),
-                localOnly: true,
-                actionGroup: "Project scripts",
-              });
+          save: async (items) => {
+            const added: Entry[] = items.map((item) => ({
+              ...entry("action", item.title, item.command),
+              localOnly: true,
+              privateAction: true,
+              actionGroup: "Project scripts",
+            }));
+            p.entries.push(...added);
+            try {
+              await ws.flush(true);
+            } catch (error) {
+              p.entries = p.entries.filter((row) => !added.includes(row));
+              ws.render();
+              throw error;
             }
-            save();
+            ws.render();
             close();
             notify("Saved in Project actions. Nothing was run.");
           },

@@ -13,23 +13,26 @@ type Kind =
   | ".NET"
   | "Python"
   | "Other";
-export function profile(paths: string[]): Kind {
-  if (paths.some((p) => p === "project.godot" || p.endsWith("/project.godot")))
-    return "Godot";
-  if (paths.includes("ProjectSettings/ProjectVersion.txt")) return "Unity";
-  if (paths.some((p) => p.endsWith(".uproject"))) return "Unreal";
-  if (paths.includes("package.json")) return "JavaScript";
-  if (paths.includes("Cargo.toml")) return "Rust";
-  if (paths.includes("go.mod")) return "Go";
-  if (paths.filter((p) => /^[^/]+\.(?:slnx?|csproj)$/.test(p)).length === 1)
-    return ".NET";
+export function profiles(paths: string[]): Kind[] {
+  if (paths.includes("project.godot")) return ["Godot"];
+  if (paths.includes("ProjectSettings/ProjectVersion.txt")) return ["Unity"];
+  if (paths.some((p) => /^[^/]+\.uproject$/.test(p))) return ["Unreal"];
+  const kinds: Kind[] = [];
+  if (paths.includes("package.json")) kinds.push("JavaScript");
+  if (paths.includes("Cargo.toml")) kinds.push("Rust");
+  if (paths.includes("go.mod")) kinds.push("Go");
+  if (paths.some((p) => /^[^/]+\.(?:slnx?|csproj)$/.test(p)))
+    kinds.push(".NET");
   if (
     paths.some((p) =>
       ["pyproject.toml", "pytest.ini", "requirements.txt"].includes(p),
     )
   )
-    return "Python";
-  return "Other";
+    kinds.push("Python");
+  if (kinds.length) return kinds;
+  if (paths.some((p) => p.endsWith("/project.godot"))) return ["Godot"];
+  if (paths.some((p) => p.endsWith(".uproject"))) return ["Unreal"];
+  return ["Other"];
 }
 const managers = {
   bun: ["bun.lock", "bun.lockb"],
@@ -96,7 +99,7 @@ function fromPackage(paths: string[], text: string) {
             name +
             " = " +
             JSON.stringify(scripts[name]).replace(
-              /[\u202a-\u202e\u2066-\u2069]/g,
+              /[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g,
               (ch) => "\\u" + ch.charCodeAt(0).toString(16),
             ),
         ),
@@ -127,6 +130,10 @@ export function suggestions(
         { title: "Test", command: "go test ./..." },
       ];
     case ".NET":
+      if (paths.filter((p) => /^[^/]+\.(?:slnx?|csproj)$/.test(p)).length !== 1)
+        throw Error(
+          "Multiple .NET projects found. Choose the project to build in a custom action.",
+        );
       return [
         { title: "Build", command: "dotnet build" },
         { title: "Test", command: "dotnet test" },

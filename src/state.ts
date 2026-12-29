@@ -85,6 +85,7 @@ export type Entry = {
   body: string;
   attachments: Attachment[];
   stage?: string;
+  privateAction?: boolean;
   actionGroup?: string;
   actionTags?: string;
   branch?: string;

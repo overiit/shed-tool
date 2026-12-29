@@ -30,7 +30,28 @@ await desktop("project-setup", async ({ p, btn, title, label, snap, tmp }) => {
   assert.equal(await p.locator(".setupOptions label").count(), 3);
   await label("Development run").check();
   await label("Test").check();
+  assert.match(
+    await label("Test").evaluate(
+      (el) =>
+        document.getElementById(el.getAttribute("aria-describedby"))
+          .textContent,
+    ),
+    /pretest/,
+  );
   await snap("setup-software");
+  await p.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, ...args) {
+      if (value?.entries?.some((item) => item.privateAction)) {
+        IDBObjectStore.prototype.put = put;
+        throw new DOMException("Test quota", "QuotaExceededError");
+      }
+      return put.call(this, value, ...args);
+    };
+  });
+  await btn("Save selected");
+  await p.getByText(/Could not save actions/).waitFor();
+  assert(await label("Test").isChecked());
   await btn("Save selected");
   await title("Project actions");
   await p.getByTitle("bun run test", { exact: true }).click();

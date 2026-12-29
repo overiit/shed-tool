@@ -19,7 +19,7 @@ import {
   Users,
 } from "lucide-react";
 import { call } from "./native";
-import { profile, suggestions, type Suggestion } from "./project-profile";
+import { profiles, suggestions, type Suggestion } from "./project-profile";
 import { Pop } from "./controls";
 import type { Entry } from "./state";
 import { searchText } from "./search";
@@ -124,7 +124,7 @@ type LocalSetup = {
   root: string;
   paths: string[];
   entries: Entry[];
-  save: (items: Suggestion[]) => void;
+  save: (items: Suggestion[]) => Promise<void>;
 };
 function LocalActions({
   local,
@@ -134,7 +134,7 @@ function LocalActions({
   skip: () => void;
 }) {
   const { root, paths, entries } = local;
-  const kind = useMemo(() => profile(paths), [paths]);
+  const kinds = useMemo(() => profiles(paths), [paths]);
   const [items, setItems] = useState<Suggestion[]>();
   const [checked, select] = useState<string[]>([]);
   const [error, setError] = useState("");
@@ -151,27 +151,31 @@ function LocalActions({
     setLoading(true);
     setError("");
     select([]);
-    try {
-      const text =
-        kind === "JavaScript"
-          ? await call<string>("assets", root, "readText", {
-              path: "package.json",
-            })
-          : "";
-      setItems(suggestions(kind, paths, text));
-    } catch (e) {
-      setItems(undefined);
-      setError(String(e));
-    } finally {
-      setLoading(false);
+    const next: Suggestion[] = [];
+    const errors: string[] = [];
+    for (const kind of kinds) {
+      try {
+        const text =
+          kind === "JavaScript"
+            ? await call<string>("assets", root, "readText", {
+                path: "package.json",
+              })
+            : "";
+        next.push(...suggestions(kind, paths, text));
+      } catch (e) {
+        errors.push(String(e));
+      }
     }
+    setItems(next);
+    setError(errors.join(" "));
+    setLoading(false);
   };
   return (
     <>
       <p>
         {items?.length
           ? "Choose the actions you want in this project. Saving them won't run any commands."
-          : kind === "JavaScript"
+          : kinds.includes("JavaScript")
             ? "Read package.json to find development, build and test commands."
             : "Use project files to suggest build and test commands."}{" "}
         {!items?.length &&
@@ -181,13 +185,14 @@ function LocalActions({
       {!!items?.length && (
         <>
           <div className="setupOptions">
-            {items.map(({ command, title, scripts }) => {
+            {items.map(({ command, title, scripts }, i) => {
               const exists = saved(command);
               return (
                 <label key={command} className="prefLine">
                   <input
                     type="checkbox"
                     aria-label={title}
+                    aria-describedby={"setup-command-" + i}
                     disabled={exists}
                     checked={exists || checked.includes(command)}
                     onChange={(event) =>
@@ -198,7 +203,7 @@ function LocalActions({
                       )
                     }
                   />
-                  <div>
+                  <div id={"setup-command-" + i}>
                     <div className="row wrap">
                       <strong className="grow">
                         {title}
@@ -215,9 +220,8 @@ function LocalActions({
             })}
           </div>
           <small>
-            Find saved commands in Project actions. Commands can run project
-            code and download dependencies when launched. Review the current
-            files before running.
+            Saved in Project actions on this computer until you choose to share.
+            Review scripts before running. Hooks depend on your package manager.
           </small>
         </>
       )}
@@ -241,7 +245,15 @@ function LocalActions({
           <button
             className="primary"
             disabled={!picked.length || loading}
-            onClick={() => local.save(picked)}
+            onClick={async () => {
+              setLoading(true);
+              try {
+                await local.save(picked);
+              } catch (e) {
+                setError("Could not save actions. " + String(e));
+                setLoading(false);
+              }
+            }}
           >
             Save selected
           </button>
@@ -263,7 +275,8 @@ export function ProjectSetup({
 }) {
   const [picked, set] = useState(defaultSetup);
   const [agent, chooseAgent] = useState(false);
-  const kind = useMemo(() => profile(local?.paths ?? []), [local?.paths]);
+  const kinds = useMemo(() => profiles(local?.paths ?? []), [local?.paths]);
+  const kind = kinds[0];
   const game = ["Godot", "Unity", "Unreal"].includes(kind);
   const offline = local && !game && kind !== "Other";
   return (
@@ -272,9 +285,13 @@ export function ProjectSetup({
       {offline && (
         <div className="row wrap setupChoice">
           <small className="grow">
-            {kind === "JavaScript" && local.paths.includes("tsconfig.json")
-              ? "TypeScript"
-              : kind}{" "}
+            {kinds
+              .map((k) =>
+                k === "JavaScript" && local.paths.includes("tsconfig.json")
+                  ? "TypeScript"
+                  : k,
+              )
+              .join(" / ")}{" "}
             project
           </small>
           <div
@@ -292,7 +309,7 @@ export function ProjectSetup({
         </div>
       )}
       {offline && !agent ? (
-        <LocalActions key={kind} local={local} skip={skip} />
+        <LocalActions key={kinds.join(",")} local={local} skip={skip} />
       ) : (
         <>
           <p>

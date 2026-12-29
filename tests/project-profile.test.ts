@@ -1,8 +1,8 @@
 import { test, expect } from "bun:test";
-import { profile, suggestions } from "../src/project-profile";
+import { profiles, suggestions } from "../src/project-profile";
 const detect = (files: string[], data: unknown) => {
   const paths = ["package.json", ...files];
-  return suggestions(profile(paths), paths, JSON.stringify(data));
+  return suggestions(profiles(paths)[0], paths, JSON.stringify(data));
 };
 test("package actions use declared scripts and fixed command names", () => {
   const scripts = {
@@ -55,9 +55,14 @@ test("prefer declared package manager and do not infer ambiguous lockfiles", () 
   expect(() => suggestions("JavaScript", [], "broken")).toThrow("parse");
 });
 test("game projects keep agent workflows and root manifests stay scoped", () => {
-  expect(profile(["src/project.godot", "package.json"])).toBe("Godot");
-  expect(profile(["demo/package.json"])).toBe("Other");
-  expect(profile(["test.csproj", "demo.csproj"])).toBe("Other");
+  expect(profiles(["src/project.godot", "package.json", "Cargo.toml"])).toEqual(
+    ["JavaScript", "Rust"],
+  );
+  expect(profiles(["demo/package.json"])).toEqual(["Other"]);
+  expect(profiles(["project.godot", "package.json"])).toEqual(["Godot"]);
+  expect(() => suggestions(".NET", ["test.csproj", "demo.csproj"])).toThrow(
+    "Multiple",
+  );
   expect(suggestions("Rust", ["Cargo.toml"]).map((r) => r.command)).toEqual([
     "cargo build",
     "cargo test",
