@@ -120,11 +120,28 @@ try {
     await snap("revision-local-edits");
     await btn("Cancel");
     assert(!git("branch", "--list", "main-review").trim());
+    renameSync(origin, origin + ".offline");
     await p.locator(".oldRevisions > summary").click();
     await share.click();
+    await p.getByText(/Cannot reach origin/).waitFor();
+    await p.evaluate(() => {
+      const proto = IDBObjectStore.prototype,
+        put = proto.put;
+      proto.put = function (value, ...args) {
+        if (value?.branch === "main-review" && value.role === "assistant") {
+          proto.put = put;
+          throw Error("Interrupted after checkout");
+        }
+        return put.call(this, value, ...args);
+      };
+    });
     await btn("Open separate copy");
+    await p.getByText(/Interrupted after checkout/).waitFor();
+    await btn("Resume separate copy");
     await p.locator(".top strong").getByText("main-review").first().waitFor();
     assert.equal(git("rev-parse", "main-review").trim(), sha);
+    assert(!git("branch", "--list", "main-review-2").trim());
+    renameSync(origin + ".offline", origin);
     assert.match(git("diff"), /speed = 10/);
     await p
       .locator(".answer strong")
@@ -191,6 +208,13 @@ try {
       0,
     );
     await snap("revision-offline");
+    const checkout = git("worktree", "list", "--porcelain")
+      .split("worktree ")
+      .find((v) => v.includes("branch refs/heads/main-review"))
+      .split("\n")[0];
+    git("-C", checkout, "commit", "--allow-empty", "-m", "New local change");
+    await btn("Open workspace");
+    await p.locator(".sharedRevision").waitFor({ state: "hidden" });
     console.log("Stale, refreshed, clean and offline versions passed");
   });
 } finally {

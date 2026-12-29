@@ -5,6 +5,7 @@ import type { Tree } from "./native";
 import { entry, type Entry } from "./state";
 
 export type SharedTree = { branch: string; title: string; head?: string };
+export type Report = { nickname: string; head: string; device: string };
 export type Inventory = {
   device: string;
   nickname: string;
@@ -59,7 +60,7 @@ export function useWorkspaceList(ws: Workspace, visible: Tree[]) {
 export function sharedTrees(ws: Workspace) {
   const groups = new Map<
     string,
-    { title: string; names: Set<string>; at?: number; head?: string }
+    { title: string; names: Set<string>; at?: number; reports?: Report[] }
   >();
   const add = (
     branch: string,
@@ -67,17 +68,26 @@ export function sharedTrees(ws: Workspace) {
     nick: string,
     at = 0,
     head?: string,
+    device?: string,
   ) => {
     const group = groups.get(branch) || { title, names: new Set<string>() };
     group.names.add(nick);
-    if (at > (group.at || 0)) group.head = head;
+    if (head && device)
+      (group.reports ??= []).push({ nickname: nick, head, device });
     group.at = Math.max(group.at || 0, at);
     groups.set(branch, group);
   };
   for (const member of ws.p.teamTrees || [])
     if (member.device !== ws.client?.profile.deviceId)
       for (const tree of member.trees)
-        add(tree.branch, tree.title, member.nickname, member.at, tree.head);
+        add(
+          tree.branch,
+          tree.title,
+          member.nickname,
+          member.at,
+          tree.head,
+          member.device,
+        );
   for (const peer of ws.peers) add(peer.branch, peer.branch, peer.nickname);
   return groups;
 }
@@ -88,7 +98,7 @@ export function SharedWorkspaces({
 }: {
   ws: Workspace;
   local: Tree[];
-  follow: (e: Entry, reported?: string) => void;
+  follow: (e: Entry, reports?: Report[]) => void;
 }) {
   const [query, filter] = useState("");
   const groups = sharedTrees(ws);
@@ -107,7 +117,7 @@ export function SharedWorkspaces({
   const jump = (branch: string, thread?: string) => {
     follow(
       { ...entry("task", branch), branch, thread },
-      groups.get(branch)?.head,
+      groups.get(branch)?.reports,
     );
   };
   return (
@@ -153,15 +163,16 @@ export function SharedWorkspaces({
                         ? " / Last shared " + new Date(g.at).toLocaleString()
                         : ""}
                   </small>
-                  {g.head && (
-                    <small>
-                      Last shared {g.head.slice(0, 8)}
+                  {g.reports?.map((report) => (
+                    <small key={report.device}>
+                      {report.nickname} / {report.head.slice(0, 8)}
                       {here &&
-                      local.find((t) => t.branch === branch)?.head !== g.head
+                      local.find((t) => t.branch === branch)?.head !==
+                        report.head
                         ? " / Different from this computer"
                         : ""}
                     </small>
-                  )}
+                  ))}
                 </div>
                 <button className="outline" onClick={() => jump(branch)}>
                   {here ? "Check version" : "Get workspace"}

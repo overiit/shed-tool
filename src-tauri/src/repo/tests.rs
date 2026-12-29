@@ -528,16 +528,57 @@ fn shared_revision_checks_both_clones_before_advancing() {
     query(&a, &["push", "origin", "HEAD:refs/heads/levels/new"]).unwrap();
     let pushed = check(&b, "levels/new");
     assert_eq!(pushed["source"], "live");
+    query(
+        &a,
+        &["push", "--force", "origin", "HEAD~2:refs/heads/levels/new"],
+    )
+    .unwrap();
+    let restored = run(
+        &b,
+        "sharedRevision",
+        json!({"name":"levels/new","expected":pushed["target"]}),
+    )
+    .unwrap();
+    assert_eq!(restored["target"], pushed["target"]);
+    assert_ne!(restored["pushed"], pushed["target"]);
+    let unrelated = run(
+        &b,
+        "sharedRevision",
+        json!({"name":"levels/new","expected":revision(&b,"HEAD").unwrap()}),
+    )
+    .unwrap();
+    assert!(unrelated["target"].is_null());
     query(&a, &["push", "origin", "--delete", "levels/new"]).unwrap();
     let deleted = check(&b, "levels/new");
     assert_eq!(deleted["source"], "missing");
-    assert_eq!(deleted["target"], pushed["target"]);
+    assert_eq!(deleted["target"], restored["pushed"]);
     assert!(run(
         &b,
         "worktree",
         json!({"name":"levels/new","base":"origin/levels/new","expected":deleted["target"]})
     )
     .is_err());
+}
+
+#[test]
+fn shared_ref_conflict_and_network_timeout() {
+    let (temp, root) = repo();
+    save(&root, "map", "base");
+    let remote = temp.path().join("remote.git");
+    std::fs::create_dir(&remote).unwrap();
+    query(&remote, &["init", "--bare", "-b", "main"]).unwrap();
+    query(
+        &root,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    )
+    .unwrap();
+    query(&root, &["push", "origin", "HEAD:refs/heads/levels"]).unwrap();
+    query(&remote, &["update-ref", "-d", "refs/heads/levels"]).unwrap();
+    let head = revision(&root, "HEAD").unwrap();
+    query(&remote, &["update-ref", "refs/heads/levels/new", &head]).unwrap();
+    let result = run(&root, "sharedRevision", json!({"name":"levels/new"})).unwrap();
+    assert_eq!(result["source"], "refs");
+    assert_eq!(revision(&root, "refs/remotes/origin/levels").unwrap(), head);
 }
 
 #[test]

@@ -1,12 +1,33 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { GitBranch, ArrowDownToLine, Copy, RefreshCw } from "lucide-react";
-import { git, slug, type Repo } from "./native";
+import { git, slug, type Repo, type Tree } from "./native";
+import type { Report } from "./SharedWorkspaces";
 import { addChat, uuid, type Entry } from "./state";
 import type { Workspace } from "./session";
 
-export type SharedRequest = { row: Entry; reported?: string };
+export type SharedRequest = {
+  row: Entry;
+  reports?: Report[];
+  project?: string;
+  local?: Tree;
+};
+type PartialCopy = {
+  branch: string;
+  path: string;
+  target: string;
+  chat?: string;
+};
+const issues = {
+  auth: "Git could not authenticate. Check your account and repository access, then try again.",
+  timeout: "Git took too long to respond. Check your network and try again.",
+  refs: "Git could not update a remote branch reference. Check for an active Git operation or an obsolete branch with a conflicting name. Review old branches before pruning them.",
+  storage:
+    "Git cannot write to this repository. Check disk space and folder permissions.",
+  error:
+    "Git could not check the pushed version. Verify the configured remote and try again.",
+};
 type Review = {
-  source: "live" | "missing" | "offline" | "unconfigured";
+  source: "live" | "missing" | "offline" | "unconfigured" | keyof typeof issues;
   remote: string;
   pushed?: string;
   target?: string;
@@ -17,6 +38,7 @@ type Review = {
   count: number;
   dirty: boolean;
   path?: string;
+  missing: boolean;
 };
 const short = (sha: string) => sha.slice(0, 8);
 
@@ -33,14 +55,21 @@ export function SharedRevision({
   open: (path: string, thread?: string) => Promise<unknown>;
   back: () => void;
 }) {
-  const { row, reported } = request,
+  const { row, reports, project, local } = request,
     name = row.branch!,
     expected = row.type === "handoff" ? row.body : undefined;
   const [info, setInfo] = useState<Review>(),
     [attempt, retry] = useState(0),
     [running, wait] = useState(""),
     [error, fail] = useState("");
-  const project = ws.p.config?.projectId;
+  const partial = useRef<PartialCopy | undefined>(undefined);
+  const active = useRef(true);
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
   useEffect(() => {
     let active = true;
     setInfo(undefined);
@@ -58,7 +87,9 @@ export function SharedRevision({
   }, [root, request, attempt]);
   const live = info?.source === "live",
     same = info?.relation === "same",
-    hasLocal = !!info?.local,
+    hasLocal = info
+      ? !!info.local && !info.missing
+      : !!local?.path && !local.prunable,
     busy = !!running;
   const update =
     !!info?.target &&
@@ -76,17 +107,21 @@ export function SharedRevision({
     same && !info?.dirty ? "Open workspace" : "Open my version";
   const canCopy = info?.target && (!same || info.dirty) && !get;
   async function apply(choice: "update" | "local" | "copy" | "get") {
-    if (!info || busy) return;
+    if ((!info && choice !== "local") || busy) return;
     fail("");
     wait(
       choice === "update" ? "Updating workspace..." : "Opening workspace...",
     );
     try {
-      if (!project || ws.p.config?.projectId !== project)
-        throw Error("Reconnect this project before opening team work.");
-      const target = choice === "local" ? info.local : info.target;
+      const ensure = () => {
+        if (!active.current || !project || ws.p.config?.projectId !== project)
+          throw Error("Reconnect this project before opening team work.");
+      };
+      ensure();
+      const target =
+        choice === "local" ? info?.local || local?.head : info?.target;
       if (!target) throw Error("Check the version again.");
-      let path = info.path,
+      let path = info ? info.path : local?.path,
         thread = row.thread,
         branch = name;
       const p = ws.p;
@@ -95,25 +130,34 @@ export function SharedRevision({
           throw Error(
             "Retry missing attachments in Team sync before copying this chat.",
           );
-        const status = await git<Repo>(root, "status");
-        branch = slug(
-          name + "-review",
-          status.branches.map((b) => b.name),
-        );
-        path = (await git(root, "worktree", { name: branch, base: target }))
-          .path;
+        if (partial.current?.target !== target) {
+          const status = await git<Repo>(root, "status");
+          ensure();
+          branch = slug(
+            name + "-review",
+            status.branches.map((b) => b.name),
+          );
+          const dest = await git(root, "worktree", {
+            name: branch,
+            base: target,
+          });
+          partial.current = { branch, path: dest.path, target };
+        }
+        ({ branch, path } = partial.current);
       } else if (!path) {
+        if (!info) throw Error("Check this workspace again.");
         path = (
           await git(root, "worktree", {
             name,
             existing: hasLocal,
             base: info.remote + "/" + name,
-            expected: info.local || target,
+            expected: choice === "local" ? undefined : info.local || target,
           })
         ).path;
       }
       if (!path) throw Error("Could not locate this workspace.");
-      if (choice === "update") {
+      ensure();
+      if (choice === "update" && info) {
         if (ws.jobs.has(path))
           throw Error(
             "Wait for the running agent before updating this workspace.",
@@ -126,9 +170,15 @@ export function SharedRevision({
         });
       }
       const actual = await git<Repo>(path, "status");
-      if (actual.branch !== branch || actual.head !== target)
+      ensure();
+      if (
+        actual.branch !== branch ||
+        (choice !== "local" && actual.head !== target)
+      )
         throw Error("This workspace changed. Check again before opening it.");
-      if (choice === "copy" && thread) {
+      if (choice === "copy" && partial.current?.chat) {
+        thread = partial.current.chat;
+      } else if (choice === "copy" && thread) {
         const rows = p.messages.filter(
           (m) =>
             m.thread === thread &&
@@ -152,11 +202,19 @@ export function SharedRevision({
             sharedProject: undefined,
           });
         thread = c.id;
-        ws.save();
+        partial.current!.chat = thread;
       }
+      if (choice === "copy" && thread) await ws.flush(true);
+      ensure();
       await open(path, thread);
     } catch (e) {
-      fail(String(e));
+      fail(
+        (choice === "copy" && partial.current
+          ? "Created " +
+            partial.current.branch +
+            ". Retry to continue in that copy. "
+          : "") + String(e),
+      );
     } finally {
       wait("");
     }
@@ -220,13 +278,24 @@ export function SharedRevision({
               never pushed. Ask your teammate to push it again.
             </p>
           )}
-          {live && reported && reported !== info.pushed && (
+          {info.source in issues && (
+            <p role="alert">{issues[info.source as keyof typeof issues]}</p>
+          )}
+          {info.missing && (
             <p>
-              The last shared workspace was at {short(reported)}. It differs
-              from the latest push. Ask your teammate if they still have changes
-              to push.
+              Local folder unavailable. Reconnect its drive or open a separate
+              copy.
             </p>
           )}
+          {live &&
+            reports
+              ?.filter((r) => r.head !== info.pushed)
+              .map((r) => (
+                <p key={r.device}>
+                  {r.nickname} last shared {short(r.head)}. It differs from the
+                  latest push. Check for unpushed changes.
+                </p>
+              ))}
           {expected && !info.target && (
             <p>
               Revision {short(expected)} is missing from this branch's history.
@@ -240,7 +309,7 @@ export function SharedRevision({
             </p>
           )}
           {same && !info.dirty && <p>Your local copy matches this version.</p>}
-          {info.dirty && (
+          {info.dirty && !info.missing && (
             <p>
               Keep your edits here.{" "}
               {canCopy
@@ -300,7 +369,9 @@ export function SharedRevision({
             onClick={() => apply("copy")}
           >
             <Copy />
-            Open separate copy
+            {partial.current?.target === info?.target
+              ? "Resume separate copy"
+              : "Open separate copy"}
           </button>
         )}
         {hasLocal && (

@@ -1,8 +1,118 @@
 use super::*;
+use sha2::{Digest, Sha256};
+use std::time::{Duration, Instant};
+
+fn timed(mut cmd: Command, timeout: Duration) -> Result<String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = cmd.spawn().map_err(err)?;
+    let stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let out = std::thread::spawn(move || read(stdout));
+    let errors = std::thread::spawn(move || read(stderr));
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(status) = child.try_wait().map_err(err)? {
+            if status.success() {
+                return utf8(out.join().map_err(|_| "Cannot read Git output")??);
+            }
+            return Err(String::from_utf8_lossy(
+                &errors.join().map_err(|_| "Cannot read Git diagnostics")??,
+            )
+            .to_string());
+        }
+        if Instant::now() >= deadline {
+            crate::agents::process::stop_tree(child.id());
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("timeout".into());
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+fn network(root: &Path, args: &[&str], seconds: u64) -> Result<String> {
+    let mut cmd = git(root);
+    cmd.args(args);
+    timed(cmd, Duration::from_secs(seconds))
+}
+
+fn issue(error: &str) -> &'static str {
+    let lower = error.to_ascii_lowercase();
+    let contains = |patterns: &[&str]| patterns.iter().any(|text| lower.contains(text));
+    if lower == "timeout" {
+        "timeout"
+    } else if contains(&[
+        "cannot lock ref",
+        "unable to update local ref",
+        "would clobber",
+        "cannot update the ref",
+    ]) {
+        "refs"
+    } else if contains(&[
+        "authentication",
+        "permission denied (publickey",
+        "could not read username",
+        "terminal prompts disabled",
+        "401",
+        "403",
+        "access denied",
+        "repository not found",
+    ]) {
+        "auth"
+    } else if contains(&[
+        "no space",
+        "permission denied",
+        "unable to create",
+        "unable to write",
+        "disk full",
+        "read-only file system",
+    ]) {
+        "storage"
+    } else if contains(&[
+        "could not resolve",
+        "unable to access",
+        "could not connect",
+        "could not read from remote",
+        "does not appear to be a git repository",
+        "connection refused",
+        "timed out",
+        "network is unreachable",
+    ]) {
+        "offline"
+    } else {
+        "error"
+    }
+}
+
+fn archive(remote: &str, name: &str) -> String {
+    format!(
+        "refs/shed/shared/{}",
+        hex::encode(Sha256::digest(format!("{remote}\0{name}")))
+    )
+}
+
+fn preserved(root: &Path, remote: &str, name: &str, id: &str) -> bool {
+    !remote.is_empty()
+        && query(
+            root,
+            &[
+                "for-each-ref",
+                "--count=1",
+                "--format=%(objectname)",
+                "--contains",
+                id,
+                &archive(remote, name),
+            ],
+        )
+        .is_ok_and(|s| !s.is_empty())
+}
 
 pub(super) fn remote_head(root: &Path, remote: &str, name: &str) -> Result<Option<String>> {
     let source = format!("refs/heads/{name}");
-    let rows = query(root, &["ls-remote", "--heads", "--", remote, &source])?;
+    let rows = network(root, &["ls-remote", "--heads", "--", remote, &source], 12)?;
     Ok(rows
         .lines()
         .filter_map(|line| line.split_once('\t'))
@@ -16,17 +126,24 @@ fn check(root: &Path, name: &str, remote: &str) -> (&'static str, Option<String>
     }
     let reference = format!("refs/remotes/{remote}/{name}");
     let cached = || revision(root, &reference).ok();
-    let Ok(result) = remote_head(root, remote, name) else {
-        return ("offline", cached());
+    let result = match remote_head(root, remote, name) {
+        Ok(v) => v,
+        Err(e) => return (issue(&e), cached()),
     };
     let Some(head) = result else {
         return ("missing", cached());
     };
-    if cached().as_ref() == Some(&head) {
-        return ("live", Some(head));
+    if let Some(old) = cached() {
+        if old == head {
+            return ("live", Some(head));
+        }
+        let backup = format!("{}/{old}", archive(remote, name));
+        if let Err(e) = query(root, &["update-ref", "--no-deref", &backup, &old]) {
+            return (issue(&e), Some(old));
+        }
     }
     let spec = format!("+refs/heads/{name}:{reference}");
-    if query(
+    if let Err(e) = network(
         root,
         &[
             "fetch",
@@ -39,10 +156,9 @@ fn check(root: &Path, name: &str, remote: &str) -> (&'static str, Option<String>
             remote,
             &spec,
         ],
-    )
-    .is_err()
-    {
-        return ("offline", cached());
+        90,
+    ) {
+        return (issue(&e), cached());
     }
     ("live", cached())
 }
@@ -62,10 +178,14 @@ pub(super) fn run(root: &Path, op: &str, args: &Value) -> Result<Value> {
     if op == "advanceShared" {
         let target = field(args, "target")?;
         let local = field(args, "local")?;
+        if remote.is_empty()
+            || args["remote"] != remote
+            || remote_head(root, &remote, name).ok().flatten().as_deref() != Some(target)
+        {
+            return Err("The pushed version changed or is offline. Check again.".into());
+        }
         return with_agent(root, || {
-            if remote.is_empty()
-                || args["remote"] != remote
-                || remote_head(root, &remote, name).ok().flatten().as_deref() != Some(target)
+            if status::remote(root, name)? != remote
                 || revision(root, &format!("refs/remotes/{remote}/{name}"))? != target
             {
                 return Err("The pushed version changed or is offline. Check again.".into());
@@ -100,18 +220,20 @@ pub(super) fn run(root: &Path, op: &str, args: &Value) -> Result<Value> {
     let (source, pushed) = check(root, name, &remote);
     let local = revision(root, &format!("refs/heads/{name}")).ok();
     let target = match expected {
-        Some(id) => pushed
+        Some(id) => (pushed
             .iter()
             .chain(local.iter())
             .any(|head| ancestor(root, id, head))
-            .then_some(id),
+            || preserved(root, &remote, name, id))
+        .then_some(id),
         None => pushed.as_deref(),
     };
     let tree = status::trees(root)?
         .into_iter()
         .find(|t| t["branch"] == name);
     let path = tree.as_ref().and_then(|t| t["path"].as_str());
-    let dirty = path.is_some_and(|p| maintenance::clean(Path::new(p), false).is_err());
+    let missing = path.is_some_and(|p| !Path::new(p).is_dir());
+    let dirty = missing || path.is_some_and(|p| maintenance::clean(Path::new(p), false).is_err());
     let mut relation = "new";
     let mut count = 0;
     let subject = |id: &str| -> Result<String> {
@@ -150,6 +272,22 @@ pub(super) fn run(root: &Path, op: &str, args: &Value) -> Result<Value> {
     Ok(json!({
         "source":source, "remote":remote, "pushed":pushed,
         "target":target,"summary":summary,"local":local,"localSummary":local_summary,
-        "relation":relation,"count":count,"dirty":dirty,"path":path
+        "relation":relation,"count":count,"dirty":dirty,"path":path,"missing":missing
     }))
+}
+
+#[test]
+fn bounded_remote_check() {
+    assert_eq!(issue("fatal: Authentication failed for xyz"), "auth");
+    assert_eq!(
+        issue("error: unable to write: No space left on device"),
+        "storage"
+    );
+    let temp = tempfile::tempdir().unwrap();
+    let mut cmd = git(temp.path());
+    cmd.args(["-c", "alias.wait=!sleep 30", "wait"]);
+    assert_eq!(
+        timed(cmd, Duration::from_millis(300)).unwrap_err(),
+        "timeout"
+    );
 }

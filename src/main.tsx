@@ -1143,9 +1143,14 @@ function Workbench({
     }
   }
   const [shared, reviewShared] = useState<SharedRequest>();
-  function follow(row: Entry, reported?: string) {
+  function follow(row: Entry, reports?: SharedRequest["reports"]) {
     if (!row.branch) return;
-    reviewShared({ row, reported });
+    reviewShared({
+      row,
+      reports,
+      project: p.config?.projectId,
+      local: trees.find((t) => t.branch === row.branch),
+    });
     setModal("Open shared work");
   }
   useEffect(() => {
