@@ -145,6 +145,8 @@ jobs:
           node tests/usage-browser.mjs
           node tests/run-task.mjs
           node tests/runner-ui.mjs
+          node tests/runner-pairing.mjs
+          node tests/play-context.mjs
           node tests/build-help.mjs
           node tests/idea-budget.mjs
           node tests/overlap.mjs
