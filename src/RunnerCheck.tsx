@@ -97,8 +97,8 @@ export function RunnerCheck({
       </summary>
       {stale && (
         <small>
-          Reopen this review for a new check. The results below are from the
-          earlier connection.
+          Refresh Runners, then reopen this review. These results are from an
+          earlier check.
         </small>
       )}
       {issues.map((issue) => (

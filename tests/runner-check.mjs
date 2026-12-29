@@ -158,6 +158,7 @@ await browserFixture("runner-check", async (p, open, origin) =>
       );
       await cancel();
       const held = await action("Build for Apple");
+      assert.doesNotMatch(await held.innerText(), /Earlier check/);
       await p.clock.fastForward(22000);
       await held.getByText(/Earlier check/).waitFor();
       assert.match(await held.innerText(), /xcodebuild/);
