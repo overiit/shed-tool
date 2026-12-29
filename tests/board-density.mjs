@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 await desktop("board-density", async ({ p, btn, title, snap, restart }) => {
   await btn("Project docs");
-  await p.locator("aside").getByText("Tasks").first().click();
+  await p.locator(".navscroll").getByText("Tasks").first().click();
   await btn("Create your first task");
   await p.getByLabel("Title", { exact: true }).fill("Seed");
   await btn("Save");
@@ -66,7 +66,7 @@ await desktop("board-density", async ({ p, btn, title, snap, restart }) => {
     return true;
   });
   p = await restart();
-  await p.locator("aside").getByText("Tasks").first().click();
+  await p.locator(".navscroll").getByText("Tasks").first().click();
   await p.locator(".boardItem").first().waitFor();
   assert.equal(await p.locator(".boardItem").count(), 240);
   const cdp = await p.context().newCDPSession(p);

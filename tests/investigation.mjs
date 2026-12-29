@@ -47,7 +47,7 @@ await desktop(
       git("diff"),
     ];
     const initial = state();
-    const tasks = () => p.locator("aside").getByText("Tasks").first().click();
+    const tasks = () => p.locator(".navscroll").getByText("Tasks").first().click();
     const pool = () =>
       p.locator(".researchMode").getByText("Suggestion pool").click();
     const card = (name) =>

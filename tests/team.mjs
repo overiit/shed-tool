@@ -162,7 +162,7 @@ try {
     await delay(1050);
     assert(!sent.some((s) => s.includes("local-review.txt")));
     await a.snap("team-chat");
-    await p.locator("aside").getByText("Tasks").first().click();
+    await p.locator(".navscroll").getByText("Tasks").first().click();
     await btn("New task");
     await label("Title").fill("Test a shared revision");
     await btn("Save");
@@ -192,7 +192,7 @@ try {
     await p.getByTitle("Collapse to side panel").waitFor();
     await p.getByText("Shared license note", { exact: true }).waitFor();
     await title("Close assets");
-    await p.locator("aside").getByText("Tasks").first().click();
+    await p.locator(".navscroll").getByText("Tasks").first().click();
     await p.getByText("Test a shared revision").waitFor();
     await p.locator("aside").getByText("Team work").first().click();
     await p.locator(".oldRevisions > summary").click();

@@ -29,7 +29,7 @@ await desktop("workbench", async ({ p, btn, title, snap }) => {
   await snap("quicksearch");
   await esc();
   if (await p.locator("dialog[open]").count()) await esc();
-  await p.locator("aside").getByText("Tasks").first().click();
+  await p.locator(".navscroll").getByText("Tasks").first().click();
   await btn("New task");
   await snap("new-task");
   await esc();

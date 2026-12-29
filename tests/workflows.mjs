@@ -24,7 +24,7 @@ await desktop(
       .first()
       .waitFor();
     await btn("Hide");
-    await p.locator("aside").getByText("Tasks").first().click();
+    await p.locator(".navscroll").getByText("Tasks").first().click();
     await btn("Assets");
     await p.locator(".assetPage .shelfTile").first().waitFor();
     await title("Close assets");

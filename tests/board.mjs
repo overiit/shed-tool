@@ -92,14 +92,14 @@ await desktop("board", async ({ p, label, title, btn, repo, snap }) => {
   await snap("board-close");
   await footer(p);
   await btn("Cancel");
-  await p.locator("aside").getByText("Tasks").first().click();
+  await p.locator(".navscroll").getByText("Tasks").first().click();
   await exerciseBoard({ p, btn, label, title, snap });
   await btn("Project docs");
   await btn("Create your first document");
   await label("Title").fill("Cooking rules");
   await btn("Save");
   await p.locator(".docsGrid h1").waitFor();
-  await p.locator("aside").getByText("Tasks").first().click();
+  await p.locator(".navscroll").getByText("Tasks").first().click();
   await p.locator(".listBoard").waitFor();
   console.log(
     "Board, list, keyboard moves, drag, footer alignment and file deduplication passed",
