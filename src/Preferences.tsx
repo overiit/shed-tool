@@ -60,10 +60,12 @@ export const isPreference = (page: string) =>
   sections.some(([key]) => page === key);
 
 export function Preferences({
+  locked,
   page,
   select,
   children,
 }: {
+  locked?: boolean;
   page: string;
   select: (p: string) => void;
   children: ReactNode;
@@ -75,6 +77,7 @@ export function Preferences({
           <div key={key}>
             {group && <small>{group}</small>}
             <button
+              disabled={locked}
               aria-current={page === key ? "page" : undefined}
               onClick={() => select(key)}
             >
@@ -546,7 +549,7 @@ export function ShareGuide({
         <li>
           {connected
             ? owner
-              ? "In Team sync, create a one-time invitation. Send the code and server address privately."
+              ? "In Team sync, create a one-time server invitation. Send the link privately."
               : "Ask the server owner for a one-time invitation."
             : "Connect to a sync server or host one. Other devices need an HTTPS address that reaches this server."}
         </li>
@@ -559,7 +562,7 @@ export function ShareGuide({
       <div className="row wrap">
         <button className="primary" onClick={() => select("Team sync")}>
           <Share2 />
-          {connected && owner ? "Invite a teammate" : "Open Team sync"}
+          {connected && owner ? "Invite to server" : "Open Team sync"}
         </button>
         {!connected && (
           <button className="outline" onClick={() => select("Host sync")}>

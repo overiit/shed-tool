@@ -194,6 +194,10 @@
     </header>
     <main>
       <h1 id="heading">Your server is running</h1>
+      <p id="scope" hidden>
+        Members can view and update every project on this server.
+        <span id="firstProject" hidden>The link selects which project opens first.</span>
+      </p>
       <div class="address">
         <span id="server"></span>
         <button hidden id="copy">Copy server address</button>
@@ -288,36 +292,42 @@
       const byId = (id) => document.getElementById(id);
       const button = byId("copy");
       const statusLine = byId("status");
-      const local = ["127.0.0.1", "localhost", "[::1]"].includes(
+      const allowedHttp = ["127.0.0.1", "localhost", "[::1]"].includes(
         location.hostname,
       );
+      const host = location.hostname.toLowerCase().replace(/\.$/, "");
+      const local = /^(?:(?:.*\.)?localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[::1?\]|\[::ffff:(?:7f[0-9a-f]{2}:[0-9a-f]+|0:0)\])$/.test(host);
       function refresh() {
         const invite = /^#invite=[a-zA-Z0-9_-]{16,128}$/.test(location.hash);
         const invalid = !!location.hash && !invite;
-        const unsafe = !local && location.protocol !== "https:";
+        const unsafe = !allowedHttp && location.protocol !== "https:";
         const path = location.pathname
           .replace(/\/p\/[a-f0-9-]{36}\/?$/, "")
           .replace(/\/$/, "");
         const server = location.origin + path;
         byId("server").textContent = server;
+        byId("scope").hidden = !invite || unsafe;
+        byId("firstProject").hidden = !/\/p\/[a-f0-9-]{36}\/?$/.test(location.pathname);
         byId("heading").textContent = unsafe
           ? "Use a secure address"
           : invalid
             ? "Check your invitation"
             : invite
-              ? "Join a project in Shed"
+              ? "Join a Shed server"
               : "Your server is running";
         statusLine.textContent = unsafe
           ? "Ask the server owner for an HTTPS address before connecting."
           : invalid
             ? "The link looks incomplete. Ask the sender for a fresh invitation."
             : invite
-              ? "Keep this link private. Opening this page does not use it."
+              ? local
+                ? "Test link for this computer only. For another device, ask the owner for an HTTPS link."
+                : "Keep this link private. Opening this page does not use it."
               : local
                 ? "This address only works on this computer. Use HTTPS on a domain to invite others."
                 : "Use this address in the Shed desktop app. No sign-in is needed here.";
         button.textContent = invite
-          ? "Copy invitation link"
+          ? local ? "Copy test link" : "Copy invitation link"
           : "Copy server address";
         button.hidden = invalid || unsafe;
         byId("owner").hidden = invalid || invite || unsafe;
@@ -331,8 +341,9 @@
             : server;
           try {
             await navigator.clipboard.writeText(value);
-            statusLine.textContent =
-              "Copied. Paste into Server projects in Shed.";
+            statusLine.textContent = invite
+              ? "Copied. Paste the link on Shed's start screen."
+              : "Copied. Paste into Server projects in Shed.";
           } catch {
             statusLine.textContent = invite
               ? "Select the full link in the address bar and copy it."

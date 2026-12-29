@@ -61,11 +61,27 @@ test("an invitation can use a checked public address without sending a key", asy
   const origin = host.server.url.origin;
   const address = origin + scoped;
   expect(localAddress(origin)).toBe(true);
-  expect(await invitationAddress(address, "")).toEqual(address);
+  await expect(invitationAddress(address, "")).rejects.toThrow(
+    "Test on this computer",
+  );
+  expect(await invitationAddress(address, "", undefined, true)).toEqual(
+    address,
+  );
+  expect(
+    await invitationAddress("https://team.example.org" + scoped, ""),
+  ).toEqual("https://team.example.org" + scoped);
   for (const value of [
     "http://domain.example",
     "https://127.0.0.3",
     "https://localhost",
+    "https://localhost.",
+    "https://dev.localhost",
+    "https://127.0.0.2",
+    "https://127.1",
+    "https://[::1]",
+    "https://[::ffff:127.0.0.1]",
+    "https://[::]",
+    "https://0.0.0.0",
     "https://sync.example" + scoped,
     "https://sync.example?key=abc",
   ])

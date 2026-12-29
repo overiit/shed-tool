@@ -119,9 +119,13 @@ try {
             .filter({ hasText: "Linked" })
             .waitFor();
           await snap("server-directory");
-          await btn("Invite a teammate");
+          await btn("Invite to server");
           await label("Member label").fill("Chris");
-          await p.getByText("Use an existing HTTPS address").click();
+          assert(
+            await p
+              .getByRole("button", { name: "Create invitation", exact: true })
+              .isDisabled(),
+          );
           await label("Public server address").fill("https://localhost");
           await btn("Create invitation");
           await p.getByText(/Enter the HTTPS address/).waitFor();
@@ -130,17 +134,12 @@ try {
             .getByText(/Enter the HTTPS address/)
             .waitFor({ state: "hidden" });
           await snap("invitation-address");
-          await p.getByText("Use an existing HTTPS address").click();
-          await p.waitForFunction(
-            () =>
-              document.querySelector(".inviteMember input[type=url]")?.value ===
-              "",
-          );
-          await btn("Create invitation");
-          await p
-            .getByRole("button", { name: "Copy invitation link" })
-            .waitFor();
-          code = await p.locator(".inviteMember code").textContent();
+          await btn("Test on this computer");
+          await btn("Create test invitation");
+          await p.getByRole("button", { name: "Copy test link" }).waitFor();
+          await p.getByText("Other ways to join").click();
+          code = await p.locator(".inviteMember code").last().textContent();
+          await p.locator(".inviteMember").getByText("Done").click();
           await p.keyboard.press("Escape");
           await p.locator(".navscroll").getByText("Tasks").first().click();
           await btn("New task");

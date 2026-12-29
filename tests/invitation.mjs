@@ -62,7 +62,7 @@ try {
     response.headers()["content-security-policy"],
     /frame-ancestors 'none'/,
   );
-  await p.getByRole("button", { name: "Copy invitation link" }).click();
+  await p.getByRole("button", { name: "Copy test link" }).click();
   assert.equal(await p.evaluate(() => window.copied), invite);
   assert.equal(
     await p.evaluate(() =>
@@ -72,7 +72,10 @@ try {
   );
   assert.deepEqual(requests, [invite.split("#")[0]]);
   await p.reload();
-  await p.getByText("Join a project in Shed").waitFor();
+  await p.getByText("Join a Shed server").waitFor();
+  assert(await p.locator("#firstProject").isVisible());
+  await p.getByText(/Members can view and update every project/).waitFor();
+  await p.getByText(/Test link for this computer only/).waitFor();
   await p.screenshot({ path: ".context/screens/invitation.png" });
   await p.setViewportSize({ width: 360, height: 720 });
   assert(
@@ -80,7 +83,7 @@ try {
   );
   await p.screenshot({ path: ".context/screens/invitation-small.png" });
   await p.evaluate(() => (window.blocked = true));
-  await p.getByRole("button", { name: "Copy invitation link" }).click();
+  await p.getByRole("button", { name: "Copy test link" }).click();
   await p.getByText(/Select the full link/).waitFor();
   await p.evaluate(() => (location.hash = "invite=partial"));
   await p.getByText("Check your invitation").waitFor();
@@ -110,6 +113,15 @@ try {
   await p.route("**://sync.example.org/**", (r) =>
     r.fulfill({ contentType: "text/html", body: home }),
   );
+  await p.goto(hosted + "/p/" + id + "#invite=" + secret);
+  await p.getByText(/Members can view and update every project/).waitFor();
+  await p.getByRole("button", { name: "Copy invitation link" }).click();
+  assert(await p.evaluate(() => window.copied === location.href));
+  assert(
+    !(await p.evaluate(() =>
+      document.body.innerText.includes(location.hash.slice(8)),
+    )),
+  );
   await p.goto(hosted + "/?ignored=private");
   await p.getByText("Copy server address").click();
   assert.equal(await p.evaluate(() => window.copied), hosted);
@@ -134,6 +146,13 @@ try {
     path: ".context/screens/server-home.png",
     fullPage: true,
   });
+  await p.route("**://127.0.0.2/**", (r) =>
+    r.fulfill({ contentType: "text/html", body: home }),
+  );
+  await p.goto("https://127.0.0.2/#invite=" + secret);
+  await p.getByRole("button", { name: "Copy test link" }).waitFor();
+  await p.goto("http://127.0.0.2/#invite=" + secret);
+  await p.getByText("Use a secure address").waitFor();
   await p.goto("http://sync.example.org/");
   await p.getByText("Use a secure address").waitFor();
   assert(await p.locator("button").isHidden());
@@ -143,7 +162,8 @@ try {
   assert.equal(await head.text(), "");
   await p.goto(url.origin + "/#invite=" + secret);
   await p.reload();
-  await p.getByRole("button", { name: "Copy invitation link" }).click();
+  assert(await p.locator("#firstProject").isHidden());
+  await p.getByRole("button", { name: "Copy test link" }).click();
   assert.equal(
     await p.evaluate(() => window.copied),
     url.origin + "#invite=" + secret,
