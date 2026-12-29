@@ -2126,6 +2126,7 @@ function Workbench({
     modal === "Review run report" ? (
       <RunReport
         runs={reports}
+        projectTitle={leaf(ws.key)}
         initial={reportId}
         chat={chat}
         shared={!!p.config}

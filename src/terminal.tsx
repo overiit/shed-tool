@@ -1,5 +1,5 @@
 import type { Shortcut } from "./play-shortcuts";
-import { logTail, type RunDetails } from "./run-report";
+import { logTail, prepareRunCheck, type RunDetails } from "./run-report";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { listen } from "@tauri-apps/api/event";
@@ -229,8 +229,12 @@ export function Shell({
         return;
       }
       if (before) {
-        metadata = await before();
-        if (stopped || cancelled) {
+        metadata = await prepareRunCheck(
+          report,
+          before,
+          () => stopped || cancelled,
+        );
+        if (!metadata || stopped || cancelled) {
           if (!stopped) ended(1);
           return;
         }
