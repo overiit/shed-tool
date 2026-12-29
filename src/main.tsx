@@ -979,14 +979,18 @@ function Workbench({
   function goChat(c: Chat) {
     return jump({ root, page: "Chat", thread: c.id });
   }
-  function investigate(item?: Entry, resume = false) {
+  function investigate(item?: Entry, resume?: string) {
     const previous = p.chats.find(
-      (c) => c.id === item?.investigation && c.investigation,
+      (c) => c.id === (resume || item?.investigation) && c.investigation,
     );
     const source =
       previous &&
       repo.worktrees.find((t) => t.branch === previous.branch && !t.prunable);
     const existing = previous && source ? previous : undefined;
+    if (resume && !existing) {
+      ws.notify("Reopen the original workspace to view this investigation.");
+      return;
+    }
     const conversation = existing || addChat(p, branch);
     if (!existing) {
       nameChat(p, conversation, "Investigation");

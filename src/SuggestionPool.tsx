@@ -24,7 +24,7 @@ export function SuggestionPool({
   clear: () => void;
   edit: (item: Entry) => void;
   preview: (item: Attachment) => void;
-  investigate: (item?: Entry, resume?: boolean) => void;
+  investigate: (item?: Entry, resume?: string) => void;
 }) {
   const source = (id?: string) =>
     ws.p.chats.find((c) => c.id === id && c.investigation);
@@ -43,8 +43,8 @@ export function SuggestionPool({
           >
             <span>{source(scope)?.title || "This investigation"}</span> <X />
           </button>
-          {rows.length > 0 && source(scope) && (
-            <button onClick={() => investigate(rows[0], true)}>
+          {source(scope) && (
+            <button onClick={() => investigate(undefined, scope)}>
               Open investigation <ArrowUpRight />
             </button>
           )}
@@ -103,7 +103,7 @@ export function SuggestionPool({
                       <button
                         className="proposalSource"
                         title="Open investigation"
-                        onClick={() => investigate(row, true)}
+                        onClick={() => investigate(row, row.investigation)}
                       >
                         <span>{thread.title}</span>
                         <ArrowUpRight />

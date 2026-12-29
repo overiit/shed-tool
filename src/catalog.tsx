@@ -15,7 +15,7 @@ import { searchText } from "./search";
 import type { Attachment } from "./media";
 import type { Workspace } from "./session";
 type Props = {
-  investigate: (item?: Entry, resume?: boolean) => void;
+  investigate: (item?: Entry, resume?: string) => void;
   organize: () => void;
   ws: Workspace;
   repo: Repo;

@@ -6,7 +6,7 @@ import {
   resultFiles,
   type Target,
 } from "./runner-client";
-import { researchRequest, readProposals } from "./investigation";
+import { researchRequest, readProposals, inPool } from "./investigation";
 import { runnerCall, type Device } from "../sync/runner-api";
 import {
   SyncClient,
@@ -16,7 +16,13 @@ import {
   type Presence,
 } from "../sync/client";
 import { MessageStream } from "../sync/stream";
-import { desktopEvent, MAX_FILE, isText, validEvent } from "../sync/protocol";
+import {
+  contentKind,
+  desktopEvent,
+  MAX_FILE,
+  isText,
+  validEvent,
+} from "../sync/protocol";
 import { asset, call, git, AgentFiles, readAttachment } from "./native";
 import {
   type Project,
@@ -269,8 +275,9 @@ export class Workspace {
           if (m.state === "working") m.state = "interrupted";
           delete m.live;
         }
-      } else if (e.kind === "message" || e.kind === "entry") {
-        if (desktopEvent(e)) this.applyEvent(client, e);
+      } else if (["message", "entry"].includes(contentKind(e.kind))) {
+        if (desktopEvent(e))
+          this.applyEvent(client, { ...e, kind: contentKind(e.kind) });
         else this.notify("Skipped invalid sync update " + e.seq);
       }
       if (this.client !== client) return;
@@ -718,6 +725,7 @@ export class Workspace {
           }),
         attachments: undefined,
         runnerOrigin: undefined,
+        investigationRequest: undefined,
         checkpoint: undefined,
         sharedProject: undefined,
         localOnly: undefined,
@@ -762,7 +770,13 @@ export class Workspace {
         if (files.some((f) => "unavailable" in f))
           this.notify("Sharing without unavailable or oversized attachments.");
         const eventId = await client.publish(
-          "role" in copy ? "message" : "entry",
+          "role" in item
+            ? copy.investigating
+              ? "investigation"
+              : "message"
+            : inPool(item)
+              ? "proposal"
+              : "entry",
           { ...copy, title, files },
           {
             branch: copy.branch || "project",
@@ -991,6 +1005,32 @@ export class Workspace {
       !m.events.some((e) => e.type === "recovered")
     );
   }
+  private finishInvestigation(
+    m: Message,
+    result: Parameters<typeof resultFiles>[0]["media"],
+  ) {
+    const request = m.investigationRequest;
+    if (!request || m.state !== "done") return;
+    const user = this.p.messages.find((row) => row.id === request.id);
+    const images = request.concepts ? resultFiles({ media: result }) : [];
+    const { ideas, answer } = readProposals(
+      m.text,
+      m.thread,
+      this.p.entries,
+      user?.attachments ?? [],
+      images,
+    );
+    delete m.investigationRequest;
+    m.attachments.push(...images);
+    m.text = answer;
+    for (const idea of ideas) this.edit(idea);
+    if (ideas.length)
+      this.notify(
+        ideas.length === 1
+          ? "Added one suggestion"
+          : "Added " + ideas.length + " suggestions",
+      );
+  }
   async recoverJob(m: Message, cancel = false) {
     const client = this.client;
     const eligible = () =>
@@ -1031,7 +1071,12 @@ export class Workspace {
       type: "recovered",
       text: "Recovered result. No changes applied.",
     });
-    m.state = wasFailed || saved.failed ? "failed" : "done";
+    m.state = saved.cancelled
+      ? "interrupted"
+      : saved.failed || (wasFailed && !m.investigationRequest)
+        ? "failed"
+        : "done";
+    this.finishInvestigation(m, saved.concepts);
     this.publish(m);
     this.save();
   }
@@ -1117,8 +1162,8 @@ export class Workspace {
     } else if (!continuing && !action) {
       c.draft = "";
       c.attachments = [];
-      if (c.investigation) c.investigation.concepts = false;
     }
+    if (!queued && c.investigation) c.investigation.concepts = false;
     if (
       !c.manualTitle &&
       (/^New chat(?: \d+)?$/.test(c.title) ||
@@ -1127,6 +1172,9 @@ export class Workspace {
       nameChat(this.p, c, user.text.slice(0, 55));
     const m: Message = {
       ...user,
+      ...(c.investigation && {
+        investigationRequest: { id: user.id, concepts },
+      }),
       id: uuid(),
       role: "assistant",
       at: at + 1,
@@ -1349,25 +1397,7 @@ export class Workspace {
       }
       if (result.error) throw Error(String(result.error));
       m.state = result.cancelled ? "interrupted" : "done";
-      if (investigation && m.state === "done" && !job.stop) {
-        const images = concepts ? resultFiles({ media: result.concepts }) : [];
-        m.attachments.push(...images);
-        const { ideas, answer } = readProposals(
-          m.text,
-          m.thread,
-          this.p.entries,
-          user.attachments,
-          images,
-        );
-        m.text = answer;
-        for (const idea of ideas) this.edit(idea);
-        if (ideas.length)
-          this.notify(
-            ideas.length === 1
-              ? "Added one suggestion"
-              : "Added " + ideas.length + " suggestions",
-          );
-      }
+      if (!job.stop) this.finishInvestigation(m, result.concepts);
       const handoff = m.text.match(/^SHED_HANDOFF:[ \t]*([^\r\n]{1,4000})$/m);
       if (
         handoff &&

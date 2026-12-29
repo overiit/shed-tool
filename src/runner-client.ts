@@ -51,6 +51,8 @@ export async function recoverRunner(config: Config, id: string) {
     throw Error(result.error || "No saved result is available.");
   return {
     files,
+    concepts: result.concepts,
+    cancelled: !!result.cancelled,
     failed: state === "failed",
     text:
       state === "failed"
@@ -202,6 +204,7 @@ export async function runRemote(
         delete message.runnerOrigin;
         return {
           text: typeof result.text === "string" ? result.text : "",
+          concepts: result.concepts,
           cancelled: !!result.cancelled,
           error,
         };

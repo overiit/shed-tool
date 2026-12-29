@@ -47,6 +47,7 @@ export type EventLine = {
   status?: string;
 };
 export type Message = {
+  investigationRequest?: { id: string; concepts: boolean };
   sharedProject?: string;
   live?: {
     project: string;

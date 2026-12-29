@@ -22,6 +22,7 @@ import {
   isId,
   isText,
   validEvent,
+  contentKind,
   validPresence,
   type Presence,
   type Project,
@@ -501,7 +502,7 @@ export function startSync(env: Env) {
             const event: WriteEvent = await body(req);
             authorized();
             if (!validEvent(event)) return error("Invalid event.");
-            if (event.kind === "message" || event.kind === "entry") {
+            if (["message", "entry"].includes(contentKind(event.kind))) {
               for (const file of event.payload.files) {
                 if (file.hash && !findFile(file.hash))
                   return error("Upload the referenced file first.", 409);

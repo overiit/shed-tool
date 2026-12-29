@@ -584,11 +584,14 @@ fn concept_images(files: fs::ReadDir) -> Vec<Value> {
     let mut budget = 16 * 1024 * 1024u64;
     let mut images = Vec::new();
     let mut files: Vec<_> = files.flatten().take(128).collect();
-    files.sort_by_key(|file| file.metadata().and_then(|m| m.modified()).ok());
-    for file in files {
-        if images.len() == 6 {
-            break;
-        }
+    files.retain(|file| file.path().extension().is_none_or(|ext| ext != "json"));
+    files.sort_by_key(|file| {
+        (
+            file.metadata().and_then(|m| m.modified()).ok(),
+            file.file_name(),
+        )
+    });
+    for (index, file) in files.into_iter().take(6).enumerate() {
         if !file.file_type().is_ok_and(|t| t.is_file())
             || !file.metadata().is_ok_and(|m| m.len() <= budget)
         {
@@ -611,7 +614,9 @@ fn concept_images(files: fs::ReadDir) -> Vec<Value> {
         } else {
             continue;
         };
-        images.push(json!({"name":format!("concept-{}.{}",images.len()+1,ext),"data":STANDARD.encode(bytes)}));
+        images.push(
+            json!({"name":format!("concept-{}.{}",index+1,ext),"data":STANDARD.encode(bytes)}),
+        );
     }
     images
 }
@@ -716,7 +721,7 @@ mod tests {
         ideas.generated(&base);
         assert!(ideas.media.is_empty());
         assert_eq!(ideas.previews.len(), 1);
-        assert_eq!(ideas.previews[0]["name"], "concept-1.png");
+        assert_eq!(ideas.previews[0]["name"], "concept-2.png");
         assert_eq!(fs::read_dir(output).unwrap().count(), 0);
     }
 }

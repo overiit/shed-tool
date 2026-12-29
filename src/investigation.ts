@@ -76,14 +76,23 @@ export function readProposals(
         throw Error();
       if (ideas.length >= 12 || titles.has(title.toLowerCase())) {
         skipped++;
+        keep.push("", "**" + title + "**", "", body);
         continue;
       }
       titles.add(title.toLowerCase());
       const row = entry("task", title, body);
       row.stage = proposed;
       row.investigation = thread;
-      if (Number.isSafeInteger(raw.image) && images[raw.image - 1])
-        row.attachments.push(images[raw.image - 1]);
+      if (Number.isSafeInteger(raw.image) && raw.image > 0) {
+        const image = images.find((file) =>
+          file.name.startsWith("concept-" + raw.image + "."),
+        );
+        if (image) row.attachments.push(image);
+        else
+          keep.push(
+            "Concept " + raw.image + " for " + title + " was unavailable.",
+          );
+      }
       if (Number.isSafeInteger(raw.reference) && references[raw.reference - 1])
         row.attachments.push(references[raw.reference - 1]);
       ideas.push(row);
