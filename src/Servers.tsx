@@ -385,7 +385,7 @@ export function Servers({
     </button>
   );
   const availableRows = rows.filter(
-    (p) => p.id !== emptyRoot || config?.projectId === p.id,
+    (p) => p.id !== emptyRoot || config?.projectId === p.id || p === match,
   );
   const visible = availableRows.filter(matchesFilter);
   const canShare = ws && !config && loaded && owner && !match && !savedMatch;
@@ -1111,8 +1111,9 @@ export function Servers({
         {!localMode &&
           !creating &&
           !selected &&
-          !incoming &&
-          (!host || !loaded || form) &&
+          !busy &&
+          error &&
+          (!loaded || form) &&
           connection}
       </section>
     </section>
@@ -1127,7 +1128,7 @@ function SharingScope({ local, remote }: { local: boolean; remote: boolean }) {
           <b>This computer</b>
           <span>
             Your local project keeps its chats and tasks. Both projects use the
-            same files. Copied items are independent.
+            same files and have separate chats. Copied items are independent.
           </span>
         </p>
       )}
