@@ -25,7 +25,12 @@ export type Repo = {
     work: string;
   }[];
   worktrees: Tree[];
-  branches: { name: string; head: string; remote: boolean }[];
+  branches: {
+    name: string;
+    head: string;
+    remote: boolean;
+    primary?: boolean;
+  }[];
   operation: string | null;
   checkpoints: { id: string; message: string; time: number }[];
   stashes: { id: string; message: string }[];
@@ -38,6 +43,14 @@ export type Commit = {
   parents: string[];
   time: number;
 };
+export function primaryBranch(repo: Repo) {
+  if (repo.worktrees[0]?.bare) return "";
+  return (
+    repo.branches.find((b) => b.primary)?.name ||
+    repo.worktrees.find((t) => !t.bare && !t.prunable)?.branch ||
+    ""
+  );
+}
 export function call<T = any>(
   service: string,
   root: string,

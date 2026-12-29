@@ -54,7 +54,7 @@ To free disk space, right-click a secondary workspace and choose **Close workspa
 
 ### Working from a task
 
-Select a task and choose **Start in new workspace**. The attached task holds its title and description. Type additional instructions or leave the composer empty. **Advanced** controls the starting revision and automatic naming. After creation, use the task link above the composer to return to the board. The task shows its creator and branch.
+Select a task and choose **Start in new workspace**. The attached task holds its title and description. Type additional instructions or leave the composer empty. New workspaces and branches start from the latest local commit on the primary branch. Shed uses the local branch named by origin/HEAD, then main or master, then the primary checkout. This does not fetch or pull. **Advanced** lets you choose a different starting revision and control automatic naming. After creation, use the task link above the composer to return to the board. The task shows its creator and branch.
 
 **Assets** opens a full page for the current workspace from the sidebar. Collapse it to keep browsing beside a chat. **Main workspace** identifies the original checkout. Its actual branch appears beside it.
 
@@ -85,6 +85,14 @@ See the [installation guide](docs/install.md) for commands, checksums, unsigned 
 | Set up a workspace | Choose what runs |
 | --- | --- |
 | [![Reusable prompt library](docs/images/prompts.png)](docs/images/prompts.png) | [![Suggested commands with individual review buttons](docs/images/actions.png)](docs/images/actions.png) |
+
+### Try the current version
+
+Use **Play current version** under the latest agent reply to launch files saved in this workspace, including uncommitted changes. This runs the current checkout even if the reply is older. For other apps, choose **Set up run** and review a development command first.
+
+The arrow beside the button opens the folder, editor, terminal or Godot. Use **Build before playing** for games that need a native build or asset import. Godot starts only after the command succeeds. Choose **Build full game** or **Build app** to configure a separate release build.
+
+When reviewing an action, choose a workspace shortcut and **Save shortcut** to approve one-click launches here. **Run once** runs without saving. Commands can sync with teammates but approvals stay local to this checkout. Only trust projects and commands you have reviewed. The same command can run different code as project files change.
 
 ### Command line
 
@@ -117,7 +125,7 @@ Shed also checks common provider installation folders. Choose **Sign in** in Acc
 For a server behind your own domain, follow the [Compose and reverse proxy walkthrough](docs/docker.md). The server stores conversations, documents and media. It can run without a game checkout or an agent account. Contributors still fetch branches through Git.
 
 1. Select **Server projects** on the welcome screen or in the sidebar. Enter a server URL, API key and nickname once on this device. You can save multiple servers.
-2. Open a repository. In **Server projects**, choose **Share with server**. Check the detected remote and optionally include existing tasks, docs and actions. Each local project links to one server project at a time.
+2. As the server owner, open a repository. In **Server projects**, choose **Share with server**. Check the detected remote and optionally include existing tasks, docs and actions. Each local project links to one server project at a time.
 3. Teammates choose the same server and project. Shed matches recent local checkouts by remote, including HTTPS and SSH variants. Choose **Link and open** or clone the repository. Projects without a remote require a local copy.
 4. Open **Team work** to read shared conversations and see who has which workspace. New clients publish visible branch names and titles. Upgrading both clients enables discovery even before the first message. Push code through Git before teammates get a branch. Uncommitted files stay on the original device.
 
@@ -125,7 +133,8 @@ All server members can discover projects. Use separate servers for separate trus
 
 - **Share project > Share a playtest** uploads a ZIP of an exported game or app. Send the expiring link to testers. They need neither Shed nor a server key. Revoke the link from the same panel.
 - **Team sync > Server diagnostics** checks reachability, version compatibility, authentication, active storage, runner availability and the local queue. Copy a redacted report for troubleshooting.
-- **Settings > AI accounts > Usage and cost** shows project token totals, cached input and costs by workspace, period and model. Expand a model to set local USD rates per million tokens. CLI-reported costs take precedence. Missing prices stay unpriced. Reports include synced conversations and are not an account invoice.
+- **Settings > Usage history** starts with this project's local Shed conversations. Choose a recent project or all projects, then filter by workspace, provider, model, date range and source. Click a chart bar to inspect its dates. Runner jobs and shared history are separate from local usage. Older synced reports with unknown origin count as shared. Copied and synchronized reports count once across projects.
+- Expand a model to set local USD rates per million tokens. CLI-reported costs take precedence. Estimates use the current rates for historical reports. Missing prices stay unpriced. These totals describe the conversations saved in Shed and may differ from your provider invoice.
 
 The bottom-right corner shows your Shed version. Open it for **Team sync**. Each connection checks the server's supported protocol range independently. An incompatible server pauses transfers for that connection. Update the indicated side and reconnect to resume pending work. Upgrade older servers that predate version negotiation before connecting new clients. Back up the data directory before upgrades.
 

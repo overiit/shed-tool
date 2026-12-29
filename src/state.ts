@@ -45,6 +45,7 @@ export type EventLine = {
   status?: string;
 };
 export type Message = {
+  usageSource?: "local" | "runner" | "shared";
   sharedProject?: string;
   live?: {
     project: string;
@@ -114,13 +115,14 @@ export type Project = {
   cursorProject?: string;
   deferredEntries?: Record<string, Entry & { baseline?: boolean }>;
   entryHeads?: Record<string, string>;
-  pending?: { chat: Chat; task?: string; base: string };
+  pending?: { chat: Chat; task?: string; manualBase?: string };
   chats: Chat[];
   messages: Message[];
   entries: Entry[];
   active: Record<string, string>;
   titles: Record<string, string>;
   config?: Config;
+  previousLink?: Pick<Config, "url" | "projectId">;
   place?: Place;
   disabled: string[];
   searches: string[];
@@ -168,7 +170,7 @@ export function nameChat(p: Project, c: Chat, title: string, manual = false) {
   const base = title.replace(/\s+/g, " ").trim().slice(0, 75) || "New chat";
   const used = new Set(
     p.chats
-      .filter((x) => x !== c && x.branch === c.branch)
+      .filter((x) => x !== c && !x.closed && x.branch === c.branch)
       .map((x) => x.title.toLowerCase()),
   );
   let next = base,
@@ -176,6 +178,34 @@ export function nameChat(p: Project, c: Chat, title: string, manual = false) {
   while (used.has(next.toLowerCase())) next = base + " " + ++n;
   c.title = next;
   if (manual) c.manualTitle = true;
+}
+export function reopenChat(
+  p: Project,
+  c: Chat,
+  notify?: (message: string) => void,
+) {
+  if (!c.closed) return;
+  const title = c.title;
+  if (
+    p.chats.some(
+      (other) =>
+        !other.closed &&
+        other.branch === c.branch &&
+        other.title.toLowerCase() === c.title.toLowerCase(),
+    )
+  )
+    nameChat(
+      p,
+      c,
+      !c.manualTitle && /^New chat(?: \d+)?$/.test(c.title)
+        ? "New chat"
+        : c.title.replace(/ (?:[2-9]|[1-9]\d)$/, ""),
+    );
+  if (c.manualTitle && c.title !== title)
+    notify?.(
+      "Reopened " + title + " as " + c.title + " because the name was in use.",
+    );
+  c.closed = false;
 }
 export function chatFor(p: Project, branch: string, id = p.active[branch]) {
   let chat =
@@ -218,6 +248,27 @@ const projectKey = (key: string) => "project:" + key;
 const messageKey = (key: string, id: string) =>
   JSON.stringify(["message", key, id]);
 const blobKey = (key: string, id: string) => JSON.stringify(["file", key, id]);
+export async function storedConfig(key: string) {
+  const record = await get<Index | Project>(projectKey(key), db);
+  return record?.config || record?.previousLink;
+}
+export async function* messageBatches(key: string) {
+  const data = await get<Index | Project>(projectKey(key), db);
+  if (!data) return;
+  if ("messages" in data) {
+    yield data.messages;
+    return;
+  }
+  for (let i = 0; i < data.messageIds.length; i += 100) {
+    const ids = data.messageIds.slice(i, i + 100);
+    const rows = await getMany<Message>(
+      ids.map((id) => messageKey(key, id)),
+      db,
+    );
+    if (rows.some((row) => !row)) throw Error("Incomplete project history.");
+    yield rows as Message[];
+  }
+}
 export async function load(key: string): Promise<Project> {
   const data = await get<Index | Project>(projectKey(key), db);
   if (!data) return blank();

@@ -4,7 +4,7 @@ import { MessageStream } from "../sync/stream";
 import { test, expect } from "bun:test";
 import { slug } from "../src/native";
 import { searchPath, searchText, visibleFile, defaults } from "../src/search";
-import { chatFor, blank, addChat } from "../src/state";
+import { chatFor, blank, addChat, reopenChat } from "../src/state";
 import { readFields } from "../src/suggestions";
 import { responseText } from "../src/response";
 
@@ -14,6 +14,21 @@ test("workspace names avoid branch and namespace collisions", () => {
   ).toBe("kitchen-lighting-3");
   expect(slug("Kitchen", ["kitchen/test"])).toBe("kitchen-2");
   expect(slug(" ? ", [])).toBe("workspace");
+});
+test("closed tabs free up numbers and keep history on reopen", () => {
+  const project = blank();
+  const first = addChat(project, "main");
+  const second = addChat(project, "main");
+  second.draft = "Previous draft";
+  expect(addChat(project, "main").title).toBe("New chat 3");
+  second.closed = true;
+  expect(addChat(project, "main").title).toBe("New chat 2");
+  expect(addChat(project, "feature").title).toBe("New chat");
+  reopenChat(project, second);
+  expect(second.title).toBe("New chat 4");
+  expect(second.draft).toBe("Previous draft");
+  first.closed = true;
+  expect(addChat(project, "main").title).toBe("New chat");
 });
 test("search respects extension order and hidden paths", () => {
   expect(searchText("src/card-asd.gd", "card.gd")).toBe(true);

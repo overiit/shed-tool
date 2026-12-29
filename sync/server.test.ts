@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { startSync } from "./server";
 import { VERSION, compatible, serverHeaders } from "./version";
-import { ProtocolError, SyncClient, checkServer } from "./client";
+import { ProtocolError, SyncClient, checkServer, directory } from "./client";
 import { submitRunner } from "./runner-api";
 import { MessageStream } from "./stream";
 import { localS3, digest } from "./local-s3";
@@ -717,23 +717,85 @@ test("storage verifies remote objects before switching and recovers in both dire
   }
 }, 30000);
 
-test("server keys create isolated persistent projects and project invitations", async () => {
+test("the directory identifies the owner without exposing a key or reserving a second repository", async () => {
+  init();
+  const url = String(current.server.url);
+  const { key } = await request("keys", "POST", { label: "Studio" });
+  const member = await directory(url, key);
+  expect(member.owner).toBe(false);
+  expect(member.emptyRoot).toBe(current.project.id);
+  expect(JSON.stringify(member)).not.toContain(key);
+  expect((await directory(url, owner)).owner).toBe(true);
+  const versions = [
+    "https://github.com/Studio/Game.git",
+    "git@GitHub.com:studio/game",
+    "https://github.com:443/STUDIO/Game/",
+  ];
+  const results = await Promise.all(
+    versions.map((repo, id) =>
+      call("projects", "POST", { name: "Room " + id, repo }),
+    ),
+  );
+  expect(results.map((r) => r.status).sort()).toEqual([201, 409, 409]);
+  const [created] = await Promise.all(
+    results.filter((r) => r.ok).map((r) => r.json()),
+  );
+  expect((await directory(url + created.path, key)).projects).toHaveLength(2);
+  const viaProject = await fetch(new URL(created.path + "/v1/projects", url), {
+    method: "POST",
+    headers: { Authorization: "Bearer " + key },
+    body: JSON.stringify({ name: "Sneaky" }),
+  });
+  expect(viaProject.status).toBe(403);
+  const malformed = [
+    "https://localhost/a/../repo",
+    "https://a/.git",
+    "https://user:token@server/secret",
+    "file:///tmp/project",
+  ];
+  for (const repo of malformed)
+    expect(
+      (await call("projects", "POST", { name: "Invalid", repo })).status,
+    ).toBe(400);
+  for (const name of ["Game", "game"])
+    expect(
+      (
+        await call("projects", "POST", {
+          name,
+          repo: "https://studio.example/team/" + name,
+        })
+      ).status,
+    ).toBe(name === "Game" ? 201 : 409);
+  expect(
+    (
+      await call("projects", "POST", {
+        name: "Lowercase",
+        repo: "git@studio.example:team/game.git",
+      })
+    ).status,
+  ).toBe(201);
+});
+
+test("only owners create projects and members can join them", async () => {
   init();
   const { key } = await request("keys", "POST", { label: "Studio" });
   expect((await call("projects", "GET", undefined, "invalid")).status).toBe(
     401,
   );
-  const other = await request("projects", "POST", { name: "Kitchen" }, key);
   expect(
-    (await call("projects", "POST", { name: "kitchen" }, key)).status,
-  ).toBe(409);
+    (await call("projects", "POST", { name: "Kitchen" }, key)).status,
+  ).toBe(403);
+  const other = await request("projects", "POST", { name: "Kitchen" });
+  expect((await call("projects", "POST", { name: "kitchen" })).status).toBe(
+    409,
+  );
   expect(
     (
       await call(
         "projects",
         "POST",
         { name: "No", repo: "https://password@host/repo" },
-        key,
+        owner,
       )
     ).status,
   ).toBe(400);
@@ -856,5 +918,5 @@ test("pre-directory server keeps its identity, media, keys, events and invitatio
   expect(joined.projectId).toBe(original.id);
   expect(
     (await call("projects", "POST", { name: "Studio" }, joined.key)).status,
-  ).toBe(201);
+  ).toBe(403);
 });
