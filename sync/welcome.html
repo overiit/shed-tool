@@ -8,167 +8,324 @@
       :root {
         color-scheme: dark;
         font:
-          16px/1.55 system-ui,
+          16px/1.48 system-ui,
           sans-serif;
-        background: #141414;
+        background: #151514;
         color: #f6f2ec;
+        --muted: #c0bdb7;
+        --line: #3a3936;
+        --gold: #efb567;
       }
       body {
+        max-width: 39rem;
         margin: 0 auto;
-        max-width: 32rem;
-        padding: clamp(2rem, 10vh, 7rem) 1.5rem;
+        padding: clamp(1.25rem, 5vh, 4rem) 1.25rem;
+        overflow-wrap: anywhere;
       }
       header,
-      footer {
+      .address {
         display: flex;
         align-items: center;
-        gap: 0.6rem;
         flex-wrap: wrap;
+        gap: 0.6rem;
       }
       header {
-        font-size: 1.15rem;
+        font-size: 1.13rem;
         font-weight: 650;
       }
       svg {
         width: 2rem;
       }
-      main {
-        padding: clamp(2.5rem, 6vh, 5rem) 0 2rem;
+      a {
+        margin-left: auto;
+        color: var(--gold);
+        font-size: 0.92rem;
+        font-weight: 500;
+        text-underline-offset: 0.18rem;
       }
       h1 {
-        font-size: clamp(1.7rem, 5vw, 2.4rem);
-        line-height: 1.15;
+        font-size: clamp(1.55rem, 5vw, 2.1rem);
         letter-spacing: -0.03em;
-        margin: 0 0 0.6rem;
+        line-height: 1.2;
+        margin: clamp(1.75rem, 4vh, 3rem) 0 1rem;
       }
-      small,
-      footer,
-      p,
-      li {
-        color: #bdb9b3;
+      .address {
+        background: #232321;
+        border: 1px solid var(--line);
+        border-radius: 0.5rem;
+        padding: 0.45rem 0.45rem 0.45rem 1rem;
       }
-      small {
-        font-size: 0.95rem;
+      #server {
+        flex: 1 1 11rem;
         user-select: all;
-        overflow-wrap: anywhere;
-      }
-      ol {
-        margin: 2rem 0;
-        padding-left: 1.25rem;
-      }
-      li {
-        padding-left: 0.35rem;
-        margin: 0.9rem 0;
-      }
-      strong {
-        font-weight: 600;
-        color: #f6f2ec;
+        font:
+          0.95rem ui-monospace,
+          monospace;
       }
       button {
         font: inherit;
         font-weight: 650;
-        border: none;
-        padding: 0.75rem 1.25rem;
-        border-radius: 0.45rem;
-        background: #efb567;
+        font-size: 0.92rem;
+        border: 0;
+        border-radius: 0.32rem;
+        background: var(--gold);
         color: #241506;
+        padding: 0.62rem 1rem;
         cursor: pointer;
       }
       button:hover {
         background: #ffcb83;
       }
-      button:focus-visible,
-      a:focus-visible {
+      :focus-visible {
         outline: 2px solid white;
         outline-offset: 4px;
       }
+      p,
       footer {
-        border-top: 1px solid #373737;
-        padding-top: 1rem;
+        color: var(--muted);
+        font-size: 0.95rem;
+        margin: 0.25rem 0 0;
+      }
+      #status {
+        font-size: 0.89rem;
+        margin: 0.6rem 0 0;
+      }
+      ol {
+        padding: 0;
+        counter-reset: step;
+        margin: 1.75rem 0 0;
+      }
+      li {
+        list-style: none;
+        position: relative;
+        padding: 0 0 1.4rem 2.85rem;
+      }
+      li::before {
+        counter-increment: step;
+        content: counter(step);
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 1.8rem;
+        line-height: 1.8rem;
+        text-align: center;
+        background: #31291f;
+        color: var(--gold);
+        border-radius: 50%;
+        font-weight: 650;
+      }
+      li:not(:last-child)::after {
+        content: "";
+        position: absolute;
+        left: 0.9rem;
+        top: 2.1rem;
+        bottom: 0.35rem;
+        border-left: 1px solid var(--line);
+      }
+      h2 {
+        margin: 0;
+        font-size: 1.06rem;
+        font-weight: 650;
+      }
+      strong {
+        font-weight: 600;
+        color: #f6f2ec;
+      }
+      details {
+        margin-top: 0.65rem;
+      }
+      summary {
+        color: var(--gold);
+        cursor: pointer;
+        font-size: 0.93rem;
+        font-weight: 550;
+        padding: 0.15rem 0;
+      }
+      details p {
         font-size: 0.9rem;
       }
-      a {
-        color: #efb567;
-        text-underline-offset: 0.18rem;
+      code {
+        user-select: all;
+        font:
+          0.92em ui-monospace,
+          monospace;
+        color: #f6f2ec;
       }
-      [role="status"] {
+      pre {
+        padding: 0.6rem 0.8rem;
+        margin: 0.45rem 0 0;
+        background: #252524;
+        white-space: pre-wrap;
+        border-radius: 0.35rem;
+      }
+      footer {
+        border-top: 1px solid var(--line);
+        padding-top: 1rem;
         font-size: 0.9rem;
       }
       @media (max-width: 28rem) {
         button {
           width: 100%;
         }
+        #server {
+          margin: 0.3rem 0.45rem;
+        }
+        .address {
+          padding: 0.45rem;
+        }
+        li {
+          padding-left: 2.4rem;
+        }
+        summary {
+          padding: 0.4rem 0;
+        }
       }
     </style>
   </head>
   <body>
-    <header>SHED_LOGO Shed Sync</header>
-    <main>
-      <h1 id="heading">Your server is running</h1>
-      <small id="server"></small>
-      <ol>
-        <li>
-          Open <strong>Server projects</strong> in Shed. If a server is already
-          listed, choose <strong>Add server</strong>.
-        </li>
-        <li id="paste">
-          Paste the server address, choose <strong>API key</strong> and enter
-          your key and nickname.
-        </li>
-        <li id="finish">
-          Choose <strong>Connect server</strong> to see your projects.
-        </li>
-      </ol>
-      <button hidden id="copy">Copy server address</button>
-      <p role="status" id="status">
-        If you received an invitation, paste the full link into Shed.
-      </p>
-    </main>
-    <footer>
-      Need the desktop app?
+    <header>
+      SHED_LOGO Shed Sync
       <a
         href="https://github.com/overiit/shed-tool/releases/latest"
         rel="noreferrer noopener"
         target="_blank"
         >Download Shed</a
       >
+    </header>
+    <main>
+      <h1 id="heading">Your server is running</h1>
+      <div class="address">
+        <span id="server"></span>
+        <button hidden id="copy">Copy server address</button>
+      </div>
+      <p role="status" id="status">
+        Sign in through the Shed desktop app. Never enter a key on this page.
+      </p>
+      <ol id="owner" role="list">
+        <li>
+          <h2>Find your owner key</h2>
+          <p>
+            New servers save a private <code>owner.key</code> file. If you
+            configured <code>SHED_OWNER_KEY</code>, use your saved key. Keep it
+            in a password manager.
+          </p>
+          <details>
+            <summary>Coolify or Docker</summary>
+            <p>
+              In Coolify, open <strong>Terminal</strong> for the running
+              <strong>sync</strong> container. Run this command only in a
+              private, unrecorded shell.
+            </p>
+            <pre><code>cat /data/owner.key; echo</code></pre>
+            <p>
+              For Docker Compose with a mounted secret, use the key you saved
+              when creating the secret. Never share terminal output.
+            </p>
+          </details>
+          <details>
+            <summary>Command line or local desktop</summary>
+            <p>
+              Open <code>.shed-sync/owner.key</code> privately on the server, or
+              look in your <code>SHED_DATA</code> folder. The manual desktop
+              server uses <code>~/.shed/servers/PORT/owner.key</code>.
+            </p>
+            <p>
+              Started a private server in Shed? Choose
+              <strong>Open server projects</strong> in Host sync to connect
+              automatically.
+            </p>
+          </details>
+        </li>
+        <li>
+          <h2>Connect in Shed</h2>
+          <p>
+            Open your project and choose <strong>Server projects</strong>.
+            Select <strong>Add server</strong> if needed. Paste the address
+            above, enter your nickname and choose <strong>API key</strong>.
+            Paste your key and select <strong>Connect server</strong>.
+          </p>
+        </li>
+        <li>
+          <h2>Share your project</h2>
+          <p>
+            Only the owner can create a server project. Choose
+            <strong>Share with server</strong>, review what to include, then
+            select <strong>Share project</strong>. Push code with Git or publish
+            a committed copy in Team sync.
+          </p>
+        </li>
+      </ol>
+      <ol id="invite" hidden role="list">
+        <li>
+          <h2>Open Shed</h2>
+          <p>
+            Choose <strong>Server projects</strong>. Select
+            <strong>Add server</strong> if you already have one.
+          </p>
+        </li>
+        <li>
+          <h2>Accept your invitation</h2>
+          <p>
+            Paste the invitation link into the server address field. Check the
+            server, enter your nickname and select
+            <strong>Accept invitation</strong>.
+          </p>
+        </li>
+        <li>
+          <h2>Open the shared project</h2>
+          <p>Choose an existing folder or download a copy if available.</p>
+        </li>
+      </ol>
+    </main>
+    <footer id="members">
+      <strong>Joining a team?</strong> Ask the owner for a private invitation
+      link or a member key. Never share the owner key. Members can access every
+      project on this server.
     </footer>
     <script nonce="SHED_NONCE">
       const byId = (id) => document.getElementById(id);
       const button = byId("copy");
       const statusLine = byId("status");
+      const local = ["127.0.0.1", "localhost", "[::1]"].includes(
+        location.hostname,
+      );
       function refresh() {
         const invite = /^#invite=[a-zA-Z0-9_-]{16,128}$/.test(location.hash);
         const invalid = !!location.hash && !invite;
+        const unsafe = !local && location.protocol !== "https:";
         const path = location.pathname
           .replace(/\/p\/[a-f0-9-]{36}\/?$/, "")
           .replace(/\/$/, "");
         const server = location.origin + path;
         byId("server").textContent = server;
-        byId("heading").textContent = invalid
-          ? "Check your invitation"
-          : invite
-            ? "Join a project in Shed"
-            : "Your server is running";
-        byId("paste").textContent = invite
-          ? "Paste the invitation link and enter your nickname."
-          : "Paste the server address, choose API key and enter your key and nickname.";
-        byId("finish").textContent = invite
-          ? "Accept the invitation. Choose your existing folder or download a copy if available."
-          : "Choose Connect server to see your projects.";
-        statusLine.textContent = invalid
-          ? "The link looks incomplete. Ask the sender for a fresh invitation."
-          : invite
-            ? "Keep this link private. Opening this page does not use it."
-            : "Keep the owner key private. Invite teammates from the app.";
+        byId("heading").textContent = unsafe
+          ? "Use a secure address"
+          : invalid
+            ? "Check your invitation"
+            : invite
+              ? "Join a project in Shed"
+              : "Your server is running";
+        statusLine.textContent = unsafe
+          ? "Ask the server owner for an HTTPS address before connecting."
+          : invalid
+            ? "The link looks incomplete. Ask the sender for a fresh invitation."
+            : invite
+              ? "Keep this link private. Opening this page does not use it."
+              : local
+                ? "This address only works on this computer. Use HTTPS on a domain to invite others."
+                : "Use this address in the Shed desktop app. No sign-in is needed here.";
         button.textContent = invite
           ? "Copy invitation link"
           : "Copy server address";
-        button.hidden = invalid;
-        document.querySelector("ol").hidden = invalid;
+        button.hidden = invalid || unsafe;
+        byId("owner").hidden = invalid || invite || unsafe;
+        byId("members").hidden = byId("owner").hidden;
+        byId("invite").hidden = !invite || unsafe;
         button.onclick = async () => {
           const value = invite
-            ? location.origin + location.pathname.replace(/\/$/, "") + location.hash
+            ? location.origin +
+              location.pathname.replace(/\/$/, "") +
+              location.hash
             : server;
           try {
             await navigator.clipboard.writeText(value);

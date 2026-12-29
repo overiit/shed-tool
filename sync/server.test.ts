@@ -1,6 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  rmSync,
+  readFileSync,
+  writeFileSync,
+  existsSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -119,6 +125,55 @@ async function request(
   if (!res.ok) throw Error(data.error);
   return data;
 }
+test("a fresh owner can publish privately and recover without exposing or trusting the key file", async () => {
+  const generated = { SHED_OWNER_KEY: "" };
+  const first = init(generated);
+  expect(first.generatedOwner).toBe(true);
+  const path = join(root, "owner.key");
+  const key = readFileSync(path, "utf8");
+  const project = await request(
+    "projects",
+    "POST",
+    { name: "Private kitchen" },
+    key,
+  );
+  const member = (await request("keys", "POST", { label: "Studio" }, key)).key;
+  expect(
+    (await call("projects", "POST", { name: "Other" }, member)).status,
+  ).toBe(403);
+  expect(
+    (await request("projects", "GET", undefined, member)).some(
+      (p: { id: string }) => p.id === project.id,
+    ),
+  ).toBe(true);
+  const home = await (await fetch(first.server.url)).text();
+  for (const value of [key, member, project.name, project.id, root])
+    expect(home.includes(value)).toBe(false);
+  await servers.pop()!.close();
+  writeFileSync(path, owner);
+  expect(serve(generated).generatedOwner).toBe(false);
+  expect((await call("session")).status).toBe(401);
+  expect((await request("session", "GET", undefined, key)).owner).toBe(true);
+  await servers.pop()!.close();
+  rmSync(path);
+  expect(serve(generated).generatedOwner).toBe(false);
+  expect(existsSync(path)).toBe(false);
+  expect((await request("session", "GET", undefined, key)).owner).toBe(true);
+  await servers.pop()!.close();
+  serve();
+  expect((await call("session", "GET", undefined, key)).status).toBe(401);
+  expect((await request("session")).owner).toBe(true);
+});
+test("a new server refuses to overwrite an existing owner file or use it for first login", () => {
+  root = mkdtempSync(join(tmpdir(), "shed-existing-key-"));
+  dirs.push(root);
+  const path = join(root, "owner.key");
+  writeFileSync(path, owner);
+  expect(() => serve({ SHED_OWNER_KEY: "" })).toThrow(
+    "No existing key was replaced",
+  );
+  expect(readFileSync(path, "utf8") === owner).toBe(true);
+});
 test("owner copies stay scoped, pinned and removable", async () => {
   init();
   const second = await request("projects", "POST", { name: "Side project" });

@@ -54,6 +54,9 @@ try {
   );
   const response = await p.goto(invite);
   assert.equal(response.status(), 200);
+  assert.equal(response.headers()["cache-control"], "no-store");
+  assert(!(await response.text()).includes(owner));
+  assert(await p.locator("#owner").isHidden());
   assert.equal(response.headers()["referrer-policy"], "no-referrer");
   assert.match(
     response.headers()["content-security-policy"],
@@ -83,12 +86,58 @@ try {
   await p.getByText("Check your invitation").waitFor();
   assert(await p.locator("button").isHidden());
   await p.goto(url.href);
+  assert(await p.locator("#invite").isHidden());
+  assert.equal(await p.locator("#owner>li").count(), 3);
+  assert.equal(await p.locator("input,form").count(), 0);
+  await p.getByText(/This address only works/).waitFor();
+  await p.setViewportSize({ width: 320, height: 680 });
+  await p.getByText("Command line or local desktop").click();
+  assert(
+    await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+  );
+  await p.screenshot({
+    path: ".context/screens/server-local.png",
+    fullPage: true,
+  });
   await p.getByText("Copy server address").click();
   assert.equal(await p.evaluate(() => window.copied), url.origin);
   await p.evaluate(() => (navigator.clipboard.writeText = undefined));
   await p.getByText("Copy server address").click();
   await p.getByText(/Copy the server address shown/).waitFor();
   assert.equal(await p.locator("#server").innerText(), url.origin);
+  const home = await (await fetch(url.origin)).text();
+  const hosted = "https://sync.example.org";
+  await p.route("**://sync.example.org/**", (r) =>
+    r.fulfill({ contentType: "text/html", body: home }),
+  );
+  await p.goto(hosted + "/?ignored=private");
+  await p.getByText("Copy server address").click();
+  assert.equal(await p.evaluate(() => window.copied), hosted);
+  await p.goto(hosted);
+  await p.getByText("Coolify or Docker").click();
+  await p.getByText("cat /data/owner.key; echo").waitFor();
+  await p.setViewportSize({ width: 375, height: 720 });
+  assert(
+    await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+  );
+  await p.screenshot({
+    path: ".context/screens/server-mobile.png",
+    fullPage: true,
+  });
+  await p.setViewportSize({ width: 1160, height: 850 });
+  await p.screenshot({
+    path: ".context/screens/server-coolify.png",
+    fullPage: true,
+  });
+  await p.getByText("Coolify or Docker").click();
+  await p.screenshot({
+    path: ".context/screens/server-home.png",
+    fullPage: true,
+  });
+  await p.goto("http://sync.example.org/");
+  await p.getByText("Use a secure address").waitFor();
+  assert(await p.locator("button").isHidden());
+  assert(await p.locator("#owner").isHidden());
   const head = await fetch(url.origin + "/p/" + id + "/", { method: "HEAD" });
   assert.equal(head.status, 200);
   assert.equal(await head.text(), "");

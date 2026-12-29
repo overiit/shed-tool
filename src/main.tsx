@@ -2602,9 +2602,9 @@ function Workbench({
             />
           </label>
           <p>
-            Connect through Team sync at http://127.0.0.1:{port}. Save the owner
-            key printed on first launch. Use an HTTPS reverse proxy for remote
-            access.
+            Open http://127.0.0.1:{port} for setup instructions. New servers save
+            owner.key in this server folder. Keep it private. Use an HTTPS
+            reverse proxy for remote access.
           </p>
           <button
             className="primary"

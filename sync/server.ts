@@ -164,13 +164,22 @@ function serve(
     db.close();
     throw new HostFailure("credential");
   }
-  if (!owner || env.SHED_OWNER_KEY) {
-    const token = env.SHED_OWNER_KEY || issue();
-    db.query(
-      "INSERT INTO keys VALUES('owner','Owner',?,1) ON CONFLICT(id) DO UPDATE SET digest=excluded.digest",
-    ).run(hash(token));
-    if (!env.SHED_OWNER_KEY)
-      console.log("Save this first-boot owner key privately: " + token);
+  const generatedOwner = !owner && !env.SHED_OWNER_KEY;
+  if (generatedOwner || env.SHED_OWNER_KEY) {
+    try {
+      const token =
+        env.SHED_OWNER_KEY || createOwnerKey(join(root, "owner.key"));
+      db.query(
+        "INSERT INTO keys VALUES('owner','Owner',?,1) ON CONFLICT(id) DO UPDATE SET digest=excluded.digest",
+      ).run(hash(token));
+    } catch {
+      db.close();
+      throw Error(
+        generatedOwner
+          ? "Cannot create a private owner.key. Check the data folder for an existing key and verify write access and hard link support. No existing key was replaced."
+          : "Cannot set the server owner key. Check write access and use a unique secret.",
+      );
+    }
   }
   const grant = (label: string, key = issue()) => {
     const id = randomUUID();
@@ -1087,6 +1096,7 @@ function serve(
   });
   return {
     server,
+    generatedOwner,
     project,
     collect,
     async close() {
@@ -1111,18 +1121,24 @@ function serve(
 }
 class HostFailure extends Error {}
 
-function createOwnerKey(path: string) {
-  const pending = path + ".tmp";
-  if (existsSync(pending) && lstatSync(pending).isFile()) unlinkSync(pending);
+function createOwnerKey(path: string, managed = false) {
+  const token = randomBytes(32).toString("hex");
+  const pending = path + (managed ? "" : "." + randomUUID()) + ".tmp";
+  if (managed && existsSync(pending) && lstatSync(pending).isFile())
+    unlinkSync(pending);
   const file = openSync(pending, "wx", 0o600);
   try {
-    writeFileSync(file, randomBytes(32).toString("hex"));
-    fsyncSync(file);
+    try {
+      writeFileSync(file, token);
+      fsyncSync(file);
+    } finally {
+      closeSync(file);
+    }
+    linkSync(pending, path);
   } finally {
-    closeSync(file);
+    unlinkSync(pending);
   }
-  linkSync(pending, path);
-  unlinkSync(pending);
+  return token;
 }
 async function managedServer() {
   const input = createInterface({ input: process.stdin });
@@ -1139,7 +1155,7 @@ async function managedServer() {
   if (!existsSync(path)) {
     if (existsSync(join(folder, "shed.sqlite")))
       throw new HostFailure("credential");
-    createOwnerKey(path);
+    createOwnerKey(path, true);
   }
   let info = lstatSync(path);
   if (info.nlink === 2 && existsSync(path + ".tmp")) {
@@ -1209,6 +1225,17 @@ if (import.meta.main && process.argv.slice(2).includes("--managed")) {
     }
     process.exit(0);
   }
-  const { server } = startSync(process.env);
+  const { server, generatedOwner } = startSync(process.env);
   console.log("Shed sync at " + server.url);
+  if (generatedOwner) {
+    console.log(
+      "Private owner key saved to " +
+        (process.env.SHED_DATA
+          ? "owner.key in the server data folder."
+          : ".shed-sync/owner.key."),
+    );
+    console.log(
+      "Open the server address for setup instructions. Save the key privately. Never send it to teammates.",
+    );
+  }
 }

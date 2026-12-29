@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID, createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, statSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { tmpdir } from "node:os";
 import { strict as assert } from "node:assert";
@@ -13,8 +13,8 @@ const exe = resolve(
     "out/shed-sync" + (process.platform === "win32" ? ".exe" : ""),
 );
 const data = mkdtempSync(join(tmpdir(), "shed-sync-test-"));
-const key = randomUUID(),
-  content = Buffer.from(randomUUID());
+let key = bucket ? randomUUID() : undefined;
+const content = Buffer.from(randomUUID());
 const hash = createHash("sha256").update(content).digest("hex");
 const env = Object.fromEntries(
   Object.entries(process.env).filter(([k]) => !k.startsWith("SHED_")),
@@ -35,11 +35,19 @@ if (bucket) {
 async function run(restart) {
   const server = spawn(exe, [], {
     cwd: data,
-    env: { ...env, SHED_OWNER_KEY: key, SHED_PORT: "0", SHED_DATA: data },
-    stdio: ["ignore", "pipe", "inherit"],
+    env: {
+      ...env,
+      SHED_OWNER_KEY: bucket ? key : undefined,
+      SHED_PORT: "0",
+      SHED_DATA: data,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
   });
   const exit = once(server, "exit");
+  let log = "";
+  for (const stream of [server.stdout, server.stderr])
+    stream.on("data", (chunk) => (log += chunk));
   const lines = createInterface({ input: server.stdout });
   try {
     const [line] = await Promise.race([
@@ -50,6 +58,19 @@ async function run(restart) {
     ]);
     const url = new URL(line.split(" at ")[1]);
     assert.equal(url.hostname, "127.0.0.1");
+    if (!bucket) {
+      const path = join(data, "owner.key");
+      const token = readFileSync(path, "utf8");
+      assert(/^[a-f0-9]{64}$/.test(token));
+      if (process.platform !== "win32")
+        assert.equal(statSync(path).mode & 0o777, 0o600);
+      if (restart) assert(token === key);
+      else key = token;
+    }
+    const home = await (await fetch(url)).text();
+    assert(!home.includes(key));
+    assert(home.includes("Connect in Shed"));
+    assert.equal((await fetch(new URL("owner.key", url))).status, 404);
     const request = async (path, method = "GET", body) => {
       const response = await fetch(new URL("v1/" + path, url), {
         method,
@@ -60,7 +81,8 @@ async function run(restart) {
       assert(response.ok, path + " " + response.status);
       return response;
     };
-    const { project, storage } = await (await request("session")).json();
+    const { project, storage, owner } = await (await request("session")).json();
+    assert.equal(owner, true);
     assert.equal(storage, bucket ? "S3 compatible" : "Server disk");
     const scope = "projects/" + project.id + "/";
     if (!restart) {
@@ -104,6 +126,9 @@ async function run(restart) {
       server.kill();
       await exit;
     }
+    if (key)
+      assert(!log.includes(key), "Credential appeared in startup output.");
+    if (!restart && !bucket && key) assert(log.includes("owner.key"));
   }
 }
 try {
