@@ -1,3 +1,4 @@
+import { objectPath } from "./model-part";
 import type { Chat, Message } from "./state";
 import { localFile } from "./files";
 export function chipsForThread(chat: Chat, rows: Message[]) {
@@ -7,7 +8,14 @@ export function chipsForThread(chat: Chat, rows: Message[]) {
     chat.branch,
     ...rows.map((row) => "**" + row.author + "**\n" + row.text),
     ...files.map((a) =>
-      [a.source || a.name, a.mark?.label, a.mark?.note].join(" "),
+      [
+        a.source || a.name,
+        a.mark?.label,
+        a.mark?.object && objectPath(a.mark.object),
+        a.mark?.note,
+      ]
+        .filter(Boolean)
+        .join(" "),
     ),
   ].join("\n\n");
   return [

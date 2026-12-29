@@ -1,3 +1,6 @@
+import { modelPeers } from "./model-peers";
+import { chipsForThread } from "../src/context";
+import { modelDigest, objectPath, verifyModel } from "../src/model-part";
 import { expect, test } from "bun:test";
 import {
   noteMark,
@@ -118,4 +121,71 @@ test("legacy recipients keep a readable timestamp when pin data is omitted", () 
   expect(legacy.text).toBe("[tray.wav @ 0:01.75]\nReview fade");
   expect(localNote(legacy.text, readPin(legacy.pin))).toBe(legacy.text);
   expect(localNote(wire.text, readPin(wire.pin))).toBe("Review fade");
+});
+
+test("model notes validate the scene path and distinguish instances", async () => {
+  const file = new File(["demo"], "tray.glb");
+  const digest = await modelDigest(await file.arrayBuffer());
+  const part = { path: "scene/0/1", digest, label: "Tray #2", instance: 0 };
+  const pin = { image: 0, name: file.name, object: part };
+  expect(readPin(pin)).toEqual(pin);
+  expect(noteMark(pin, "test").part).toBe("Tray #2");
+  expect(objectPath(part)).toBe("scene/0/1/instance/0");
+  expect(draftKey({ ...view, draft: pin })).not.toBe(
+    draftKey({ ...view, draft: { ...pin, object: { ...part, instance: 1 } } }),
+  );
+  for (const invalid of [
+    { ...pin, time: 0 },
+    { ...pin, y: 1 },
+    { ...pin, name: "other.png" },
+    ...[
+      { path: "scene/../1" },
+      { path: "scene/01/2" },
+      { instance: -1 },
+      { instance: 0.1 },
+      { label: "a\nb" },
+      { digest: "other" },
+    ].map((value) => ({ ...pin, object: { ...part, ...value } })),
+  ])
+    expect(readPin(invalid)).toBeUndefined();
+  const item = { url: "", name: file.name, file };
+  expect(await verifyModel(item, part)).toBe(file);
+  await expect(
+    verifyModel({ ...item, file: new File(["new"], file.name) }, part),
+  ).rejects.toThrow("model changed");
+});
+
+test("object notes sync both ways without redistributing the model", async () => {
+  const { alice, bob, chat, source, events } = modelPeers();
+  const object = { label: "Cup #3", path: "scene/0/2", digest: "1".repeat(64) };
+  const pin = { image: 0, name: "counter.glb", object };
+  const note = alice.postComment(chat, source.id, "Adjust base", [], { pin });
+  if (!note) throw Error("Note missing");
+  await alice["pending"];
+  expect(events).toHaveLength(2);
+  await bob["receive"](bob.client!, events);
+  const view = { thread: chat.id, parent: source.id, ...pin };
+  const shared = bob.p.chats.find((c) => c.id === chat.id)!;
+  const [entry] = pinsFor(bob.p.messages, view);
+  expect(entry.point).toEqual(pin);
+  expect(entry.row.text).toBe("Adjust base");
+  expect(shared.attachments).toHaveLength(0);
+  bob.postComment(shared, note.id, "Keep the rim.");
+  bob.postComment(shared, note.id, "Marked done", [], { resolved: true });
+  await bob["pending"];
+  await alice["receive"](alice.client!, events);
+  const [review] = pinsFor(alice.p.messages, view);
+  expect(review.done).toBe(true);
+  expect(review.replies[0].author).toBe("Bob");
+  expect(chat.attachments).toHaveLength(0);
+  const chips = chipsForThread(chat, [
+    {
+      ...note,
+      attachments: [
+        { name: pin.name, url: "", mark: noteMark(pin, note.text) },
+      ],
+    },
+  ]);
+  expect(await chips[0].file!.text()).toContain(object.path);
+  expect(events).toHaveLength(4);
 });
