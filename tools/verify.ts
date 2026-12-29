@@ -5,7 +5,7 @@ const files = git("ls-files", "--cached", "-z").split("\0").filter(Boolean);
 let errors = 0;
 for (const path of files) {
   if (
-    /^docs\/images\/(chat|files|changes|design|prompts|actions)\.png$/.test(
+    /^docs\/images\/(chat|files|changes|design|prompts|actions|reviews\/[a-z0-9-]+)\.png$/.test(
       path,
     )
   ) {
