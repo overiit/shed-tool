@@ -1,7 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { confirmAction } from "./confirm";
 import { call } from "./native";
-import { base, invitationAddress, localAddress, inviteLink } from "./hosts";
+import {
+  base,
+  invitationAddress,
+  privateAddress,
+  localAddress,
+  inviteLink,
+} from "./hosts";
 import { Storage } from "./Storage";
 import { Diagnostics, Playtests } from "./ServerTools";
 import { describeVersion, compatible } from "../sync/version";
@@ -139,6 +145,7 @@ export function OwnerTools({
   const [custom, setCustom] = useState("");
   const local = localAddress(client.config.url);
   const [domain, setDomain] = useState("");
+  const check = useRef<AbortController>(undefined);
   const [issued, setIssued] = useState<Grant>();
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState("");
@@ -148,6 +155,7 @@ export function OwnerTools({
   };
   useEffect(() => {
     void refresh().catch((e) => setError(errorText(e)));
+    return () => check.current?.abort();
   }, [client, compact]);
   async function run(action: () => Promise<void>) {
     setError("");
@@ -163,7 +171,13 @@ export function OwnerTools({
   }
   async function issue() {
     if (mode === "Invitation") {
-      const address = await invitationAddress(client.config.url, domain);
+      const controller = (check.current = new AbortController());
+      const address = await invitationAddress(
+        client.config.url,
+        domain,
+        controller.signal,
+      );
+      controller.signal.throwIfAborted();
       const { code, expires } = await client.invite(label.trim());
       setIssued({ kind: mode, value: code, expires, address });
     } else {
@@ -224,15 +238,19 @@ export function OwnerTools({
             </div>
           )}
           <p style={muted}>
-            {issued.expires
-              ? "Send the link privately. Paste it in Server projects on the receiving device."
-              : "Save the key and server address privately before leaving this screen."}
+            {issued.address && privateAddress(issued.address)
+              ? "This link may require your network or VPN. Share it privately."
+              : issued.address && localAddress(issued.address)
+                ? "To invite another computer, first set up an HTTPS address."
+                : issued.expires
+                  ? "Send the link privately. Paste it in Server projects on the receiving device."
+                  : "Save the key and server address privately before leaving this screen."}
           </p>
           <div className="row wrap">
             {!compact && (
               <button
                 className="outline"
-                onClick={() => copy(client.config.url)}
+                onClick={() => copy(issued.address || client.config.url)}
               >
                 <Clipboard />
                 Address
@@ -316,8 +334,15 @@ export function OwnerTools({
               />
             </label>
           )}
-          {local && mode === "Invitation" && (
-            <details>
+          {mode === "Invitation" && (
+            <details
+              onToggle={(e) => {
+                if (!e.currentTarget.open && !busy) {
+                  setDomain("");
+                  setError("");
+                }
+              }}
+            >
               <summary>Use an existing HTTPS address</summary>
               <label>
                 Public server address
@@ -333,8 +358,9 @@ export function OwnerTools({
                 />
               </label>
               <small>
-                For a domain you already set up. Shed checks both addresses
-                before creating a link. Your key stays on this connection.
+                For a domain you already set up. Shed checks that it reaches
+                this server from your computer without sending the owner key.
+                Teammates still need network access.
               </small>
             </details>
           )}

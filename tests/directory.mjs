@@ -79,7 +79,12 @@ try {
             .getByText(/Enter the HTTPS address/)
             .waitFor({ state: "hidden" });
           await snap("invitation-address");
-          await label("Public server address").fill("");
+          await p.getByText("Use an existing HTTPS address").click();
+          await p.waitForFunction(
+            () =>
+              document.querySelector(".inviteMember input[type=url]")?.value ===
+              "",
+          );
           await btn("Create invitation");
           await p
             .getByRole("button", { name: "Copy invitation link" })

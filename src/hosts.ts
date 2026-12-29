@@ -1,5 +1,5 @@
 import { get, update } from "idb-keyval";
-import { request, projectUrl, type Config } from "../sync/client";
+import { HttpError, request, projectUrl, type Config } from "../sync/client";
 
 export type Host = Pick<Config, "key" | "nickname" | "url">;
 const store = "shed.hosts.v1";
@@ -34,6 +34,17 @@ export function localAddress(url: string) {
     name === "0.0.0.0" ||
     name === "[::]" ||
     /^127\.\d+\.\d+\.\d+$/.test(name)
+  );
+}
+
+export function privateAddress(url: string) {
+  const host = new URL(url).hostname;
+  return (
+    /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.|\[f(?:[cd]|e[89ab]))/.test(
+      host,
+    ) ||
+    host.endsWith(".local") ||
+    (!host.includes(".") && !host.includes(":") && !localAddress(url))
   );
 }
 
@@ -76,13 +87,26 @@ export async function invitationAddress(
       throw Error();
     return data.instance as string;
   }
-  const [a, b] = await Promise.all([instance(address), instance(target)]).catch(
-    () => {
+  async function check(url: string, label: string) {
+    try {
+      return await instance(url);
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (error instanceof HttpError && [401, 403, 404].includes(error.code))
+        throw Error(
+          "Update Shed Sync or check access to the " +
+            label +
+            " to verify this link.",
+        );
       throw Error(
-        "Cannot verify the address. Check the domain and HTTPS proxy, and update Shed Sync if needed.",
+        "Cannot reach the " + label + ". Check the connection and HTTPS proxy.",
       );
-    },
-  );
+    }
+  }
+  const [a, b] = await Promise.all([
+    check(address, "connected server"),
+    check(target, "invitation address"),
+  ]);
   if (a !== b)
     throw Error(
       "That address reaches a different Shed server. No invitation was created.",
