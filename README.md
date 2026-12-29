@@ -97,6 +97,10 @@ See the [installation guide](docs/install.md) for commands, checksums, unsigned 
 
 Use **Play current version** under the latest agent reply to launch files saved in this workspace, including uncommitted changes. This runs the current checkout even if the reply is older. For other apps, choose **Set up run** and review a development command first.
 
+The branch beside Play identifies the workspace. Save editor drafts before testing. Choose **Log** or **View error** to inspect a run without restarting it. When the latest reply is out of view, look in **Project actions**.
+
+The change count comes from the last Git check. Chat results describe a past run. Shed can flag a different commit, branch or number of changed files here. Editing the same file again can leave the count unchanged. Rerun tests after editing.
+
 After a local run, build, test or playtest ends, choose **Run report** by its results or in the terminal. Review the action name, last known Git state, time and outcome. Terminal output is optional. Check the filtered excerpt for sensitive data before attaching. **Attach to chat** adds a text file to your draft without sending it. Closing the terminal removes that run from the picker.
 
 Choose **Create task** in a run report to record steps, expected behavior and observations. Only a title is required. You can include the last known revision and the selected run's result. Review the task before adding it to **To do**. Connected projects queue the task for team sync. If disconnected, save locally and select the task in **Team sync > Share local changes** after reconnecting. Creating a task keeps the edited report open. This action never copies chat content, the edited report or terminal output, and never starts an agent. Private chats and their runs cannot create tasks from reports.
