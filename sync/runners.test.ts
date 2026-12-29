@@ -207,6 +207,65 @@ test("owner can expire a code and narrow device permissions but cannot exceed th
     "cancelled",
   );
 });
+test("idle runners wake for work and reauthenticate before receiving it", async () => {
+  const owner = setup();
+  const { code } = await runnerCall(owner, "pair", {});
+  const { id, key } = await runnerCall({ ...owner, key: "" }, "redeem", {
+    code,
+    name: "Linux",
+    platform: "linux",
+    actions: ["Build"],
+  });
+  const runner = { url: owner.url, key };
+  expect(await runnerCall(runner, "next", { wait: true })).toMatchObject({
+    approved: false,
+  });
+  await runnerCall(owner, "approve", { id });
+  expect((await runnerCall(runner, "next", {})).pollAgain).toBeUndefined();
+  const wait = () => [
+    runnerCall(runner, "next", { wait: true }),
+    runnerCall(runner, "next", { wait: true }),
+  ];
+  const started = performance.now();
+  const waiting = wait();
+  expect((await Promise.race(waiting)).pollAgain).toBeUndefined();
+  const job = {
+    device: id,
+    id: crypto.randomUUID(),
+    head: "0".repeat(40),
+    tree: "0".repeat(40),
+    patch: "",
+    kind: "action",
+    action: "Build",
+  };
+  await runnerCall(owner, "submit", job);
+  expect((await Promise.all(waiting)).find((r) => r.pollAgain)).toEqual({
+    approved: true,
+    task: null,
+    pollAgain: true,
+  });
+  expect(performance.now() - started).toBeLessThan(1500);
+  expect((await runnerCall(runner, "next", { wait: true })).task.id).toBe(
+    job.id,
+  );
+  await runnerCall(owner, "cancel", { id: job.id });
+  expect(
+    (await runnerCall(runner, "next", { wait: true, actions: ["Build"] }))
+      .pollAgain,
+  ).toBe(true);
+  const revoking = performance.now();
+  const revoked = wait();
+  expect((await Promise.race(revoked)).pollAgain).toBeUndefined();
+  await runnerCall(owner, "revoke", { id });
+  expect((await Promise.all(revoked)).find((r) => r.cancel)).toEqual({
+    approved: false,
+    cancel: true,
+  });
+  expect(performance.now() - revoking).toBeLessThan(1500);
+  await expect(runnerCall(runner, "next", { wait: true })).rejects.toThrow(
+    "revoked",
+  );
+});
 test("one-use pairing, per-runner access and cancellation", async () => {
   const owner = setup();
   const anonymous = { ...owner, key: "" };

@@ -481,13 +481,6 @@ async function runJob(
     note("Checking the workspace files", "checking");
     const checkoutGit = (...args: string[]) =>
       runGitProcess("git", args, root, undefined, signal);
-    if (work.kind === "action") {
-      const flags = await checkoutGit("ls-files", "-v", "-z");
-      if (/(?:^|\0)[Sa-z] /.test(flags))
-        throw Error(
-          "Builds need a complete checkout. Pair a full clone without sparse checkout, skip-worktree or assume-unchanged flags.",
-        );
-    }
     async function cleanAction() {
       if (work.kind !== "action" || work.patch) return false;
       const state = await checkoutGit(
@@ -507,6 +500,35 @@ async function runJob(
       ).split(/\r?\n/);
       return head === work.head && tree === work.tree;
     }
+    const listAssets = () =>
+      checkoutGit(
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        "--",
+        ":(attr:filter=lfs)",
+      );
+    let clean = false;
+    let checkedAssets: string | undefined;
+    if (work.kind === "action") {
+      const [flags, state, assets] = await Promise.allSettled([
+        checkoutGit("ls-files", "-v", "-z"),
+        cleanAction(),
+        work.patch ? undefined : listAssets(),
+      ]);
+      signal.throwIfAborted();
+      if (flags.status === "rejected") throw flags.reason;
+      if (/(?:^|\0)[Sa-z] /.test(flags.value))
+        throw Error(
+          "Builds need a complete checkout. Pair a full clone without sparse checkout, skip-worktree or assume-unchanged flags.",
+        );
+      if (state.status === "rejected") throw state.reason;
+      if (assets.status === "rejected") throw assets.reason;
+      clean = state.value;
+      if (clean) checkedAssets = assets.value;
+    }
     const snapshot = work.patch
       ? await workerGit(
           worker,
@@ -519,7 +541,7 @@ async function runJob(
           },
           signal,
         )
-      : (await cleanAction())
+      : clean
         ? work
         : await workerGit(worker, root, "runnerSnapshot", {}, signal);
     if (snapshot.head !== work.head || snapshot.tree !== work.tree)
@@ -549,15 +571,7 @@ async function runJob(
       await ignored(output, true);
     }
     if (work.kind === "action") {
-      const assets = await checkoutGit(
-        "ls-files",
-        "-z",
-        "--cached",
-        "--others",
-        "--exclude-standard",
-        "--",
-        ":(attr:filter=lfs)",
-      );
+      const assets = checkedAssets ?? (await listAssets());
       if (assets) note("Checking Git LFS assets");
       for (const name of assets.split("\0")) {
         signal.throwIfAborted();
@@ -977,10 +991,19 @@ export async function runRunner(argv: string[]) {
           );
           verified = true;
         }
-        const response = await runnerCall(
+        const response: {
+          approved: boolean;
+          pollAgain?: boolean;
+          task?: RunnerJob;
+          sender: string;
+          reuse?: boolean;
+        } = await runnerCall(
           config,
           "next",
-          announced ? {} : { actions: names, builds },
+          {
+            wait: true,
+            ...(announced ? {} : { actions: names, builds }),
+          },
           controller.signal,
         );
         if (!response.approved) {
@@ -1037,7 +1060,7 @@ export async function runRunner(argv: string[]) {
             response.reuse === true,
           );
           if (v.once) break;
-        } else await delay(800);
+        } else if (response.pollAgain !== true) await delay(800);
       } catch (e) {
         if (e instanceof HttpError && [401, 403, 426].includes(e.code)) throw e;
         if (verified && !controller.signal.aborted)
