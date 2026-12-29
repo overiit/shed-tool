@@ -333,14 +333,14 @@ export async function hostProject(owner, home, screen = "host") {
   return key;
 }
 
-export async function connectPeer(peer, key) {
+export async function connectPeer(peer, key, entry = "Server projects") {
   const account = await fetch("http://127.0.0.1:4320/v1/keys", {
     method: "POST",
     headers: { authorization: "Bearer " + key },
     body: JSON.stringify({ label: "Reviewer" }),
   }).then((r) => r.json());
   assert(account.key);
-  await peer.button("Server projects");
+  await peer.button(entry);
   await peer.fill("Server address", "http://127.0.0.1:4320");
   await peer.button("API key");
   await peer.fill("API key", account.key);

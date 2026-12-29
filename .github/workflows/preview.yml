@@ -149,6 +149,8 @@ jobs:
           node tests/play-context.mjs
           node tests/build-help.mjs
           node tests/idea-budget.mjs
+          node tests/idea-choice.mjs
+          node tests/share-direct.mjs
           node tests/overlap.mjs
           node tests/sync-restart.mjs
           node tests/storage-usage.mjs

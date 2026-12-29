@@ -53,18 +53,28 @@ await linuxTest(async (home) => {
     "origin",
     "git@example.invalid:studio/kitchen.git",
   );
-  const peer = await desktop(second, copy);
-  await connectPeer(peer, key);
-  await wait("matched project", () =>
-    peer.execute(() => {
-      const row = [...document.querySelectorAll(".serverProject")].find(
-        (el) => el.innerText.includes("Link project") && !el.disabled,
-      );
-      if (!row) return false;
-      row.click();
-      return true;
-    }),
+  const peerGit = gitFor(second, copy);
+  const readme = join(copy, "readme.txt");
+  writeFileSync(readme, "Local menu");
+  peerGit("add", "readme.txt");
+  peerGit(
+    "-c",
+    "user.name=Robin",
+    "-c",
+    "user.email=robin@example.test",
+    "commit",
+    "-m",
+    "Adjust menu",
   );
+  const head = peerGit("rev-parse", "HEAD");
+  writeFileSync(readme, "Unpublished edit");
+  peerGit("add", "readme.txt");
+  writeFileSync(readme, "Still editing");
+  writeFileSync(join(copy, "notes.txt"), "Personal notes");
+  const before = peerGit("status", "--porcelain");
+  assert.match(before, /MM readme/);
+  const peer = await desktop(second, copy);
+  await connectPeer(peer, key, "Share");
   await wait("matching folder", () =>
     peer.execute(
       (path) =>
@@ -153,7 +163,11 @@ await linuxTest(async (home) => {
     readFileSync(join(expected, "readme.txt"), "utf8"),
     "Test kitchen",
   );
-  assert.equal(git("-C", copy, "status", "--porcelain"), "");
+  assert.equal(peerGit("status", "--porcelain"), before);
+  assert.equal(peerGit("rev-parse", "HEAD"), head);
+  assert.equal(peerGit("show", ":readme.txt"), "Unpublished edit");
+  assert.equal(readFileSync(readme, "utf8"), "Still editing");
+  assert.equal(readFileSync(join(copy, "notes.txt"), "utf8"), "Personal notes");
 
   await stopHost(owner);
   assert.equal(git("status", "--porcelain"), "");
