@@ -8,7 +8,7 @@ on:
       - "src/**"
       - "src-tauri/**"
       - "sync/**"
-      - "tests/linux-desktop.mjs"
+      - "tests/linux-*.mjs"
       - "tools/build.ts"
       - "bun.lock"
 
@@ -43,6 +43,8 @@ jobs:
       - run: bun build --compile sync/server.ts --outfile src-tauri/target/debug/shed-sync
       - name: Open a project, start sync and add a task
         run: xvfb-run -a -s "-screen 0 1600x1080x24" dbus-run-session -- node tests/linux-desktop.mjs
+      - name: Send selected work and pull it on another desktop
+        run: xvfb-run -a -s "-screen 0 1600x1080x24" dbus-run-session -- node tests/linux-git-flow.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: success()
         with:
