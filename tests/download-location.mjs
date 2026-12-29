@@ -58,7 +58,7 @@ await browserFixture("join-browser", async (p, open, origin) =>
     await project("kitchen").getByText("Link project").click();
     await p.waitForFunction(
       () =>
-        document.querySelector('input[aria-label="Local checkout"]')?.value ===
+        document.querySelector('output[aria-label="Local checkout"]')?.value ===
         "/studio/kitchen",
     );
     await click("Back");
