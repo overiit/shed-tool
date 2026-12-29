@@ -49,6 +49,14 @@ func _ready():
       "@echo off\r\ntype version.txt\r\nping -n 40 127.0.0.1 >nul\r\n",
     );
     git("add", ".");
+    git(
+      "update-index",
+      "--add",
+      "--cacheinfo",
+      "100644",
+      git("rev-parse", ":project.godot").trim(),
+      "addons/demo/project.godot",
+    );
     git("commit", "-m", "Light the kitchen at dusk");
     const head = git("rev-parse", "HEAD");
     git("clone", "--quiet", ".", origin);
@@ -99,7 +107,11 @@ func _ready():
     await btn("Continue");
     await p.getByText("Adjust the window reflections").waitFor();
     await p.getByText("Adjust the window reflections").click();
-    await p.locator(".primaryTest select").selectOption("custom");
+    const project = p.locator(".primaryTest select").last();
+    assert.equal(await project.inputValue(), ".");
+    await project.selectOption("addons/demo");
+    assert.equal(await project.inputValue(), "addons/demo");
+    await p.locator(".primaryTest select").first().selectOption("custom");
     await p.locator(".primaryTest textarea").fill("test-lighting.cmd");
     await snap("primary-preview");
     await btn("Test version");
@@ -108,6 +120,25 @@ func _ready():
       .getByText("Cancel")
       .click();
     assert.equal(previews().length, 0);
+    await p
+      .locator(".primaryTest textarea")
+      .fill('echo Unexpected > "%TEMP%\\cancelled.txt"');
+    await btn("Test version");
+    await btn("Continue");
+    await p
+      .locator(".xterm-rows:visible")
+      .getByText(/Preparing a temporary/)
+      .first()
+      .waitFor();
+    await title("End session");
+    await delay(500);
+    for (let n = 0; n < 60 && previews().length; n++) await delay(150);
+    assert.ok(!existsSync(join(tmp, "cancelled.txt")));
+    assert.equal(previews().length, 0);
+    await open();
+    await p.getByText("Adjust the window reflections").click();
+    await p.locator(".primaryTest select").first().selectOption("custom");
+    await p.locator(".primaryTest textarea").fill("test-lighting.cmd");
     await btn("Test version");
     await btn("Continue");
     await p

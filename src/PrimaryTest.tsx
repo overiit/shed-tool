@@ -4,8 +4,15 @@ import { git } from "./native";
 import { confirmAction } from "./confirm";
 import type { PrimaryRun, Program } from "./terminal";
 
-type Tip = { sha: string; title: string; date: string; godot?: string };
-type Info = { local: Tip; remote?: Tip; tracking?: string };
+type Tip = {
+  sha: string;
+  title: string;
+  date: string;
+  projects: string[];
+  missing: number;
+  size: number;
+};
+type Info = { local: Tip; remote?: Tip; tracking?: string; relation?: string };
 export const previewTitle = "Test primary version";
 
 export function PrimaryTest({
@@ -60,7 +67,59 @@ export function PrimaryTest({
   const tracking = info?.tracking;
   const source = tracking?.replace(/^refs\/remotes\//, "");
   const tip = remote ? info?.remote : info?.local;
-  const command = useCommand || !tip?.godot;
+  const [picked, pickProject] = useState("");
+  const godot = tip?.projects.includes(picked) ? picked : tip?.projects[0];
+  const command = useCommand || !godot;
+  const missing = tip
+    ? tip.missing +
+      " missing Git LFS asset" +
+      (tip.missing === 1 ? "" : "s") +
+      " (" +
+      (tip.size < 1024
+        ? tip.size + " bytes"
+        : Math.ceil((tip.size / 1024 / 1024) * 10) / 10 + " MB") +
+      ")"
+    : "";
+  async function download() {
+    if (
+      !tip ||
+      !(await confirmAction(
+        "Download " +
+          missing +
+          " from the configured Git LFS server for " +
+          tip.sha.slice(0, 10) +
+          "? This only updates the local asset cache.",
+      ))
+    )
+      return;
+    if (!mounted.current) return;
+    setBusy("Downloading assets...");
+    setStatus("");
+    setError("");
+    try {
+      const data = await git<Info>(root, "primaryAssets", {
+        branch,
+        tracking,
+        sha: tip.sha,
+        remote,
+        approved: true,
+      });
+      if (!mounted.current) return;
+      setInfo(data);
+      const downloaded = remote ? data.remote : data.local;
+      if (downloaded?.sha !== tip.sha)
+        setError("The branch changed. Review the new version before testing.");
+      else if (downloaded.missing)
+        setError(
+          "Some assets are still missing. Check the Git LFS server and local cache.",
+        );
+      else setStatus("Assets downloaded.");
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy("");
+    }
+  }
   const canPin = !!engine?.endsWith("_win64.exe") && !!before.trim();
   const staged = canPin && pin && !command;
   async function check() {
@@ -90,7 +149,8 @@ export function PrimaryTest({
       setStatus(
         data.remote?.sha === data.local.sha
           ? "Up to date. Both versions match."
-          : "The server version differs. Choose which one to test.",
+          : (data.relation || "The versions differ.") +
+              " Choose which one to test.",
       );
       refresh();
     } catch (e) {
@@ -110,7 +170,7 @@ export function PrimaryTest({
           before.trim(),
           engine,
           "Import and play " +
-            (tip.godot === "." ? "from the project root" : tip.godot),
+            (godot === "." ? "from the project root" : godot),
         ]
           .filter(Boolean)
           .join("\n");
@@ -137,7 +197,7 @@ export function PrimaryTest({
         pin: staged,
       },
       command ? cmd.trim() : undefined,
-      command ? undefined : { name: "preview", args: [tip.godot!], engine },
+      command ? undefined : { name: "preview", args: [godot!], engine },
     );
   }
   return (
@@ -187,7 +247,26 @@ export function PrimaryTest({
                   </label>
                 ),
             )}
-            {tip.godot && (
+            {tip.missing > 0 && (
+              <div role="status" className="row">
+                <small className="grow">
+                  {missing}
+                  {!source &&
+                    ". Link this branch to a remote to download them."}
+                </small>
+                {source && (
+                  <button
+                    className="outline"
+                    disabled={!!busy}
+                    onClick={download}
+                  >
+                    <Download />
+                    Download assets
+                  </button>
+                )}
+              </div>
+            )}
+            {godot && (
               <label>
                 How to run
                 <select
@@ -215,10 +294,24 @@ export function PrimaryTest({
               </label>
             ) : (
               <>
+                {tip.projects.length > 1 && (
+                  <label>
+                    Godot project
+                    <select
+                      value={godot}
+                      onChange={(e) => pickProject(e.target.value)}
+                    >
+                      {tip.projects.map((path) => (
+                        <option key={path} value={path}>
+                          {path === "." ? "Project root" : path}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <small>
                   {engine
-                    ? engine +
-                      (tip.godot === "." ? "" : " (folder: " + tip.godot + ")")
+                    ? engine + (godot === "." ? "" : " (folder: " + godot + ")")
                     : "Select a Godot executable in Project actions first."}
                 </small>
                 <details open={!!prepare || undefined}>
@@ -265,7 +358,9 @@ export function PrimaryTest({
         <button onClick={close}>Cancel</button>
         <button
           className="primary"
-          disabled={!tip || !!busy || !(command ? cmd.trim() : engine)}
+          disabled={
+            !tip || !!tip.missing || !!busy || !(command ? cmd.trim() : engine)
+          }
           onClick={launch}
         >
           <Play />

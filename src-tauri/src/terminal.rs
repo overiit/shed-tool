@@ -1,7 +1,7 @@
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::{Read, Write},
     path::Path,
     sync::{Arc, Mutex},
@@ -36,7 +36,25 @@ impl Drop for Session {
     }
 }
 #[derive(Default)]
-pub struct Terminals(Arc<Mutex<HashMap<String, Session>>>);
+pub struct Terminals {
+    sessions: Arc<Mutex<HashMap<String, Session>>>,
+    pending: Mutex<HashSet<String>>,
+    previews: Arc<()>,
+}
+
+fn cleanup(preview: tempfile::TempDir) -> Option<String> {
+    for delay in [0, 100, 250, 600, 1000] {
+        std::thread::sleep(std::time::Duration::from_millis(delay));
+        if std::fs::remove_dir_all(preview.path()).is_ok() || !preview.path().exists() {
+            let _ = preview.keep();
+            return None;
+        }
+    }
+    Some(format!(
+        "Close any remaining preview programs and remove the temporary folder: {}",
+        preview.keep().display()
+    ))
+}
 fn program(root: &Path, args: &Value) -> Result<CommandBuilder, String> {
     let service = &args["program"];
     let Some(name) = service["name"].as_str() else {
@@ -132,8 +150,18 @@ fn program(root: &Path, args: &Value) -> Result<CommandBuilder, String> {
 }
 impl Terminals {
     pub fn close_all(&self) {
-        let old = std::mem::take(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()));
+        self.pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        let old = std::mem::take(&mut *self.sessions.lock().unwrap_or_else(|e| e.into_inner()));
         drop(old);
+        for _ in 0..100 {
+            if Arc::strong_count(&self.previews) == 1 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
     }
 
     pub fn handle(
@@ -153,21 +181,44 @@ impl Terminals {
             pixel_height: 0,
             pixel_width: 0,
         };
+        if op == "reservePreview" {
+            if !self.pending.lock().map_err(|e| e.to_string())?.insert(id) {
+                return Err("Preview already preparing.".into());
+            }
+            return Ok(Value::Null);
+        }
         if matches!(op, "close" | "stop") {
-            let old = self.0.lock().map_err(|e| e.to_string())?.remove(&id);
+            self.pending.lock().map_err(|e| e.to_string())?.remove(&id);
+            let old = self.sessions.lock().map_err(|e| e.to_string())?.remove(&id);
             drop(old);
             return Ok(Value::Null);
         }
         if op == "start" {
-            let preview = if !args["preview"].is_null() {
+            let preparing = || {
+                self.pending
+                    .lock()
+                    .map(|pending| pending.contains(&id))
+                    .unwrap_or(false)
+            };
+            let active = (!args["preview"].is_null()).then(|| self.previews.clone());
+            let preview = if active.is_some() {
+                if !preparing() {
+                    return Err("Preview cancelled.".into());
+                }
                 Some(crate::repo::primary::prepare(root, &args["preview"])?)
             } else {
                 None
             };
             let files = preview.as_ref().map(|t| t.path().join("files"));
+            if preview.is_some() && !preparing() {
+                return Err("Preview cancelled.".into());
+            }
             let root = files.as_deref().unwrap_or(root);
             let mut cmd = program(root, &args)?;
-            let mut sessions = self.0.lock().map_err(|e| e.to_string())?;
+            let mut sessions = self.sessions.lock().map_err(|e| e.to_string())?;
+            if preview.is_some() && !self.pending.lock().map_err(|e| e.to_string())?.remove(&id) {
+                return Err("Preview cancelled.".into());
+            }
             if sessions.contains_key(&id) {
                 return Err("Terminal already running".into());
             }
@@ -197,7 +248,7 @@ impl Terminals {
                 },
             );
             drop(sessions);
-            let registry = Arc::downgrade(&self.0);
+            let registry = Arc::downgrade(&self.sessions);
             let sink = app.clone();
             let channel = id.clone();
             let (done, drained) = std::sync::mpsc::channel();
@@ -237,8 +288,12 @@ impl Terminals {
                     }
                 }
                 let _ = drained.recv_timeout(std::time::Duration::from_secs(2));
-                drop(preview);
-                let _ = app.emit("pty", json!({"id":id,"closed":true,"exit":exit}));
+                let warning = preview.and_then(cleanup);
+                drop(active);
+                let _ = app.emit(
+                    "pty",
+                    json!({"id":id,"closed":true,"exit":exit,"warning":warning}),
+                );
             });
             #[cfg(windows)]
             if let Some(command) = args["command"]
@@ -249,7 +304,7 @@ impl Terminals {
             }
             return Ok(json!({}));
         } else {
-            let mut sessions = self.0.lock().map_err(|e| e.to_string())?;
+            let mut sessions = self.sessions.lock().map_err(|e| e.to_string())?;
             let session = sessions.get_mut(&id).ok_or("Terminal closed")?;
             match op {
                 "input" => {
@@ -267,4 +322,25 @@ impl Terminals {
         }
         Ok(Value::Null)
     }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn preview_cleanup_retries_after_windows_lock() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().to_path_buf();
+    let lock = std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .share_mode(0)
+        .open(folder.join("locked"))
+        .unwrap();
+    let unlock = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        drop(lock);
+    });
+    assert!(cleanup(temp).is_none());
+    unlock.join().unwrap();
+    assert!(!folder.exists());
 }

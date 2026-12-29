@@ -64,6 +64,82 @@ fn primary_preview_leaves_both_workspaces_untouched() {
 }
 
 #[test]
+fn primary_projects_and_unsafe_entries() {
+    let (_temp, root) = repo();
+    fs::create_dir_all(root.join("addons/nested")).unwrap();
+    fs::create_dir_all(root.join("game")).unwrap();
+    save(&root, "addons/nested/project.godot", "nested");
+    save(&root, "game/project.godot", "game");
+    save(&root, "project.godot", "top");
+    let args = json!({"branch":"main"});
+    let info = run(&root, "primaryInfo", args).unwrap();
+    assert_eq!(
+        info["local"]["projects"],
+        json!([".", "game", "addons/nested"])
+    );
+    for (mode, oid) in [
+        (
+            "120000",
+            query(&root, &["rev-parse", "HEAD:project.godot"]).unwrap(),
+        ),
+        ("160000", revision(&root, "HEAD").unwrap()),
+    ] {
+        query(
+            &root,
+            &["update-index", "--add", "--cacheinfo", mode, &oid, "linked"],
+        )
+        .unwrap();
+        query(&root, &["commit", "-m", "Add link"]).unwrap();
+        let args = json!({"branch":"main","sha":revision(&root,"HEAD").unwrap(),"approved":true});
+        assert!(primary::prepare(&root, &args)
+            .unwrap_err()
+            .contains("links or submodules"));
+    }
+}
+
+#[test]
+fn primary_lfs_download_requires_approval() {
+    let (temp, root) = repo();
+    if query(&root, &["lfs", "version"]).is_err() {
+        return;
+    }
+    let origin = temp.path().join("peer");
+    bytes(git(&root).args(["init", "-b", "main"]).arg(&origin)).unwrap();
+    identity(&origin);
+    query(&origin, &["lfs", "install", "--local"]).unwrap();
+    run(&origin, "lfsTrack", json!({"pattern":"*.bin"})).unwrap();
+    fs::write(origin.join("model.bin"), [1, 2, 3, 4]).unwrap();
+    run(
+        &origin,
+        "commit",
+        json!({"paths":[".gitattributes","model.bin"],"message":"Add model"}),
+    )
+    .unwrap();
+    save(&root, "local", "Local");
+    bytes(git(&root).args(["remote", "add", "origin"]).arg(&origin)).unwrap();
+    query(&root, &["config", "branch.main.remote", "origin"]).unwrap();
+    query(&root, &["config", "branch.main.merge", "refs/heads/main"]).unwrap();
+    let mut args = json!({"branch":"main","approved":true,"sha":revision(&root,"HEAD").unwrap(),"tracking":"refs/remotes/origin/main"});
+    let info = run(&root, "primaryFetch", args.clone()).unwrap();
+    assert_eq!(info["remote"]["missing"], 1);
+    assert_eq!(info["remote"]["size"], 4);
+    args["remote"] = json!(true);
+    args["sha"] = info["remote"]["sha"].clone();
+    args["approved"] = json!(false);
+    assert!(run(&root, "primaryAssets", args.clone()).is_err());
+    args["approved"] = json!(true);
+    let info = run(&root, "primaryAssets", args.clone()).unwrap();
+    assert_eq!(info["remote"]["missing"], 0);
+    let temp = primary::prepare(&root, &args).unwrap();
+    assert_eq!(
+        fs::read(temp.path().join("files/model.bin")).unwrap(),
+        [1, 2, 3, 4]
+    );
+    assert!(!root.join("model.bin").exists());
+    assert!(root.join("local").exists());
+}
+
+#[test]
 fn primary_fetch_only_updates_tracking() {
     let (temp, root) = repo();
     save(&root, "version", "local");

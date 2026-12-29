@@ -12,7 +12,98 @@ fn local(root: &Path) -> Command {
     cmd
 }
 
-fn tip(main: &Path, reference: &str) -> Result<Value> {
+fn reason(error: &str) -> &'static str {
+    let lower = error.to_lowercase();
+    let causes: [(&[&str], &str); 6] = [
+        (
+            &[
+                "permission denied",
+                "access is denied",
+                "authentication",
+                "unauthorized",
+                "403",
+                "401",
+            ],
+            "Check your Git credentials and folder permissions.",
+        ),
+        (
+            &[
+                "resolve host",
+                "could not connect",
+                "timed out",
+                "unable to access",
+            ],
+            "Check the connection to your Git server.",
+        ),
+        (
+            &["no space", "disk full", "not enough space"],
+            "Free up disk space and try again.",
+        ),
+        (
+            &["filename too long", "file name too long", "invalid path"],
+            "The version contains an unsupported file path.",
+        ),
+        (
+            &["couldn't find remote ref", "repository not found"],
+            "Check the remote repository and branch in Git.",
+        ),
+        (
+            &["is not a git command"],
+            "Check that Git LFS is installed.",
+        ),
+    ];
+    causes
+        .into_iter()
+        .find(|(keys, _)| keys.iter().any(|k| lower.contains(k)))
+        .map(|(_, hint)| hint)
+        .unwrap_or("Check Git access, local files and available disk space.")
+}
+
+fn asset_status(main: &Path, hashes: &[&str]) -> Result<(usize, u64)> {
+    if hashes.is_empty() {
+        return Ok((0, 0));
+    }
+    let mut list = tempfile::tempfile().map_err(err)?;
+    for oid in hashes {
+        writeln!(list, "{oid}").map_err(err)?;
+    }
+    list.rewind().map_err(err)?;
+    let raw = bytes(
+        local(main)
+            .args(["cat-file", "--batch=%(objectsize)"])
+            .stdin(list),
+    )?;
+    let mut cursor = raw.as_slice();
+    let mut missing = std::collections::BTreeMap::new();
+    let cache = main.join(".git/lfs/objects");
+    for _ in hashes {
+        let newline = cursor
+            .iter()
+            .position(|&b| b == b'\n')
+            .ok_or("Missing object size")?;
+        let size = std::str::from_utf8(&cursor[..newline])
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|n| *n <= 1024)
+            .ok_or("Unexpected asset size")?;
+        cursor = &cursor[newline + 1..];
+        if cursor.len() <= size {
+            return Err("Missing asset".into());
+        }
+        if let Some((oid, len)) = lfs_pointer(&cursor[..size])? {
+            if lfs_file(&cache, oid, len)?.is_none() {
+                missing.insert(oid, len);
+            }
+        }
+        cursor = &cursor[size + 1..];
+    }
+    Ok((
+        missing.len(),
+        missing.values().copied().fold(0u64, u64::saturating_add),
+    ))
+}
+
+fn tip(main: &Path, reference: &str, inspect: bool) -> Result<Value> {
     let log = text(local(main).args([
         "log",
         "-1",
@@ -26,18 +117,44 @@ fn tip(main: &Path, reference: &str) -> Result<Value> {
         .next()
         .filter(|s| !s.is_empty())
         .ok_or("No commit found")?;
-    let tree = text(local(main).args(["ls-tree", "-r", "-z", "--name-only", sha]))?;
-    let godot = tree.split('\0').find_map(|p| {
-        if p == "project.godot" {
-            Some(".")
-        } else {
-            p.strip_suffix("/project.godot")
+    if !inspect {
+        return Ok(json!({"sha":sha}));
+    }
+    let tree = text(local(main).args(["ls-tree", "-r", "-l", "-z", sha]))?;
+    let mut projects = Vec::new();
+    let mut small = Vec::new();
+    for row in tree.split('\0').filter(|s| !s.is_empty()) {
+        let (meta, path) = row.split_once('\t').ok_or("Unreadable Git entry")?;
+        if path == "project.godot" {
+            projects.push(".");
+        } else if let Some(folder) = path.strip_suffix("/project.godot") {
+            projects.push(folder);
         }
-    });
-    Ok(json!({"sha":sha,"date":fields.next(),"title":fields.next(),"godot":godot}))
+        if let Some(hash) = small_blob(meta) {
+            small.push(hash);
+        }
+    }
+    projects.sort_by_key(|s| if *s == "." { 0 } else { s.split('/').count() });
+    small.sort_unstable();
+    small.dedup();
+    let (missing, size) = asset_status(main, &small)?;
+    Ok(
+        json!({"sha":sha,"date":fields.next(),"title":fields.next(),"projects":projects,"missing":missing,"size":size}),
+    )
 }
 
-pub(super) fn info(root: &Path, args: &Value, fetch: bool) -> Result<Value> {
+fn small_blob(meta: &str) -> Option<&str> {
+    let mut items = meta.split_whitespace();
+    let hash = items.nth(2)?;
+    (110..=1024)
+        .contains(&items.next()?.parse::<u64>().ok()?)
+        .then_some(hash)
+}
+
+pub(super) fn info(root: &Path, args: &Value, op: &str) -> Result<Value> {
+    let fetch = op == "primaryFetch";
+    let assets = op == "primaryAssets";
+    let inspect = op != "prepare";
     let main = main_checkout(root)?;
     let name = field(args, "branch")?;
     branch(&main, name)?;
@@ -51,7 +168,7 @@ pub(super) fn info(root: &Path, args: &Value, fetch: bool) -> Result<Value> {
             "The primary branch changed. Refresh the workspace and reopen this preview.".into(),
         );
     }
-    let current = tip(&main, &reference).map_err(|_| {
+    let current = tip(&main, &reference, inspect).map_err(|_| {
         format!("No local version available. Save a commit on {name} and check that all project files are downloaded.")
     })?;
     let tracking = text(local(&main).args([
@@ -71,6 +188,36 @@ pub(super) fn info(root: &Path, args: &Value, fetch: bool) -> Result<Value> {
         }
         _ => None,
     };
+    if assets {
+        let (remote, _, dest) = upstream.ok_or("Connect a remote branch to download assets.")?;
+        let sha = field(args, "sha")?;
+        let selected = if args["remote"] == true {
+            tip(&main, dest, false)?
+        } else {
+            current.clone()
+        };
+        if args["approved"] != true || args["tracking"] != dest || selected["sha"] != sha {
+            return Err("The version changed. Review it again before downloading.".into());
+        }
+        let empty = tempfile::tempdir().map_err(err)?;
+        bytes(
+            local(&main)
+                .arg("-c")
+                .arg(format!("core.hooksPath={}", empty.path().display()))
+                .args([
+                    "-c",
+                    "lfs.fetchrecentalways=false",
+                    "lfs",
+                    "fetch",
+                    "--include=",
+                    "--exclude=",
+                    remote,
+                    sha,
+                ]),
+        )
+        .map_err(|e| format!("Could not download Git LFS assets. {}", reason(&e)))?;
+        return info(root, args, "primaryInfo");
+    }
     if fetch {
         let (remote, source, dest) = upstream.ok_or("Connect a remote branch first.")?;
         if args["approved"] != true || args["tracking"] != dest || args["sha"] != current["sha"] {
@@ -92,16 +239,35 @@ pub(super) fn info(root: &Path, args: &Value, fetch: bool) -> Result<Value> {
                 remote,
                 &format!("+{source}:{dest}"),
             ]);
-        bytes(&mut cmd).map_err(|_| {
-            "Could not check for updates. Check your connection and Git access, or use the local version."
+        bytes(&mut cmd).map_err(|e| {
+            format!(
+                "Could not check for updates. {} You can still use the local version.",
+                reason(&e)
+            )
         })?;
     }
     let tracking = upstream.map(|(_, _, dest)| dest);
-    let remote = tracking.and_then(|dest| tip(&main, dest).ok());
+    let remote = tracking.and_then(|dest| tip(&main, dest, inspect).ok());
     if fetch && remote.is_none() {
         return Err("Could not read the downloaded version. Check your Git connection.".into());
     }
-    Ok(json!({"local":current,"tracking":tracking,"remote":remote}))
+    let relation = remote.as_ref().and_then(|tip| {
+        if !inspect || tip["sha"] == current["sha"] {
+            return None;
+        }
+        let range = format!("{}...{}", current["sha"].as_str()?, tip["sha"].as_str()?);
+        let counts =
+            text(local(&main).args(["rev-list", "--left-right", "--count", &range])).ok()?;
+        let (ahead, behind) = counts.split_once('\t')?;
+        Some(if ahead == "0" {
+            "The downloaded version is ahead."
+        } else if behind == "0" {
+            "Your local version is ahead."
+        } else {
+            "Both versions have unique commits."
+        })
+    });
+    Ok(json!({"local":current,"tracking":tracking,"remote":remote,"relation":relation}))
 }
 
 #[allow(dead_code)]
@@ -109,7 +275,7 @@ pub(crate) fn prepare(root: &Path, options: &Value) -> Result<TempDir> {
     if options["approved"] != true {
         return Err("Review the launch before testing.".into());
     }
-    let latest = info(root, options, false)?;
+    let latest = info(root, options, "prepare")?;
     let sha = field(options, "sha")?;
     let slot = if options["remote"] == true {
         "remote"
@@ -138,12 +304,7 @@ pub(crate) fn prepare(root: &Path, options: &Value) -> Result<TempDir> {
                     .into(),
             );
         }
-        if meta
-            .split_whitespace()
-            .last()
-            .and_then(|n| n.parse::<u64>().ok())
-            .is_some_and(|s| (110..=1024).contains(&s))
-        {
+        if small_blob(meta).is_some() {
             small.push(path);
         }
     }
@@ -163,7 +324,8 @@ pub(crate) fn prepare(root: &Path, options: &Value) -> Result<TempDir> {
             .env("GIT_CONFIG_COUNT", "0")
             .env_remove("GIT_CONFIG_PARAMETERS")
             .env("GIT_ATTR_NOSYSTEM", "1")
-            .env("GIT_ALLOW_PROTOCOL", "");
+            .env("GIT_ALLOW_PROTOCOL", "")
+            .args(["-c", "core.longpaths=true"]);
         cmd
     };
     bytes(
@@ -186,9 +348,7 @@ pub(crate) fn prepare(root: &Path, options: &Value) -> Result<TempDir> {
             std::env::join_paths([objects]).map_err(|e| e.to_string())?,
         )
         .args(["read-tree", "--reset", "-u", sha]);
-    bytes(&mut checkout).map_err(|_| {
-        "Could not prepare this version. Check free space and download missing files."
-    })?;
+    bytes(&mut checkout).map_err(|e| format!("Could not prepare this version. {}", reason(&e)))?;
     let cache = main_checkout(root)?.join(".git/lfs/objects");
     for path in small {
         let file = files.join(path);

@@ -603,7 +603,7 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
     }
     let root = top.as_path();
     let value = match op {
-        "primaryInfo" | "primaryFetch" => return primary::info(root, &args, op == "primaryFetch"),
+        "primaryInfo" | "primaryFetch" | "primaryAssets" => return primary::info(root, &args, op),
         "init" | "clone" | "status" | "open" => return status::info(root),
         "remoteUrl" => {
             let branch = query(root, &["branch", "--show-current"])?;

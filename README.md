@@ -167,7 +167,9 @@ Sign in separately on each runner. The [runner guide](sync/RUNNERS.md) explains 
 
 Choose **Test primary version** from the Playtest or Actions menu to run the primary branch's last local commit in a temporary folder. **Check for updates** asks before fetching the tracked branch and lets you test the downloaded commit without merging. To update the actual checkout, open the primary workspace and review **Pull**. Use **Back** to return.
 
-Review the command or Godot executable before running. For Godot, expand **Build before playing** to add a preparation command. Use foreground commands only. Shed removes the temporary folder after the process stops. This is not a sandbox. Commands and games can access files outside the copy, use the network and change saved games. The copy excludes uncommitted changes, ignored files and Git metadata. It reads cached Git LFS assets from the default local store. Projects with submodules or symlinks need a regular workspace.
+Review the command or Godot executable before running. For Godot, choose a project if the commit has several and expand **Build before playing** to add a preparation command. Automatic import requires Godot 4.1 or later. Use foreground commands only. Shed removes the temporary folder after the process stops. A crash or locked files can leave a copy in the system temp folder.
+
+The copy excludes uncommitted changes, ignored files and Git metadata. It reads Git LFS assets from the default local store. If any are missing, use **Download assets** to fetch them for the selected commit without merging. Projects with submodules or symlinks need a regular workspace. Only run trusted code. Commands and games can access files outside the copy, use the network and change saved games.
 
 **Back to workspace** hides the running preview. Use **Show primary test** in the same menu to return to its terminal and stop it. On Windows with Godot on PATH, run `node tests/primary-playtest.mjs` to check both launch modes with disposable repositories.
 

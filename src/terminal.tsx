@@ -82,8 +82,10 @@ export function TerminalDock({ mount }: { mount: HTMLDivElement }) {
   );
 }
 const starting = new Map<string, Promise<void>>();
-export async function stopTerminal({ root, id }: TerminalTab) {
-  await starting.get(id);
+const preparing = new Map<string, () => void>();
+export async function stopTerminal({ root, id, preview }: TerminalTab) {
+  if (preview) preparing.get(id)?.();
+  else await starting.get(id);
   await call("pty", root, "stop", { id });
 }
 export function Shell({
@@ -131,6 +133,11 @@ export function Shell({
       ready = false,
       off: (() => void) | undefined;
     let visible = false;
+    let cancelled = false;
+    if (preview)
+      preparing.set(id, () => {
+        cancelled = true;
+      });
     const obs = new ResizeObserver(() => {
       const shown = node.clientWidth > 0;
       if (shown && ready) {
@@ -146,10 +153,12 @@ export function Shell({
         id: string;
         data: number[];
         closed?: boolean;
+        warning?: string;
         exit?: number;
       }>("pty", ({ payload: e }) => {
         if (e.id === id) {
           if (e.closed) {
+            if (e.warning) term.writeln("\r\n" + e.warning);
             ready = false;
             finished = true;
             term.writeln(
@@ -162,6 +171,17 @@ export function Shell({
       if (stopped) {
         off();
         return;
+      }
+      if (preview) {
+        term.writeln(
+          "Preparing a temporary copy of " + preview.sha.slice(0, 10) + "...",
+        );
+        await send("reservePreview");
+        if (stopped || cancelled) {
+          await send("close");
+          if (!stopped) ended(1);
+          return;
+        }
       }
       const { initial } = await send("start", {
         program,
@@ -195,10 +215,12 @@ export function Shell({
     const pending = start()
       .catch((e) => {
         if (stopped) return;
+        if (preview) void send("close").catch(() => {});
         fail(e);
         ended(1, true);
       })
       .finally(() => {
+        preparing.delete(id);
         if (starting.get(id) === pending) starting.delete(id);
       });
     starting.set(id, pending);

@@ -1552,7 +1552,8 @@ function Workbench({
     save();
   };
   const godot = paths
-    .find((f) => f === "project.godot" || f.endsWith("/project.godot"))
+    .filter((f) => f === "project.godot" || f.endsWith("/project.godot"))
+    .sort((a, b) => a.split("/").length - b.split("/").length)[0]
     ?.split("/")
     .slice(0, -1)
     .join("/");
