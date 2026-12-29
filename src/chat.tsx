@@ -848,6 +848,7 @@ export function Feed({
   );
 }
 export function Discussion({
+  focusReply,
   ws,
   chat,
   parent,
@@ -861,6 +862,7 @@ export function Discussion({
   close: () => void;
   preview: (a: Attachment) => void;
   attachBatch: (items: Attachment[]) => void;
+  focusReply?: boolean;
 }) {
   const canRequest =
     !!ws.client &&
@@ -1042,7 +1044,7 @@ export function Discussion({
             </small>
           )}
           <textarea
-            autoFocus
+            autoFocus={focusReply}
             {...fileDrop(addReplyFiles)}
             placeholder={
               chat.privateChat

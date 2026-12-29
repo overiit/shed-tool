@@ -73,6 +73,8 @@ await browserFixture("feedback-browser", async (a, open, origin) =>
     await click("Cancel");
     await b.locator(".requestFilter").click();
     assert.equal(await b.locator(".sharedSpace").count(), 1);
+    await b.locator(".teamQuestions button").click();
+    await b.getByTitle("Close thread").click();
     await click("Reply to Ali");
     assert(
       await b
@@ -107,9 +109,24 @@ await browserFixture("feedback-browser", async (a, open, origin) =>
     await b.locator(".requestFilter").waitFor({ state: "detached" });
     const replay = await open();
     await connect(replay, "Robin", member.key);
-    await replay.getByText(/replies/).click();
+    await replay.locator(".teamReply").click();
     await replay.getByText("Feedback closed", { exact: true }).waitFor();
     assert.equal(await replay.locator(".teamQuestions").count(), 0);
-    console.log("Feedback, replies, closure and replay passed");
+    await b.setViewportSize({ width: 1280, height: 840 });
+    await b.locator(".teamReply").click();
+    const draft = b.getByPlaceholder("Reply to teammates only");
+    await draft.fill("Keep the original draft");
+    await a.evaluate(() => window.sendQuestion("Inspect the new timer."));
+    await b.locator(".teamPost").getByText("Inspect the new timer.").waitFor();
+    assert.equal(await draft.inputValue(), "Keep the original draft");
+    await click("Reply to Ali");
+    await b.locator(".threadMsg").getByText("Inspect the new timer.").waitFor();
+    assert.equal(await draft.inputValue(), "");
+    await draft.fill("Second draft");
+    await b.locator(".teamReply").first().click();
+    assert.equal(await draft.inputValue(), "Keep the original draft");
+    console.log(
+      "Feedback, replies, draft switching, closure and replay passed",
+    );
   }),
 );

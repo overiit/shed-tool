@@ -653,7 +653,8 @@ export function Transcript({
           {openFile && replies && (
             <TeamReplies
               message={m}
-              messages={responses.get(m.id) ?? []}
+              messages={messages}
+              direct={responses.get(m.id) ?? []}
               replies={replies}
               openFile={openFile}
             />
@@ -681,31 +682,34 @@ export function Transcript({
   );
 }
 function TeamReplies({
+  direct,
   message,
   messages,
   replies,
   openFile,
 }: {
   message: Message;
+  direct: Message[];
   messages: Message[];
   replies: Replies;
   openFile: (item: Attachment) => void;
 }) {
   const { select, ws, attach, notes } = replies;
   const files = message.attachments.filter(reviewable);
-  const comments = messages.filter((m) => !m.pin);
-  const last = comments.findLast((m) => !m.feedback);
+  const comments = direct.filter((m) => !m.pin && !m.feedback);
+  const last = comments.at(-1);
+  const notesRows = direct.some((m) => m.pin) ? messages : direct;
   return (
     <>
       {!!files.length && (
         <Gallery
           items={files}
-          notes={photoNotes(message, messages, notes, select)}
+          notes={photoNotes(message, notesRows, notes, select)}
           attach={attach}
           open={openFile}
         />
       )}
-      <NoteLinks parent={message} rows={messages} ws={ws} select={select} />
+      <NoteLinks parent={message} rows={notesRows} ws={ws} select={select} />
       <button className="teamReply" onClick={() => select(message)}>
         <MessageSquare />
         {comments.length
