@@ -329,3 +329,20 @@
     flex-wrap: wrap;
   }
 }
+
+.downloadPanel {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.downloadPanel progress {
+  width: 100%;
+  height: 7px;
+  accent-color: var(--accent);
+}
+.downloadPanel small {
+  color: var(--hint);
+}
+.downloadPanel strong {
+  white-space: normal;
+}

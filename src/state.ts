@@ -124,7 +124,7 @@ export type Project = {
   active: Record<string, string>;
   titles: Record<string, string>;
   config?: Config;
-  previousLink?: Pick<Config, "url" | "projectId">;
+  previousLink?: import("../sync/client").LinkIdentity;
   place?: Place;
   disabled: string[];
   searches: string[];

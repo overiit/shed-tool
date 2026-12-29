@@ -1,4 +1,4 @@
-import { type ProjectRef, projectLabel } from "./projects";
+import { type ProjectRef, projectLocation, projectName } from "./projects";
 import {
   createContext,
   useState,
@@ -43,36 +43,48 @@ import {
 } from "lucide-react";
 import { createPortal } from "react-dom";
 import type { Workspace } from "./session";
-import { activityLabel } from "./Activity";
+import { projectActivity } from "./project-activity";
 import { leaf } from "./native";
 import { Pop } from "./controls";
 import { searchText } from "./search";
 export type Action = { name: string; run: () => unknown; key?: string };
+function arrowNavigation(e: React.KeyboardEvent<HTMLDivElement>) {
+  if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+  e.preventDefault();
+  const list = Array.from(
+    e.currentTarget.querySelectorAll<HTMLElement>(
+      "input,button:not(:disabled)",
+    ),
+  );
+  const i = list.indexOf(e.target as HTMLElement);
+  list[
+    (i + (e.key === "ArrowUp" ? -1 : 1) + list.length) % list.length
+  ]?.focus();
+}
 export function AgentMenu({
   projects,
+  profiles,
   open,
+  current,
 }: {
   projects: Workspace[];
+  profiles: ProjectRef[];
+  current: Workspace;
   open: (ws: Workspace, root: string, id: string) => Promise<void>;
 }) {
   const host = document.getElementById("agentSlot");
-  const running = projects.flatMap((ws) =>
-    Array.from(ws.jobs, ([root, job]) => ({
-      ws,
-      root,
-      message: job.message,
-      live: true,
-    })),
-  );
-  const finished = projects
-    .flatMap((ws) =>
-      Array.from(ws.results.values(), (r) => ({ ws, ...r, live: false })),
-    )
-    .sort((a, b) => b.message.at - a.message.at);
-  if (!host || (!running.length && !finished.length)) return null;
+  const groups = projectActivity(projects, profiles);
+  const rows = groups.flatMap((g) => g.rows);
+  if (!host || !rows.length) return null;
+  const running = rows.filter((r) => r.status === "Running").length;
+  const waiting = rows.filter((r) => r.status === "Waiting").length;
+  const finished = rows.filter((r) => r.status === "Finished").length;
+  const attention = rows.length - running - finished - waiting;
   const summary = [
-    running.length && running.length + " running",
-    finished.length && finished.length + " finished",
+    attention && attention + " to review",
+    running && running + " running",
+    waiting && waiting + " waiting",
+    finished && finished + " finished",
   ]
     .filter(Boolean)
     .join(", ");
@@ -82,70 +94,74 @@ export function AgentMenu({
       title="Agent activity"
       label={
         <>
-          <Activity />
+          {attention ? <CircleAlert /> : <Activity />}
           <strong aria-live="polite">{summary}</strong>
         </>
       }
     >
       {(close) => (
-        <div className="agentMenu">
+        <div className="agentMenu" onKeyDown={arrowNavigation}>
           <div className="row">
             <strong className="grow">Agent activity</strong>
-            {finished.length > 0 && (
+            {finished > 0 && (
               <button
                 onClick={() => {
-                  if (!running.length) close();
-                  for (const ws of projects) ws.results.clear();
-                  projects[0].render();
+                  if (finished === rows.length) close();
+                  for (const group of groups)
+                    for (const item of group.rows)
+                      if (item.status === "Finished")
+                        group.ws.results.delete(item.thread);
+                  current.render();
                 }}
               >
                 Clear finished
               </button>
             )}
           </div>
-          {[...running, ...finished].map(({ ws, root, message: m, live }) => {
-            const chat = ws.p.chats.find((c) => c.id === m.thread);
-            const event = m.events.findLast(
-              (e) => !e.usage && e.type !== "update",
-            );
-            const state = live
-              ? "Running"
-              : m.state === "done"
-                ? "Completed"
-                : m.state === "failed"
-                  ? "Failed"
-                  : "Interrupted";
-            const queued = chat?.queue?.length;
-            return (
-              <button
-                key={m.id}
-                title={root}
-                onClick={() => {
-                  close();
-                  void open(ws, root, m.thread);
-                }}
-              >
-                {live ? (
-                  <Activity className="liveRun" />
-                ) : m.state === "done" ? (
-                  <Check />
-                ) : (
-                  <CircleAlert />
-                )}
-                <div className="grow">
-                  <strong>
-                    {leaf(ws.key)} / {m.branch}
-                  </strong>
-                  <div>{chat?.title || "Chat"}</div>
-                  <small>
-                    {m.author} / {state}
-                    {live && queued ? " / " + queued + " queued" : ""}
-                    {live && event ? " / " + activityLabel(event).label : ""}
-                  </small>
-                </div>
-              </button>
-            );
-          })}
+          {groups.map(({ ws, name, location, rows }) => (
+            <section key={ws.id} className="agentGroup">
+              <div className="agentGroupName">
+                <strong>{name}</strong>
+                <small>{location}</small>
+              </div>
+              {rows.map((item) => (
+                <button
+                  key={item.thread}
+                  data-autofocus=""
+                  aria-current={ws === current && ws.viewing === item.thread}
+                  onClick={() => {
+                    close();
+                    void open(ws, item.root, item.thread);
+                  }}
+                >
+                  {item.status === "Running" ? (
+                    <Activity className="liveRun" />
+                  ) : item.status === "Finished" ? (
+                    <Check />
+                  ) : item.status === "Paused" ? (
+                    <CirclePause />
+                  ) : (
+                    <CircleAlert className="attention" />
+                  )}
+                  <div className="grow">
+                    <strong>{item.chat}</strong>
+                    <small>
+                      {item.branch} / {item.provider}
+                      {item.tool && " / " + item.tool}
+                    </small>
+                  </div>
+                  <div className="activityState">
+                    {item.status}
+                    {item.queued > 0 && (
+                      <small>
+                        {item.queued} {item.paused ? "paused" : "queued"}
+                      </small>
+                    )}
+                  </div>
+                </button>
+              ))}
+            </section>
+          ))}
         </div>
       )}
     </Pop>,
@@ -169,99 +185,165 @@ export function Switcher({
   pick,
   more,
   servers,
+  local,
+  compact,
 }: {
   project: string;
   projects?: Workspace[];
   items: ProjectRef[];
   pick: (path: string) => void;
+  local?: () => void;
   more: () => void;
   servers?: () => void;
+  compact?: boolean;
 }) {
   const [query, Q] = useState("");
   const current = items.find((ref) => ref.id === project);
+  const label = current ? projectName(current) : leaf(project);
+  const location = current ? projectLocation(current) : "This computer";
+  const matches = items.filter((ref) =>
+    searchText(
+      [
+        /[\\/]/.test(query) ? ref.path : leaf(ref.path),
+        ref.server,
+        ref.title,
+        projectLocation(ref),
+        ref.server ? "server team" : "local",
+      ].join(" "),
+      query,
+    ),
+  );
+  const same = matches.filter((ref) => ref.path === current?.path);
+  const others = matches.filter((ref) => ref.path !== current?.path);
+  const identity = (ref: ProjectRef) =>
+    JSON.stringify([ref.server, projectName(ref)]);
+  const paths = new Map<string, Set<string>>();
+  for (const ref of items) {
+    const key = identity(ref);
+    if (!paths.has(key)) paths.set(key, new Set());
+    paths.get(key)!.add(ref.path);
+  }
+  const offerLocal =
+    local &&
+    current?.server &&
+    !items.some((ref) => ref.path === current.path && !ref.server) &&
+    (!query ||
+      searchText(
+        "This computer local " +
+          (/[\\/]/.test(query) ? current.path : leaf(current.path)),
+        query,
+      ));
+  const variants = same.length > 1 || offerLocal;
   return (
     <Pop
       title="Switch project"
-      cls="switcher"
+      onDismiss={() => Q("")}
+      cls={compact ? "switcher compactProject" : "switcher"}
       label={
         <>
           {current?.server ? <Server /> : <LaptopMinimal />}
-          <span className="currentProject">
-            <strong>{leaf(current?.path || project)}</strong>
-            <small>{current ? projectLabel(current) : "This computer"}</small>
+          <span className="currentProject" title={label + " / " + location}>
+            <strong>{label}</strong>
+            <small>{location}</small>
           </span>
         </>
       }
     >
-      {(close) => (
-        <div className="projectMenu">
-          <label className="row">
-            <Search />
-            <input
-              placeholder="Find recent projects"
-              value={query}
-              onChange={(e) => Q(e.target.value)}
-            />
-          </label>
-          {items
-            .filter((x) =>
-              searchText([x.path, x.server, x.title].join(" "), query),
-            )
-            .slice(0, 7)
-            .map((ref) => (
-              <button
-                key={ref.id}
-                title={ref.path}
-                onClick={() => {
-                  close();
-                  Q("");
-                  pick(ref.id);
-                }}
-              >
-                {ref.server ? <Server /> : <LaptopMinimal />}
-                <span className="grow">
-                  {(ref.server && ref.title) || leaf(ref.path)}
-                  <small>
-                    {projectLabel(ref)}
-                    {items.some(
-                      (other) =>
-                        other.path !== ref.path &&
-                        other.server === ref.server &&
-                        leaf(other.path) === leaf(ref.path),
-                    ) && " / " + ref.path}
-                  </small>
-                </span>
-                {projects.some(
-                  (ws) => ws.id === ref.id && ws.jobs.size > 0,
-                ) && (
-                  <Activity className="liveRun" aria-label="Agent running" />
-                )}
-                {project === ref.id && <Check />}
-              </button>
-            ))}
-          {servers && (
+      {(close) => {
+        function run(action: () => void) {
+          close();
+          Q("");
+          action();
+        }
+        function item(ref: ProjectRef) {
+          const name = projectName(ref),
+            place = projectLocation(ref);
+          const duplicate = paths.get(identity(ref))!.size > 1;
+          return (
             <button
-              onClick={() => {
-                close();
-                servers();
-              }}
+              key={ref.id}
+              title={name + " / " + place + "\n" + ref.path}
+              aria-current={project === ref.id}
+              onClick={() =>
+                run(() => {
+                  if (project !== ref.id) pick(ref.id);
+                })
+              }
             >
-              <FolderOpen />
-              Server projects<small>Find or share</small>
+              {ref.server ? <Server /> : <LaptopMinimal />}
+              <span className="grow">
+                <strong>{name}</strong>
+                <small>
+                  {place}
+                  {duplicate && " / " + ref.path}
+                </small>
+              </span>
+              {projects.some((ws) => ws.id === ref.id && ws.jobs.size > 0) && (
+                <Activity className="liveRun" aria-label="Agent running" />
+              )}
+              {project === ref.id && <Check />}
             </button>
-          )}
-          <button
-            onClick={() => {
-              close();
-              Q("");
-              more();
+          );
+        }
+        return (
+          <div
+            className="projectMenu"
+            onKeyDown={(e) => {
+              if (e.key === "Escape") Q("");
+              if (e.key === "Enter" && e.target instanceof HTMLInputElement) {
+                e.preventDefault();
+                e.currentTarget
+                  .querySelector<HTMLButtonElement>(".profileRows button")
+                  ?.click();
+              } else arrowNavigation(e);
             }}
           >
-            <Plus />
-            More projects<small>Open, clone or create</small>
-          </button>
-        </div>
-      )}
+            <label className="row">
+              <Search />
+              <input
+                placeholder="Find recent projects"
+                aria-label="Find recent projects"
+                value={query}
+                onChange={(e) => Q(e.target.value)}
+              />
+            </label>
+            <div className="profileRows">
+              {variants && (
+                <div className="profileHeading">
+                  Same folder <small>Separate chats and tasks</small>
+                </div>
+              )}
+              {same.map(item)}
+              {offerLocal && (
+                <button onClick={() => run(local)}>
+                  <LaptopMinimal />
+                  <span>
+                    Open on this computer
+                    <small>Keep chats and tasks local</small>
+                  </span>
+                </button>
+              )}
+              {variants && others.length > 0 && (
+                <div className="profileHeading">Other projects</div>
+              )}
+              {others.map(item)}
+              {!matches.length && !offerLocal && (
+                <p>No recent projects match.</p>
+              )}
+            </div>
+            {servers && (
+              <button onClick={() => run(servers)}>
+                <Server />
+                Server projects<small>Find or share</small>
+              </button>
+            )}
+            <button onClick={() => run(more)}>
+              <Plus />
+              More projects<small>Open, clone or create</small>
+            </button>
+          </div>
+        );
+      }}
     </Pop>
   );
 }

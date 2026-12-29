@@ -39,7 +39,7 @@ try {
         if (first)
           git("worktree", "add", "-b", "dining-room", join(tmp, "branch"));
         if (first) {
-          await p.locator("aside").getByText("Tasks").first().click();
+          await p.locator(".navscroll").getByText("Tasks").first().click();
           await btn("New task");
           await label("Title").fill("Offline idea");
           await btn("Save");
@@ -54,6 +54,7 @@ try {
         if (first) {
           await snap("directory-first-share");
           await btn("Share with server");
+          await label("Project name").fill("Kitchen Studio");
           await p
             .getByText("https://example.org/studio/kitchen.git", {
               exact: true,
@@ -76,7 +77,7 @@ try {
             .waitFor();
           code = await p.locator(".inviteMember code").textContent();
           await p.keyboard.press("Escape");
-          await p.locator("aside").getByText("Tasks").first().click();
+          await p.locator(".navscroll").getByText("Tasks").first().click();
           await btn("New task");
           await label("Title").fill("Test the counter");
           await btn("Save");
@@ -93,35 +94,41 @@ try {
             .waitFor();
           await p.getByTitle("Send", { exact: true }).waitFor();
           await p.waitForTimeout(1500);
-          await title("Switch project");
+          await p
+            .locator(".currentProject strong")
+            .getByText("Kitchen Studio")
+            .waitFor();
+          await p.keyboard.press("Control+Shift+o");
           const menu = p.locator(".projectMenu");
-          await snap("team-and-local");
           await menu
-            .locator("button")
-            .filter({ hasText: "This computer" })
+            .getByText("Same folder", { exact: false })
             .first()
-            .click();
+            .waitFor();
+          await p.locator(".toast").waitFor({ state: "hidden" });
+          await snap("team-and-local");
+          const search = label("Find recent projects");
+          await search.fill("local");
+          assert.equal(await menu.locator(".profileRows button").count(), 1);
+          await search.press("Enter");
           await p
             .locator(".currentProject small")
             .filter({ hasText: "This computer" })
             .waitFor();
-          await p.locator("aside").getByText("Tasks").first().click();
+          await p.locator(".navscroll").getByText("Tasks").first().click();
           await p
             .locator(".taskCard")
             .filter({ hasText: "Offline idea" })
             .waitFor();
           assert.equal(await p.locator(".taskCard").count(), 1);
           await title("Switch project");
-          await menu
-            .locator("button")
-            .filter({ hasText: new URL(url).host })
-            .first()
-            .click();
+          await search.press("ArrowDown");
+          await p.keyboard.press("ArrowDown");
+          await p.keyboard.press("Enter");
           await p
             .locator(".currentProject small")
             .filter({ hasText: new URL(url).host })
             .waitFor();
-          await p.locator("aside").getByText("Tasks").first().click();
+          await p.locator(".navscroll").getByText("Tasks").first().click();
           await p
             .locator(".taskCard")
             .filter({ hasText: "Test the counter" })
@@ -132,6 +139,7 @@ try {
             .locator(".serverProject")
             .filter({ hasText: "Link project" })
             .click();
+          await p.getByText(/Your local project keeps its chats/).waitFor();
           assert.equal(
             await label("Local checkout").inputValue(),
             repo.replaceAll("\\", "/"),
@@ -163,7 +171,7 @@ try {
             .waitFor();
           await snap("shared-workspaces");
           await p.keyboard.press("Escape");
-          await p.locator("aside").getByText("Tasks").first().click();
+          await p.locator(".navscroll").getByText("Tasks").first().click();
           await p
             .locator(".taskCard")
             .filter({ hasText: "Test the counter" })
@@ -174,6 +182,84 @@ try {
             .filter({ hasText: "Offline idea" })
             .filter({ hasText: "Ali" })
             .waitFor();
+          const owner = { authorization: "Bearer " + key };
+          const killed = await fetch(new URL("v1/keys/" + member.id, url), {
+            method: "DELETE",
+            headers: owner,
+          });
+          assert(killed.ok);
+          await btn("New task");
+          await label("Title").fill("Queued after key rotation");
+          await btn("Save");
+          await p
+            .locator(".taskCard")
+            .filter({ hasText: "Queued after key rotation" })
+            .waitFor();
+          const next = await fetch(new URL("v1/keys", url), {
+            method: "POST",
+            headers: owner,
+            body: JSON.stringify({ label: "Bo" }),
+          }).then((r) => r.json());
+          assert(next.key);
+          await title("Server projects");
+          await title("Edit connection");
+          await label("API key").fill(next.key);
+          await btn("Connect server");
+          await btn("Reconnect project");
+          await btn("Cancel");
+          await p.getByText("New sign-in available").waitFor();
+          await snap("renew-project");
+          await btn("Reconnect project");
+          await btn("Continue");
+          await p.locator("dialog[open]").waitFor({ state: "hidden" });
+          await p
+            .locator('button[title="Server projects"]')
+            .filter({ hasText: "Connected" })
+            .waitFor();
+          const projects = await fetch(new URL("v1/projects", url), {
+            headers: owner,
+          }).then((r) => r.json());
+          const shared = projects.find((row) =>
+            row.repo.includes("example.org"),
+          );
+          const events = new URL(
+            shared.path + "/v1/projects/" + shared.id + "/events",
+            url,
+          );
+          const deadline = Date.now() + 15000;
+          for (;;) {
+            const res = await fetch(events, { headers: owner });
+            assert.equal(res.status, 200);
+            const feed = await res.json();
+            const received = feed.events.filter(
+              (e) => e.payload?.title === "Queued after key rotation",
+            );
+            if (received.length) {
+              assert.equal(received.length, 1);
+              break;
+            }
+            assert(
+              Date.now() < deadline,
+              "Queued task never reached the server",
+            );
+            await p.waitForTimeout(100);
+          }
+          await title("Server projects");
+          await p
+            .locator(".serverProject")
+            .filter({ hasText: "Linked" })
+            .click();
+          await btn("Disconnect");
+          await btn("Confirm disconnect");
+          await p.keyboard.press("Escape");
+          await p
+            .locator(".currentProject small")
+            .filter({ hasText: "Offline / " + new URL(url).host })
+            .waitFor();
+          await title("Switch project");
+          await p.locator(".profileRows").getByText("This computer").waitFor();
+          await p.locator(".toast").waitFor({ state: "hidden" });
+          await snap("switch-offline");
         }
       },
     );
@@ -186,7 +272,7 @@ try {
   assert.ok(code);
   await desktop(
     "invite-welcome",
-    async ({ p, btn, label, git, repo, restart, snap }) => {
+    async ({ p, btn, title, label, git, repo, restart, snap }) => {
       git("remote", "add", "origin", shared.repo);
       await btn("Server projects");
       await label("Server address").fill(
@@ -207,12 +293,27 @@ try {
         .locator(".currentProject small")
         .filter({ hasText: new URL(url).host })
         .waitFor();
-      await again.locator("aside").getByText("Tasks").first().click();
+      await again.locator(".navscroll").getByText("Tasks").first().click();
       await again
         .locator(".taskCard")
         .filter({ hasText: "Test the counter" })
         .waitFor();
+      const recovered = again
+        .locator(".taskCard")
+        .filter({ hasText: "Queued after key rotation" });
+      await recovered.waitFor();
+      assert.equal(await recovered.count(), 1);
       await snap("invited-board");
+      await title("Collapse sidebar");
+      await title("Switch project");
+      await again
+        .locator(".projectMenu button")
+        .filter({ hasText: "Open on this computer" })
+        .click();
+      await again
+        .locator(".currentProject small")
+        .filter({ hasText: "This computer" })
+        .waitFor();
     },
     false,
     null,

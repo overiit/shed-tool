@@ -157,8 +157,13 @@ fn main() {
                 r#"{"type":"turn.completed","usage":{"input_tokens":2}}"#
             );
         }
-        if request.starts_with("Queue fixture ") {
-            let stage = request.trim_start_matches("Queue fixture ");
+        let stage = match request {
+            "Review kitchen lighting" | "Inspect the menu layout" => Some("start"),
+            "Review the price labels" => Some("queued"),
+            _ => request.strip_prefix("Queue fixture "),
+        };
+        if let Some(stage) = stage {
+            let menu = request == "Inspect the menu layout";
             assert!(["start", "steer", "queued"].contains(&stage));
             fs::write(tmp.join(format!("queue-{stage}")), &text).unwrap();
             if stage == "start" {
@@ -172,6 +177,13 @@ fn main() {
                 );
                 io::stdout().flush().unwrap();
                 for _ in 0..600 {
+                    if menu && tmp.join("fail-menu").exists() {
+                        println!(
+                            "{}",
+                            r#"{"type":"turn.failed","error":{"message":"Could not read the menu scene."}}"#
+                        );
+                        return;
+                    }
                     if tmp.join("finish-project").exists() {
                         println!(
                             "{}",

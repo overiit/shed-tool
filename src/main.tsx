@@ -28,6 +28,7 @@ import {
 import { LocalHost, restoreLocalHost, hostStarted } from "./LocalHost";
 import { Servers, type LinkProject } from "./Servers";
 import { remember, base as serverBase } from "./hosts";
+import { queueIdentity, sameLink } from "../sync/client";
 import { storedConfig } from "./state";
 import { Accounts } from "./Accounts";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
@@ -148,7 +149,16 @@ import {
   forgetProject,
   lastProject,
   projectLabel,
+  projectName,
+  visibleProfiles,
 } from "./projects";
+type ActivityJump = {
+  ws: Workspace;
+  thread: string;
+  restore?: Place;
+  from?: Place;
+};
+type ReturnPoint = { ws: Workspace; place: Place };
 const branchOf = (r: Repo) => r.branch || "detached-" + r.head.slice(0, 8);
 const sections = ["Chat", "Changes", "Files", "Checkpoints"];
 const gitPages = ["Changes", "Branches", "Checkpoints"];
@@ -249,6 +259,7 @@ function App() {
   const updates = useUpdates();
   const terminals = useTerminalPool();
   const opening = useRef(false);
+  const activityTrail = useRef<ReturnPoint[]>([]);
   const tabsRef = useRef(terminals.tabs);
   tabsRef.current = terminals.tabs;
   async function removeProject(path: string) {
@@ -258,7 +269,7 @@ function App() {
       !(await confirmAction(
         "Remove " +
           (info
-            ? leaf(info.path) + " (" + projectLabel(info) + ")"
+            ? projectName(info) + " (" + projectLabel(info) + ")"
             : leaf(path)) +
           " from Shed? Your files, chat history and shared project will stay intact. You can reopen this folder later.",
       ))
@@ -284,6 +295,9 @@ function App() {
       project?.stopSync();
       forgetShortcuts(path);
       cache.current.delete(path);
+      activityTrail.current = activityTrail.current.filter(
+        (point) => point.ws.id !== path,
+      );
       if (project)
         terminals.update((prev) => prev.filter((t) => t.project !== project));
       forgetProject(path);
@@ -298,6 +312,13 @@ function App() {
     opening.current = true;
     try {
       await openProject(...args);
+    } catch (error) {
+      const target = args[5]?.restore;
+      if (target && activityTrail.current.at(-1)?.place === target) {
+        activityTrail.current.pop();
+        invalidate((n) => n + 1);
+      }
+      throw error;
     } finally {
       opening.current = false;
     }
@@ -308,7 +329,7 @@ function App() {
     url?: string,
     resume = false,
     transfer?: Attachment,
-    focus?: { ws: Workspace; thread: string },
+    focus?: ActivityJump,
     joining?: { config: import("../sync/client").Config; include: boolean },
   ) {
     if (!isTauri())
@@ -366,17 +387,40 @@ function App() {
     if (joining) {
       const { config, include } = joining;
       const prior = ws.p.config;
-      if (
-        prior &&
-        (prior.projectId !== config.projectId || prior.url !== config.url)
-      )
+      if (prior && !sameLink(prior, config))
         throw Error(
           "This repository is linked to another project. Disconnect it under Team sync first.",
         );
       const local = include ? ready?.ws : undefined;
       if (include && (!local || local.key !== key || local.p.config))
         throw Error("Reopen the local project before sharing its tasks.");
-      await ws.connect({ ...config, deviceId: prior?.deviceId || uuid() });
+      const last = prior || ws.p.previousLink;
+      if (last && !sameLink(last, config))
+        throw Error("Choose the original server and project to reconnect.");
+      const queueId = prior ? await queueIdentity(prior) : last?.queueId;
+      if (
+        last &&
+        prior?.key !== config.key &&
+        !(await confirmAction(
+          "Reconnect this project as " +
+            config.nickname +
+            " on " +
+            new URL(config.url).host +
+            "? " +
+            (queueId && last.deviceId
+              ? "Pending changes and attachments will be sent under the new key. Use a key issued to you."
+              : "This older profile lacks queue information. Previously queued uploads may not be recovered automatically.") +
+            " Other projects keep their existing connection.",
+        ))
+      )
+        throw new DOMException("Project connection unchanged.", "AbortError");
+      if (prior) prior.queueId = queueId;
+      await ws.connect({
+        ...prior,
+        ...config,
+        deviceId: last?.deviceId || uuid(),
+        queueId,
+      });
       cache.current.set(id, ws);
       if (local) ws.copyToTeam(local);
       await ws.flush(true);
@@ -390,13 +434,18 @@ function App() {
       )
     )
       repo = await git<Repo>(ws.p.place.root, "open");
-    if (focus) {
+    if (focus?.restore && !focus.thread) ws.p.place = focus.restore;
+    else if (focus) {
       const target = ws.p.chats.find((c) => c.id === focus.thread);
       if (!target || target.branch !== branchOf(repo))
         throw Error("This chat's workspace has changed.");
       reopenChat(ws.p, target, notify);
       ws.p.active[target.branch] = target.id;
-      ws.p.place = { root: repo.root, page: "Chat", thread: target.id };
+      ws.p.place = focus.restore ?? {
+        root: repo.root,
+        page: "Chat",
+        thread: target.id,
+      };
     } else if (!resume) ws.p.place = undefined;
     if (transfer) {
       const chat = addChat(ws.p, branchOf(repo));
@@ -405,6 +454,13 @@ function App() {
       notify(transfer.name + " attached to " + leaf(key));
     }
     selectProject(ws);
+    if (focus?.restore) activityTrail.current.pop();
+    else if (focus?.from && ready)
+      activityTrail.current = [
+        ...activityTrail.current.slice(-19),
+        { ws: ready.ws, place: focus.from },
+      ];
+    else activityTrail.current = [];
     const workspace = ws;
     setReady((prev) => ({
       ws: workspace,
@@ -450,7 +506,7 @@ function App() {
         <section className="welcome">
           <img src="/shed.svg" width="48" />
           <h1>Open a project</h1>
-          <p>Keep code, conversations and assets together on this device.</p>
+          <p>Work locally or join a shared project on a server.</p>
           <button className="outline" onClick={() => showDirectory(true)}>
             <Users />
             Server projects
@@ -460,6 +516,7 @@ function App() {
               <Servers
                 recent={recent()}
                 link={link}
+                local={() => showDirectory(false)}
                 openProject={async (id) => {
                   await choose(id, "profile", undefined, true);
                   showDirectory(false);
@@ -472,6 +529,7 @@ function App() {
       ) : (
         <Menus key={ready.opened} fail={(e) => notify(String(e))}>
           <Workbench
+            returnTo={activityTrail.current.at(-1)}
             removeProject={removeProject}
             link={link}
             terminals={terminals}
@@ -505,6 +563,7 @@ function App() {
   );
 }
 function Workbench({
+  returnTo,
   removeProject,
   link,
   terminals,
@@ -515,6 +574,7 @@ function Workbench({
   ws,
   choose,
 }: {
+  returnTo?: ReturnPoint;
   removeProject: (path: string) => Promise<void>;
   link: LinkProject;
   terminals: ReturnType<typeof useTerminalPool>;
@@ -529,7 +589,7 @@ function Workbench({
     url?: string,
     resume?: boolean,
     transfer?: Attachment,
-    focus?: { ws: Workspace; thread: string },
+    focus?: ActivityJump,
   ) => Promise<void>;
 }) {
   const p = ws.p,
@@ -966,6 +1026,15 @@ function Workbench({
   }
   async function back(forward = false) {
     const h = history.current;
+    if (!forward && !h.past.length && returnTo) {
+      const { place, ws } = returnTo;
+      await choose(place.root, "open", undefined, false, undefined, {
+        ws,
+        thread: place.thread,
+        restore: place,
+      }).catch(fail);
+      return;
+    }
     const source = forward ? h.future : h.past;
     const here = commitPlace();
     while (source.length) {
@@ -1293,6 +1362,29 @@ function Workbench({
       )
         return;
       if (e.defaultPrevented) return;
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        e.shiftKey &&
+        e.key.toLowerCase() === "a"
+      ) {
+        const trigger =
+          document.querySelector<HTMLButtonElement>(".agentTrigger");
+        if (trigger) {
+          e.preventDefault();
+          trigger.focus();
+          trigger.click();
+          return;
+        }
+      }
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        e.shiftKey &&
+        e.key.toLowerCase() === "o"
+      ) {
+        e.preventDefault();
+        openSwitcher();
+        return;
+      }
       if (e.key === "F1") {
         e.preventDefault();
         setModal("Commands");
@@ -1632,6 +1724,30 @@ function Workbench({
     setModal("");
   };
   const pages = ["Tasks", "Docs"];
+  const profiles = visibleProfiles(projects);
+  const currentProfile = profiles.find((ref) => ref.id === ws.id);
+  const projectTitle = currentProfile
+    ? projectName(currentProfile)
+    : leaf(ws.key);
+  function openSwitcher() {
+    const el = document.querySelector<HTMLButtonElement>(
+      ".desktop button.switcher",
+    );
+    el?.focus();
+    el?.click();
+  }
+  const switcher = (
+    <Switcher
+      project={ws.id}
+      projects={projects}
+      items={profiles}
+      compact={!nav}
+      servers={() => panel("Server projects")}
+      more={() => panel("Projects")}
+      local={() => choose(ws.key, "open", undefined, true).catch(fail)}
+      pick={(id) => choose(id, "profile", undefined, true).catch(fail)}
+    />
+  );
   const docsProps = {
     organize: () =>
       draft(
@@ -1835,6 +1951,11 @@ function Workbench({
           { name: "Find in files", key: "Ctrl Shift F", run: editor.search },
           { name: "New workspace", run: () => newWorkspace() },
           { name: "New chat", run: () => startChat() },
+          {
+            name: "Switch project",
+            key: "Ctrl Shift O",
+            run: () => requestAnimationFrame(openSwitcher),
+          },
           { name: "Terminal", key: "Ctrl `", run: () => terminal() },
           { name: "Open workspace folder", run: () => launch("folder") },
           ...[...sections, ...pages, "Assets", "Branches"].map((name) => ({
@@ -1857,9 +1978,11 @@ function Workbench({
       <>
         <Projects
           remove={removeProject}
-          recent={recent()}
+          recent={profiles}
+          active={ws.id}
           choose={async (path, op, url, recent) => {
             const a = transfer.current;
+            if (!a && recent && path === ws.id) return close();
             const copy = a ? await snapshot(a) : undefined;
             await choose(
               path,
@@ -1935,7 +2058,7 @@ function Workbench({
             notify("Saved in Project actions. Nothing was run.");
           },
         }}
-        project={leaf(ws.key)}
+        project={projectTitle}
         skip={close}
         submit={(item) => {
           void newWorkspace(
@@ -1974,9 +2097,10 @@ function Workbench({
       <Servers
         recent={recent()}
         ws={ws}
+        local={() => panel("Projects")}
         link={link}
         openProject={async (id) => {
-          await choose(id, "profile", undefined, id !== ws.id);
+          if (id !== ws.id) await choose(id, "profile", undefined, true);
           close();
         }}
         invite={() => panel("Share project")}
@@ -2260,7 +2384,7 @@ function Workbench({
       />
     ) : modal === "Team sync" ? (
       <Team
-        projectName={home?.path.split(/[\\/]/).pop()}
+        projectName={projectTitle}
         revision={buildLabel}
         workspace={ws}
         client={ws.client}
@@ -2304,9 +2428,10 @@ function Workbench({
       <Servers
         recent={recent()}
         ws={ws}
+        local={() => panel("Projects")}
         link={link}
         openProject={async (id) => {
-          await choose(id, "profile", undefined, id !== ws.id);
+          if (id !== ws.id) await choose(id, "profile", undefined, true);
           close();
         }}
         invite={() => panel("Share project")}
@@ -2316,7 +2441,7 @@ function Workbench({
       <>
         <div className="teamLead row">
           <Users />
-          <strong className="grow">{leaf(ws.key)}</strong>
+          <strong className="grow">{projectTitle}</strong>
           <button className="primary" onClick={() => setModal("Share project")}>
             Share project
           </button>
@@ -2762,6 +2887,8 @@ function Workbench({
             >
               <AgentMenu
                 projects={projects}
+                profiles={profiles}
+                current={ws}
                 open={async (other, path, id) => {
                   try {
                     if (other === ws)
@@ -2770,6 +2897,7 @@ function Workbench({
                       await choose(path, "open", undefined, false, undefined, {
                         ws: other,
                         thread: id,
+                        from: commitPlace(),
                       });
                   } catch (e) {
                     fail(e);
@@ -2810,25 +2938,7 @@ function Workbench({
                         <PanelLeft />
                       </button>
                     </div>
-                    <Switcher
-                      project={ws.id}
-                      projects={projects}
-                      items={recent()}
-                      servers={() => panel("Server projects")}
-                      more={() => panel("Projects")}
-                      pick={async (path) => {
-                        try {
-                          await choose(
-                            path,
-                            "profile",
-                            undefined,
-                            path !== ws.id,
-                          );
-                        } catch (e) {
-                          fail(e);
-                        }
-                      }}
-                    />
+                    {switcher}
                     <div
                       className="navscroll grow"
                       onContextMenu={(e) =>
@@ -3180,7 +3290,7 @@ function Workbench({
                       </button>
                     )}
                     <div className="navFoot">
-                      <SyncStatus key={ws.key} ws={ws} panel={panel} go={go} />
+                      <SyncStatus key={ws.id} ws={ws} panel={panel} go={go} />
                       <div>
                         <button onClick={() => setModal("Settings")}>
                           <Settings />
@@ -3210,7 +3320,7 @@ function Workbench({
                 <header
                   className="top row"
                   aria-label={
-                    leaf(ws.key) +
+                    projectTitle +
                     " / " +
                     (pages.includes(page) ? page : branch)
                   }
@@ -3221,9 +3331,10 @@ function Workbench({
                       <PanelLeft />
                     </button>
                   )}
+                  {!nav && switcher}
                   <button
                     title="Back"
-                    disabled={!history.current.past.length}
+                    disabled={!history.current.past.length && !returnTo}
                     onClick={() => back()}
                   >
                     <ArrowLeft />
@@ -3237,7 +3348,11 @@ function Workbench({
                   </button>
                   {pages.includes(page) ? (
                     <>
-                      <strong>{leaf(ws.key)}</strong>
+                      {nav && (
+                        <strong className="projectHeading" title={projectTitle}>
+                          {projectTitle}
+                        </strong>
+                      )}
                       <div
                         className="grow"
                         data-tauri-drag-region=""

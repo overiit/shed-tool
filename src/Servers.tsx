@@ -1,3 +1,4 @@
+import { useDownload, downloadFolder } from "./Download";
 import type { ProjectRef } from "./projects";
 import { useEffect, useState } from "react";
 import { savedHosts, forgetHost, remember, base, type Host } from "./hosts";
@@ -39,7 +40,9 @@ export function Servers({
   manage,
   invite,
   openProject,
+  local,
 }: {
+  local: () => void;
   ws?: Workspace;
   recent: ProjectRef[];
   link: LinkProject;
@@ -67,6 +70,7 @@ export function Servers({
     [include, share] = useState(false),
     [creating, create] = useState(false),
     [name, rename] = useState(ws ? leaf(ws.key) : "");
+  const transfer = useDownload(path, !!selected && clone);
   const config = ws?.p.config;
   const current = ws?.key || "";
   const skipped =
@@ -92,7 +96,8 @@ export function Servers({
     try {
       await fn();
     } catch (e) {
-      fail(await connectionError(e));
+      if (!(e instanceof DOMException && e.name === "AbortError"))
+        fail(await connectionError(e));
     } finally {
       wait(false);
     }
@@ -124,8 +129,9 @@ export function Servers({
         saved = await savedHosts();
       }
       setHosts(saved);
+      const location = config || ws?.p.previousLink;
       const first =
-        saved.find((h) => config && h.url === base(config.url)) || saved[0];
+        saved.find((h) => location && h.url === base(location.url)) || saved[0];
       if (!first) {
         show(true);
         return;
@@ -181,18 +187,16 @@ export function Servers({
       )
         return;
     }
+    if (checkout) await transfer.download(local, checkout);
     try {
       await link(
         local,
-        checkout,
+        "",
         { ...host!, url: target, projectId: row.id },
-        include && (created || (!checkout && current === local && !config)),
+        !config && include && (created || (!checkout && current === local)),
       );
     } catch (e) {
-      if (
-        checkout &&
-        (await git<string>(local, "remoteUrl").catch(() => null)) === checkout
-      ) {
+      if (checkout) {
         copy(false);
         folder(local);
       }
@@ -218,6 +222,13 @@ export function Servers({
       Include existing tasks, docs and actions with their files
     </label>
   );
+  const reconnect =
+    loaded &&
+    host &&
+    config &&
+    base(config.url) === host.url &&
+    config.key !== host.key &&
+    rows.find((row) => row.id === config.projectId);
   const visible = rows.filter(
     (p) =>
       (p.id !== emptyRoot || config?.projectId === p.id) &&
@@ -246,7 +257,7 @@ export function Servers({
       />
       <section className="serverDirectory">
         {error && <p role="alert">{error}</p>}
-        {busy && (
+        {busy && !transfer.active && (
           <small className="progressNotice" role="status">
             Connecting...
           </small>
@@ -274,9 +285,9 @@ export function Servers({
                 <ArrowRight />
               </button>
             ))}
-            {!localProjects.length && (
-              <p>No local projects yet. Close this window to open a folder.</p>
-            )}
+            <button className="outline" disabled={busy} onClick={local}>
+              <FolderOpen /> Open or create a local project
+            </button>
           </>
         ) : form ? (
           <ConnectServer
@@ -394,12 +405,14 @@ export function Servers({
         ) : selected ? (
           <>
             <h3>{selected.name}</h3>
+            <small>Team / {new URL(host!.url).host}</small>
             <small>
               {selected.repo ||
                 "Project files are not on this server. Ask the owner for a copy, then choose its folder."}
             </small>
             <div className="seg row">
               <button
+                disabled={busy}
                 aria-pressed={!clone}
                 onClick={() => {
                   copy(false);
@@ -410,6 +423,7 @@ export function Servers({
               </button>
               {selected.repo && (
                 <button
+                  disabled={busy}
                   aria-pressed={clone}
                   onClick={() => {
                     copy(true);
@@ -426,50 +440,54 @@ export function Servers({
                 <input
                   className="grow"
                   aria-label="Local checkout"
+                  disabled={busy}
                   value={path}
                   onChange={(e) => folder(e.target.value)}
                 />
                 <button
                   title="Choose local folder"
+                  disabled={busy}
                   onClick={async () => {
                     const dir = await open({ directory: true });
                     if (dir)
-                      folder(
-                        clone
-                          ? dir +
-                              "/" +
-                              (leaf(selected.repo)
-                                .replace(/\.git$/, "")
-                                .replace(/^\.+$/, "") || "checkout")
-                          : dir,
-                      );
+                      folder(clone ? downloadFolder(dir, selected.repo) : dir);
                   }}
                 >
                   <FolderOpen />
                 </button>
               </div>
             </label>
+            {transfer.indicator}
             {current && !config && !clone && current === path && copyChoice}
             <p>
+              {!clone &&
+                recent.some((ref) => ref.path === path && !ref.server) &&
+                "Your local project keeps its chats and tasks. Both use the same files. "}
               New chats, attachments and tasks are visible to server members.
               Push your code to share changes to project files.
             </p>
-            <div className="row">
-              <button
-                className="primary"
-                disabled={busy || !path.trim()}
-                onClick={() =>
-                  run(() =>
-                    connect(selected, path.trim(), clone ? selected.repo : ""),
-                  )
-                }
-              >
-                {clone ? "Download and open" : "Link and open"}
-              </button>
-              <button disabled={busy} onClick={() => pick(undefined)}>
-                Back
-              </button>
-            </div>
+            {!transfer.active && (
+              <div className="row">
+                <button
+                  className="primary"
+                  disabled={busy || !path.trim()}
+                  onClick={() =>
+                    run(() =>
+                      connect(
+                        selected,
+                        path.trim(),
+                        clone ? selected.repo : "",
+                      ),
+                    )
+                  }
+                >
+                  {clone ? "Download and open" : "Link and open"}
+                </button>
+                <button disabled={busy} onClick={() => pick(undefined)}>
+                  Back
+                </button>
+              </div>
+            )}
           </>
         ) : (
           host && (
@@ -501,6 +519,23 @@ export function Servers({
                   <Settings2 />
                 </button>
               </div>
+              {reconnect && (
+                <div className="serverShare row">
+                  <div className="grow">
+                    <strong>New sign-in available</strong>
+                    <small>{reconnect.name} still uses the previous key.</small>
+                  </div>
+                  <button
+                    disabled={busy}
+                    className="primary"
+                    onClick={() =>
+                      run(() => connect(reconnect, current, "", true))
+                    }
+                  >
+                    Reconnect project
+                  </button>
+                </div>
+              )}
               {ws && !config && loaded && owner && !match && (
                 <div className="serverShare row">
                   <CloudUpload />
@@ -587,7 +622,8 @@ export function Servers({
                   </button>
                 );
               })}
-              {ws?.session?.owner &&
+              {!reconnect &&
+                ws?.session?.owner &&
                 config &&
                 base(config.url) === host.url &&
                 invite && (

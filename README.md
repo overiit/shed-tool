@@ -124,10 +124,12 @@ Shed also checks common provider installation folders. Choose **Sign in** in Acc
 
 ## Team setup
 
+Press **Ctrl Shift O** or click the project name to switch. Type a project name, server, or "local" and use the arrow keys and Enter. Projects under **Same folder** use the same Git files with separate chats and tasks. **Offline** means a team project has lost its connection or was disconnected. **This computer** is a separate local project. Opening it does not stop work or sync in the team project.
+
 For a server behind your own domain, follow the [Compose and reverse proxy walkthrough](docs/docker.md). The server stores conversations, documents and media. It can run without a game checkout or an agent account. Contributors still fetch branches through Git.
 
 1. Select **Server projects** on the welcome screen or in the sidebar. Enter a server URL, API key and nickname once on this device. You can save multiple servers.
-2. As the server owner, open a repository. In **Server projects**, choose **Share with server**. Check the detected remote and optionally include existing tasks, docs and actions. Each local project links to one server project at a time.
+2. As the server owner, open a repository. In **Server projects**, choose **Share with server**. Check the detected remote and optionally include existing tasks, docs and actions.
 3. Teammates choose the same server and project. Shed matches recent local checkouts by remote, including HTTPS and SSH variants. Choose **Link and open** or clone the repository. Projects without a remote require a local copy.
 4. Open **Team work** to read shared conversations and see who has which workspace. New clients publish visible branch names and titles. Upgrading both clients enables discovery even before the first message. Push code through Git before teammates get a branch. Uncommitted files stay on the original device.
 
@@ -172,7 +174,7 @@ Use **Queue** to send a follow-up when the current request finishes. Each messag
 
 The composer shows the active provider, elapsed time and latest activity. Expand the progress log to see intermediate messages and tool results. The final reply is separate.
 
-Switch projects without stopping agents or terminals. Open **Agent activity** in the title bar to jump to a running chat or see results that arrived while you were away. The list lasts until you quit Shed.
+Switch projects without stopping agents or terminals. Open **Agent activity** in the title bar (Ctrl Shift A) to review running agents, paused queues and results by project. Use the arrow keys and Enter to open a chat. **Back** returns to the previous project and workspace after an activity jump. **Clear finished** leaves failed and interrupted work in view. Results last until you quit Shed. Pending queues are saved with their projects and wait for you to resume them after a restart.
 
 Use the plus button in Terminal for independent shells. Hide preserves colors and scrollback until you close the session or quit Shed. Open an activity row to see reported output, status and expandable data. Provider CLIs sometimes buffer output until a command finishes. Run a project action in the terminal for live output.
 

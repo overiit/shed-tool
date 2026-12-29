@@ -6,6 +6,8 @@ use std::process::{Command, Stdio};
 
 #[path = "repo/checkpoint.rs"]
 mod checkpoint;
+#[path = "repo/download.rs"]
+pub(crate) mod download;
 #[path = "repo/maintenance.rs"]
 mod maintenance;
 #[path = "repo/runner.rs"]
@@ -191,16 +193,6 @@ fn revision(root: &Path, rev: &str) -> Result<String> {
             &format!("{rev}^{{commit}}"),
         ],
     )
-}
-
-fn clone_repo(root: &Path, url: &str) -> Result<()> {
-    if url.starts_with('-') || url.contains(['\n', '\r']) || url.contains("::") {
-        return Err("Invalid clone URL".into());
-    }
-    let parent = root.parent().ok_or("Select a destination directory")?;
-    let name = root.file_name().ok_or("Select a destination directory")?;
-    bytes(git(parent).args(["clone", "--", url]).arg(name))?;
-    Ok(())
 }
 
 pub(crate) fn main_checkout(root: &Path) -> Result<PathBuf> {
@@ -625,7 +617,11 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
             std::fs::create_dir_all(root).map_err(err)?;
             query(root, &["init", "-b", "main"])?;
         }
-        "clone" => clone_repo(root, field(&args, "url")?)?,
+        "clone" => {
+            download::start(root, field(&args, "url")?, "local", |_, _| {})?;
+        }
+        "cancelClone" => return Ok(download::cancel(field(&args, "id")?)),
+        "cloneSpace" => return download::available(root),
         _ => {}
     }
     let top = PathBuf::from(query(root, &["rev-parse", "--show-toplevel"])?);
