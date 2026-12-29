@@ -83,6 +83,9 @@ jobs:
           node tests/editor.mjs
           node tests/board-browser.mjs
           node tests/updates.mjs
+          node tests/storage-pressure.mjs
+          node tests/active-workspaces.mjs
+          node tests/project-tour.mjs
       - name: Archive Windows applications
         if: runner.os == 'Windows'
         shell: pwsh

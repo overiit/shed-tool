@@ -250,6 +250,11 @@ async function authorizeTree(path: string, references: Attachment[]) {
 function guardFileDrop(e: React.DragEvent) {
   if (e.dataTransfer.types.includes("Files")) e.preventDefault();
 }
+const closeEditor = () =>
+  confirmAction(
+    "This will force Godot to close. Unsaved scenes or scripts will be lost. Save in Godot first. Continue?",
+  );
+
 function App() {
   const [redeeming, lockInvite] = useState(false);
   const [directory, showDirectory] = useState<boolean | Invitation>(false);
@@ -288,6 +293,50 @@ function App() {
   const activityTrail = useRef<ReturnPoint[]>([]);
   const tabsRef = useRef(terminals.tabs);
   tabsRef.current = terminals.tabs;
+  useEffect(() => {
+    if (!isTauri()) return;
+    let pending = false;
+    const subscription = getCurrentWindow().onCloseRequested(async (e) => {
+      if (pending) {
+        e.preventDefault();
+        return;
+      }
+      pending = true;
+      try {
+        if (
+          tabsRef.current.some(
+            (t) => t.program?.name === "editor" && t.exit == null,
+          ) &&
+          !(await closeEditor())
+        ) {
+          e.preventDefault();
+          return;
+        }
+        const dirty = Array.from(cache.current.values()).filter(
+          (w) => w.unsaved,
+        );
+        const [drafts] = await Promise.allSettled([
+          flushDrafts(),
+          ...dirty.map((w) => w.flush()),
+        ]);
+        if (
+          (drafts.status === "rejected" ||
+            Array.from(cache.current.values()).some((w) => w.unsaved)) &&
+          !(await confirmAction(
+            "Some workspace changes are still unsaved. Closing Shed may lose them. Cancel to free disk space and retry saving. Close anyway?",
+          ))
+        )
+          e.preventDefault();
+      } catch {
+        e.preventDefault();
+      } finally {
+        pending = false;
+      }
+    });
+    return () => {
+      void subscription.then((unlisten) => unlisten());
+    };
+  }, []);
   async function removeProject(path: string) {
     const info = recent().find((ref) => ref.id === path);
     const project = cache.current.get(path);
@@ -494,12 +543,17 @@ function App() {
           w.connect(w.p.config).catch((e) => notify(String(e)));
       }
     };
+    const retry = () => {
+      for (const w of cache.current.values()) if (w.saveError) void w.flush();
+    };
+    window.addEventListener("focus", retry);
     window.addEventListener(hostStarted, reconnect);
     const error = (ev: PromiseRejectionEvent) => notify(String(ev.reason));
     window.addEventListener("pagehide", flush);
     window.addEventListener("unhandledrejection", error);
     return () => {
       window.removeEventListener("pagehide", flush);
+      window.removeEventListener("focus", retry);
       window.removeEventListener(hostStarted, reconnect);
       window.removeEventListener("unhandledrejection", error);
     };
@@ -1354,10 +1408,7 @@ function Workbench({
         throw Error(
           "Workspace creation cancelled because you moved away or changed the draft. Review the draft and try again.",
         );
-      const name = slug(
-        proposed,
-        repo.branches.map((b) => b.name),
-      );
+      const name = slug(proposed, []);
       const sources = work.attachments.some((a) => a.source && !a.file);
       const tracked = new Set(
         sources && base === repo.branch && work.branch === branch
@@ -1430,12 +1481,14 @@ function Workbench({
         for (const path of inside)
           refs.push({ ...(await snapshot(asset(root, path))), source: path });
       }
+      await ws.flush(true);
       if (!stillCurrent())
         throw Error(
           "Workspace creation cancelled. Review the draft and try again.",
         );
       const created = await git(root, "worktree", {
         name,
+        unique: true,
         base: manualBase || undefined,
       });
       const paths = refs.flatMap((a) =>
@@ -1483,6 +1536,7 @@ function Workbench({
       });
       if (history.current.past.at(-1)?.page === "New workspace")
         history.current.past.pop();
+      await ws.flush(true);
       if (!empty && opened && current.current === opened)
         void send(work, opened);
     } catch (e) {
@@ -1705,29 +1759,6 @@ function Workbench({
   const runningCommand = (cmd: string) =>
     localTerms.find((t) => t.cmd === cmd && t.exit == null);
   const stopping = useRef(new Set<string>());
-  const editorOpen = terminals.tabs.some(
-    (t) => t.program?.name === "editor" && t.exit == null,
-  );
-  const closeEditor = () =>
-    confirmAction(
-      "This will force Godot to close. Unsaved scenes or scripts will be lost. Save in Godot first. Continue?",
-    );
-  useEffect(() => {
-    if (!editorOpen || !isTauri()) return;
-    let pending = false;
-    const subscription = getCurrentWindow().onCloseRequested(async (e) => {
-      if (pending) {
-        e.preventDefault();
-        return;
-      }
-      pending = true;
-      if (!(await closeEditor())) e.preventDefault();
-      pending = false;
-    });
-    return () => {
-      void subscription.then((unlisten) => unlisten());
-    };
-  }, [editorOpen]);
   async function stop(t: TerminalTab, confirmed = false) {
     if (t.exit != null || stopping.current.has(t.id)) return;
     if (!confirmed && t.program?.name === "editor" && !(await closeEditor()))
@@ -3646,6 +3677,33 @@ function Workbench({
                     </>
                   )}
                 </header>
+                {projects
+                  .filter((w) => w.saveError)
+                  .map((w) => (
+                    <section
+                      key={w.id}
+                      className="saveWarning row"
+                      role="alert"
+                    >
+                      <div className="grow">
+                        <strong>{leaf(w.key)} has unsaved changes</strong>
+                        <p>{w.saveError} Keep Shed open until saved.</p>
+                      </div>
+                      <button
+                        className="outline"
+                        onClick={async () => {
+                          await w.flush();
+                          notify(
+                            w.saveError
+                              ? "Still unable to save " + leaf(w.key)
+                              : "Workspace saved",
+                          );
+                        }}
+                      >
+                        Retry save
+                      </button>
+                    </section>
+                  ))}
                 {showConnection && p.config && ws.session && (
                   <section
                     className="connectedProject row"

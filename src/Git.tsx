@@ -232,6 +232,9 @@ function OperationDialog({
     side: intent.side,
     name,
     existing: intent.existing,
+    unique:
+      op === "branch" ||
+      (op === "worktree" && !intent.existing && !intent.name),
     base: rev || undefined,
     pattern: message,
     title: message,
@@ -409,6 +412,9 @@ function OperationDialog({
               onChange={(e) => setName(e.target.value)}
             />
           </label>
+        )}
+        {fields.unique && (
+          <small>If this name is taken, Shed adds -2, -3 and so on.</small>
         )}
         {op === "worktree" && (
           <p>

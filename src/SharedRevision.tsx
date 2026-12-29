@@ -137,11 +137,14 @@ export function SharedRevision({
             name + "-review",
             status.branches.map((b) => b.name),
           );
+          await ws.flush(true);
+          ensure();
           const dest = await git(root, "worktree", {
             name: branch,
+            unique: true,
             base: target,
           });
-          partial.current = { branch, path: dest.path, target };
+          partial.current = { branch: dest.branch, path: dest.path, target };
         }
         ({ branch, path } = partial.current);
       } else if (!path) {

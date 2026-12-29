@@ -107,7 +107,7 @@ await browserFixture("join-browser", async (_, open) => {
         base: "origin/light/sun",
         trackingHead: "b".repeat(40),
       },
-      { name: "kitchen-shadows-4", base: undefined },
+      { name: "kitchen-shadows-4", unique: true, base: undefined },
     ],
   );
   const titles = requests.filter((r) => r.op === "title");

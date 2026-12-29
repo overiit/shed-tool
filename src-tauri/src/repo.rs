@@ -258,6 +258,67 @@ fn creation_base(root: &Path, args: &Value) -> Result<Option<String>> {
     Ok((!head.bytes().all(|b| b == b'0')).then(|| head.to_owned()))
 }
 
+fn create_named(root: &Path, op: &str, mut args: Value) -> Result<Value> {
+    let stem = field(&args, "name")?.to_owned();
+    branch(root, &stem)?;
+    let unique = args["unique"] == true
+        && args["existing"] != true
+        && args["expected"].is_null()
+        && args["trackingHead"].is_null();
+    let mut name = stem.clone();
+    for attempt in 0..=3 {
+        if unique {
+            let refs = status::branches(root)?;
+            let mut used = std::collections::HashSet::new();
+            for row in &refs {
+                let mut key = field(row, "name")?;
+                if row["remote"] == true {
+                    if let Some((_, short)) = key.split_once('/') {
+                        key = short;
+                    }
+                }
+                used.insert(key.to_lowercase());
+                for (i, _) in key.match_indices('/') {
+                    used.insert(key[..i].to_lowercase());
+                }
+            }
+            name = stem.clone();
+            for n in 2.. {
+                if !used.contains(&name.to_lowercase()) {
+                    break;
+                }
+                name = format!("{stem}-{n}");
+            }
+            args["name"] = json!(name);
+        }
+        let result = if op == "worktree" {
+            workspace(root, &args)
+        } else {
+            let base = creation_base(root, &args)?.ok_or(
+                "Commit the first change in the primary workspace before creating a branch",
+            )?;
+            query(root, &["branch", &name, &base])
+                .map(|_| json!({"branch":name,"text":format!("Created branch {name}")}))
+        };
+        match result {
+            Err(error)
+                if unique
+                    && attempt < 3
+                    && error.lines().last()
+                        == Some(
+                            format!("fatal: a branch named '{name}' already exists").as_str(),
+                        )
+                    && error.lines().count() <= if op == "worktree" { 2 } else { 1 }
+                    && revision(root, &format!("refs/heads/{name}")).is_ok() =>
+            {
+                continue
+            }
+            other => return other,
+        }
+    }
+    Err("Branch names changed during creation. Try again.".into())
+}
+
 fn workspace(root: &Path, args: &Value) -> Result<Value> {
     let name = field(args, "name")?;
     branch(root, name)?;
@@ -702,7 +763,7 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
         "file" => return file(root, &args),
         "changedPaths" => return changed_paths(root, &args),
         "diff" => return diff(root, &args),
-        "worktree" => return workspace(root, &args),
+        "branch" | "worktree" => return create_named(root, op, args),
         "sharedRevision" | "advanceShared" => return shared::run(root, op, &args),
         "runnerSnapshot" | "runnerApply" => return runner::run(root, op, &args),
         "workspaceUsage" => return storage::usage(root, args["id"].as_str()),
@@ -732,20 +793,6 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
                     "--",
                     &remote,
                     &format!("refs/heads/{name}:refs/heads/{name}"),
-                ],
-            )?
-        }
-        "branch" => {
-            let name = field(&args, "name")?;
-            branch(root, name)?;
-            query(
-                root,
-                &[
-                    "branch",
-                    name,
-                    &creation_base(root, &args)?.ok_or(
-                        "Commit the first change in the primary workspace before creating a branch",
-                    )?,
                 ],
             )?
         }

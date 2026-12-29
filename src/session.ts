@@ -137,6 +137,11 @@ export class Workspace {
   changedRoots = new Set<string>();
   private pending = Promise.resolve();
   private writeTimer = 0;
+  private writing?: Promise<void>;
+  saveError = "";
+  get unsaved() {
+    return !!(this.writeTimer || this.writing || this.saveError);
+  }
   constructor(
     public key: string,
     public p: Project,
@@ -150,12 +155,31 @@ export class Workspace {
     if (!this.writeTimer)
       this.writeTimer = window.setTimeout(() => this.flush(), 150);
   };
-  flush = (strict = false) => {
+  flush = async (strict = false) => {
     clearTimeout(this.writeTimer);
     this.writeTimer = 0;
     const pending = store(this.id, this.p);
-    if (strict) return pending;
-    return pending.catch((e) => this.notify("Unable to save workspace: " + e));
+    this.writing = pending;
+    const previous = this.saveError;
+    try {
+      await pending;
+      if (pending === this.writing) this.saveError = "";
+    } catch (error) {
+      if (pending === this.writing)
+        this.saveError =
+          /quota|disk (?:is )?full|full disk|no space|storage limit/i.test(
+            String(error),
+          )
+            ? "Storage is full. Free space on the drive that holds Shed's app data, then retry."
+            : "Local save failed. " +
+              String(error || "Check available disk space and try again.");
+      if (strict) throw error;
+    } finally {
+      if (pending === this.writing) {
+        this.writing = undefined;
+        if (previous !== this.saveError) this.render();
+      }
+    }
   };
   private opening?: SyncClient;
   verifying = false;

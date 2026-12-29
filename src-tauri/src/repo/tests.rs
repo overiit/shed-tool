@@ -94,6 +94,39 @@ fn primary_branch_order_is_independent_of_the_active_checkout() {
 }
 
 #[test]
+fn fresh_names_skip_existing_refs_without_changing_them() {
+    let (_temp, root) = repo();
+    save(&root, "first", "First");
+    let original = query(&root, &["rev-parse", "HEAD"]).unwrap();
+    let args = json!({"name":"auto-commit-changes","unique":true});
+    run(&root, "branch", args.clone()).unwrap();
+    save(&root, "second", "Next");
+    let added = run(&root, "worktree", args.clone()).unwrap();
+    assert_eq!(added["branch"], "auto-commit-changes-2");
+    let next = run(&root, "branch", args.clone()).unwrap();
+    assert_eq!(next["branch"], "auto-commit-changes-3");
+    assert_eq!(
+        query(&root, &["rev-parse", "auto-commit-changes"]).unwrap(),
+        original
+    );
+    let exact = run(
+        &root,
+        "worktree",
+        json!({"name":"auto-commit-changes","existing":true,"unique":true}),
+    )
+    .unwrap();
+    assert_eq!(exact["branch"], "auto-commit-changes");
+    assert_eq!(
+        query(
+            Path::new(exact["path"].as_str().unwrap()),
+            &["rev-parse", "HEAD"]
+        )
+        .unwrap(),
+        original
+    );
+}
+
+#[test]
 fn add_fetched_branch_without_moving_main() {
     let (_temp, root) = repo();
     save(&root, "shared", "Primary");

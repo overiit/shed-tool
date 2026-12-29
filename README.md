@@ -45,7 +45,11 @@ Use Command in place of Ctrl on macOS for search and save. Right-click a workspa
 
 Right-click a secondary workspace to **Pin** it below the primary checkout, **Hide** it under Hidden workspaces, or **Archive** it for later. Middle-click also hides it. Click a hidden workspace to reopen it, or use **Archived workspaces > Restore**. These choices only affect your local sidebar. Files, branches, uncommitted changes and chats stay intact.
 
+When a new branch name is already in use, Shed adds `-2`, `-3` and so on. Adding an existing branch keeps its exact name.
+
 ### Pausing work and managing storage
+
+If Shed reports unsaved changes, keep the app open. Free space on the drive containing Shed's app data, even if your project is on another disk. Choose **Retry save** and wait for confirmation. Clearing app data can erase local chat history and drafts.
 
 Right-click a secondary workspace and choose **Suspend workspace** to save editor drafts, create a checkpoint and move the checkout to a sibling folder ending in `.shed-suspended`. The branch stays checked out. Staged edits, untracked files and ignored imports stay on disk. Stop agents, terminals and external tools first. Use **Suspended workspaces > Resume** to restore the original folder, tabs and conversation. Shed refuses to overwrite an occupied folder. Git may prevent moving a checkout with submodules.
 
