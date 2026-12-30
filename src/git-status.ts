@@ -30,7 +30,7 @@ export function publishedBranch(r: Repo) {
     : r.branch;
 }
 
-export function branchStatus(r: Repo, pulls: PullRequest[] | undefined) {
+export function branchStatus(r: Repo, pulls: PullRequest[] | null | undefined) {
   const base = primary(r);
   const related = pulls?.filter(
     (p) =>
@@ -73,7 +73,7 @@ export function useGitStatus(
   updateMain: (tree: Tree, remote: string) => Promise<void>,
 ) {
   const [others, setOthers] = useState<Record<string, Repo>>({});
-  const [pulls, setPulls] = useState<PullRequest[]>();
+  const [pulls, setPulls] = useState<PullRequest[] | null>();
   const [offline, setOffline] = useState(false);
   const fetching = useRef(false);
   const pending = useRef(false);
@@ -102,7 +102,7 @@ export function useGitStatus(
           if (live) setPulls(rows);
         },
         () => {
-          if (live) setPulls(undefined);
+          if (live) setPulls(null);
         },
       );
     else setPulls(undefined);

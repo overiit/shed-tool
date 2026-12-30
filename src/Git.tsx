@@ -42,7 +42,7 @@ import {
 type Props = {
   workspaceTitle?: string;
   activity: (label: string, commit?: string) => void;
-  pulls?: PullRequest[];
+  pulls?: PullRequest[] | null;
   fetchNow: () => void;
   activeRoots?: string[];
   running?: boolean;
@@ -916,7 +916,8 @@ export function GitActions(props: Props) {
             ? rows[2]
             : canRequest && label === "Ready to merge"
               ? rows[4]
-              : canRequest && label === "Create PR"
+              : canRequest &&
+                  (label === "Create PR" || (props.pulls === null && links))
                 ? rows[3]
                 : undefined;
   const current = step?.enabled ? step : undefined;

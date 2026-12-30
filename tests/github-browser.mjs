@@ -52,6 +52,9 @@ await browserFixture("github-browser", async (p, open) => {
   await signed.waitForFunction(() =>
     window.requests.find((r) => r.op === "createPr"),
   );
+  await signed.waitForFunction(
+    () => window.activity === "Created PR from feature/oven#2 into main",
+  );
   const args = await signed.evaluate(
     () => window.requests.find((r) => r.op === "createPr").args,
   );

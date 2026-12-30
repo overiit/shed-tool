@@ -58,7 +58,7 @@ async function desktop(home, repo) {
   const button = (name) =>
     wait(name, () =>
       execute((label) => {
-        const buttons = [...document.querySelectorAll("button")].filter(
+        const buttons = [...document.querySelectorAll("button, summary")].filter(
           (el) => el.offsetWidth && !el.disabled,
         );
         const b = buttons.find(
@@ -162,7 +162,6 @@ async function desktop(home, repo) {
   await fill("Project folder", repo);
   await button("Open project");
   await visible(".treeNav");
-  await button("Skip setup");
   return { snap, button, fill, execute, visible };
 }
 try {
@@ -205,6 +204,7 @@ try {
   await button("Share project");
   await wait("project link", () => execute(connected));
   await snap("connected");
+  await button("More tools");
   await button("Tasks");
   await button("New task");
   await fill("Title", "Check the dinner timer");
@@ -257,6 +257,7 @@ try {
   await peer.snap("link");
   await peer.button("Link and open");
   await wait("peer connected", () => peer.execute(connected));
+  await peer.button("More tools");
   await peer.button("Tasks");
   await peer.visible('.boardItem[aria-label="Check the dinner timer"]');
   await peer.button("New task");
