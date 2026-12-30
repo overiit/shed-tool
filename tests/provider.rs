@@ -102,6 +102,38 @@ fn main() {
     }
     let text = io::read_to_string(io::stdin()).unwrap();
     if let Some((_, request)) = text.rsplit_once("Current request:\n") {
+        if request.starts_with("Launch the latest build") {
+            let folder = text.lines().find_map(|line| line.strip_prefix("Capture folder: ")).unwrap();
+            assert!(folder.starts_with(".shed/capture-"));
+            assert!(!text.contains("Shed commits your work locally"));
+            for name in ["scene.png", "clip.webm", "room.wav"] {
+                fs::copy(tmp.join(name), std::path::Path::new(folder).join(name)).unwrap();
+            }
+            fs::write(tmp.join("input-1"), text).unwrap();
+            println!("{}",r#"{"type":"item.completed","item":{"type":"agent_message","text":"Kitchen geometry inspected."}}
+{"type":"turn.completed","usage":{"input_tokens":2}}"#);
+            return;
+        }
+        if request == "Apply the feedback on the attached media." {
+            fs::write(tmp.join("feedback"), text).unwrap();
+            println!("{}",r#"{"type":"item.completed","item":{"type":"agent_message","text":"Feedback received."}}
+{"type":"turn.completed","usage":{"input_tokens":2}}"#);
+            return;
+        }
+        if request == "Show both screenshots" {
+            println!("{}",r####"{"type":"item.completed","item":{"type":"command_execution","id":"read","exit_code":0,"command":"git status","aggregated_output":"clean"}}
+{"type":"item.completed","item":{"type":"agent_message","text":"### Scene review\nThe two captures show the current layout. Compare [the first view](day.png) with [the second](night.png)."}}
+{"type":"turn.completed","usage":{"input_tokens":2}}"####);
+            return;
+        }
+        if request == "Make turn commit" {
+            assert!(text.contains("Shed commits your work locally"));
+            fs::write("level.gd", "var floor = 1\n").unwrap();
+            fs::write("concept.png", "art").unwrap();
+            println!("{}", r#"{"type":"item.completed","item":{"type":"agent_message","text":"Built a level.\nSHED_COMMIT: {\"message\":\"Add level\",\"paths\":[\"level.gd\",\"concept.png\",\"card-asd.gd\"]}"}}"#);
+            println!("{}", r#"{"type":"turn.completed","usage":{"input_tokens":1}}"#);
+            return;
+        }
         if matches!(request, "Blocked command fixture" | "Blocked tool fixture") {
             assert!(args.iter().any(|a| a == "features.prefer_mxc=true"));
             assert!(args.iter().any(|a| a == r#"windows.sandbox="elevated""#));

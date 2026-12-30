@@ -1,4 +1,4 @@
-import { desktop } from "./harness.mjs";
+import { desktop, moreTools } from "./harness.mjs";
 import { unlinkSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -13,6 +13,7 @@ await desktop("folder", async ({ p, btn, title, label, repo, tmp, git }) => {
   unlinkSync(old);
   writeFileSync(join(folder, "soup.txt"), "lemon");
   await p.reload();
+  await moreTools(p);
   await btn("New workspace");
   await label("Workspace prompt").fill("Read @uncommitted");
   await p.locator(".refMenu [role=option]").first().click();

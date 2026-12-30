@@ -639,7 +639,6 @@ export function Universal({
     "Assets",
     "Tasks",
     "Docs",
-    "Checkpoints",
   ])
     add(
       "Pages",

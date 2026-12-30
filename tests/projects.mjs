@@ -34,7 +34,7 @@ await desktop(
     await p.getByText("More projects").first().click();
     await label("Project folder").fill(second);
     await btn("Open project");
-    await btn("Skip setup");
+    await active("Studio / main");
     assert.ok((await fetch("http://127.0.0.1:" + port)).status);
     await label("Message").fill("Queue fixture start");
     await title("Send");

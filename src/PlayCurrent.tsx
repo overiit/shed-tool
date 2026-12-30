@@ -265,7 +265,7 @@ export function useCurrentVersion({
       ? "Build output"
       : "View output";
   }
-  const control = (inline: boolean) => {
+  const control = (inline: boolean, close?: () => void) => {
     const label = buttonLabel(inline);
     const Icon = job
       ? Square
@@ -283,7 +283,10 @@ export function useCurrentVersion({
               ? "Wait for the current build to finish"
               : primary?.body || label
         }
-        onClick={start}
+        onClick={() => {
+          close?.();
+          start();
+        }}
       >
         <Icon />
         {label}
@@ -367,6 +370,7 @@ export function useCurrentVersion({
   return {
     inline,
     button: game || saved.run || lapsed || job ? control(false) : null,
+    menuButton: (close: () => void) => control(false, close),
     saved,
     blocked,
     stored,

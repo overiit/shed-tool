@@ -241,6 +241,7 @@ export function useEditorNavigation(
   };
 }
 function Source({
+  head,
   activeView,
   refreshing,
   editors,
@@ -250,6 +251,7 @@ function Source({
   copy,
   refresh,
 }: {
+  head: string;
   activeView: { current: EditorView | undefined };
   refreshing: boolean;
   editors: Map<string, CodeMemory>;
@@ -348,7 +350,7 @@ function Source({
       active = false;
       window.removeEventListener("focus", check);
     };
-  }, [key]);
+  }, [key, head]);
   useEffect(() => {
     if (wasBusy.current && !refreshing) recheck.current();
     wasBusy.current = refreshing;
@@ -1135,6 +1137,7 @@ export function Editor({
               <Gallery key={path} items={[file]} attach={attach} />
             ) : (
               <Source
+                head={repo.head}
                 key={path}
                 activeView={activeView}
                 refreshing={refreshing}

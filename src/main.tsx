@@ -12,7 +12,13 @@ import {
   Switcher,
   AgentMenu,
 } from "./Navigation";
-import { flushDrafts, Editor, EditorOpen, useEditorNavigation } from "./Editor";
+import {
+  hasEditorDraft,
+  flushDrafts,
+  Editor,
+  EditorOpen,
+  useEditorNavigation,
+} from "./Editor";
 import { APP_VERSION, describeVersion } from "../sync/version";
 import {
   General,
@@ -57,6 +63,7 @@ import {
   Minimize2,
   PanelLeft,
   Pin,
+  Play,
   Archive as ArchiveIcon,
   Plus,
   RefreshCw,
@@ -106,6 +113,7 @@ import { Design } from "./Design";
 import { Modal, License, Projects, Resize } from "./ui";
 import { Assets, Extensions } from "./panels";
 import { Installing, Updates, useUpdates } from "./Updates";
+import { chatGallery } from "./chat-media";
 import { Routes, Preview, type Attachment } from "./media";
 import { addFiles, localFile, RepoFiles } from "./files";
 import { preferences, FilePrefs, FileSettings, visibleFile } from "./search";
@@ -121,6 +129,7 @@ import {
   type TerminalTab,
   type Program,
 } from "./terminal";
+import { useGitStatus } from "./git-status";
 import { GitActions, GitPage } from "./Git";
 import {
   useCurrentVersion,
@@ -144,8 +153,8 @@ import {
   projectLabel,
 } from "./projects";
 const branchOf = (r: Repo) => r.branch || "detached-" + r.head.slice(0, 8);
-const sections = ["Chat", "Changes", "Files", "Checkpoints"];
-const gitPages = ["Changes", "Branches", "Checkpoints"];
+const sections = ["Chat", "Changes", "Files", "Branches"];
+const gitPages = ["Changes", "Branches"];
 async function snapshot(a: Attachment) {
   if (a.folder) throw Error("Select files to transfer between projects.");
   const blob = await readAttachment(a);
@@ -453,8 +462,9 @@ function App() {
       ) : !ready ? (
         <section className="welcome">
           <img src="/shed.svg" width="48" />
-          <h1>Open a project</h1>
-          <p>Keep code, conversations and assets together on this device.</p>
+          <h1>Open a game project</h1>
+          <p>Choose a local Git repository to work on with your agents.</p>
+          <Projects remove={removeProject} recent={recent()} choose={choose} />
           <button className="outline" onClick={() => showDirectory(true)}>
             <Users />
             Server projects
@@ -471,7 +481,6 @@ function App() {
               />
             </Modal>
           )}
-          <Projects remove={removeProject} recent={recent()} choose={choose} />
         </section>
       ) : (
         <Menus key={ready.opened} fail={(e) => notify(String(e))}>
@@ -540,16 +549,11 @@ function Workbench({
     notify = ws.notify,
     save = ws.save;
   const [repo, setRepo] = useState(initial),
-    [page, setPage] = useState(p.place?.page || "Chat"),
-    [item, setItem] = useState(p.place?.item),
-    [modal, setModal] = useState(() =>
-      !p.config &&
-      !localStorage.getItem("setup." + ws.key) &&
-      !p.entries.some((e) => !e.deleted && e.type === "action") &&
-      !p.messages.length
-        ? "Welcome to your project"
-        : "",
+    [page, setPage] = useState(
+      p.place?.page === "Checkpoints" ? "Branches" : p.place?.page || "Chat",
     ),
+    [item, setItem] = useState(p.place?.item),
+    [modal, setModal] = useState(""),
     [closing, askClose] = useState<Chat>(),
     [skipAsk, skip] = useState(false),
     [rename, setRename] = useState(""),
@@ -620,6 +624,7 @@ function Workbench({
   });
 
   const fail = (e: unknown) => notify(String(e));
+  const chatMedia = chatGallery(p.messages, chat.id);
   const show = setPreview;
   function review(path: string, rev?: string) {
     setCompare({ path, rev });
@@ -1043,7 +1048,11 @@ function Workbench({
   function goChat(c: Chat) {
     return jump({ root, page: "Chat", thread: c.id });
   }
-  async function send(c = chat, path = root, continueWork = false) {
+  async function send(
+    c: Chat & { captureGame?: boolean } = chat,
+    path = root,
+    continueWork = false,
+  ) {
     if (!c.draft.trim() && !c.attachments.length && !continueWork) return;
     if (path === root && (page !== "Chat" || chat.id !== c.id)) await goChat(c);
     if (shelf === "page" && path === root)
@@ -1671,7 +1680,38 @@ function Workbench({
       .filter((x) => peer.files?.includes(x.path))
       .map((x) => peer.nickname + " also changed " + x.path),
   );
+  const gitStatus = useGitStatus(
+    repo,
+    visible,
+    () => void refresh(false),
+    async (tree, remote) => {
+      const { path, branch: name } = tree;
+      try {
+        if (
+          (await hasEditorDraft(path)) ||
+          projects.some((project) => project.jobs.has(path))
+        )
+          return;
+        const updated = await git<{ head: string } | null>(path, "updateMain", {
+          branch: name,
+          remote,
+        });
+        if (!updated) return;
+        snapshots.forget(path);
+        ws.changedRoots.add(path);
+        const label = "Updated " + name + " from " + remote;
+        ws.gitActivity(chat, label, root === path ? updated.head : undefined);
+        notify(label);
+      } catch (error) {
+        notify("Could not update " + name + ". " + String(error));
+      }
+    },
+  );
   const gitProps = {
+    activity: (label: string, commit?: string) =>
+      ws.gitActivity(chat, label, commit),
+    pulls: gitStatus.pulls,
+    fetchNow: gitStatus.fetchNow,
     repo,
     page,
     running: projects.some((project) => project.jobs.has(root)),
@@ -1696,8 +1736,6 @@ function Workbench({
   };
   const panel = (name: string) => setModal(name);
   const close = () => {
-    if (modal === "Welcome to your project")
-      localStorage.setItem("setup." + ws.key, "done");
     transfer.current = undefined;
     setModal("");
   };
@@ -1777,6 +1815,15 @@ function Workbench({
     more: () => setModal("Project actions"),
   });
   const isNew = page === "New workspace";
+  const runHint = isNew
+    ? "Open a workspace to run the game"
+    : busy || chat.queue?.length
+      ? "Wait for the agent to finish"
+      : chat.readonly
+        ? "Turn off read-only review to run the game"
+        : ws.targets.has(root)
+          ? "Select this computer to run the game locally"
+          : "";
   const composer = (c: Chat, start = false) => (
     <Composer
       onSettled={() => {
@@ -1898,8 +1945,13 @@ function Workbench({
           { name: "New chat", run: () => startChat() },
           { name: "Terminal", key: "Ctrl `", run: () => terminal() },
           { name: "Open workspace folder", run: () => launch("folder") },
-          ...[...sections, ...pages, "Assets", "Branches"].map((name) => ({
-            name: name === "Docs" ? "Project docs" : name,
+          ...[...sections, ...pages, "Assets"].map((name) => ({
+            name:
+              name === "Docs"
+                ? "Project docs"
+                : name === "Branches"
+                  ? "History"
+                  : name,
             run: () => go(name),
           })),
           ...[
@@ -1969,7 +2021,7 @@ function Workbench({
       />
     ) : modal === "Settings" ? (
       <General project={ws.key} />
-    ) : modal === "Welcome to your project" || modal === "Project setup" ? (
+    ) : modal === "Project setup" ? (
       <ProjectSetup
         project={leaf(ws.key)}
         skip={close}
@@ -2862,32 +2914,6 @@ function Workbench({
                         ])
                       }
                     >
-                      <div className="newSplit launch row">
-                        <button
-                          className="sidebtn newTree primary"
-                          onClick={() => newWorkspace()}
-                        >
-                          <Plus />
-                          New workspace
-                        </button>
-                        <Pop
-                          title="More creation options"
-                          label={null}
-                          cls="primary"
-                        >
-                          {(close) => (
-                            <button
-                              onClick={() => {
-                                close();
-                                go("Tasks", "new:" + crypto.randomUUID());
-                              }}
-                            >
-                              <Plus />
-                              New task
-                            </button>
-                          )}
-                        </Pop>
-                      </div>
                       <button
                         className="sidebtn"
                         onClick={() => panel("Search")}
@@ -2895,7 +2921,6 @@ function Workbench({
                         <Search />
                         Search<small>Ctrl P</small>
                       </button>
-                      <div className="group">Project</div>
                       <button
                         className={"sidebtn " + (shelf ? "active" : "")}
                         onClick={() => (shelf ? setShelf(null) : go("Assets"))}
@@ -2903,35 +2928,73 @@ function Workbench({
                         <Images />
                         Assets
                       </button>
-                      {pages.map((name, i) => (
+                      <details className="projectTools">
+                        <summary className="sidebtn">More tools</summary>
+                        {pages.map((name, i) => (
+                          <button
+                            key={name}
+                            className={
+                              "sidebtn " + (name === page ? "active" : "")
+                            }
+                            onClick={() => go(name)}
+                          >
+                            {i ? <BookOpen /> : <LayoutList />}
+                            {i ? "Project docs" : "Tasks"}
+                            {!i && (
+                              <small>
+                                {
+                                  entries.filter(
+                                    (x) =>
+                                      x.type === "task" && x.stage !== "Done",
+                                  ).length
+                                }
+                              </small>
+                            )}
+                          </button>
+                        ))}
                         <button
-                          key={name}
-                          className={
-                            "sidebtn " + (name === page ? "active" : "")
-                          }
-                          onClick={() => go(name)}
+                          className="sidebtn"
+                          onClick={() => panel("Team work")}
                         >
-                          {i ? <BookOpen /> : <LayoutList />}
-                          {i ? "Project docs" : "Tasks"}
-                          {!i && (
-                            <small>
-                              {
-                                entries.filter(
-                                  (x) =>
-                                    x.type === "task" && x.stage !== "Done",
-                                ).length
-                              }
-                            </small>
-                          )}
+                          <Users />
+                          Team work<small>{ws.peers.length}</small>
                         </button>
-                      ))}
-                      <button
-                        className="sidebtn"
-                        onClick={() => panel("Team work")}
-                      >
-                        <Users />
-                        Team work<small>{ws.peers.length}</small>
-                      </button>
+                        {ws.status === "Local" && (
+                          <button
+                            className="sidebtn"
+                            title="Server projects"
+                            onClick={() => panel("Server projects")}
+                          >
+                            <Users /> Server projects
+                          </button>
+                        )}
+                        <div className="newSplit launch row">
+                          <button
+                            className="sidebtn newTree primary"
+                            onClick={() => newWorkspace()}
+                          >
+                            <Plus />
+                            New workspace
+                          </button>
+                          <Pop
+                            title="More creation options"
+                            label={null}
+                            cls="primary"
+                          >
+                            {(close) => (
+                              <button
+                                onClick={() => {
+                                  close();
+                                  go("Tasks", "new:" + crypto.randomUUID());
+                                }}
+                              >
+                                <Plus />
+                                New task
+                              </button>
+                            )}
+                          </Pop>
+                        </div>
+                      </details>
                       <div className="group row">
                         <span className="grow">Workspaces</span>
                         <button
@@ -3055,16 +3118,20 @@ function Workbench({
                           onClick={() => openWorkspace(t.path)}
                         >
                           {mode(t.path) === "pinned" ? <Pin /> : <GitBranch />}
-                          <strong>
-                            {t === primary ? "Main workspace" : titleOf(t)}
-                          </strong>
-                          <small>
-                            {ws.jobs.has(t.path)
-                              ? "Working"
-                              : t === primary
-                                ? t.branch || "Detached"
+                          <span className="workspaceStatus">
+                            <strong>
+                              {t === primary ? "Main workspace" : titleOf(t)}
+                            </strong>
+                            <small>
+                              {t.branch &&
+                              (t === primary || titleOf(t) !== t.branch)
+                                ? t.branch + " / "
                                 : ""}
-                          </small>
+                              {ws.jobs.has(t.path)
+                                ? "Working"
+                                : gitStatus.status(t)}
+                            </small>
+                          </span>
                         </button>
                       ))}
                       {remoteTrees.length > 0 && (
@@ -3156,20 +3223,18 @@ function Workbench({
                       </button>
                     )}
                     <div className="navFoot">
-                      <button
-                        onClick={() => setModal("Server projects")}
-                        title="Server projects"
-                      >
-                        <Users />
-                        <span>
-                          {ws.status === "Local" ? "Local only" : ws.status}
-                          <small>
-                            {ws.status === "Local"
-                              ? "Server projects"
-                              : "Server projects"}
-                          </small>
-                        </span>
-                      </button>
+                      {ws.status !== "Local" && (
+                        <button
+                          onClick={() => setModal("Server projects")}
+                          title="Server projects"
+                        >
+                          <Users />
+                          <span>
+                            {ws.status}
+                            <small>Server projects</small>
+                          </span>
+                        </button>
+                      )}
                       <div>
                         <button onClick={() => setModal("Settings")}>
                           <Settings />
@@ -3255,16 +3320,6 @@ function Workbench({
                         data-tauri-drag-region=""
                         style={{ alignSelf: "stretch" }}
                       />
-                      {(repo.remote ||
-                        repo.changes.length > 0 ||
-                        repo.operation) && (
-                        <button
-                          title="Commit history"
-                          onClick={() => go("Branches")}
-                        >
-                          <History />
-                        </button>
-                      )}
                       <button title="Refresh" onClick={() => refresh()}>
                         <RefreshCw />
                       </button>
@@ -3283,9 +3338,30 @@ function Workbench({
                         <GitActions {...gitProps} />
                       )}
                       <div className="launch row">
-                        {play.button}
+                        <button
+                          className="primary"
+                          title={
+                            runHint ||
+                            "Ask " +
+                              providers[chat.agent] +
+                              " to launch the latest build"
+                          }
+                          disabled={!!runHint}
+                          onClick={() =>
+                            send({
+                              ...chat,
+                              captureGame: true,
+                              attachments: [],
+                              draft:
+                                "Launch the latest build of the game in this workspace. Check the project's instructions and current files, rebuild if needed, and leave the game running for me. Do not edit source files, install dependencies, or commit changes. Show me a screenshot once the game is ready, plus a short gameplay clip and game audio when available. Tell me what you launched or what blocked you.",
+                            })
+                          }
+                        >
+                          <Play />
+                          Run game
+                        </button>
                         <LaunchMenu
-                          standalone={!play.button}
+                          menuButton={play.button ? play.menuButton : undefined}
                           trusted={(item) =>
                             Object.values(play.saved).includes(item)
                           }
@@ -3309,6 +3385,13 @@ function Workbench({
                       return (
                         <button
                           key={s}
+                          title={
+                            s === "Branches"
+                              ? "Commit history"
+                              : s === "Changes"
+                                ? "Files not yet committed"
+                                : undefined
+                          }
                           aria-pressed={shelf ? s === "Assets" : page === s}
                           onClick={() => {
                             if (s === "Assets" && shelf) setShelf(null);
@@ -3316,7 +3399,7 @@ function Workbench({
                           }}
                         >
                           <Icon />
-                          {s}
+                          {s === "Branches" ? "History" : s}
                           {s === "Changes" && (
                             <small>{repo.changes.length}</small>
                           )}
@@ -3325,6 +3408,34 @@ function Workbench({
                     })}
                   </div>
                 )}
+                {!isNew &&
+                  !pages.includes(page) &&
+                  repo.remote &&
+                  (gitStatus.offline || !!repo.behind) && (
+                    <div className="scPending row">
+                      <span className="grow">
+                        {gitStatus.offline
+                          ? "Could not check for updates. Online history may be outdated."
+                          : repo.upstream +
+                            " has " +
+                            repo.behind +
+                            " newer " +
+                            (repo.behind === 1 ? "commit" : "commits") +
+                            ". Your files are still on " +
+                            repo.branch +
+                            " at " +
+                            repo.head.slice(0, 8) +
+                            "."}
+                      </span>
+                      {gitStatus.offline ? (
+                        <button onClick={gitStatus.fetchNow}>Retry</button>
+                      ) : (
+                        <button onClick={() => go("Branches")}>
+                          View history
+                        </button>
+                      )}
+                    </div>
+                  )}
                 {isNew && !shelf ? (
                   <div className="startScroll newTreePage">
                     <section>
@@ -3436,6 +3547,14 @@ function Workbench({
                               </div>
                             ))}
                         </div>
+                        {!!chatMedia.length && (
+                          <button
+                            title="Chat gallery"
+                            onClick={() => show(chatMedia.at(-1))}
+                          >
+                            <Images /> <span>Gallery</span> {chatMedia.length}
+                          </button>
+                        )}
                         <button title="New chat" onClick={() => startChat()}>
                           <Plus />
                           New chat
@@ -3503,17 +3622,38 @@ function Workbench({
                               setThread(m);
                               setShelf(null);
                             }}
-                            undo={async (id) => {
+                            undo={async (rev) => {
                               if (
-                                await confirmAction(
-                                  "Restore files from before this response? Later work will be backed up.",
-                                )
-                              ) {
-                                await git(root, "restore", { id });
-                                refresh();
+                                !(await confirmAction(
+                                  "Restore tracked files to " +
+                                    rev.slice(0, 8) +
+                                    "? This creates a new local commit on " +
+                                    repo.branch +
+                                    " and keeps later commits in history. Commit or stash any edits first.",
+                                ))
+                              )
+                                return;
+                              try {
+                                await flushDrafts();
+                                const { head } = await git(
+                                  root,
+                                  "restoreCommit",
+                                  { rev, head: repo.head, branch: repo.branch },
+                                );
+                                ws.gitActivity(
+                                  chat,
+                                  "Restored " + rev.slice(0, 8),
+                                  head,
+                                );
+                              } catch (e) {
+                                fail(e);
+                              } finally {
+                                void refresh();
                               }
                             }}
-                            review={() => go("Changes")}
+                            review={(rev) =>
+                              go(rev ? "Branches" : "Changes", rev)
+                            }
                             repeat={() => send(chat, root, true)}
                           />
                         </section>
@@ -3792,6 +3932,8 @@ function Workbench({
               )}
               {preview && (
                 <Preview
+                  key={preview.url}
+                  items={page === "Chat" && !shelf ? chatMedia : undefined}
                   item={preview}
                   attach={attach}
                   close={() => setPreview(undefined)}

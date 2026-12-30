@@ -69,6 +69,7 @@ export type Message = {
   events: EventLine[];
   runnerOrigin?: { url: string; project: string; keyId: string };
   checkpoint?: string;
+  gitEvent?: { label: string; commit?: string; at?: number };
   state?: "working" | "done" | "interrupted" | "failed";
 };
 export type Entry = {

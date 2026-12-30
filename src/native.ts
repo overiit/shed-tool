@@ -14,6 +14,7 @@ export type Repo = {
   branch: string;
   head: string;
   upstream: string;
+  defaultBranch?: string | null;
   remote: string;
   ahead: number;
   behind: number;

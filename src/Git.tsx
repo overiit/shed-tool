@@ -5,7 +5,6 @@ import {
   ArrowDownToLine,
   ArrowUpFromLine,
   Check,
-  ChevronRight,
   CircleAlert,
   Files,
   Copy,
@@ -25,7 +24,16 @@ import { Modal, Resize } from "./ui";
 import { git, leaf, type Repo, type Commit } from "./native";
 import { searchPath } from "./search";
 
+import {
+  branchStatus,
+  primary,
+  mergedKey,
+  type PullRequest,
+} from "./git-status";
 type Props = {
+  activity: (label: string, commit?: string) => void;
+  pulls?: PullRequest[];
+  fetchNow: () => void;
   activeRoots?: string[];
   running?: boolean;
   focusCommit?: string;
@@ -39,14 +47,7 @@ type Props = {
   closeWorkspace: (tree: Repo["worktrees"][number]) => void;
 };
 type Change = Repo["changes"][number];
-type PullRequest = {
-  number: number;
-  title: string;
-  headRefName: string;
-  baseRefName: string;
-  isDraft: boolean;
-  isCrossRepository: boolean;
-};
+
 type Preview = { text: string; conflicts: string[]; paths: string[] };
 const actions = {
   commit: "Commit",
@@ -70,8 +71,6 @@ const actions = {
   lfsTrack: "Track with LFS",
   createPr: "Create PR",
   mergePr: "Merge PR",
-  checkpoint: "Save checkpoint",
-  restore: "Restore checkpoint",
 };
 type Operation = keyof typeof actions;
 type Intent = {
@@ -94,12 +93,6 @@ const stamp = (time: number) =>
     dateStyle: "medium",
     timeStyle: "short",
   });
-const primary = (r: Repo) =>
-  r.worktrees[0]?.branch ||
-  r.branches.find((b) => !b.remote && ["main", "master"].includes(b.name))
-    ?.name ||
-  "";
-
 function useQuery<T>(
   root: string,
   op: string,
@@ -180,6 +173,7 @@ function FileSearch({
 function OperationDialog({
   activeRoots = [],
   running,
+  activity,
   repo: r,
   notify,
   refresh,
@@ -236,19 +230,16 @@ function OperationDialog({
     title: message,
     body,
   };
-  const args =
-    op === "restore"
-      ? { id, paths: intent.paths, onto: r.head }
-      : maintenance
-        ? {
-            name,
-            rev,
-            path: intent.path,
-            activeRoots,
-            confirmed: true,
-            from: r.branch,
-          }
-        : fields;
+  const args = maintenance
+    ? {
+        name,
+        rev,
+        path: intent.path,
+        activeRoots,
+        confirmed: true,
+        from: r.branch,
+      }
+    : fields;
   const blocked =
     busy ||
     running ||
@@ -289,16 +280,32 @@ function OperationDialog({
     fail("");
     wait(true);
     try {
-      const result = await git<{ text?: string; path?: string }>(
+      const result = await git<{ text?: string; path?: string; head?: string }>(
         r.root,
         op,
         args,
       );
+      const log: Partial<Record<Operation, string>> = {
+        commit: "Committed " + message.trim().split("\n")[0],
+        push: "Pushed " + r.branch + " to " + r.remote,
+        pull: "Updated " + r.branch + " from " + r.upstream,
+        fetch: "Checked for updates on " + r.remote,
+        createPr: "Created PR from " + r.branch + " into " + rev,
+        mergePr: "Merged PR #" + id + " into " + selectedPr?.baseRefName,
+        rebase: "Rebased " + r.branch + " onto " + rev,
+        cherryPick: "Applied " + rev.slice(0, 8),
+        stash: "Stashed changes",
+        stashApply: "Applied stash",
+        merge: "Ran merge of " + rev + " into " + r.branch,
+        switchBranch: "Switched to " + name,
+        branch: "Created branch " + name,
+      };
+      if (log[op]) activity(log[op]!, result.head);
       success?.(op, selectedPr);
       close();
       notify(result.text?.trim().slice(0, 200) || heading + " complete");
       if (result.path) openWorkspace(result.path);
-      else if (op === "resolve" || op === "restore") navigate("Changes");
+      else if (op === "resolve") navigate("Changes");
     } catch (reason) {
       fail(String(reason));
     } finally {
@@ -589,13 +596,7 @@ function OperationDialog({
             workspace to its last commit.
           </p>
         )}
-        {op === "checkpoint" && (
-          <p>
-            Keep a local copy of working files and staged changes. Ignored files
-            are excluded.
-          </p>
-        )}
-        {(op === "stash" || op === "checkpoint") && (
+        {op === "stash" && (
           <label>
             Label
             <input
@@ -604,16 +605,6 @@ function OperationDialog({
               placeholder="Optional description"
             />
           </label>
-        )}
-        {op === "restore" && (
-          <p>
-            Restore {intent.paths?.join(", ") || "the entire workspace"} to{" "}
-            {r.checkpoints.find((c) => c.id === id)?.message || id}. Later edits
-            to these files will be replaced, including untracked files. A safety
-            checkpoint will be saved first. If the commit changed, this restores
-            working files only. Your current commit and index will stay in
-            place.
-          </p>
         )}
         {op === "lfsPull" && (
           <p>
@@ -655,13 +646,10 @@ export function GitActions(props: Props) {
   const { repo: r, navigate } = props;
   const changed = !!r.changes.length;
   const blocked = !!r.operation || r.changes.some(conflict);
-  const [prOpened, remember] = useState("");
-  const ref = JSON.stringify([r.root, r.branch, r.head]);
-  const mergedKey = "merged." + JSON.stringify([r.root, r.branch]);
+  const key = mergedKey(r);
   const { begin, dialog } = useCommands(props, (op, pr) => {
     if (op === "createPr") {
-      localStorage.removeItem(mergedKey);
-      remember(ref);
+      localStorage.removeItem(key);
     }
     if (
       op === "mergePr" &&
@@ -669,9 +657,9 @@ export function GitActions(props: Props) {
       !pr.isCrossRepository &&
       pr.headRefName === r.branch
     ) {
-      localStorage.setItem(mergedKey, r.head);
-      remember("merged:" + ref);
+      localStorage.setItem(key, r.head);
     }
+    if (op === "mergePr") void props.fetchNow();
   });
   const canRequest =
     !!r.branch &&
@@ -680,18 +668,11 @@ export function GitActions(props: Props) {
     !!r.remote &&
     !r.ahead &&
     !r.behind;
-  const prs = useQuery<PullRequest[]>(
-    r.root,
-    canRequest && !changed && !blocked ? "prList" : "",
-    { branch: r.branch },
-    r,
+  const { merged, pr: published, label } = branchStatus(r, props.pulls);
+  const baseTree = r.worktrees.find(
+    (t) => t.branch === primary(r) && !t.prunable,
   );
-  const published = prs.value?.find(
-    (p) =>
-      !p.isCrossRepository &&
-      p.headRefName === r.branch &&
-      p.baseRefName === primary(r),
-  );
+  const viewBase = merged && !changed && !blocked;
   const rows = [
     { op: "commit", icon: GitCommitHorizontal, enabled: !blocked && changed },
     { op: "pull", icon: ArrowDownToLine, enabled: !blocked && !!r.upstream },
@@ -714,21 +695,22 @@ export function GitActions(props: Props) {
     { op: "lfsTrack", icon: Layers, enabled: !blocked },
     { op: "lfsPull", icon: Layers, enabled: !blocked && !!r.remote },
   ] as const;
-  const step = blocked
-    ? undefined
-    : changed
-      ? rows[0]
-      : r.behind
-        ? rows[1]
-        : (r.ahead || !r.upstream) && rows[2].enabled
-          ? rows[2]
-          : canRequest &&
-              (published || localStorage.getItem(mergedKey) !== r.head) &&
-              prOpened !== "merged:" + ref
-            ? (prOpened === ref && !prs.value) || published
+  const step =
+    blocked || viewBase
+      ? undefined
+      : changed
+        ? rows[0]
+        : r.behind
+          ? r.ahead
+            ? undefined
+            : rows[1]
+          : (r.ahead || !r.upstream) && rows[2].enabled
+            ? rows[2]
+            : canRequest && label === "Ready to merge"
               ? rows[4]
-              : rows[3]
-            : rows[5];
+              : canRequest && label === "Create PR"
+                ? rows[3]
+                : undefined;
   const current = step?.enabled ? step : undefined;
   function invoke(op: Operation) {
     begin({
@@ -739,12 +721,14 @@ export function GitActions(props: Props) {
   return (
     <div className="launch row gitPair">
       <button
-        title={!current && !blocked ? "Commit history" : undefined}
+        title={viewBase ? "Open the base workspace" : undefined}
         className="outline"
         onClick={() =>
-          current
-            ? invoke(current.op)
-            : navigate(blocked ? "Changes" : "Branches")
+          viewBase && baseTree
+            ? props.openWorkspace(baseTree.path)
+            : current
+              ? invoke(current.op)
+              : navigate(blocked ? "Changes" : "Branches")
         }
       >
         {current ? (
@@ -760,7 +744,7 @@ export function GitActions(props: Props) {
         ) : (
           <>
             <History />
-            History
+            {viewBase && baseTree ? "View " + primary(r) : "History"}
           </>
         )}
       </button>
@@ -789,15 +773,6 @@ export function GitActions(props: Props) {
                 {actions[op]}
               </button>
             ))}
-            <button
-              onClick={() => {
-                close();
-                navigate("Checkpoints");
-              }}
-            >
-              <History />
-              Checkpoints
-            </button>
           </>
         )}
       </Pop>
@@ -1028,7 +1003,7 @@ function Changes({ repo: r, review, begin, version }: ViewProps) {
           !query && (
             <div className="scEmpty">
               <Check />
-              <h2>Up to date locally</h2>
+              <h2>No uncommitted changes</h2>
               <p>
                 {r.behind
                   ? r.behind + " newer commits are available."
@@ -1109,16 +1084,30 @@ function Branches({
   closeWorkspace,
   version,
 }: ViewProps) {
-  const [selected, select] = useState(""),
+  const [selected, select] = useState<string>(),
     [hash, setHash] = useState(focusCommit || ""),
     [limit, more] = useState(focusCommit ? 500 : 75),
     [filter, search] = useState(""),
     [path, setPath] = useState("");
-  const branch = r.branches.find((b) => b.name === selected);
+  const currentRef =
+    !focusCommit && r.behind && !r.ahead ? r.upstream : r.branch;
+  const branch = r.branches.find((b) => b.name === (selected ?? currentRef));
+  const remoteRef = branch?.remote
+    ? branch.name
+    : branch?.name === r.branch
+      ? r.upstream
+      : r.remote + "/" + branch?.name;
+  const remoteHead = r.branches.find(
+    (b) => b.remote && b.name === remoteRef,
+  )?.head;
   const history = useQuery<Commit[]>(
     r.root,
     "history",
-    { all: !branch, rev: branch?.head, limit },
+    {
+      all: selected === "",
+      rev: selected === undefined && focusCommit ? focusCommit : branch?.head,
+      limit,
+    },
     version,
   );
   const loaded = history.value || [];
@@ -1189,7 +1178,7 @@ function Branches({
           }}
         >
           <History />
-          All commits
+          All branches
         </button>
         {r.branches.map((b) => (
           <button
@@ -1206,9 +1195,9 @@ function Branches({
             <span className="grow">{b.name}</span>
             <small>
               {b.remote
-                ? "Remote"
+                ? "Online"
                 : b.name === r.branch
-                  ? "Here"
+                  ? "On disk"
                   : b.head.slice(0, 7)}
             </small>
           </button>
@@ -1232,7 +1221,10 @@ function Branches({
       </section>
       <section className="scDetail">
         <div className="row">
-          <strong className="grow">{branch?.name || "Commit history"}</strong>
+          <strong className="grow">
+            {branch?.remote ? "Online history / " : "History / "}
+            {branch?.name || "All branches"}
+          </strong>
           {target && target !== r.branch && !tree?.prunable && (
             <button
               className="outline"
@@ -1306,7 +1298,17 @@ function Branches({
               }}
             </Pop>
           )}
-          {branch && branch.name !== r.branch && (
+          {branch?.name === r.upstream && r.behind > 0 && !r.ahead && (
+            <button
+              className="outline"
+              disabled={!!r.operation}
+              onClick={() => begin({ op: "pull" })}
+            >
+              <ArrowDownToLine />
+              Pull
+            </button>
+          )}
+          {branch && branch.name !== r.branch && branch.name !== r.upstream && (
             <button
               className="outline"
               disabled={!!r.operation || !r.head}
@@ -1326,16 +1328,33 @@ function Branches({
             </button>
           )}
         </div>
+        {branch &&
+          !branch.remote &&
+          remoteHead &&
+          remoteHead !== branch.head && (
+            <p>
+              The local and online versions differ.{" "}
+              <button
+                className="outline"
+                onClick={() => {
+                  select(remoteRef);
+                  setHash(remoteHead);
+                }}
+              >
+                View {remoteRef}
+              </button>
+            </p>
+          )}
         {branch?.remote && localExists && (
           <p>
-            A local branch already exists. Opening its workspace preserves local
-            edits. Pull to update it.
+            This shows the last fetched online version. Opening a workspace
+            keeps its local files. Use Pull to download newer commits.
           </p>
         )}
         <input
           type="search"
           aria-label="Filter commits"
-          placeholder="Filter loaded commits by message, author, branch or hash"
+          placeholder="Search this history"
           value={filter}
           onChange={(e) => search(e.target.value)}
         />
@@ -1354,7 +1373,15 @@ function Branches({
                   {c.author} / {stamp(c.time)}
                 </small>
               </span>
-              <small title={c.refs}>{c.refs || c.id.slice(0, 8)}</small>
+              <small title={c.refs}>
+                {c.id === r.head && c.id === remoteHead
+                  ? "On disk and online"
+                  : c.id === r.head
+                    ? "On disk"
+                    : c.id === remoteHead
+                      ? "Online"
+                      : c.id.slice(0, 8)}
+              </small>
             </button>
           ))}
           {loaded.length === limit && limit < 1000 && (
@@ -1430,113 +1457,20 @@ function Branches({
   );
 }
 
-function Checkpoints({ repo: r, begin, review, version }: ViewProps) {
-  const [id, select] = useState(""),
-    [query, setQuery] = useState("");
-  const active = r.checkpoints.find((c) => c.id === id) || r.checkpoints[0];
-  const rev = active ? "refs/worktree/shed/" + active.id : "";
-  const files = useQuery<string[]>(
-    r.root,
-    rev ? "changedPaths" : "",
-    { rev, working: true },
-    version,
-  );
-  return (
-    <>
-      <section className="scList">
-        <button className="outline" onClick={() => begin({ op: "checkpoint" })}>
-          Save checkpoint
-        </button>
-        {r.checkpoints.map((c) => (
-          <button
-            className="scRef"
-            key={c.id}
-            aria-pressed={active === c}
-            onClick={() => select(c.id)}
-          >
-            <History />
-            <span className="grow">
-              {c.message || "Checkpoint"}
-              <small>{stamp(c.time)}</small>
-            </span>
-            <ChevronRight />
-          </button>
-        ))}
-      </section>
-      <section className="scDetail">
-        {active ? (
-          <>
-            <strong>{active.message || "Checkpoint"}</strong>
-            <small>{stamp(active.time)}</small>
-            <p>
-              Restore the whole workspace or a single file. Ignored files are
-              excluded. On a newer commit, files return as unstaged changes.
-              Conflict checkpoints require the same pending operation.
-            </p>
-            <div className="row">
-              <button
-                className="outline"
-                onClick={() => begin({ op: "restore", id: active.id })}
-              >
-                Restore workspace
-              </button>
-              <FileSearch query={query} set={setQuery} />
-            </div>
-            {files.value
-              ?.filter((p) => searchPath(p, query))
-              .map((path) => (
-                <div className="scRestore row" key={path}>
-                  <span className="grow">{path}</span>
-                  <button onClick={() => review(path, rev)}>Compare</button>
-                  <button
-                    className="outline"
-                    onClick={() =>
-                      begin({ op: "restore", id: active.id, paths: [path] })
-                    }
-                  >
-                    Restore file
-                  </button>
-                </div>
-              ))}
-            {!files.value?.length && (
-              <p>
-                {files.error ||
-                  (files.value
-                    ? "No changes from this checkpoint"
-                    : "Checking files...")}
-              </p>
-            )}
-          </>
-        ) : (
-          <p>
-            Save a checkpoint to preserve a local snapshot without committing.
-            Automatic checkpoints appear here before agent edits.
-          </p>
-        )}
-      </section>
-    </>
-  );
-}
-
 export function GitPage(props: Props) {
   const { page, repo: r, refresh } = props;
   const { begin, dialog } = useCommands(props);
   const [width, resize] = useState(300);
-  const Screen =
-    page === "Branches"
-      ? Branches
-      : page === "Checkpoints"
-        ? Checkpoints
-        : Changes;
+  const Screen = page === "Branches" ? Branches : Changes;
   return (
     <section className="scRoot flexcol grow">
       <header className="row">
-        <h2>{page}</h2>
+        <h2>{page === "Branches" ? "History" : "Uncommitted changes"}</h2>
         <GitBranch />
         <strong className="grow">{r.branch || "Detached HEAD"}</strong>
         <small>
           {r.upstream
-            ? r.ahead + " ahead / " + r.behind + " behind"
+            ? r.ahead + " to push / " + r.behind + " to download"
             : r.remote
               ? "Not published"
               : "Local only"}

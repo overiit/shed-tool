@@ -1,5 +1,5 @@
 import { exerciseBoard, footer } from "./board-checks.mjs";
-import { desktop } from "./harness.mjs";
+import { desktop, moreTools } from "./harness.mjs";
 import { strict as assert } from "node:assert";
 import { join } from "node:path";
 
@@ -92,6 +92,7 @@ await desktop("board", async ({ p, label, title, btn, repo, snap }) => {
   await snap("board-close");
   await footer(p);
   await btn("Cancel");
+  await moreTools(p);
   await p.locator("aside").getByText("Tasks").first().click();
   await exerciseBoard({ p, btn, label, title, snap });
   await btn("Project docs");

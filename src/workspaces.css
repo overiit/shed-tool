@@ -250,3 +250,17 @@
     padding-right: 120px;
   }
 }
+
+.projectTools summary {
+  cursor: pointer;
+  display: list-item;
+  padding: 8px 12px;
+}
+.projectTools summary::marker {
+  color: var(--muted);
+}
+@media (max-width: 760px) {
+  .conceptLabel {
+    display: none;
+  }
+}

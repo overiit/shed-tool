@@ -13,7 +13,15 @@ import {
 } from "../sync/client";
 import { MessageStream } from "../sync/stream";
 import { desktopEvent, MAX_FILE, isText, validEvent } from "../sync/protocol";
-import { asset, call, git, AgentFiles, readAttachment } from "./native";
+import { finishTurn } from "./turn-commit";
+import {
+  type Repo,
+  asset,
+  call,
+  git,
+  AgentFiles,
+  readAttachment,
+} from "./native";
 import {
   type Project,
   type Message,
@@ -717,6 +725,7 @@ export class Workspace {
         runnerOrigin: undefined,
         usageSource: undefined,
         checkpoint: undefined,
+        gitEvent: undefined,
         sharedProject: undefined,
         localOnly: undefined,
         awaitingEcho: undefined,
@@ -905,6 +914,21 @@ export class Workspace {
     this.publish(row);
     this.save();
   };
+  gitActivity(chat: Chat, label: string, commit?: string) {
+    this.p.messages.push({
+      id: uuid(),
+      role: "comment",
+      thread: chat.id,
+      branch: chat.branch,
+      author: "Git",
+      text: label,
+      at: Date.now(),
+      attachments: [],
+      events: [],
+      gitEvent: { label, commit },
+    });
+    this.save();
+  }
   comment = (
     chat: Chat,
     parent: string,
@@ -1065,7 +1089,7 @@ export class Workspace {
   }
   async send(
     root: string,
-    c: Chat & { onResult?: (message: Message) => void },
+    c: Chat & { captureGame?: boolean; onResult?: (message: Message) => void },
     continuing = false,
     action?: string,
     once?: Device,
@@ -1118,7 +1142,9 @@ export class Workspace {
               ? "Work on the attached task."
               : input.attachments.some((a) => a.prompt)
                 ? "Use the attached prompts."
-                : "Review the attachments."),
+                : input.attachments.some((a) => a.mark?.note)
+                  ? "Apply the feedback on the attached media."
+                  : "Review the attachments."),
       at,
       author: this.client?.profile.nickname || "You",
       attachments: action || continuing ? [] : input.attachments,
@@ -1173,6 +1199,8 @@ export class Workspace {
       specialist: input.choices[1 - agent],
       subagents: input.delegate,
       readOnly: action ? false : input.readonly,
+      captureGame: !device && !input.readonly && !!c.captureGame,
+      commitTurn: !device && !input.readonly && !c.captureGame && !c.onResult,
     });
     await job.complete;
     c.onResult?.(m);
@@ -1198,6 +1226,8 @@ export class Workspace {
     prior: Message[],
     options: {
       readOnly: boolean;
+      captureGame: boolean;
+      commitTurn: boolean;
       provider: string;
       model?: string;
       effort?: string;
@@ -1267,6 +1297,9 @@ export class Workspace {
             files.skipped +
             ". Their names and feedback remain in the conversation.",
         });
+      const before = options.commitTurn
+        ? await git<Repo>(root, "status")
+        : undefined;
       if (!options.readOnly) {
         m.checkpoint = (
           await git(root, "checkpoint", { message: user.text.slice(0, 100) })
@@ -1350,6 +1383,9 @@ export class Workspace {
       }
       if (result.error) throw Error(String(result.error));
       m.state = result.cancelled ? "interrupted" : "done";
+      if (before && !job.stop && m.state === "done")
+        await finishTurn(before, m, job.preparation.signal);
+      if (m.gitEvent) m.gitEvent.at = Date.now();
       const handoff = m.text.match(/^SHED_HANDOFF:[ \t]*([^\r\n]{1,4000})$/m);
       if (
         handoff &&

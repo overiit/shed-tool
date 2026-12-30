@@ -163,6 +163,45 @@ fn launch(
     )
 }
 
+fn capture_folder(root: &Path) -> Option<std::path::PathBuf> {
+    let base = root.join(".shed");
+    if base.is_symlink() {
+        return None;
+    }
+    std::fs::create_dir_all(&base).ok()?;
+    if !base.canonicalize().ok()?.starts_with(root) {
+        return None;
+    }
+    let dir = tempfile::Builder::new()
+        .prefix("capture-")
+        .tempdir_in(base)
+        .ok()?;
+    std::fs::write(dir.path().join(".gitignore"), "*\n").ok()?;
+    Some(dir.keep())
+}
+
+fn prepare_capture(root: &Path, ctx: &mut context::Context) -> Option<std::path::PathBuf> {
+    let Some(dir) = capture_folder(root) else {
+        ctx.input.insert_str(
+            0,
+            "Capture storage unavailable. Launch the game without recording and tell the user.\n",
+        );
+        return None;
+    };
+    let relative = dir
+        .strip_prefix(root)
+        .ok()?
+        .to_string_lossy()
+        .replace('\\', "/");
+    let mut instructions = format!("Capture folder: {relative}\nSave final captures directly here. Shed displays them in chat automatically. Wait for a meaningful scene, capture a real PNG screenshot and, where supported, a 3-5 second WebM or MP4 clip and a game-only WAV excerpt. Keep intermediate files outside the capture folder. Verify outputs and omit blank, silent or broken samples. If a format is unavailable, explain briefly and still launch the game.\n");
+    let script = ctx.files.path().join("capture-godot.ps1");
+    if std::fs::write(&script, include_str!("agents/capture-godot.ps1")).is_ok() {
+        instructions.push_str(&format!("For Godot 4 with pwsh available, if a separate four-second capture run is safe, use Shed's helper before launching normally: pwsh -NoProfile -File \"{}\" -Project \"<directory containing project.godot>\" -OutputFolder \"{relative}\" -Godot \"<path to Godot executable>\". It uses --write-movie and optionally ffmpeg. This capture run exits automatically.\n", context::display(&script)));
+    }
+    ctx.input.insert_str(0, &instructions);
+    Some(dir)
+}
+
 fn invoke(
     workspace: &Path,
     req: &Request,
@@ -182,6 +221,11 @@ fn invoke(
         return Ok(stream.finish(true));
     }
     let mut context = context?;
+    let capture = if req.capture_game && !req.read_only && !req.delegated && !req.naming {
+        prepare_capture(workspace, &mut context)
+    } else {
+        None
+    };
     context.input.insert_str(0, preamble);
     let cmd = process::command(cmd, workspace, req, &context)?;
     let result = process::execute(
@@ -193,6 +237,9 @@ fn invoke(
     );
     if job.stop.load(Ordering::Acquire) {
         return Ok(stream.finish(true));
+    }
+    if let Some(dir) = capture {
+        stream.captures(&dir);
     }
     if let Some(e) = stream.failure(result.err()) {
         let e = events::hide_home(e);

@@ -1,4 +1,4 @@
-import { desktop } from "./harness.mjs";
+import { desktop, moreTools } from "./harness.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -83,6 +83,7 @@ try {
     await btn("Create invitation");
     invitation = await p.locator("dialog code:visible").last().innerText();
     await p.keyboard.press("Escape");
+    await moreTools(p);
     await p.locator("aside").getByText("Tasks").first().click();
     await btn("New task");
     await label("Title").fill("Test a shared revision");
@@ -104,6 +105,7 @@ try {
     await p.getByTitle("Collapse to side panel").waitFor();
     await p.getByText("Shared license note", { exact: true }).waitFor();
     await title("Close assets");
+    await moreTools(p);
     await p.locator("aside").getByText("Tasks").first().click();
     await p.getByText("Test a shared revision").waitFor();
     await p.locator("aside").getByText("Team work").first().click();

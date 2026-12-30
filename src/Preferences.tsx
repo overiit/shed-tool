@@ -258,7 +258,7 @@ export function WorkspaceTools({
 }
 
 export function LaunchMenu({
-  standalone,
+  menuButton,
   trusted,
   running,
   items,
@@ -267,7 +267,7 @@ export function LaunchMenu({
   review,
   more,
 }: {
-  standalone?: boolean;
+  menuButton?: (close: () => void) => React.ReactNode;
   trusted?: (item: Entry) => boolean;
   running: (item: Entry) => boolean;
   items: Entry[];
@@ -292,7 +292,7 @@ export function LaunchMenu({
   return (
     <Pop
       title="Project actions"
-      label={(standalone ?? godot === undefined) ? "Actions" : null}
+      label={null}
       cls="primary launchMenu"
     >
       {(close) => (
@@ -306,6 +306,7 @@ export function LaunchMenu({
               onChange={(e) => Q(e.target.value)}
             />
           )}
+          {!q && menuButton?.(close)}
           {!q && <WorkspaceTools godot={godot} launch={launch} close={close} />}
           {[...groups].map(([group, list]) => (
             <section key={group}>

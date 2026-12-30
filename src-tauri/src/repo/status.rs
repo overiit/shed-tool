@@ -189,6 +189,16 @@ pub(super) fn info(root: &Path) -> Result<Value> {
         attr("# branch.upstream ")
     };
     let remote = remote(root, name)?;
+    let default_branch = query(
+        root,
+        &[
+            "symbolic-ref",
+            "--short",
+            &format!("refs/remotes/{remote}/HEAD"),
+        ],
+    )
+    .ok()
+    .and_then(|name| name.strip_prefix(&format!("{remote}/")).map(str::to_owned));
     let changes = parse_changes(&raw)?;
     let (worktrees, branches, stashes, operation, checkpoints) = std::thread::scope(|ctx| {
         let trees = ctx.spawn(|| trees(root));
@@ -207,7 +217,7 @@ pub(super) fn info(root: &Path) -> Result<Value> {
     Ok(
         json!({"root":root,"branch":if name=="(detached)"{""}else{name},"head":if head=="(initial)"{""}else{head},
         "upstream":upstream,"ahead":ab.next().unwrap_or_default(),"behind":ab.next().unwrap_or_default(),
-        "remote":remote,"changes":changes,"operation":operation?,"worktrees":worktrees?,"branches":branches?,
+        "remote":remote,"defaultBranch":default_branch,"changes":changes,"operation":operation?,"worktrees":worktrees?,"branches":branches?,
         "stashes":stashes?,"checkpoints":checkpoints?}),
     )
 }

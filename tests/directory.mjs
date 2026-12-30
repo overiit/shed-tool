@@ -1,4 +1,4 @@
-import { desktop } from "./harness.mjs";
+import { desktop, moreTools } from "./harness.mjs";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -38,6 +38,7 @@ try {
         );
         if (first)
           git("worktree", "add", "-b", "dining-room", join(tmp, "branch"));
+        await moreTools(p);
         if (first) {
           await p.locator("aside").getByText("Tasks").first().click();
           await btn("New task");
@@ -76,6 +77,7 @@ try {
             .waitFor();
           code = await p.locator(".inviteMember code").textContent();
           await p.keyboard.press("Escape");
+          await moreTools(p);
           await p.locator("aside").getByText("Tasks").first().click();
           await btn("New task");
           await label("Title").fill("Test the counter");
@@ -105,6 +107,7 @@ try {
             .locator(".currentProject small")
             .filter({ hasText: "This computer" })
             .waitFor();
+          await moreTools(p);
           await p.locator("aside").getByText("Tasks").first().click();
           await p
             .locator(".taskCard")
@@ -121,6 +124,7 @@ try {
             .locator(".currentProject small")
             .filter({ hasText: new URL(url).host })
             .waitFor();
+          await moreTools(p);
           await p.locator("aside").getByText("Tasks").first().click();
           await p
             .locator(".taskCard")
@@ -139,6 +143,7 @@ try {
           await btn("Link and open");
           await p.locator("dialog[open]").waitFor({ state: "hidden" });
           await p.locator("aside").getByText("dining-room").waitFor();
+          await moreTools(p);
           await p.locator("aside").getByText("Team work").first().click();
           await p
             .locator(".sharedSpace")
@@ -163,6 +168,7 @@ try {
             .waitFor();
           await snap("shared-workspaces");
           await p.keyboard.press("Escape");
+          await moreTools(p);
           await p.locator("aside").getByText("Tasks").first().click();
           await p
             .locator(".taskCard")
@@ -269,6 +275,7 @@ try {
         .locator(".currentProject small")
         .filter({ hasText: new URL(url).host })
         .waitFor();
+      await moreTools(again);
       await again.locator("aside").getByText("Tasks").first().click();
       await again
         .locator(".taskCard")

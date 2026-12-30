@@ -12,6 +12,8 @@ import {
   AudioLines,
   Download,
   Maximize2,
+  ChevronLeft,
+  ChevronRight,
   X,
 } from "lucide-react";
 import { AttachIcon } from "./chat-actions";
@@ -180,11 +182,13 @@ export function PreviewImage({ item }: { item: Attachment }) {
   return <FileIcon item={item} />;
 }
 function Waveform({
+  onPick,
   item,
   audio,
 }: {
   item: Attachment;
   audio: HTMLAudioElement | null;
+  onPick?: () => void;
 }) {
   const [peaks, set] = useState<number[]>([]),
     [time, seek] = useState(0);
@@ -237,6 +241,7 @@ function Waveform({
       ))}
       <input
         aria-label="Seek waveform"
+        onPointerUp={onPick}
         type="range"
         min="0"
         max="100"
@@ -252,19 +257,29 @@ function Waveform({
     </div>
   ) : null;
 }
-function Player({
-  item,
-  preview,
-  attach,
-}: {
-  item: Attachment;
-  preview: Attachment;
-  attach?: (item: Attachment) => void;
-}) {
+export function point(e: React.MouseEvent<HTMLElement>) {
+  const r = e.currentTarget.getBoundingClientRect();
+  const x = (e.clientX - r.left) / r.width,
+    y = (e.clientY - r.top) / r.height;
+  return {
+    x,
+    y,
+    label: Math.round(x * 100) + "%, " + Math.round(y * 100) + "%",
+  };
+}
+export function FeedbackPin({ mark }: { mark?: Mark }) {
+  return mark?.x != null && mark.y != null ? (
+    <i style={{ left: mark.x * 100 + "%", top: mark.y * 100 + "%" }} />
+  ) : null;
+}
+export function useFeedback(
+  item: Attachment,
+  attach?: (item: Attachment) => void,
+) {
   const [mark, setMark] = useState<Mark | undefined>(item.mark),
     [note, setNote] = useState(""),
     [editing, edit] = useState(false);
-  const video = useRef<HTMLVideoElement>(null);
+
   function pick(m: Mark) {
     setMark(m);
     edit(true);
@@ -278,6 +293,7 @@ function Player({
           attach({ ...item, mark: { ...mark, note: note.trim() } });
           setNote("");
           edit(false);
+          setMark(item.mark);
         }}
       >
         <strong>{mark.label}</strong>
@@ -296,6 +312,7 @@ function Player({
           type="button"
           title="Cancel feedback"
           onClick={() => {
+            setNote("");
             edit(false);
             setMark(item.mark);
           }}
@@ -304,6 +321,33 @@ function Player({
         </button>
       </form>
     ) : null;
+  return { mark, pick, editing, form };
+}
+function Player({
+  item,
+  preview,
+  attach,
+}: {
+  item: Attachment;
+  preview: Attachment;
+  attach?: (item: Attachment) => void;
+}) {
+  const { mark, pick, editing, form } = useFeedback(item, attach);
+  const video = useRef<HTMLVideoElement>(null);
+  const [pinning, pin] = useState(false);
+  const [onFrame, showPin] = useState(true);
+  function timestamp(media: HTMLMediaElement) {
+    media.pause();
+    const time = media.currentTime;
+    const ticks = Math.round(time * 100);
+    return {
+      time,
+      label:
+        Math.floor(ticks / 6000) +
+        ":" +
+        ((ticks % 6000) / 100).toFixed(2).padStart(5, "0"),
+    };
+  }
   const saved = item.mark && (
     <p className="savedNote">
       {item.mark.label} / {item.mark.note || "Attached reference"}
@@ -334,37 +378,68 @@ function Player({
     case "Video":
       return (
         <>
-          <video
-            ref={video}
-            onLoadedMetadata={(e) => {
-              if (item.mark?.time) e.currentTarget.currentTime = item.mark.time;
-            }}
-            aria-label={item.name}
-            controls
-            playsInline
-            preload="metadata"
-            src={preview.url}
-            onError={onError}
-            onPlay={solo}
-          />
-          {attach && !editing && (
-            <button
-              className="timestamp"
-              onClick={() => {
-                const v = video.current!;
-                v.pause();
-                const time = v.currentTime;
-                pick({
-                  time,
-                  label:
-                    Math.floor(time / 60) +
-                    ":" +
-                    (time % 60).toFixed(2).padStart(5, "0"),
-                });
+          <div className="pinImage videoFrame" data-pinning={pinning}>
+            <video
+              ref={video}
+              onLoadedMetadata={(e) => {
+                if (item.mark?.time)
+                  e.currentTarget.currentTime = item.mark.time;
               }}
-            >
-              Attach current timestamp
-            </button>
+              aria-label={item.name}
+              controls={!pinning}
+              playsInline
+              preload="metadata"
+              src={preview.url}
+              onError={onError}
+              onPlay={(e) => {
+                showPin(false);
+                solo(e);
+              }}
+              onPause={(e) =>
+                showPin(
+                  Math.abs(e.currentTarget.currentTime - (mark?.time ?? 0)) <
+                    0.01,
+                )
+              }
+              onSeeked={(e) =>
+                showPin(
+                  e.currentTarget.paused &&
+                    Math.abs(e.currentTarget.currentTime - (mark?.time ?? 0)) <
+                      0.01,
+                )
+              }
+              onClick={(e) => {
+                if (!pinning) return;
+                const pos = point(e),
+                  t = timestamp(e.currentTarget);
+                pick({ ...pos, ...t, label: t.label + " / " + pos.label });
+                showPin(true);
+                pin(false);
+              }}
+            />
+            {!pinning && onFrame && <FeedbackPin mark={mark} />}
+          </div>
+          {attach && !editing && (
+            <div className="row">
+              {!pinning && (
+                <button
+                  className="timestamp"
+                  onClick={() => pick(timestamp(video.current!))}
+                >
+                  Attach current timestamp
+                </button>
+              )}
+              <button
+                className="timestamp"
+                onClick={() => {
+                  video.current!.pause();
+                  pin(!pinning);
+                }}
+              >
+                {pinning ? "Cancel pin" : "Pin frame"}
+              </button>
+              {pinning && <small>Click a spot on the video</small>}
+            </div>
           )}
           {form}
           {saved}
@@ -372,18 +447,41 @@ function Player({
       );
     case "Audio":
       return (
-        <div className="sound">
-          <Waveform key={preview.url} item={preview} audio={audio} />
-          <audio
-            aria-label={item.name}
-            controls
-            preload="metadata"
-            src={preview.url}
-            ref={setAudio}
-            onError={onError}
-            onPlay={solo}
-          />
-        </div>
+        <>
+          <div className="sound">
+            <Waveform
+              key={preview.url}
+              item={preview}
+              audio={audio}
+              onPick={
+                attach && audio ? () => pick(timestamp(audio)) : undefined
+              }
+            />
+            <audio
+              aria-label={item.name}
+              controls
+              preload="metadata"
+              src={preview.url}
+              ref={setAudio}
+              onLoadedMetadata={(e) => {
+                if (item.mark?.time)
+                  e.currentTarget.currentTime = item.mark.time;
+              }}
+              onError={onError}
+              onPlay={solo}
+            />
+          </div>
+          {attach && audio && !editing && (
+            <button
+              className="timestamp"
+              onClick={() => pick(timestamp(audio))}
+            >
+              Attach current timestamp
+            </button>
+          )}
+          {form}
+          {saved}
+        </>
       );
     case "Model":
       return (
@@ -414,22 +512,10 @@ function Player({
               onError={onError}
               onClick={(e) => {
                 if (!attach) return;
-                const r = e.currentTarget.getBoundingClientRect(),
-                  x = (e.clientX - r.left) / r.width,
-                  y = (e.clientY - r.top) / r.height;
-                pick({
-                  x,
-                  y,
-                  label:
-                    Math.round(x * 100) + "%, " + Math.round(y * 100) + "%",
-                });
+                pick(point(e));
               }}
             />
-            {mark?.x != null && (
-              <i
-                style={{ left: mark.x * 100 + "%", top: mark.y! * 100 + "%" }}
-              />
-            )}
+            <FeedbackPin mark={mark} />
           </div>
           {attach && !editing && (
             <small className="hint">
@@ -541,7 +627,7 @@ export function Gallery({ items, attach, open }: Props) {
       )}
       {preview && (
         <Player
-          key={item.url || index}
+          key={index + ":" + item.url}
           item={item}
           preview={preview}
           attach={attach}
@@ -595,19 +681,58 @@ export function Gallery({ items, attach, open }: Props) {
   );
 }
 export function Preview({
-  item,
+  item: initial,
+  items,
   close,
   attach,
 }: {
   attach?: (item: Attachment) => void;
   item: Attachment;
+  items?: Attachment[];
   close: () => void;
 }) {
+  const [picked, pick] = useState(initial);
+  const files =
+    initial.url &&
+    !initial.mark &&
+    items?.length &&
+    items.some((a) => a.url === initial.url)
+      ? items
+      : [initial];
+  const index = Math.max(
+    0,
+    files.findIndex((a) => a.url === picked.url),
+  );
+  const item = picked.url === files[index].url ? picked : files[index];
+  const move = (d: number) =>
+    pick(files[(index + d + files.length) % files.length]);
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    strip.current
+      ?.querySelector('[aria-pressed="true"]')
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [index]);
   const openFile = useContext(EditorOpen);
   return (
     <dialog
       className="mediaDialog"
       aria-label="File preview"
+      onKeyDown={(e) => {
+        if (
+          files.length < 2 ||
+          e.altKey ||
+          e.ctrlKey ||
+          e.metaKey ||
+          (e.target as HTMLElement).closest(
+            "input,textarea,select,video,audio,canvas,[contenteditable]",
+          )
+        )
+          return;
+        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+          e.preventDefault();
+          move(e.key === "ArrowLeft" ? -1 : 1);
+        }
+      }}
       ref={(el) => {
         if (el && !el.open) el.showModal();
       }}
@@ -618,6 +743,19 @@ export function Preview({
     >
       <div className="row">
         <strong>{item.task?.title ?? item.prompt?.title ?? item.name}</strong>
+        {files.length > 1 && (
+          <>
+            <button title="Previous asset" onClick={() => move(-1)}>
+              <ChevronLeft />
+            </button>
+            <small>
+              {index + 1} / {files.length}
+            </small>
+            <button title="Next asset" onClick={() => move(1)}>
+              <ChevronRight />
+            </button>
+          </>
+        )}
         {openFile && !item.file && item.source && kind(item) === "File" && (
           <button
             onClick={() => {
@@ -633,7 +771,21 @@ export function Preview({
           <X />
         </button>
       </div>
-      <Gallery items={[item]} attach={attach} />
+      <Gallery key={item.url} items={[item]} attach={attach} />
+      {files.length > 1 && (
+        <div className="previewStrip row" ref={strip}>
+          {files.map((a, i) => (
+            <button
+              key={i}
+              title={a.name}
+              aria-pressed={i === index}
+              onClick={() => pick(a)}
+            >
+              <PreviewImage item={a} />
+            </button>
+          ))}
+        </div>
+      )}
     </dialog>
   );
 }

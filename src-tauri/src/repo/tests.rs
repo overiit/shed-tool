@@ -695,3 +695,51 @@ fn missing_upstream_and_submodules() {
     }
     assert!(checkpoint::list(target).unwrap().is_empty());
 }
+
+#[test]
+fn restore_turn_keeps_history_and_protects_local_edits() {
+    let (_temp, root) = repo();
+    save(&root, "level", "first");
+    let rev = revision(&root, "HEAD").unwrap();
+    save(&root, "level", "second");
+    let head = revision(&root, "HEAD").unwrap();
+    let args = json!({"head":head,"rev":rev,"branch":"main"});
+    fs::write(root.join("level"), "unsaved").unwrap();
+    assert!(run(&root, "restoreCommit", args.clone()).is_err());
+    assert_eq!(load(&root, "level"), "unsaved");
+    fs::write(root.join("level"), "second").unwrap();
+    run(&root, "restoreCommit", args.clone()).unwrap();
+    assert_eq!(load(&root, "level"), "first");
+    assert_eq!(revision(&root, "HEAD^").unwrap(), head);
+    assert!(run(&root, "restoreCommit", args).is_err());
+}
+
+#[test]
+fn update_clean_primary_only() {
+    let (temp, root) = repo();
+    save(&root, "map", "base");
+    let peer = temp.path().join("peer");
+    query(&root, &["clone", ".", peer.to_str().unwrap()]).unwrap();
+    identity(&peer);
+    query(&root, &["remote", "add", "origin", peer.to_str().unwrap()]).unwrap();
+    let args = json!({"branch":"main","remote":"origin"});
+    save(&peer, "map", "new");
+    run(&root, "autoFetch", args.clone()).unwrap();
+    query(&root, &["branch", "--set-upstream-to=origin/main"]).unwrap();
+    let update = || run(&root, "updateMain", args.clone()).unwrap();
+    fs::write(root.join("local"), "keep").unwrap();
+    assert!(update().is_null());
+    query(&root, &["add", "local"]).unwrap();
+    assert!(update().is_null());
+    assert_eq!(load(&root, "map"), "base");
+    query(&root, &["rm", "-f", "local"]).unwrap();
+    assert!(update()["head"].is_string());
+    assert_eq!(load(&root, "map"), "new");
+    assert!(update().is_null());
+    save(&root, "mine", "local");
+    save(&peer, "theirs", "remote");
+    run(&root, "autoFetch", args.clone()).unwrap();
+    assert!(update().is_null());
+    assert_eq!(load(&root, "mine"), "local");
+    assert!(!root.join("theirs").exists());
+}
