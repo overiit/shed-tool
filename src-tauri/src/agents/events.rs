@@ -519,6 +519,25 @@ impl<'a> Stream<'a> {
             _ => Some("Agent ended before completing the turn".into()),
         }
     }
+    pub(super) fn captures(&mut self, dir: &Path) {
+        if dir.is_symlink() || !dir.canonicalize().is_ok_and(|p| p.starts_with(self.root)) {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        let mut files: Vec<_> = entries
+            .flatten()
+            .filter(|f| f.file_type().is_ok_and(|t| t.is_file()) && is_media(&f.path()))
+            .map(|f| f.path())
+            .take(12)
+            .collect();
+        files.sort();
+        for path in files {
+            self.link(&display(&path));
+        }
+    }
+
     fn link(&mut self, value: &str) {
         let path = value.trim().trim_matches(['<', '>']).replace("%20", " ");
         if !is_media(Path::new(&path)) {

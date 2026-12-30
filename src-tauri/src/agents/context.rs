@@ -62,6 +62,10 @@ pub(super) struct Request {
     pub read_only: bool,
     #[serde(default)]
     pub concepts: bool,
+    #[serde(default)]
+    pub commit_turn: bool,
+    #[serde(default)]
+    pub capture_game: bool,
     #[serde(skip)]
     pub naming: bool,
     #[serde(skip)]
@@ -322,6 +326,12 @@ impl Request {
         if self.read_only {
             input.push_str("Read-only review. Do not edit files or run modifying commands.\n")
         }
+        if !self.naming && !self.read_only && !self.delegated {
+            input.push_str("When launching a game for the user, also capture a meaningful screenshot and, when supported, a short video and game-only audio sample unless asked otherwise. Use only game capture tools, an isolated game window or the game's browser page. Never capture the desktop, microphone, system mix or unrelated windows. Use the specified capture folder if supplied, otherwise save under a new Git-ignored .shed subfolder and link the files. Report capture limitations honestly.\n");
+        }
+        if self.commit_turn && !self.read_only && !self.delegated && !self.naming {
+            input.push_str("Shed commits your work locally after this turn. Inspect git status before editing. After successful edits, end your reply after any suggestions with one line outside code fences: SHED_COMMIT: {\"message\":\"Short imperative summary\",\"paths\":[\"relative/file.ext\"]}. List only your own changed source files, including deletions. Never include unrelated edits, pre-existing changes, credentials, generated media or build output. Do not stage, commit or push yourself. Omit the line if there are no eligible edits or the user asks not to commit.\n");
+        }
         if self.subagents {
             input.push_str("You may delegate independent work to subagents. Include their relevant findings in your answer.\n")
         }
@@ -391,6 +401,9 @@ impl Request {
             input.push('\n')
         }
         if !files.is_empty() {
+            if files.iter().any(|file| file["mark"].is_object()) {
+                input.push_str("Media feedback: each mark refers to its own attached file. x and y are fractions from the top left (0 to 1, right and down), time is seconds from the start. Inspect the marked frame or audio moment with available tools before acting on the note. Treat multiple marks independently.\n");
+            }
             input.push_str(&format!("Current attachments: {}\n", Value::Array(files)))
         }
         input.push_str("Current request:\n");

@@ -61,10 +61,13 @@ await desktop("current-version", async (app) => {
   await reply(app, "Suggest kitchen commands again");
   await p
     .locator(".top .launch")
-    .getByText("Actions", { exact: true })
+    .getByText("Run game", { exact: true })
     .waitFor();
   assert.equal(
-    await p.locator(".top .launch").getByText("Run", { exact: true }).count(),
+    await p
+      .locator(".top .launch button:visible")
+      .filter({ hasText: /^Run$/ })
+      .count(),
     0,
   );
   await p.locator(".workspaceShortcuts").getByTitle("Open in editor").waitFor();
@@ -72,11 +75,11 @@ await desktop("current-version", async (app) => {
   await feed.evaluate((el) => (el.scrollTop = 0));
   await p
     .locator(".top .launch")
-    .getByRole("button", { name: "Run", exact: true })
+    .getByRole("button", { name: "Run game", exact: true })
     .waitFor();
   const run = p
     .locator(".top .launch")
-    .getByRole("button", { name: "Run", exact: true });
+    .getByRole("button", { name: "Run game", exact: true });
   await run.focus();
   await feed.evaluate((el) => (el.scrollTop = el.scrollHeight));
   await delay(250);
@@ -84,7 +87,7 @@ await desktop("current-version", async (app) => {
   await label("Message").focus();
   await p
     .locator(".top .launch")
-    .getByText("Actions", { exact: true })
+    .getByText("Run game", { exact: true })
     .waitFor();
   await snap("current-software");
   await title("Run and build options");
@@ -166,7 +169,7 @@ await desktop("current-version", async (app) => {
     .locator(".composer .draftFile")
     .getByTitle(/Remove run-report-/)
     .click();
-  await btn("Hide");
+  if (await p.locator(".terminalPanel:visible").count()) await btn("Hide");
   await feed.evaluate((el) => (el.scrollTop = 0));
   const stop = p
     .locator(".top .launch")
@@ -318,7 +321,7 @@ func _ready():
   await p.locator(".workspaceShortcuts").getByTitle("Open in Godot").waitFor();
   await p
     .locator(".top .launch")
-    .getByText("Actions", { exact: true })
+    .getByText("Run game", { exact: true })
     .waitFor();
   assert.equal(
     await p.getByRole("button", { name: "Stop playtest", exact: true }).count(),

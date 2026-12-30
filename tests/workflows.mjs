@@ -1,4 +1,4 @@
-import { desktop } from "./harness.mjs";
+import { desktop, moreTools } from "./harness.mjs";
 import { join } from "node:path";
 import { writeFileSync, mkdirSync, readFileSync } from "node:fs";
 import assert from "node:assert/strict";
@@ -24,6 +24,7 @@ await desktop(
       .first()
       .waitFor();
     await btn("Hide");
+    await moreTools(p);
     await p.locator("aside").getByText("Tasks").first().click();
     await btn("Assets");
     await p.locator(".assetPage .shelfTile").first().waitFor();

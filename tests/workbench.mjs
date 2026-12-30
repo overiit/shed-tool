@@ -1,4 +1,4 @@
-import { desktop } from "./harness.mjs";
+import { desktop, moreTools } from "./harness.mjs";
 import assert from "node:assert/strict";
 await desktop("workbench", async ({ p, btn, title, snap }) => {
   const esc = () => p.keyboard.press("Escape");
@@ -29,6 +29,7 @@ await desktop("workbench", async ({ p, btn, title, snap }) => {
   await snap("quicksearch");
   await esc();
   if (await p.locator("dialog[open]").count()) await esc();
+  await moreTools(p);
   await p.locator("aside").getByText("Tasks").first().click();
   await btn("New task");
   await snap("new-task");

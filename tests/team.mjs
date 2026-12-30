@@ -1,6 +1,6 @@
 import { servingCounter } from "./test-model.mjs";
 import { sound } from "./test-sound.mjs";
-import { desktop } from "./harness.mjs";
+import { desktop, moreTools } from "./harness.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, renameSync, writeFileSync } from "node:fs";
@@ -186,10 +186,12 @@ try {
     await btn("Add note");
     await title("Close notes");
     await p.locator(".feed .mediaTabs").getByTitle("dish.png").click();
+    await moreTools(p);
     await p.locator("aside").getByText("Tasks").first().click();
     await btn("New task");
     await label("Title").fill("Test a shared revision");
     await btn("Save");
+    await moreTools(p);
     await p.locator("aside").getByText("Team work").first().click();
     await p.locator(".teamView nav").getByText("Revisions").click();
     await btn("Revision notes");
@@ -207,6 +209,7 @@ try {
     await p.getByTitle("Collapse to side panel").waitFor();
     await p.getByText("Shared license note", { exact: true }).waitFor();
     await title("Close assets");
+    await moreTools(p);
     await p.locator("aside").getByText("Team work").first().click();
     await p.locator('[data-team-branch="main"]').click();
     const team = p.locator(".teamPreview");
@@ -249,8 +252,10 @@ try {
     await reply.waitFor();
     await title("Close thread");
     await p.setViewportSize({ width: 1360, height: 840 });
+    await moreTools(p);
     await p.locator(".navscroll").getByText("Tasks").first().click();
     await p.getByText("Test a shared revision").waitFor();
+    await moreTools(p);
     await p.locator("aside").getByText("Team work").first().click();
     await p.locator(".teamView nav").getByText("Revisions").click();
     await p
@@ -373,6 +378,7 @@ try {
       return git("-C", teammate, "rev-parse", "HEAD").trim();
     };
     const check = async () => {
+      await moreTools(p);
       await p.locator("aside").getByText("Team work").first().click();
       await p
         .locator(".sharedSpace")

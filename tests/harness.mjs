@@ -13,6 +13,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createServer } from "node:net";
 import { once } from "node:events";
 
+export async function moreTools(page) {
+  const tools = page.locator("aside .projectTools");
+  if (!(await tools.evaluate((el) => el.open)))
+    await tools.locator("summary").click();
+}
+
 export async function freePort() {
   const listener = createServer().listen(0, "127.0.0.1");
   await once(listener, "listening");
@@ -200,9 +206,7 @@ export async function desktop(name, run, liveReview = false, checkout) {
     await label("Project folder").fill(checkout ?? repo);
     await btn("Open project");
     await p.locator(".treeNav").waitFor();
-    if (name === "desktop") await snap("setup");
-    if (await p.getByRole("button", { name: "Skip setup" }).count())
-      await btn("Skip setup");
+    await label("Message").waitFor();
     await run({ p, btn, title, label, snap, git, repo, tmp, restart });
   } catch (e) {
     if (p && !p.isClosed()) {

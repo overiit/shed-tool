@@ -311,3 +311,42 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.gitEvent {
+  margin: 12px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.gitEvent > svg {
+  color: var(--accent);
+}
+.gitEvent small {
+  margin-left: auto;
+}
+.gitEvent button {
+  color: var(--accent);
+}
+
+.workspaceStatus {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding-block: 4px;
+}
+.workspaceStatus small {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.desktop .branchrow:has(.workspaceStatus) {
+  height: auto;
+}
+.scDetail > input[aria-label="Filter commits"] {
+  width: 100%;
+  margin-bottom: 8px;
+}

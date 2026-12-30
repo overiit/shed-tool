@@ -95,6 +95,39 @@ export function activityLabel(e: EventLine) {
                     : "Tool";
   return { label, type };
 }
+export function currentActivity(message: Message) {
+  const events = mergeActivity(
+    message.events.filter((e) => !e.usage && e.type !== "update"),
+  );
+  const running = events.findLast((e) =>
+    ["running", "in_progress", "started"].includes(e.status || ""),
+  );
+  const latest = running ?? events.at(-1);
+  if (!latest)
+    return message.text ? "Writing a reply" : "Starting " + message.author;
+  const { type, label } = activityLabel(latest);
+  if (latest.type === "error" || latest.status === "failed" || latest.exitCode)
+    return label;
+  if (!running && message.text) return "Writing a reply";
+  if (type === "Image")
+    return running ? "Generating an image" : "Checking the image";
+  if (type === "Preview") return "Preparing a preview";
+  if (type === "Delegate") return "Working with a subagent";
+  if (/^(rg |git grep |Select-String )/i.test(label))
+    return "Searching project files";
+  if (/^(git status|git diff|git log)/i.test(label))
+    return "Checking repository changes";
+  if (/^(cargo test|bun test|npm test|pytest)/i.test(label))
+    return "Running tests";
+  if (/^(cargo build|bun run build|npm run build)/i.test(label))
+    return "Building the project";
+  if (/^(read |Get-Content |cat )/i.test(label))
+    return label.replace(/^\S+ /, "Reading ");
+  if (/^(edit |write |update )/i.test(label))
+    return label.replace(/^\S+ /, "Editing ");
+  if (type === "Shell") return "Running a command";
+  return label;
+}
 function Body({ value }: { value: string }) {
   const parsed = (() => {
     try {
@@ -173,13 +206,21 @@ export function Activity({ message }: { message: Message }) {
   const rows = mergeActivity(message.events.filter((e) => e.type !== "update"));
   const active = message.state === "working";
   const actions = rows.filter((e) => !e.usage);
-  const latest = actions.at(-1);
+
   const failures = actions.filter(
     (e) =>
       e.type === "error" ||
       ["failed", "error"].includes(e.status || "") ||
       !!e.exitCode,
   ).length;
+  const previews = actions.filter((e) => e.type === "media").length;
+  const calls = actions.length - previews;
+  const summary = [
+    calls && calls + (calls === 1 ? " action" : " actions"),
+    previews && previews + (previews === 1 ? " preview" : " previews"),
+  ]
+    .filter(Boolean)
+    .join(" / ");
   if (!rows.length && !active) return null;
   return (
     <details
@@ -194,15 +235,10 @@ export function Activity({ message }: { message: Message }) {
           {message.remoteAction
             ? "Runner log"
             : active
-              ? latest
-                ? activityLabel(latest).label
-                : "Starting " + message.author
-              : actions.length
-                ? actions.length +
-                  (actions.length === 1 ? " action" : " actions")
-                : "Usage"}
+              ? currentActivity(message)
+              : summary || "Usage"}
         </span>
-        {active && !message.remoteAction && <small>Live</small>}
+        {active && <small>{summary || "Live"}</small>}
         {!!failures && (
           <small className="actionFailures">
             <CircleAlert />

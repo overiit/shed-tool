@@ -620,6 +620,80 @@ fn commit(root: &Path, args: &Value) -> Result<String> {
     with_paths(root, &["commit", "--only", "-m", message], &selected)
 }
 
+fn update_main(root: &Path, args: &Value) -> Result<Value> {
+    let name = field(args, "branch")?;
+    let remote = field(args, "remote")?;
+    let skip = Ok(Value::Null);
+    if main_checkout(root)?.canonicalize().map_err(err)? != root.canonicalize().map_err(err)?
+        || query(root, &["branch", "--show-current"])? != name
+        || status::remote(root, name)? != remote
+        || status::operation(root)?.is_some()
+    {
+        return skip;
+    }
+    let base = query(
+        root,
+        &["symbolic-ref", &format!("refs/remotes/{remote}/HEAD")],
+    )
+    .ok();
+    let upstream = format!("refs/remotes/{remote}/{name}");
+    if !base
+        .as_deref()
+        .map_or(matches!(name, "main" | "master"), |b| b == upstream)
+        || query(root, &["rev-parse", "--symbolic-full-name", "@{upstream}"]).as_deref()
+            != Ok(upstream.as_str())
+    {
+        return skip;
+    }
+    let current = revision(root, "HEAD")?;
+    let target = revision(root, &upstream)?;
+    if current == target
+        || query(root, &["merge-base", "--is-ancestor", &current, &target]).is_err()
+        || !status::changes(root)?.is_empty()
+    {
+        return skip;
+    }
+    maintenance::protect_files(root, "pull", &target)?;
+    if query(root, &["branch", "--show-current"])? != name || revision(root, "HEAD")? != current {
+        return skip;
+    }
+    query(
+        root,
+        &["merge", "--ff-only", "--no-overwrite-ignore", &target],
+    )?;
+    Ok(json!({"head":target}))
+}
+
+fn restore_commit(root: &Path, args: &Value) -> Result<Value> {
+    let head = revision(root, "HEAD")?;
+    let target = revision(root, field(args, "rev")?)?;
+    if head != field(args, "head")?
+        || query(root, &["branch", "--show-current"])? != field(args, "branch")?
+    {
+        return Err("The branch changed. Refresh and retry.".into());
+    }
+    if status::operation(root)?.is_some() || !status::changes(root)?.is_empty() {
+        return Err(
+            "Commit or stash your changes and finish pending Git operations before restoring."
+                .into(),
+        );
+    }
+    query(root, &["merge-base", "--is-ancestor", &target, &head])
+        .map_err(|_| "This commit is not in this branch's history.")?;
+    if query(root, &["diff", "--name-only", &head, &target, "--"])?.is_empty() {
+        return Err("This workspace already matches that version.".into());
+    }
+    maintenance::protect_files(root, "restoreCommit", &target)?;
+    query(root, &["update-index", "--refresh"])?;
+    query(root, &["read-tree", "-m", "-u", &head, &target])?;
+    query(
+        root,
+        &["commit", "-m", &format!("Restore {}", &target[..8])],
+    )
+    .map_err(|e| format!("Restored files are staged but could not be committed. {e}"))?;
+    Ok(json!({"head":revision(root, "HEAD")?}))
+}
+
 fn merge_preview(root: &Path, rev: &str) -> Result<Value> {
     let target = revision(root, rev)?;
     let (code, raw) = capture(
@@ -681,8 +755,11 @@ fn pull_request(root: &Path, op: &str, args: &Value) -> Result<Value> {
             cmd.args([
                 "list",
                 "--json",
-                "number,title,url,headRefName,baseRefName,state,isDraft,isCrossRepository",
+                "number,title,url,headRefName,baseRefName,state,isDraft,isCrossRepository,headRefOid,mergeable,mergeStateStatus",
             ]);
+            if args["overview"] == true {
+                cmd.args(["--state", "all", "--limit", "100"]);
+            }
             if let Some(head) = args["branch"].as_str() {
                 cmd.arg("--head").arg(head);
             }
@@ -797,7 +874,51 @@ pub fn run(root: &Path, op: &str, args: Value) -> Result<Value> {
         "recycleCache" => return storage::recycle(root, &args),
         "suspendWorkspace" | "resumeWorkspace" | "checkWorkspace" | "removeWorkspace"
         | "pruneWorkspace" | "switchBranch" | "deleteBranch" => maintenance::run(root, op, &args)?,
-        "commit" => commit(root, &args)?,
+        "commitTurn" => {
+            return maintenance::with_agent(root, || {
+                if query(root, &["branch", "--show-current"])? != field(&args, "branch")?
+                    || args["head"] != revision(root, "HEAD").unwrap_or_default()
+                    || status::operation(root)?.is_some()
+                    || status::changes(root)?.iter().any(|c| c["conflict"] == true)
+                {
+                    return Err(
+                        "The branch changed or has conflicts. Review the files first.".into(),
+                    );
+                }
+                commit(root, &args)?;
+                Ok(json!({"head":revision(root,"HEAD")?}))
+            })
+        }
+        "restoreCommit" => return maintenance::with_agent(root, || restore_commit(root, &args)),
+        "commit" => {
+            let text = commit(root, &args)?;
+            return Ok(json!({"text":text,"head":revision(root,"HEAD")?}));
+        }
+        "updateMain" => return maintenance::with_agent(root, || update_main(root, &args)),
+        "autoFetch" => {
+            let remote = field(&args, "remote")?;
+            if !query(root, &["remote"])?.lines().any(|r| r == remote) {
+                return Err("Unknown remote".into());
+            }
+            let mut cmd = git(root);
+            cmd.env("GCM_INTERACTIVE", "never");
+            if std::env::var_os("GIT_SSH_COMMAND").is_none()
+                && std::env::var_os("GIT_SSH").is_none()
+                && query(root, &["config", "--get", "core.sshCommand"]).is_err()
+            {
+                cmd.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
+            }
+            text(cmd.args([
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "--no-recurse-submodules",
+                "--no-write-fetch-head",
+                "--",
+                remote,
+                &format!("+refs/heads/*:refs/remotes/{remote}/*"),
+            ]))?
+        }
         "fetch" => query(root, &["fetch", "--prune"])?,
         "pull" => {
             query(root, &["fetch"])?;

@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
-import { desktop } from "./harness.mjs";
+import { desktop, moreTools } from "./harness.mjs";
 await desktop("desktop", async ({ p, btn, title, label, snap, git, repo }) => {
   const keepDraft = async () => {
     await p.getByText("Discard unsaved changes?", { exact: false }).waitFor();
@@ -43,6 +43,7 @@ await desktop("desktop", async ({ p, btn, title, label, snap, git, repo }) => {
   await p.locator("dialog button.primary").last().click();
   await delay(1300);
   assert.equal(git("log", "-1", "--format=%s").trim(), "Change speed");
+  await moreTools(p);
   await btn("New workspace");
   await label("Workspace prompt").fill("Lighting pass");
   await btn("Create empty workspace");
@@ -221,6 +222,7 @@ await desktop("desktop", async ({ p, btn, title, label, snap, git, repo }) => {
   await delay(500);
   await snap("compact");
   await title("Show sidebar");
+  await moreTools(p);
   await p.locator("aside").getByText("Tasks").first().click();
   await title("Show sidebar");
   await snap("compact-nav");

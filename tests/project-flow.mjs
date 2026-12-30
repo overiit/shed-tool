@@ -1,5 +1,5 @@
 import { copyFileSync } from "node:fs";
-import { addFromBranch, desktop } from "./harness.mjs";
+import { addFromBranch, desktop, moreTools } from "./harness.mjs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
@@ -16,6 +16,7 @@ await desktop(
       await p.locator("dialog[open]").waitFor({ state: "detached" });
     };
     await title("Refresh");
+    await title("Project actions");
     await btn("Set up playtest");
     await p.getByText("Godot not found").waitFor();
     await p.keyboard.press("Escape");
@@ -25,7 +26,8 @@ await desktop(
     await action("Push");
     await btn("Push");
     await submit();
-    await action("Fetch");
+    await action("History");
+    await p.locator(".gitEvent").filter({ hasText: "Pushed main" }).waitFor();
     await title("Commit history");
     await p.locator(".scHistory").getByText("Increase speed").first().waitFor();
     await label("Filter commits").fill("Increase");
@@ -46,10 +48,46 @@ await desktop(
     await label("Pull request title").fill("Add table");
     await submit();
     await action("Merge PR");
+    const peer = join(tmp, "peer");
+    execFileSync("git", ["clone", origin, peer]);
+    git(
+      "-C",
+      peer,
+      "-c",
+      "user.name=Peer",
+      "-c",
+      "user.email=peer@example.test",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "Merge table",
+    );
+    git("-C", peer, "push");
     await btn("Merge PR");
     await p.locator("dialog input[name=pr]").first().check();
     await submit();
-    await action("Fetch");
+    await action("View main");
+    await p
+      .locator(".branchrow.here")
+      .getByText(/Merged/)
+      .waitFor();
+    await btn("Chat");
+    await p
+      .locator(".gitEvent")
+      .filter({ hasText: "Merged PR #42 into main" })
+      .waitFor();
+    await p
+      .locator(".gitEvent")
+      .filter({ hasText: "Updated main from origin" })
+      .waitFor();
+    assert.equal(git("log", "-1", "--format=%s").trim(), "Merge table");
+    assert.equal(
+      git("-C", join(tmp, "Table"), "log", "-1", "--format=%s").trim(),
+      "Increase speed",
+    );
+    await btn("View main");
+    await p.locator(".top strong").getByText("main").waitFor();
+    await moreTools(p);
     await title("More creation options");
     await btn("New task");
     await label("Title").fill("Improve the start menu");
@@ -64,10 +102,10 @@ await desktop(
     await title("Remove Demo kitchen from Shed");
     await btn("Continue");
     await label("Project folder").waitFor();
-    assert.equal(git("log", "-1", "--format=%s").trim(), "Increase speed");
+    assert.equal(git("log", "-1", "--format=%s").trim(), "Merge table");
     assert.equal(await p.evaluate(() => localStorage.getItem("last")), null);
     console.log(
-      "Setup, commit, push, fetch, history, task shortcut and non-destructive removal passed",
+      "Setup, commit, push, merged PR navigation, history, task shortcut and non-destructive removal passed",
     );
   },
 );

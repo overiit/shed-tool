@@ -1,4 +1,4 @@
-import { addFromBranch, desktop } from "./harness.mjs";
+import { addFromBranch, desktop, moreTools } from "./harness.mjs";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -38,7 +38,9 @@ try {
         );
         if (first)
           git("worktree", "add", "-b", "dining-room", join(tmp, "branch"));
+        await moreTools(p);
         if (first) {
+          await moreTools(p);
           await p.locator(".navscroll").getByText("Tasks").first().click();
           await btn("New task");
           await label("Title").fill("Offline idea");
@@ -142,6 +144,7 @@ try {
             .waitFor();
           code = await p.locator(".inviteMember code").textContent();
           await p.keyboard.press("Escape");
+          await moreTools(p);
           await p.locator(".navscroll").getByText("Tasks").first().click();
           await btn("New task");
           await label("Title").fill("Test the counter");
@@ -185,6 +188,7 @@ try {
             .locator(".currentProject small")
             .filter({ hasText: "This computer" })
             .waitFor();
+          await moreTools(p);
           await p.locator(".navscroll").getByText("Tasks").first().click();
           await p
             .locator(".taskCard")
@@ -201,6 +205,7 @@ try {
             .locator(".currentProject small")
             .filter({ hasText: new URL(url).host })
             .waitFor();
+          await moreTools(p);
           await p.locator(".navscroll").getByText("Tasks").first().click();
           await p
             .locator(".taskCard")
@@ -208,11 +213,13 @@ try {
             .waitFor();
           assert.equal(await p.locator(".taskCard").count(), 2);
           assert.equal(await p.getByText("Try a new camera angle").count(), 0);
+          await moreTools(p);
           await p.locator("aside").getByText("Team work").first().click();
           await btn("Copy local work");
           await p.getByText("Already copied").first().waitFor();
           await btn("Cancel");
           p = await restart();
+          await moreTools(p);
           await p.locator("aside").getByText("Team work").first().click();
           await btn("Copy local work");
           await label("Copy Offline idea").waitFor();
@@ -253,6 +260,7 @@ try {
           await btn("Link and open");
           await p.locator("dialog[open]").waitFor({ state: "hidden" });
           await p.locator("aside").getByText("dining-room").waitFor();
+          await moreTools(p);
           await p.locator("aside").getByText("Team work").first().click();
           await p
             .locator(".sharedSpace")
@@ -306,6 +314,7 @@ try {
             .waitFor();
           assert.equal(await p.locator(".chatDock").count(), 0);
           await p.keyboard.press("Escape");
+          await moreTools(p);
           await p.locator(".navscroll").getByText("Tasks").first().click();
           await p
             .locator(".taskCard")
@@ -513,6 +522,7 @@ try {
         .locator(".currentProject small")
         .filter({ hasText: new URL(url).host })
         .waitFor();
+      await moreTools(again);
       await again.locator(".navscroll").getByText("Tasks").first().click();
       await again
         .locator(".taskCard")
@@ -631,12 +641,14 @@ try {
         await row.click();
         await btn("Link and open");
         await p.locator("dialog[open]").waitFor({ state: "hidden" });
+        await moreTools(p);
         await p.locator("aside").getByText("Tasks").first().click();
         await p
           .locator(".taskCard")
           .filter({ hasText: "Offline idea" })
           .waitFor();
         const waitArchived = async (page) => {
+          await moreTools(page);
           await page.locator("aside").getByText("Team work").first().click();
           await page
             .locator(".teamConnection")
@@ -658,13 +670,11 @@ try {
         await waitArchived(p);
         await btn("New task");
         await label("Title").fill("Resume this after restore");
-        await p
-          .locator(".editContent input[type=file]")
-          .setInputFiles({
-            name: "notes.txt",
-            mimeType: "text/plain",
-            buffer: Buffer.from("proof"),
-          });
+        await p.locator(".editContent input[type=file]").setInputFiles({
+          name: "notes.txt",
+          mimeType: "text/plain",
+          buffer: Buffer.from("proof"),
+        });
         await p
           .locator(".editContent")
           .getByText("notes.txt", { exact: false })

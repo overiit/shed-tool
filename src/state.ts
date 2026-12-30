@@ -108,6 +108,7 @@ export type Message = {
     artifact?: Message["runnerOrigin"];
   };
   checkpoint?: string;
+  gitEvent?: { label: string; commit?: string; at?: number };
   state?: "working" | "done" | "interrupted" | "failed";
 };
 export type Entry = {

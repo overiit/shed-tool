@@ -24,6 +24,7 @@ type Props = {
   previous?: React.ReactNode;
   ws: Workspace;
   trees: Tree[];
+  status?: (tree: Tree) => string;
   home?: Tree;
   active: string;
   thread: string;
@@ -45,6 +46,7 @@ export function WorkspaceList({
   ws,
   previous,
   trees,
+  status,
   active,
   thread,
   home,
@@ -251,6 +253,11 @@ export function WorkspaceList({
         </strong>
         {running ? (
           <small className="running">Working</small>
+        ) : status ? (
+          <small>
+            {main ? branch + " / " : ""}
+            {status(t)}
+          </small>
         ) : main ? (
           <small>{branch}</small>
         ) : null}

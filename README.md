@@ -16,7 +16,7 @@ In this demo an expired order kept firing a signal on every frame. We asked Code
 | Ask and review | Edit directly |
 | --- | --- |
 | [![Completed Codex turn with progress and final answer](docs/images/chat.png)](docs/images/chat.png) | [![GDScript in the worktree editor](docs/images/files.png)](docs/images/files.png) |
-| Inspect tool calls, send another instruction or restore a checkpoint. | Find references, change a file and save it to this checkout. |
+| Inspect tool calls, send another instruction or restore a committed version. | Find references, change a file and save it to this checkout. |
 
 - **Workspaces.** Try a change on a separate Git worktree. Switch back to the main checkout without moving your edits. The sidebar lists the main checkout and workspaces opened in Shed. Choose **Add workspace from branch** beside Workspaces to find an existing folder or check out a local or fetched branch. Fetch first for new remote branches. Team work lists teammates' workspaces. The selected agent names new workspaces from the prompt or attachment labels and imported workspaces from the branch name. If the agent is unavailable, Shed uses a local label. Right-click a workspace to retry naming without renaming its Git branch.
 - **Chat.** Add files, folders and feedback. Queue a follow-up or steer the current task. Codex and Claude Code use their own signed-in CLIs.
@@ -89,9 +89,10 @@ See the [installation guide](docs/install.md) for commands, checksums, unsigned 
 ### Your first project
 
 1. Open a trusted Git folder, clone a remote or start a local project.
-2. Use **Find actions** for supported software projects or select what an agent should inspect on the welcome screen. **Continue to workspace** prepares a draft with a Project setup prompt attached. Preview the instructions, choose an agent and review the base branch. Nothing runs until you start the workspace. Skip setup to work manually.
-3. Review suggested actions. Save the commands you want in **Project actions**. Run a trusted command to see its logs in the docked terminal. **Stop** ends that run. **Hide** leaves it running.
-4. Save repeat instructions under **Attach files > Prompt library**. Attaching a prompt copies its text into the draft. Editing the library later leaves earlier conversations intact.
+2. Start in chat on the current checkout. Describe a change, reference files with @ or open **Assets** to browse the project. With Codex selected, **Concept art** prepares an editable image request.
+3. Choose **Run game** to ask the selected local agent to launch the latest build. The request goes straight to chat and leaves your draft and attachments in place. The arrow beside it opens saved commands and manual engine controls.
+4. Review **Changes** and use the Git button beside **Run game** to commit or push. Open **More tools** for tasks, project docs, team features and separate workspaces.
+5. Save repeat instructions under **Attach files > Prompt library**. Attaching a prompt copies its text into the draft. Editing the library later leaves earlier conversations intact.
 
 | Set up a workspace | Choose what runs |
 | --- | --- |
@@ -227,11 +228,21 @@ Enable subagents in the composer to let the lead ask the other signed-in provide
 
 Sign in separately on each runner. The [runner guide](sync/RUNNERS.md) explains how to map a team identity to a profile on that device. The client never sends provider credentials through team sync.
 
+## Git in chat
+
+Shed asks the local agent to list the source files it edited at the end of each successful turn. Shed commits those files locally, skipping files with existing edits, common credential files and generated media formats. Review **Changes** if the agent leaves work uncommitted. Read-only reviews, Run game and remote jobs do not trigger automatic commits. Push when you want to share a commit.
+
+**Changes** shows edits that are still on disk outside a commit. **History** shows saved versions. Click a commit in chat to see its files. **Restore** creates a new local commit matching that version. It requires a clean workspace and keeps later history intact.
+
+Shed checks the remote on opening a project, after merging a pull request and about once a minute while visible. It updates the main workspace automatically when its default branch tracks the matching remote branch and can move forward without a merge. Local changes, unsaved editor drafts, a running agent, conflicts or separate local commits keep the workspace in place. Other workspaces stay on their own versions. **Online** shows the last fetched Git version, which may differ from a deployed game.
+
 ## Chat and playtesting
 
 Use **Queue** to send a follow-up when the current request finishes. Each message keeps its own files and model settings. **Steer** interrupts the active CLI and starts a new request with the conversation and new context. Partial local edits remain in the checkout. For a stopped remote job, inspect the retained runner checkout before continuing.
 
-The composer shows the active provider, elapsed time and latest activity. Expand the progress log to see intermediate messages and tool results. The final reply is separate.
+The composer shows the active provider, elapsed time and current task. Expand the activity summary beneath a reply for tool calls and output. Use the expand icon on a screenshot to enlarge it, or open **Gallery** beside the chat tabs to browse images, models, video and audio from this conversation. Use the arrow keys to switch assets. Click a spot on a screenshot directly in chat, choose **Pin frame** on a video, or click the audio waveform. Add a note and choose **Attach**. You can send several notes together.
+
+**Run game** asks the agent for a screenshot, short gameplay clip and game-only audio where supported. Shed picks up captures from a Git-ignored folder under `.shed` for each run. They stay on disk for chat playback. For Godot 4, the agent can use a bundled PowerShell 7 helper that records a separate four-second run before the normal launch. FFmpeg enables WebM and WAV export. Other engines depend on the capture tools available to the agent.
 
 Switch projects without stopping agents or terminals. Open **Agent activity** in the title bar (Ctrl Shift A) to review running agents, paused queues and results by project. Use the arrow keys and Enter to open a chat. **Back** returns to the previous project and workspace after an activity jump. **Clear finished** leaves failed and interrupted work in view. Results last until you quit Shed. Pending queues are saved with their projects and wait for you to resume them after a restart.
 
@@ -252,7 +263,7 @@ Build the standalone desktop executable with `bun run desktop:build`. It is writ
 
 1. Choose noncommercial use or enter a commercial key. This early build accepts any nonempty key. See [terms](LICENSE.md).
 2. Open a trusted checkout, initialize a new project or clone a remote. You can work without a remote. Configure your Git author before committing.
-3. Use **New workspace** for a separate checkout beside the main one. Use **New chat** for a fresh conversation in the same checkout. You can also work directly on the primary branch.
+3. Use **More tools > New workspace** for a separate checkout beside the main one. Use **New chat** for a fresh conversation in the same checkout. You can also work directly on the primary branch.
 4. Sign in with `codex login` or `claude auth login` in your own shell. Check **Settings / AI accounts**. Choose the provider in the composer. For a running job, explicitly stop and continue with the other provider. Shed carries the visible conversation, supplied files, project docs and recorded tool activity into the next CLI process. Long transcripts are supplied in temporary files. Providers decide how much they read.
 5. Inspect changes before committing. Push before sharing a revision. A teammate can open the shared conversation and fetch the revision without the original contributor online, provided the Git remote and sync server are reachable.
 

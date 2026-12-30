@@ -51,17 +51,21 @@ func _ready():
   git("commit", "-m", "Add project in game folder");
   await title("Refresh");
   await delay(1200);
+  await title("Project actions");
   await btn("Playtest");
   const mark = join(folder, "launched.txt");
   for (let i = 0; i < 100 && !existsSync(mark); i++) await delay(150);
   const pid = Number(readFileSync(mark, "utf8"));
   assert.ok(pid > 1);
   process.kill(pid, 0);
+  await title("Project actions");
   await btn("Stop playtest");
+  await title("Project actions");
   await p
     .getByRole("button", { name: "Playtest", exact: true })
     .first()
     .waitFor();
+  await p.keyboard.press("Escape");
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
   const project = join(folder, "project.godot");
   writeFileSync(
@@ -71,17 +75,18 @@ func _ready():
       '[application]\nconfig/features=PackedStringArray("99.8")',
     ),
   );
+  await title("Project actions");
   await btn("Playtest");
   await p
     .locator(".xterm-rows:visible")
     .getByText(/requires Godot 99\.8/)
     .first()
     .waitFor();
+  await title("Project actions");
   await p
     .getByRole("button", { name: "Retry playtest", exact: true })
     .first()
     .waitFor();
-  await title("Project actions");
   await p.getByText("Open in Godot").first().waitFor();
   await snap("playtest");
   console.log("Nested Godot launch, stop and engine mismatch passed");

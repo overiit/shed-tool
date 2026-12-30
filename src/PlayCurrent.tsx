@@ -353,7 +353,7 @@ export function useCurrentVersion({
     branch + (version?.head ? " / " + version.head.slice(0, 8) : ""),
     root,
   ].join("\n");
-  const control = (inline: boolean) => {
+  const control = (inline: boolean, close?: () => void) => {
     const label = buttonLabel(inline);
     const Icon = job
       ? Square
@@ -376,7 +376,10 @@ export function useCurrentVersion({
                   "\nUses your normal saves. Other versions of this game may share them."
                 : (primary?.body || label) + "\n" + context
         }
-        onClick={() => start()}
+        onClick={() => {
+          close?.();
+          start();
+        }}
       >
         <Icon />
         {label}
@@ -428,7 +431,8 @@ export function useCurrentVersion({
       const active = tab.exit == null;
       const revision = previousRun(tab);
       const label = status(tab);
-      const stopLabel = active && !tab.stopped && tab === builder ? "Stop build" : undefined;
+      const stopLabel =
+        active && !tab.stopped && tab === builder ? "Stop build" : undefined;
       return (
         <div className="runResult" key={tab.id}>
           <button
@@ -589,14 +593,18 @@ export function useCurrentVersion({
     </section>
   );
   const button = game || saved.run || lapsed || job ? control(false) : null;
-  const standalone = visible || !button;
-  const toolbar = (
+
+  const toolbar = (runGame: React.ReactNode) => (
     <div className="launch row" {...header}>
-      {!visible && button}
+      {job && !visible ? button : runGame}
       <LaunchMenu
-        workspace={visible ? undefined : menu}
-        quiet={standalone}
-        standalone={standalone}
+        workspace={(close) => (
+          <>
+            {button && (!job || visible) && control(false, close)}
+            {!visible && menu(close)}
+          </>
+        )}
+        standalone={false}
         trusted={(item) => Object.values(saved).includes(item)}
         running={(item) =>
           tabs.some((t) => t.exit == null && t.cmd === item.body)

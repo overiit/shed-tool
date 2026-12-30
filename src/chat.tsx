@@ -1,6 +1,6 @@
 import { requestsFor, question } from "./feedback";
 import { confirmAction as confirmRun } from "./confirm";
-import { Activity, activityLabel } from "./Activity";
+import { Activity, currentActivity } from "./Activity";
 import { actionConsent } from "./runner-client";
 import { RunnerProgress, actionStatus } from "./RunnerProgress";
 import { ResponseText, responseText } from "./response";
@@ -9,6 +9,7 @@ import { Suggestions } from "./suggestions";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { RightClick } from "./Navigation";
 import {
+  GitCommitHorizontal,
   ArrowUp,
   Square,
   Network,
@@ -29,6 +30,8 @@ import { chipsForThread } from "./context";
 import { type Attachment, Gallery, reviewable } from "./media";
 import { photoNotes, NoteLinks } from "./PhotoNotes";
 import type { NoteView } from "./pins";
+import { ChatMedia } from "./chat-media";
+import { Brand } from "./Brand";
 import { FileMenu, Prompt, localFile, addFiles, fileDrop } from "./files";
 import { AgentControl, Voice } from "./controls";
 import { Chips } from "./ui";
@@ -54,11 +57,7 @@ function RunStatus({ message }: { message: Message }) {
     ? actionStatus(message, now)
     : !live
       ? message.text.trim().split("\n").at(-1) || "Request failed"
-      : event
-        ? activityLabel(event).label
-        : message.text
-          ? "Responding"
-          : "Starting";
+      : currentActivity(message);
   return (
     <button
       type="button"
@@ -380,14 +379,15 @@ export function Composer({
             data-hint="Use the signed-in Codex account to generate an image."
             aria-description="Use the signed-in Codex account to generate an image."
             onClick={() => {
-              chat.draft =
-                "Generate an image using image generation and save it in this workspace. " +
-                chat.draft;
+              const prefix =
+                "Generate an image using image generation and save it in this workspace. Concept art brief: ";
+              if (!chat.draft.startsWith(prefix))
+                chat.draft = prefix + chat.draft;
               refresh();
               ref.current?.focus();
             }}
           >
-            <ImagePlus />
+            <ImagePlus /> <span className="conceptLabel">Concept art</span>
           </button>
         )}
         <div className="grow" />
@@ -437,7 +437,7 @@ type FeedProps = {
   preview: (a: Attachment) => void;
   discuss: (m: Message) => void;
   undo: (id: string) => void;
-  review: () => void;
+  review: (rev?: string) => void;
   repeat: () => void;
 };
 export function Feed({
@@ -464,7 +464,48 @@ export function Feed({
   const [bottom, B] = useState(true);
   const all = ws.p.messages.filter((x) => x.thread === chat.id);
   const rows = all.filter((x) => !x.parent);
+  const eventRow = (m: Message) => {
+    const event = m.gitEvent;
+    if (!event) return null;
+    const rev = event.commit;
+    return (
+      <div
+        key={m.id}
+        className="gitEvent row"
+        id={m.role === "comment" ? "msg-" + m.id : undefined}
+      >
+        <GitCommitHorizontal />
+        <span>{event.label}</span>
+        {rev && (
+          <>
+            <button title="View commit" onClick={() => review(rev)}>
+              {rev.slice(0, 8)}
+            </button>
+            <button disabled={ws.jobs.has(root)} onClick={() => undo(rev)}>
+              <RotateCcw />
+              Restore
+            </button>
+          </>
+        )}
+        <small>
+          {new Date(event.at ?? m.at).toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+          })}
+        </small>
+      </div>
+    );
+  };
   const end = rows.at(-1);
+  useEffect(() => {
+    const el = feed.current;
+    if (!el?.firstElementChild) return;
+    const observer = new ResizeObserver(() => {
+      if (pinned.current) el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(el.firstElementChild);
+    return () => observer.disconnect();
+  }, []);
   const addPrompt = useCallback(
     (text: string) => {
       chat.draft = [chat.draft, text].filter(Boolean).join("\n");
@@ -506,7 +547,7 @@ export function Feed({
             <h1>
               {chat.investigation
                 ? "What should we investigate?"
-                : "What would you like to work on?"}
+                : "What would you like to build?"}
             </h1>
             <p>
               {chat.branch} / {providers[chat.agent]}
@@ -519,6 +560,7 @@ export function Feed({
           </div>
         )}
         {rows.map((m) => {
+          if (m.role === "comment" && m.gitEvent) return eventRow(m);
           const replies = all.filter((x) => x.parent === m.id && !x.pin);
           const gallery =
             m.role === "assistant"
@@ -550,6 +592,7 @@ export function Feed({
               key={m.id}
               id={"msg-" + m.id}
               data-status={m.state}
+              data-role={m.role}
               onContextMenu={(e) => {
                 if (
                   !window.getSelection()?.isCollapsed ||
@@ -565,13 +608,23 @@ export function Feed({
                     run: () => navigator.clipboard.writeText(text),
                   },
                   { name: "Attach message to composer", run: addMessage },
-                  ...(m.checkpoint
-                    ? [{ name: "Review changes", run: review }]
+                  ...(m.gitEvent?.commit
+                    ? [
+                        {
+                          name: "View commit",
+                          run: () => review(m.gitEvent?.commit),
+                        },
+                      ]
                     : []),
                 ]);
               }}
             >
               <div className="row messageHeading">
+                {m.role === "assistant" && (
+                  <span className="agentMark">
+                    <Brand agent={m.author.startsWith("Claude") ? 1 : 0} />
+                  </span>
+                )}
                 <strong>{m.author}</strong>
                 <small>
                   {new Date(m.at).toLocaleTimeString([], {
@@ -606,7 +659,6 @@ export function Feed({
                   open={openRunnerHelp}
                 />
               )}
-              <Activity message={m} />
               {approvalFailed && (
                 <div className="turnFailure" role="alert">
                   <CircleAlert />
@@ -618,16 +670,8 @@ export function Feed({
                   </span>
                 </div>
               )}
-              {!!notes.length && (
-                <details className="progressNotes">
-                  <summary>
-                    {notes.length} progress{" "}
-                    {notes.length === 1 ? "update" : "updates"}
-                  </summary>
-                  {notes.map((e, i) => (
-                    <p key={i}>{e.text}</p>
-                  ))}
-                </details>
+              {m.state === "working" && !!notes.length && (
+                <p className="liveNote">{notes.at(-1)!.text}</p>
               )}
               {m.state === "done" && !!notes.length && (
                 <small className="finalAnswer">Final answer</small>
@@ -652,6 +696,18 @@ export function Feed({
                   m.text
                 )}
               </div>
+              <Activity message={m} />
+              {!!notes.length && (
+                <details className="progressNotes">
+                  <summary>
+                    {notes.length} progress{" "}
+                    {notes.length === 1 ? "update" : "updates"}
+                  </summary>
+                  {notes.map((e, i) => (
+                    <p key={i}>{e.text}</p>
+                  ))}
+                </details>
+              )}
               {m.role === "assistant" &&
                 m.state === "done" &&
                 !chat.investigation && (
@@ -698,39 +754,39 @@ export function Feed({
                     review={actions}
                   />
                 )}
-              {m.state === "interrupted" && !m.remoteAction && <small>{m.state}</small>}
-              {gallery.length > 0 && (
-                <Gallery
-                  items={gallery}
-                  notes={
-                    selectNotes
-                      ? photoNotes(m, all, activeNotes, selectNotes)
-                      : undefined
-                  }
-                  attach={attach}
-                  open={preview}
-                />
+              {m.state === "interrupted" && !m.remoteAction && (
+                <small>{m.state}</small>
               )}
-              {other.length > 0 && <Chips items={other} show={preview} />}
+              {!ws.client &&
+              !replies.length &&
+              !all.some((x) => x.parent === m.id && x.pin) ? (
+                <ChatMedia message={m} open={preview} attach={attach} />
+              ) : (
+                <>
+                  {" "}
+                  {gallery.length > 0 && (
+                    <Gallery
+                      items={gallery}
+                      notes={
+                        selectNotes
+                          ? photoNotes(m, all, activeNotes, selectNotes)
+                          : undefined
+                      }
+                      attach={attach}
+                      open={preview}
+                    />
+                  )}
+                  {other.length > 0 && <Chips items={other} show={preview} />}
+                </>
+              )}{" "}
               {selectNotes && (
                 <NoteLinks parent={m} rows={all} ws={ws} select={selectNotes} />
               )}
+              {eventRow(m)}
               {m === end &&
                 (runningVersion ||
                   (m.role === "assistant" && m.state === "done")) &&
                 currentVersion}
-              {m.checkpoint && (
-                <div className="row">
-                  <button onClick={review}>Review changes</button>
-                  <button
-                    disabled={ws.jobs.has(root)}
-                    onClick={() => undo(m.checkpoint!)}
-                  >
-                    <RotateCcw />
-                    Restore checkpoint
-                  </button>
-                </div>
-              )}
               {m === end &&
                 !m.remoteAction &&
                 ["failed", "interrupted"].includes(m.state || "") && (
@@ -743,6 +799,8 @@ export function Feed({
         })}
         {!bottom && (
           <button
+            title="Jump to latest message"
+            aria-label="Latest"
             className="scrollEnd"
             onClick={() => {
               if (feed.current)
@@ -750,7 +808,6 @@ export function Feed({
             }}
           >
             <ChevronsDown />
-            Latest
           </button>
         )}
       </div>
