@@ -486,3 +486,49 @@ button .attachPlus svg:last-child {
   justify-content: center;
   box-shadow: 0 3px 12px #0004;
 }
+
+.composer .goalBar {
+  background: color-mix(in srgb, var(--accent) 7%, var(--side));
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
+  border-radius: 10px;
+  padding: 6px 10px 9px;
+  margin: 3px 3px 7px;
+  font-size: 13px;
+  min-width: 0;
+}
+.goalBar .row {
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.goalBar .row > svg,
+.goalBar strong {
+  color: var(--accent);
+}
+.goalBar .row > svg {
+  width: 16px;
+  height: 16px;
+}
+.goalBar .row span,
+.goalBar small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.goalBar small,
+.goalObjective {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 4.5em;
+  overflow: auto;
+  line-height: 1.5;
+}
+.goalBar button,
+.goalBar select {
+  min-height: 26px;
+  padding: 4px 7px;
+  font-size: 12px;
+}
+.goalBar[data-state="done"] strong,
+.goalBar[data-state="done"] .row > svg {
+  color: #81dba9;
+}

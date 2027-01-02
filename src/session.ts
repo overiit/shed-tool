@@ -1,3 +1,12 @@
+import {
+  goalCommand,
+  goalPrompt,
+  nextGoalTurn,
+  readGoalReport,
+  waitForTurn,
+  type Goal,
+} from "./goal";
+import { treeKey } from "./workspace-branches";
 import { readFeedback } from "./feedback";
 import {
   noReview,
@@ -72,6 +81,19 @@ import type { Attachment } from "./media";
 import { localFile } from "./files";
 import { withPrompts } from "./prompts";
 import { readPin, legacyTime, localNote } from "./pins";
+
+type TurnOptions = {
+  readOnly: boolean;
+  investigation: boolean;
+  concepts: boolean;
+  captureGame: boolean;
+  commitTurn: boolean;
+  provider: string;
+  model?: string;
+  effort?: string;
+  specialist?: import("./choices").Choice;
+  subagents: boolean;
+};
 
 type Job = {
   remote?: Target;
@@ -1600,6 +1622,9 @@ export class Workspace {
         allowed(d.scope ?? "both", "action"),
     );
   }
+  resumeGoal(root: string, chat: Chat) {
+    return this.send(root, chat, false, undefined, undefined, undefined, true);
+  }
   async send(
     root: string,
     c: Chat & { captureGame?: boolean; onResult?: (message: Message) => void },
@@ -1607,6 +1632,7 @@ export class Workspace {
     action?: string,
     once?: Device,
     queued?: QueuedPrompt,
+    resumeGoal = false,
   ) {
     if (this.verifying)
       throw Error("Wait for the new sign-in to finish before starting a job.");
@@ -1637,10 +1663,59 @@ export class Workspace {
     if (
       !action &&
       !continuing &&
+      !resumeGoal &&
       !input.draft.trim() &&
       !input.attachments.length
     )
       return;
+    const starting =
+      !queued &&
+      !action &&
+      !continuing &&
+      !resumeGoal &&
+      !c.captureGame &&
+      !c.onResult &&
+      (c.goalDraft || goalCommand.test(input.draft.trim()));
+    let goal: Goal | undefined;
+    if (starting || resumeGoal) {
+      if (
+        device ||
+        c.investigation ||
+        input.readonly ||
+        c.closed ||
+        !this.p.chats.includes(c)
+      )
+        throw Error("Use a local, writable chat for goals.");
+      if (resumeGoal) {
+        goal = c.goal;
+        if (
+          !goal ||
+          goal.state !== "paused" ||
+          goal.root !== root ||
+          goal.branch !== c.branch
+        )
+          throw Error("Resume this goal in its original workspace and branch.");
+        goal.retries = 0;
+        goal.until = goal.limit ? goal.turn + goal.limit : undefined;
+      } else {
+        const objective = input.draft.trim().replace(goalCommand, "").trim();
+        if (!objective) throw Error("Describe the goal and how to verify it.");
+        goal = c.goal = {
+          objective,
+          root,
+          branch: c.branch,
+          state: "running",
+          turn: 0,
+          retries: 0,
+          detail: "",
+          limit: c.goalLimit,
+          until: c.goalLimit,
+        };
+        c.goalDraft = false;
+      }
+      goal.state = "running";
+      goal.detail = "";
+    }
     const prior = this.p.messages.filter(
       (m) => m.thread === c.id && m.role !== "comment",
     );
@@ -1655,20 +1730,25 @@ export class Workspace {
       branch,
       role: "user",
       continuation: continuing,
-      text: action
-        ? "Run " + action + " on " + device!.name
-        : continuing
-          ? "Continue the interrupted work from the latest state. Inspect current changes before editing."
-          : input.draft.trim() ||
-            (c.investigation
-              ? "Investigate the attached references."
-              : input.attachments.some((a) => a.task)
-                ? "Work on the attached task."
-                : input.attachments.some((a) => a.prompt)
-                  ? "Use the attached prompts."
-                  : input.attachments.some((a) => a.mark?.note)
-                    ? "Apply the feedback on the attached media."
-                    : "Review the attachments."),
+      text:
+        starting && goal
+          ? goal.objective
+          : resumeGoal && !input.draft.trim() && !input.attachments.length
+            ? "Resume the goal."
+            : action
+              ? "Run " + action + " on " + device!.name
+              : continuing
+                ? "Continue the interrupted work from the latest state. Inspect current changes before editing."
+                : input.draft.trim() ||
+                  (c.investigation
+                    ? "Investigate the attached references."
+                    : input.attachments.some((a) => a.task)
+                      ? "Work on the attached task."
+                      : input.attachments.some((a) => a.prompt)
+                        ? "Use the attached prompts."
+                        : input.attachments.some((a) => a.mark?.note)
+                          ? "Apply the feedback on the attached media."
+                          : "Review the attachments."),
       at,
       author: this.client?.profile.nickname || "You",
       attachments: action || continuing ? [] : input.attachments,
@@ -1733,29 +1813,41 @@ export class Workspace {
     this.results.delete(m.thread);
     this.jobs.set(root, job);
     this.save();
-    job.complete = this.run(root, job, user, action ? [] : prior, {
-      provider: agent ? "claude" : "codex",
-      ...choice,
-      specialist: input.choices[1 - agent],
-      subagents: !c.investigation && input.delegate,
-      investigation: !!c.investigation,
-      concepts,
-      readOnly: !!c.investigation || (!action && input.readonly),
-      captureGame:
-        !c.investigation && !device && !input.readonly && !!c.captureGame,
-      commitTurn:
-        !c.investigation &&
-        !device &&
-        !input.readonly &&
-        !c.captureGame &&
-        !c.onResult,
-    });
+    job.complete = this.run(
+      root,
+      job,
+      user,
+      action ? [] : prior,
+      {
+        provider: agent ? "claude" : "codex",
+        ...choice,
+        specialist: input.choices[1 - agent],
+        subagents: !c.investigation && input.delegate,
+        investigation: !!c.investigation,
+        concepts,
+        readOnly: !!c.investigation || (!action && input.readonly),
+        captureGame:
+          !c.investigation && !device && !input.readonly && !!c.captureGame,
+        commitTurn:
+          !c.investigation &&
+          !device &&
+          !input.readonly &&
+          !c.captureGame &&
+          !c.onResult,
+      },
+      goal,
+    );
     await job.complete;
     c.onResult?.(m);
     c = this.p.chats.find((chat) => chat.id === c.id) ?? c;
     const pending = c.queue?.[0];
     if (!pending) return;
-    if (job.stop || m.state !== "done" || c.closed || c.branch !== branch) {
+    if (
+      job.stop ||
+      job.message.state !== "done" ||
+      c.closed ||
+      c.branch !== branch
+    ) {
       c.queuePaused = true;
       this.save();
       return;
@@ -1772,20 +1864,109 @@ export class Workspace {
     job: Job,
     user: Message,
     prior: Message[],
-    options: {
-      readOnly: boolean;
-      investigation: boolean;
-      concepts: boolean;
-      captureGame: boolean;
-      commitTurn: boolean;
-      provider: string;
-      model?: string;
-      effort?: string;
-      specialist?: import("./choices").Choice;
-      subagents: boolean;
-    },
+    options: TurnOptions,
+    goal?: Goal,
+  ) {
+    const thread = user.thread;
+    try {
+      for (;;) {
+        if (goal) {
+          job.message.goalTurn = ++goal.turn;
+          goal.state = "running";
+          this.save();
+        }
+        const report = await this.runTurn(
+          root,
+          job,
+          user,
+          prior,
+          options,
+          goal,
+        );
+        if (!goal) break;
+        const chat = this.p.chats.find((c) => c.id === thread);
+        const pause = (detail: string) => {
+          goal.state = "paused";
+          goal.detail = detail;
+        };
+        if (job.stop) {
+          pause("Stopped. Resume when ready.");
+          break;
+        }
+        const delay = nextGoalTurn(goal, job.message, report);
+        if (!delay) break;
+        const obstacle = () => {
+          if (job.stop) return "Stopped. Resume when ready.";
+          if (
+            !chat ||
+            chat.closed ||
+            chat.goal !== goal ||
+            chat.branch !== goal.branch ||
+            !this.p.chats.includes(chat)
+          )
+            return "Chat or workspace changed.";
+          if (chat.queue?.length)
+            return "Queued messages take priority. Resume after reviewing them.";
+          if (this.waitingForMedia(thread))
+            return "Waiting for shared attachments.";
+          if (this.saveError) return "Save the workspace before resuming.";
+          if (
+            this.targets.has(root) ||
+            chat.delegate !== options.subagents ||
+            chat.readonly ||
+            this.verifying ||
+            chat.agent !== (options.provider === "codex" ? 0 : 1)
+          )
+            return "Agent, permissions or device changed.";
+          return "";
+        };
+        this.save();
+        await this.flush();
+        if (!obstacle()) await waitForTurn(delay, job.preparation.signal);
+        const reason = obstacle();
+        if (reason) {
+          pause(reason);
+          break;
+        }
+        prior = this.p.messages.filter(
+          (row) => row.thread === thread && row.role !== "comment",
+        );
+        user = { ...user, text: "", attachments: [], continuation: true };
+        const m: Message = {
+          id: uuid(),
+          thread,
+          branch: goal.branch,
+          role: "assistant",
+          author: job.message.author,
+          at: Date.now(),
+          state: "working",
+          usageSource: "local",
+          attachments: [],
+          text: "",
+          events: [],
+        };
+        job.message = m;
+        this.p.messages.push(m);
+        this.publish(m);
+      }
+    } finally {
+      this.jobs.delete(root);
+      if (this.viewing !== thread)
+        this.results.set(thread, { root, message: job.message });
+      this.save();
+      await this.flush();
+    }
+  }
+  private async runTurn(
+    root: string,
+    job: Job,
+    user: Message,
+    prior: Message[],
+    options: TurnOptions,
+    goal?: Goal,
   ) {
     const m = job.message;
+    let report: ReturnType<typeof readGoalReport>;
     let release: (() => void) | undefined,
       tail: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -1850,6 +2031,16 @@ export class Workspace {
       const before = options.commitTurn
         ? await git<Repo>(root, "status")
         : undefined;
+      if (
+        goal &&
+        (!before ||
+          treeKey(before) !== goal.branch ||
+          before.operation ||
+          before.changes.some((c) => c.conflict))
+      )
+        throw Error(
+          "Check the active branch and resolve any Git conflicts before resuming this goal.",
+        );
       if (!options.readOnly) {
         m.checkpoint = (
           await git(root, "checkpoint", { message: user.text.slice(0, 100) })
@@ -1888,9 +2079,11 @@ export class Workspace {
         ...(concepts ? { concepts: true } : {}),
         id: m.id,
         history,
-        prompt: investigation
-          ? researchRequest(question, concepts, this.p.entries)
-          : question,
+        prompt: goal
+          ? goalPrompt(goal, question)
+          : investigation
+            ? researchRequest(question, concepts, this.p.entries)
+            : question,
         attachments,
       };
       const result = job.remote
@@ -1941,6 +2134,7 @@ export class Workspace {
       if (result.error) throw Error(String(result.error));
       m.state = job.stop || result.cancelled ? "interrupted" : "done";
       if (!job.stop) this.finishInvestigation(m, result.concepts);
+      if (goal && m.state === "done") report = readGoalReport(m);
       if (before && !job.stop && m.state === "done")
         await finishTurn(before, m, job.preparation.signal);
       if (m.gitEvent) m.gitEvent.at = Date.now();
@@ -1981,13 +2175,10 @@ export class Workspace {
       }
       this.usageRevision++;
       this.changedRoots.add(root);
-      this.jobs.delete(root);
-      if (this.viewing !== m.thread) {
-        this.results.set(m.thread, { root, message: m });
-      }
+      job.started = false;
       this.publish(m);
       this.save();
-      await this.flush();
     }
+    return report;
   }
 }
