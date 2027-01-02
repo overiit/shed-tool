@@ -1,3 +1,4 @@
+import { activeGoal, goalCommand } from "./goal";
 import { requestsFor, question } from "./feedback";
 import { confirmAction as confirmRun } from "./confirm";
 import { Activity, currentActivity } from "./Activity";
@@ -9,6 +10,9 @@ import { Suggestions } from "./suggestions";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { RightClick } from "./Navigation";
 import {
+  Target,
+  Pause,
+  CheckCircle2,
   GitCommitHorizontal,
   ArrowUp,
   Square,
@@ -46,6 +50,7 @@ function RunStatus({ message }: { message: Message }) {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [live]);
+  if (!live && message.state !== "failed") return null;
   const elapsed = Math.max(0, Math.floor((now - message.at) / 1000));
   const event = message.events.findLast((e) => !e.usage && e.type !== "update");
   const failed =
@@ -124,6 +129,13 @@ export function Composer({
     ws?.p.messages.findLast(
       (row) => row.thread === chat.id && row.role === "assistant",
     );
+  const goal = chat.goal;
+  const localChat = !!ws && !!root && !start && !chat.investigation;
+  const available = localChat && !ws.targets.has(root) && !chat.readonly;
+  const settingGoal =
+    localChat &&
+    !busy &&
+    (chat.goalDraft || goalCommand.test(chat.draft.trim()));
   const canQueue =
     !!busy && !!job && !job.stop && job.message.thread === chat.id;
   const hasDraft = !!chat.draft.trim() || !!chat.attachments.length;
@@ -190,6 +202,110 @@ export function Composer({
   const files = (f: FileList) => add(...Array.from(f, localFile));
   return (
     <div className="composer" {...fileDrop((items) => add(...items))}>
+      {settingGoal ? (
+        <section className="goalBar" aria-label="Set a goal">
+          <div className="row">
+            <Target />
+            <strong>Goal mode</strong>
+            <div className="grow" />
+            <select
+              aria-label="Goal turn limit"
+              value={chat.goalLimit ?? 0}
+              onChange={(e) => {
+                chat.goalLimit = Number(e.target.value) || undefined;
+                refresh();
+              }}
+            >
+              <option value="0">Until complete</option>
+              {[3, 5, 10, 25].map((n) => (
+                <option key={n} value={n}>
+                  {n} turns
+                </option>
+              ))}
+            </select>
+            <button
+              title="Cancel goal mode"
+              onClick={() => {
+                chat.goalDraft = false;
+                chat.draft = chat.draft.replace(/^\s*\/goal(?:\s+|$)/i, "");
+                refresh();
+              }}
+            >
+              <X />
+            </button>
+          </div>
+          <small>
+            {available
+              ? "Shed keeps starting turns while open. Each turn uses your agent allowance."
+              : "Switch to this computer and turn off read-only review to start."}
+          </small>
+        </section>
+      ) : localChat && goal ? (
+        <section
+          className="goalBar"
+          aria-label="Goal progress"
+          data-state={goal.state}
+        >
+          <div className="row">
+            {goal.state === "done" ? <CheckCircle2 /> : <Target />}
+            <strong>
+              {goal.state === "done"
+                ? "Goal met"
+                : goal.state === "paused"
+                  ? "Goal paused"
+                  : goal.state === "waiting"
+                    ? "Continuing"
+                    : "Goal"}
+            </strong>
+            <span>
+              Turn {goal.turn}
+              {goal.until ? " / " + goal.until : ""}
+            </span>
+            <div className="grow" />
+            {activeGoal(goal) ? (
+              <button
+                title="Pause goal"
+                disabled={job?.stop}
+                onClick={() => ws.stop(root)}
+              >
+                <Pause />
+                Pause
+              </button>
+            ) : (
+              <>
+                {goal.state === "paused" && (
+                  <button
+                    title="Resume goal"
+                    disabled={busy || !available}
+                    onClick={() =>
+                      ws
+                        .resumeGoal(root, chat)
+                        .catch((e) => ws.notify(String(e)))
+                        .finally(onSettled)
+                    }
+                  >
+                    <Play />
+                    {hasDraft ? "Resume with message" : "Resume"}
+                  </button>
+                )}
+                <button
+                  title={goal.state === "done" ? "Dismiss goal" : "End goal"}
+                  onClick={() => {
+                    delete chat.goal;
+                    refresh();
+                  }}
+                >
+                  <X />
+                </button>
+              </>
+            )}
+          </div>
+          <div className="goalObjective" title={goal.objective}>
+            {goal.objective}
+          </div>
+          {goal.detail && <small title={goal.detail}>{goal.detail}</small>}
+        </section>
+      ) : null}
       {chat.investigation && (
         <div className="researchMode row">
           <Eye />
@@ -214,7 +330,7 @@ export function Composer({
           </button>
         </div>
       )}
-      {current ? (
+      {current?.state === "working" ? (
         <RunStatus key={current.id} message={current} />
       ) : last && last.state === "failed" ? (
         <RunStatus key={last.id} message={last} />
@@ -287,6 +403,7 @@ export function Composer({
         aria-label={start ? "Workspace prompt" : "Message"}
         value={chat.draft}
         placeholder={
+          (settingGoal && "Describe the goal and how to verify it...") ||
           suggestion ||
           (chat.investigation &&
             "Ask a question or describe what to explore...") ||
@@ -372,6 +489,23 @@ export function Composer({
             {chat.readonly && "Read only"}
           </button>
         )}
+        {localChat && !busy && !goal && (
+          <button
+            title="Goal mode"
+            data-hint="Keep working across turns until the goal is verified."
+            aria-pressed={!!settingGoal}
+            disabled={!available}
+            onClick={() => {
+              chat.goalDraft = !settingGoal;
+              if (!chat.goalDraft)
+                chat.draft = chat.draft.trimStart().replace(goalCommand, "");
+              refresh();
+              ref.current?.focus();
+            }}
+          >
+            <Target /> <span className="conceptLabel">Goal</span>
+          </button>
+        )}
         {chat.agent === 0 && !chat.investigation && (
           <button
             disabled={chat.readonly}
@@ -411,10 +545,14 @@ export function Composer({
           </>
         )}
         <button
-          title={busy ? "Stop" : "Send"}
+          title={busy ? "Stop" : settingGoal ? "Start goal" : "Send"}
           className="primary send"
           onClick={busy ? stop : send}
-          disabled={!busy && !chat.draft.trim() && !chat.attachments.length}
+          disabled={
+            settingGoal
+              ? !available || !chat.draft.trim().replace(goalCommand, "").trim()
+              : !busy && !chat.draft.trim() && !chat.attachments.length
+          }
         >
           {busy ? <Square /> : <ArrowUp />}
         </button>
@@ -626,6 +764,7 @@ export function Feed({
                   </span>
                 )}
                 <strong>{m.author}</strong>
+                {m.goalTurn && <small>Goal turn {m.goalTurn}</small>}
                 <small>
                   {new Date(m.at).toLocaleTimeString([], {
                     hour: "2-digit",

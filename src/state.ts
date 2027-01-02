@@ -1,3 +1,4 @@
+import { activeGoal, type Goal } from "./goal";
 import {
   get,
   getMany,
@@ -24,6 +25,9 @@ export type QueuedPrompt = Pick<
   member?: string;
 };
 export type Chat = {
+  goal?: Goal;
+  goalDraft?: boolean;
+  goalLimit?: number;
   privateChat?: boolean;
   investigation?: { concepts: boolean };
   handoff?: string;
@@ -54,6 +58,7 @@ export type EventLine = {
   status?: string;
 };
 export type Message = {
+  goalTurn?: number;
   privateChat?: boolean;
   investigationRequest?: { id: string; concepts: boolean };
   usageSource?: "local" | "runner" | "shared";
@@ -438,8 +443,13 @@ export async function load(key: string): Promise<Project> {
       copy.reviewPending = undefined;
   }
   project.replies ??= {};
-  for (const chat of project.chats)
+  for (const chat of project.chats) {
     if (chat.queue?.length) chat.queuePaused = true;
+    if (chat.goal && activeGoal(chat.goal)) {
+      chat.goal.state = "paused";
+      chat.goal.detail = "Shed restarted. Resume to continue.";
+    }
+  }
   for (const m of project.messages)
     if (m.state === "working" && m.live?.local !== false)
       m.state = "interrupted";

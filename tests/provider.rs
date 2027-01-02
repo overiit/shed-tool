@@ -157,6 +157,39 @@ fn main() {
         );
     }
     if let Some((_, request)) = text.rsplit_once("Current request:\n") {
+        if request.starts_with("Shed goal mode.") {
+            assert!(text.contains("Shed commits your work locally"));
+            let step = request.lines().find(|line| line.starts_with("Turn ")).unwrap();
+            let response = if request.contains("Finish the kitchen") {
+                if step.starts_with("Turn 1.") {
+                    fs::write("oven.gd", "var hot = true").unwrap();
+                    r#"Oven added. Still working.\nSHED_GOAL: continue | Check the oven\nSHED_COMMIT: {\"message\":\"Add oven\",\"paths\":[\"oven.gd\"]}"#
+                } else if step.starts_with("Turn 2.") {
+                    assert!(text.contains("Oven added. Still working."));
+                    "Some work done but the goal is not met yet."
+                } else {
+                    assert!(step.starts_with("Turn 3."));
+                    assert!(text.contains("Some work done"));
+                    "Kitchen finished.\nSHED_GOAL: done | Oven test passed."
+                }
+            } else if request.contains("Choose a color") {
+                if request.contains("Make it blue") {
+                    "Updated.\nSHED_GOAL: done | Verified blue."
+                } else {
+                    "Need input.\nSHED_GOAL: blocked | Which color?"
+                }
+            } else if request.contains("Retry the test") && step.starts_with("Turn 1.") {
+                println!("{}", r#"{"type":"turn.failed","error":{"message":"Connection reset"}}"#);
+                return;
+            } else if request.contains("Retry the test") {
+                "Back online.\nSHED_GOAL: done | Retried successfully."
+            } else {
+                "In progress.\nSHED_GOAL: continue | Check again"
+            };
+            println!(r#"{{"type":"item.completed","item":{{"type":"agent_message","text":"{}"}}}}"#,response.replace('\n', "\\n"));
+            println!("{}",r#"{"type":"turn.completed","usage":{"input_tokens":2}}"#);
+            return;
+        }
         if request.starts_with("Launch the latest build") {
             let folder = text.lines().find_map(|line| line.strip_prefix("Capture folder: ")).unwrap();
             assert!(folder.starts_with(".shed/capture-"));

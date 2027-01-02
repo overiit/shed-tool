@@ -238,6 +238,10 @@ Shed checks the remote on opening a project, after merging a pull request and ab
 
 ## Chat and playtesting
 
+Choose **Goal** or type `/goal Fix the inventory and keep working until all inventory tests pass` in a writable local chat. Describe what counts as success. Shed keeps starting new turns in the same workspace while open, including after partial replies. Each turn uses agent allowance and the usual local commit rules. **Until complete** has no turn cap. Choose a limit to pause after a set number of turns.
+
+**Pause** stops the current attempt and cancels any scheduled follow-up. **Resume** continues with the saved goal and any message you add. Shed retries temporary connection errors three times, then pauses. A request for input, a workspace change, queued instructions or an app restart can also pause the goal. Check **Agent activity** to return to paused goals. The agent reports completion with evidence, so review the reported checks.
+
 Use **Queue** to send a follow-up when the current request finishes. Each message keeps its own files and model settings. **Steer** interrupts the active CLI and starts a new request with the conversation and new context. Partial local edits remain in the checkout. For a stopped remote job, inspect the retained runner checkout before continuing.
 
 The composer shows the active provider, elapsed time and current task. Expand the activity summary beneath a reply for tool calls and output. Use the expand icon on a screenshot to enlarge it, or open **Gallery** beside the chat tabs to browse images, models, video and audio from this conversation. Use the arrow keys to switch assets. Click a spot on a screenshot directly in chat, choose **Pin frame** on a video, or click the audio waveform. Add a note and choose **Attach**. You can send several notes together.

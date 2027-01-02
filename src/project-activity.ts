@@ -21,7 +21,7 @@ export type ActivityRow = {
 function row(
   chat: Pick<
     Chat,
-    "id" | "agent" | "queue" | "queuePaused" | "branch" | "title"
+    "id" | "agent" | "goal" | "queue" | "queuePaused" | "branch" | "title"
   > & { privateChat?: boolean },
   root: string,
   message?: Message,
@@ -36,6 +36,9 @@ function row(
     message?.events.findLast((e) => !e.usage && e.type !== "update");
   const queue = chat.queue ?? [];
   const state = message?.state;
+  const goal = chat.goal;
+  const pausedGoal = goal?.state === "paused" && !running;
+  const tool = event ? activityLabel(event).label : undefined;
   return {
     thread: chat.id,
     root,
@@ -49,19 +52,26 @@ function row(
     paused: !!chat.queuePaused,
     status: running
       ? "Running"
-      : state === "failed"
-        ? "Failed"
-        : state === "interrupted"
-          ? "Interrupted"
-          : queue.length
-            ? chat.queuePaused
-              ? "Paused"
-              : "Waiting"
-            : state === "done"
-              ? "Finished"
-              : "Interrupted",
+      : pausedGoal
+        ? "Paused"
+        : state === "failed"
+          ? "Failed"
+          : state === "interrupted"
+            ? "Interrupted"
+            : queue.length
+              ? chat.queuePaused
+                ? "Paused"
+                : "Waiting"
+              : state === "done"
+                ? "Finished"
+                : "Interrupted",
     queued: queue.length,
-    tool: event ? activityLabel(event).label : undefined,
+    tool:
+      !hidden && goal && (pausedGoal || message?.goalTurn)
+        ? ["Goal turn " + (message?.goalTurn || goal.turn), tool]
+            .filter(Boolean)
+            .join(" / ")
+        : tool,
   };
 }
 
@@ -101,8 +111,10 @@ export function projectActivity(projects: Workspace[], profiles: ProjectRef[]) {
     }
     for (const chat of chats.values()) {
       const queued = chat.queue?.[0];
-      if (queued && !items.has(chat.id))
-        items.set(chat.id, row(chat, queued.root));
+      const root =
+        queued?.root ||
+        (!chat.closed && chat.goal?.state === "paused" && chat.goal.root);
+      if (root && !items.has(chat.id)) items.set(chat.id, row(chat, root));
     }
     if (items.size)
       groups.push({
